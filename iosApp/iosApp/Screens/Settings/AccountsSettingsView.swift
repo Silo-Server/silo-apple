@@ -11,6 +11,14 @@ struct AccountsSettingsView: View {
     @State private var registry = ServerRegistry.shared
     @State private var directory = AccountDirectory.shared
     @State private var downloads = AccountDownloadSummaries()
+    @State private var syncStore = SyncStore.shared
+    @State private var savedLogins = [Account]()
+    @State private var syncEnrollment: SyncEnrollmentPresentation?
+
+    private struct SyncEnrollmentPresentation: Identifiable {
+        let id = UUID()
+        let entry: SyncEnrollmentCoordinator.Entry
+    }
 
     var body: some View {
         List {
@@ -36,19 +44,53 @@ struct AccountsSettingsView: View {
         .siloNavigationTitleDisplayMode(.inline)
         .task(id: directory.accounts.map(\.id)) {
             directory.reload()
+            reloadSyncState()
             await downloads.load(directory.accounts)
         }
+        .onChange(of: syncStore.enabled) { _, _ in
+            directory.reload()
+            reloadSyncState()
+        }
+        .sheet(item: $syncEnrollment, onDismiss: reloadSyncState) { active in
+            SyncEnrollmentView(entry: active.entry)
+        }
+    }
+
+    private func reloadSyncState() {
+        try? syncStore.load()
+        savedLogins = (try? AccountStore.shared.accounts()) ?? []
+    }
+
+    private func login(for account: SavedAccountSummary) -> Account? {
+        savedLogins.first { $0.id == account.localAccountId && $0.serverId == account.serverId }
+    }
+
+    private func syncStatus(for account: SavedAccountSummary, on server: ServerEntry) -> SyncAccountMembershipStatus? {
+        guard let login = login(for: account) else { return nil }
+        let verified = server.url == login.origin ? server.verifiedServerId : nil
+        return SyncEnrollmentPlan.membershipStatus(for: login, in: syncStore, verifiedServer: verified)
     }
 
     private func serverSection(_ server: ServerEntry) -> some View {
         Section {
             ForEach(directory.accounts(onServer: server.id)) { account in
+                let status = syncStatus(for: account, on: server)
+                let savedLogin = login(for: account)
+                let addToSyncLogin: Account? = (status == .notSynced && syncStore.enabled) ? savedLogin : nil
                 NavigationLink {
                     AccountDetailView(serverId: server.id, localAccountId: account.localAccountId,
                                       downloads: downloads, originScene: originScene)
                 } label: {
-                    AccountRow(account: account, isInUse: isInUse(account), downloads: downloads[account.localAccountId])
+                    AccountRow(
+                        account: account,
+                        isInUse: isInUse(account),
+                        downloads: downloads[account.localAccountId],
+                        syncStatus: syncStore.enabled ? status : nil
+                    )
                 }
+                .modifier(OptionalSyncAccessibilityAction(login: addToSyncLogin) { login in
+                    syncEnrollment = SyncEnrollmentPresentation(entry: .addAccount(SyncLoginSelection(login)))
+                })
                 // Not `.destructive`: that removes the row at once, and it
                 // would stay gone after Cancel in the confirmation.
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -56,6 +98,17 @@ struct AccountsSettingsView: View {
                         .tint(.red)
                 }
                 .contextMenu {
+                    if status == .notSynced, let savedLogin {
+                        if syncStore.enabled {
+                            Button(.siloSyncAddLoginAction, systemImage: "icloud.and.arrow.up") {
+                                syncEnrollment = SyncEnrollmentPresentation(entry: .addAccount(SyncLoginSelection(savedLogin)))
+                            }
+                        } else if SyncSettings.canCreate(at: SyncServices.selected.store) {
+                            Button(.siloSyncEnable, systemImage: "lock.icloud") {
+                                syncEnrollment = SyncEnrollmentPresentation(entry: .firstLogin(SyncLoginSelection(savedLogin)))
+                            }
+                        }
+                    }
                     if account.needsSignIn {
                         Button(.settingsAccountsSignInAgain, systemImage: "person.crop.circle.badge.exclamationmark") {
                             router.beginSignIn(onServer: server.id, renewing: account.localAccountId)
@@ -132,6 +185,7 @@ private struct AccountRow: View {
     let account: SavedAccountSummary
     let isInUse: Bool
     let downloads: DownloadAccountSummary?
+    let syncStatus: SyncAccountMembershipStatus?
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -150,9 +204,25 @@ private struct AccountRow: View {
                     .foregroundColor(account.needsSignIn ? .siloOnSurface : .siloSecondaryText)
                     .lineLimit(1)
             }
+            if let syncBadge {
+                Spacer(minLength: 8)
+                Image(systemName: syncBadge.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(syncBadge.color)
+                    .accessibilityLabel(Text(syncBadge.label))
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(isInUse ? Text(.settingsAccountsInUse) : Text(verbatim: ""))
+    }
+
+    private var syncBadge: (symbol: String, color: Color, label: LocalizedStringResource)? {
+        switch syncStatus {
+        case .synced: ("lock.icloud.fill", .secondary, .siloSyncTitle)
+        case .needsAttention: ("exclamationmark.icloud.fill", .orange, .siloSyncAttention)
+        case .notSynced: ("icloud", .secondary.opacity(0.45), .siloSyncAddLoginAction)
+        default: nil
+        }
     }
 
     /// "3 profiles · 12 downloads", or why the account can't be used yet.
@@ -178,10 +248,24 @@ private struct AccountDetailView: View {
     let downloads: AccountDownloadSummaries
     let originScene: AccountAlertScene
     @State private var directory = AccountDirectory.shared
-
+    @State private var syncStore = SyncStore.shared
+    @State private var savedLogin: Account?
     @State private var sync = false
+    @State private var enrollment: EnrollmentPresentation?
+
+    private struct EnrollmentPresentation: Identifiable {
+        let id = UUID()
+        let entry: SyncEnrollmentCoordinator.Entry
+    }
 
     private var account: SavedAccountSummary? { directory.account(localAccountId) }
+
+    private var syncStatus: SyncAccountMembershipStatus? {
+        guard let savedLogin else { return nil }
+        let server = ServerRegistry.shared.entry(with: serverId)
+        let verified = server?.url == savedLogin.origin ? server?.verifiedServerId : nil
+        return SyncEnrollmentPlan.membershipStatus(for: savedLogin, in: syncStore, verifiedServer: verified)
+    }
 
     var body: some View {
         List {
@@ -210,8 +294,36 @@ private struct AccountDetailView: View {
 
                 if account.pairedRenewal == nil && !account.needsSignIn {
                     Section {
-                        Button { sync = true } label: {
-                            Label(.siloSyncTitle, systemImage: "lock.icloud")
+                        if syncStatus == .notSynced, let savedLogin {
+                            if syncStore.enabled {
+                                Button {
+                                    enrollment = EnrollmentPresentation(entry: .addAccount(SyncLoginSelection(savedLogin)))
+                                } label: {
+                                    Label(.siloSyncAddLoginAction, systemImage: "icloud.and.arrow.up")
+                                }
+                            } else if SyncSettings.canCreate(at: SyncServices.selected.store) {
+                                Button {
+                                    enrollment = EnrollmentPresentation(entry: .firstLogin(SyncLoginSelection(savedLogin)))
+                                } label: {
+                                    Label(.siloSyncEnable, systemImage: "lock.icloud")
+                                }
+                            } else {
+                                Button { sync = true } label: {
+                                    Label(.siloSyncTitle, systemImage: "lock.icloud")
+                                }
+                            }
+                        } else {
+                            Button { sync = true } label: {
+                                LabeledContent {
+                                    if syncStatus == .needsAttention {
+                                        Text(.siloSyncAttention).foregroundStyle(.orange)
+                                    } else if syncStatus == .synced {
+                                        Text(.settingsOn).foregroundStyle(.secondary)
+                                    }
+                                } label: {
+                                    Label(.siloSyncTitle, systemImage: syncStatus == .synced ? "lock.icloud.fill" : "lock.icloud")
+                                }
+                            }
                         }
                     }
                     .listRowBackground(Color.siloGroupedCell)
@@ -246,19 +358,44 @@ private struct AccountDetailView: View {
         .settingsListChrome()
         .settingsPage(title: account?.username.map { LocalizedStringResource.verbatim($0) } ?? .settingsAccountsAccount)
         .siloNavigationTitleDisplayMode(.inline)
-        .sheet(isPresented: $sync) {
+        .sheet(isPresented: $sync, onDismiss: reloadSyncState) {
             SyncSettings(destination: .accounts, localID: localAccountId)
         }
+        .sheet(item: $enrollment, onDismiss: reloadSyncState) { active in
+            SyncEnrollmentView(entry: active.entry)
+        }
+        .onAppear(perform: reloadSyncState)
         .onChange(of: account == nil) { _, gone in
             // Signed out from here: nothing left to show.
             if gone { dismiss() }
         }
     }
 
+    private func reloadSyncState() {
+        try? syncStore.load()
+        savedLogin = try? AccountStore.shared.account(localAccountId, onServer: serverId)
+    }
+
     private var downloadsText: LocalizedStringResource {
         guard let summary = downloads[localAccountId], summary.count > 0 else { return .accountDownloadsNone }
         let size = LocaleFormat.bytes(summary.bytes)
         return .verbatim("\(LocaleFormat.integer(summary.count)) · \(size)")
+    }
+}
+
+private struct OptionalSyncAccessibilityAction: ViewModifier {
+    let login: Account?
+    let action: (Account) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let login {
+            content.accessibilityAction(named: Text(.siloSyncAddLoginAction)) {
+                action(login)
+            }
+        } else {
+            content
+        }
     }
 }
 #endif

@@ -264,5 +264,32 @@ final class SyncServerRouteTests: XCTestCase {
         XCTAssertTrue(address.pinned)
         XCTAssertEqual(server["tls_pin"] as? String, first.syncEncoded)
     }
+
+    func testDirectLocalLoginUpgradesReportedRouteWhileRestoredLoginKeepsProvenance() {
+        let reported = SyncAddress(base, reached: false, pinned: false)
+        let restoredEpoch = UUID()
+        let directEpoch = UUID()
+        let epochs = ["server/user": restoredEpoch]
+
+        let direct = SyncAddress.enrollmentRoute(url: base, hasLink: false, localEpoch: directEpoch,
+                                                 saved: reported, sessionEpochs: epochs)
+        XCTAssertTrue(direct.reached)
+        XCTAssertTrue(SyncAddress.Proof.validated.permitsKey(at: direct))
+
+        let restored = SyncAddress.enrollmentRoute(url: base, hasLink: false, localEpoch: restoredEpoch,
+                                                   saved: reported, sessionEpochs: epochs)
+        XCTAssertFalse(restored.reached)
+        XCTAssertFalse(SyncAddress.Proof.validated.permitsKey(at: restored))
+
+        let linked = SyncAddress.enrollmentRoute(url: base, hasLink: true, localEpoch: nil,
+                                                 saved: reported, sessionEpochs: epochs)
+        XCTAssertTrue(linked.reached)
+
+        let pinnedReported = SyncAddress(base, reached: false, pinned: true)
+        let directPinned = SyncAddress.enrollmentRoute(url: base, hasLink: false, localEpoch: directEpoch,
+                                                       saved: pinnedReported, sessionEpochs: epochs)
+        XCTAssertTrue(directPinned.reached)
+        XCTAssertTrue(directPinned.pinned)
+    }
 }
 #endif

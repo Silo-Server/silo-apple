@@ -28,7 +28,21 @@ final class SyncStore {
         self.persist = persist
     }
 
-    var canReviewAccount = false
+    private var manualCanReviewAccount = false
+    private var reviewPresenters = Set<UUID>()
+    var canReviewAccount: Bool {
+        get { manualCanReviewAccount || !reviewPresenters.isEmpty }
+        set { manualCanReviewAccount = newValue }
+    }
+
+    func setAccountReviewPresenter(_ id: UUID, active: Bool) {
+        if active {
+            reviewPresenters.insert(id)
+        } else {
+            reviewPresenters.remove(id)
+            if !canReviewAccount { resolveReview(.cancel) }
+        }
+    }
     var keyReview: SyncReplacement.Review?
     var identityReview: SyncAccountReview?
     private var cleanupScheduled = false
@@ -49,7 +63,6 @@ final class SyncStore {
             }
         }
     }
-    var acceptImport = false
     var failure: SyncFailure?
     #if DEBUG
     // Only a stage and a numeric error code. Never include URLs, request bodies or system error descriptions.
@@ -59,7 +72,7 @@ final class SyncStore {
     static func activationCode(_ step: String, error: Error) -> String {
         if let failure = error as? SyncFailure {
             if case let .server(status) = failure { return "SYNC-\(step)-HTTP\(status)" }
-            return "SYNC-\(step)"
+            return "SYNC-\(step)-\(failure)"
         }
         let value = error as NSError
         let type = switch value.domain {
@@ -74,6 +87,11 @@ final class SyncStore {
             code += "/\(cause.code)"
         }
         return code
+    }
+
+    func recordActivationDiagnostic(_ error: Error) {
+        guard !(error is CancellationError) else { return }
+        activationDiagnostic = Self.activationCode(activationStep ?? "00", error: error)
     }
     #endif
     var incomingLink: String?
@@ -495,7 +513,7 @@ final class SyncStore {
             try parts[0] == "silo-recovery-v1" ? raw : SyncCrypto.recoverySecret(raw, record: id, password: password)
         }.value
         let base = try parts.count == 4 ? String(decoding: Data(syncEncoded: parts[3]), as: UTF8.self) : SyncPlatform.hosted
-        guard base == SyncServices.selected.store else { throw SyncFailure.identity }
+        guard base == SyncServices.selected.store else { throw SyncFailure.serviceMismatch }
         let transport = try SyncTransport(base)
         let token = SyncCrypto.derive(secret, id, "silo-sync-v1.recovery.token")
         let device = try Data.syncRandom()
@@ -549,7 +567,6 @@ final class SyncStore {
             try state.queueIntroductions()
             try save(state)
             try await detachDepartures()
-            acceptImport = false
             return
         }
         throw SyncFailure.changed

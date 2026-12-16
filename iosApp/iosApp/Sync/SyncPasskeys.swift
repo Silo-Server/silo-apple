@@ -26,13 +26,14 @@ private final class SyncPasskeys: NSObject, ASAuthorizationControllerDelegate,
         let services = SyncServices.selected
         try services.validate()
         guard base == services.store, rp == URL(string: services.page)?.host
-        else { throw SyncFailure.unsupported }
+        else { throw SyncFailure.serviceMismatch }
         provider = .init(relyingPartyIdentifier: rp)
         challenge = try options.syncBytes("challenge")
     }
 
     func register(record: Data) async throws -> (id: String, secret: Data, proof: SyncJSON) {
-        let request = provider.createCredentialRegistrationRequest(challenge: challenge, name: "Silo Sync", userID: record)
+        let request = provider.createCredentialRegistrationRequest(challenge: challenge, name: AppLanguage.string(.siloSyncTitle),
+                                                                   userID: record)
         request.userVerificationPreference = .required
         request.prf = .inputValues(.saltInput1(salt))
         guard let credential = try await authorize(request).credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration,
@@ -43,8 +44,9 @@ private final class SyncPasskeys: NSObject, ASAuthorizationControllerDelegate,
             return (credential.credentialID.syncEncoded, secret.withUnsafeBytes { Data($0) }, proof)
         }
         let assertion = try await assert(credential: credential.credentialID)
-        guard assertion.userID == record, assertion.credentialID == credential.credentialID,
-              let secret = assertion.prf?.first else { throw SyncFailure.identity }
+        guard assertion.userID == record, assertion.credentialID == credential.credentialID
+        else { throw SyncFailure.identity }
+        guard let secret = assertion.prf?.first else { throw SyncFailure.unsupported }
         return (credential.credentialID.syncEncoded, secret.withUnsafeBytes { Data($0) }, proof)
     }
 
@@ -129,7 +131,8 @@ extension SyncStore {
         let passkeys = try SyncPasskeys(options, base: store)
         markActivation("U03")
         let credential = try await passkeys.assert()
-        guard credential.userID.count == 16, let prf = credential.prf?.first else { throw SyncFailure.unsupported }
+        guard credential.userID.count == 16 else { throw SyncFailure.identity }
+        guard let prf = credential.prf?.first else { throw SyncFailure.unsupported }
         let device = try Data.syncRandom()
         let proof = ["type": "passkey", "credential_id": credential.credentialID.syncEncoded,
                      "client_data_json": credential.rawClientDataJSON.syncEncoded, "signature": credential.signature.syncEncoded,

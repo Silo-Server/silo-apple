@@ -40,6 +40,7 @@ struct CompanionPairingCard: View {
     @State private var coordinator: CompanionPairingCoordinator?
     @State private var startupTask: Task<Void, Never>?
     @State private var selection: Set<CompanionAccountChoice> = []
+    @State private var seededSelection = false
     /// A sign-in TV: the signed-in accounts on its server, and the one to
     /// sign it in as (decision D3: one).
     @State private var signInAccounts: [CompanionAccountOption] = []
@@ -102,6 +103,19 @@ struct CompanionPairingCard: View {
                 .stroke(Color.white.opacity(0.10), lineWidth: 1)
         )
         .animation(.spring(response: 0.35, dampingFraction: 0.9), value: coordinator?.state)
+        .onChange(of: coordinator?.state, initial: true) { _, state in
+            if case let .pickAccounts(_, sections) = state, !seededSelection {
+                let chooser = coordinator?.chooser ?? CompanionAccountChooser(
+                    isRoku: nearby?.isRoku == true,
+                    acceptsSeveralAccounts: nearby?.acceptsSeveralAccounts == true
+                )
+                selection = chooser.defaultSelection(
+                    in: sections,
+                    activeServerId: ServerRegistry.shared.activeServerId
+                )
+                seededSelection = true
+            }
+        }
         .sensoryFeedback(trigger: coordinator?.state) { _, state in
             switch state {
             case let .finished(signedIn, failed):
@@ -536,6 +550,8 @@ struct CompanionPairingCard: View {
     private func retry() {
         Task { [coordinator] in await coordinator?.cancel() }
         coordinator = nil
+        selection = []
+        seededSelection = false
         setUp()
     }
 

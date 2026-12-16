@@ -299,11 +299,34 @@ struct SyncTVInviteMenu: View {
     let account: SyncAccount
     @State private var selected: SyncPairedTV?
     @State private var pin = ""
+    @State private var invited: Set<String> = []
+
+    private func inviteKey(for tv: SyncPairedTV) -> String {
+        "\(account.id)/\(tv.id)"
+    }
+
+    private var hasInvitedForAccount: Bool {
+        store.pairedTVs.contains { invited.contains(inviteKey(for: $0)) }
+    }
 
     var body: some View {
-        Menu(.siloSyncInviteTV) {
+        Menu {
             ForEach(store.pairedTVs) { tv in
-                Button { invite(tv) } label: { Text(verbatim: tv.name) }
+                let key = inviteKey(for: tv)
+                Button { invite(tv) } label: {
+                    if invited.contains(key) {
+                        Label(tv.name, systemImage: "checkmark")
+                    } else {
+                        Text(verbatim: tv.name)
+                    }
+                }
+                .disabled(invited.contains(key))
+            }
+        } label: {
+            if !hasInvitedForAccount {
+                Text(.siloSyncInviteTV)
+            } else {
+                Label(.siloSyncInviteTV, systemImage: "checkmark.circle.fill")
             }
         }
         .disabled(store.busy)
@@ -317,10 +340,16 @@ struct SyncTVInviteMenu: View {
 
     private func invite(_ tv: SyncPairedTV, entered: String = "") {
         pin = ""
+        let key = inviteKey(for: tv)
         Task {
             await store.run {
-                do { try await store.invite(tv, account: account, pin: entered) }
-                catch SyncFailure.profilePINRequired { selected = tv; throw CancellationError() }
+                do {
+                    try await store.invite(tv, account: account, pin: entered)
+                    invited.insert(key)
+                } catch SyncFailure.profilePINRequired {
+                    selected = tv
+                    throw CancellationError()
+                }
             }
         }
     }

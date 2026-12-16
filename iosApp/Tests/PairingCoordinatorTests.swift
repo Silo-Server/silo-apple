@@ -1907,6 +1907,18 @@ final class CompanionAccountChooserTests: XCTestCase {
         XCTAssertEqual(order(CompanionAccountChooser(isRoku: false, acceptsSeveralAccounts: false), active: "b"), ["b/alex", "a/alex"])
         XCTAssertEqual(order(CompanionAccountChooser(isRoku: true, acceptsSeveralAccounts: false), active: "b"), ["b/alex"])
         XCTAssertEqual(order(CompanionAccountChooser(isRoku: true, acceptsSeveralAccounts: true, limit: 2), active: "a"), ["a/alex", "a/sam"])
+
+        let defaultSeveral = several.defaultSelection(in: sections, activeServerId: "b")
+        XCTAssertEqual(defaultSeveral, [choice(home, "alex"), choice(home, "sam"), choice(lake, "alex-2")])
+        XCTAssertFalse(defaultSeveral.contains(choice(work, "wkim")))
+
+        let defaultPerServer = CompanionAccountChooser(isRoku: false, acceptsSeveralAccounts: false)
+            .defaultSelection(in: sections, activeServerId: "b")
+        XCTAssertEqual(defaultPerServer, [choice(lake, "alex-2"), choice(home, "alex")])
+
+        let defaultLimited = CompanionAccountChooser(isRoku: true, acceptsSeveralAccounts: true, limit: 2)
+            .defaultSelection(in: sections, activeServerId: "a")
+        XCTAssertEqual(defaultLimited, [choice(home, "alex"), choice(home, "sam")])
     }
 
     /// The summary names each server once with its accounts.

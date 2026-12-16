@@ -145,16 +145,36 @@ struct SyncEnrollmentFailure {
 }
 
 /// Renewal leaves the settings sheet. Carry only identities through sign-in,
-/// including the membership version of each outstanding profile decision.
+/// including the membership version of each outstanding profile decision or
+/// failed profile delivery.
 struct SyncEnrollmentResume: Identifiable, Equatable {
+    struct PendingDelivery: Equatable {
+        let join: String
+        let outcome: SyncEnrollmentProfileOutcome
+    }
+
     let login: SyncLoginSelection
     let remaining: [SyncLoginSelection]
     let profiles: [String: String]
+    let deliveries: [String: PendingDelivery]
+    let syncProfiles: Bool
+    let enabledHere: Bool
     var id: String { login.id }
+
+    init(login: SyncLoginSelection, remaining: [SyncLoginSelection], profiles: [String: String],
+         deliveries: [String: PendingDelivery] = [:], syncProfiles: Bool = true, enabledHere: Bool = false) {
+        self.login = login
+        self.remaining = remaining
+        self.profiles = profiles
+        self.deliveries = deliveries
+        self.syncProfiles = syncProfiles
+        self.enabledHere = enabledHere
+    }
 
     func renewed(with signedIn: Account) -> Self? {
         guard login.acceptsRenewal(signedIn) else { return nil }
-        return Self(login: SyncLoginSelection(signedIn), remaining: remaining, profiles: profiles)
+        return Self(login: SyncLoginSelection(signedIn), remaining: remaining, profiles: profiles,
+                    deliveries: deliveries, syncProfiles: syncProfiles, enabledHere: enabledHere)
     }
 
     func choices(in available: [Account]) -> Set<String> {
@@ -164,6 +184,13 @@ struct SyncEnrollmentResume: Identifiable, Equatable {
 
     func pendingProfiles(in accounts: [SyncAccount]) -> [SyncAccount] {
         accounts.filter { profiles[$0.id] == $0.join && $0.consent == nil }
+    }
+
+    func pendingDeliveries(in accounts: [SyncAccount]) -> [(SyncAccount, SyncEnrollmentProfileOutcome)] {
+        accounts.compactMap { member in
+            guard let entry = deliveries[member.id], entry.join == member.join, member.consent == true else { return nil }
+            return (member, entry.outcome)
+        }
     }
 }
 

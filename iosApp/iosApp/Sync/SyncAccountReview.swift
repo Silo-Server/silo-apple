@@ -155,22 +155,40 @@ struct SyncAccountReviewView: View {
     }
 }
 
+private struct SyncAccountReviewModifier: ViewModifier {
+    let store: SyncStore
+    let unlocked: Bool
+    let active: Bool
+    @State private var presenterID: UUID
+
+    init(store: SyncStore, unlocked: Bool, active: Bool, presenterID: UUID?) {
+        self.store = store
+        self.unlocked = unlocked
+        self.active = active
+        _presenterID = State(initialValue: presenterID ?? UUID())
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: Binding(
+                get: { active && unlocked ? store.identityReview : nil },
+                set: { if $0 == nil && active { store.resolveReview(.cancel) } }
+            )) { review in
+                SyncAccountReviewView(store: store, review: review)
+            }
+            .onChange(of: active && unlocked, initial: true) { _, ready in
+                store.setAccountReviewPresenter(presenterID, active: ready)
+            }
+            .onDisappear {
+                store.setAccountReviewPresenter(presenterID, active: false)
+            }
+    }
+}
+
 extension View {
-    @MainActor func syncAccountReview(store: SyncStore, unlocked: Bool) -> some View {
-        sheet(item: Binding(
-            get: { store.identityReview },
-            set: { if $0 == nil { store.resolveReview(.cancel) } }
-        )) { review in
-            SyncAccountReviewView(store: store, review: review)
-        }
-        .onChange(of: unlocked, initial: true) { _, value in
-            store.canReviewAccount = value
-            if !value { store.resolveReview(.cancel) }
-        }
-        .onDisappear {
-            store.canReviewAccount = false
-            store.resolveReview(.cancel)
-        }
+    @MainActor func syncAccountReview(store: SyncStore, unlocked: Bool, active: Bool = true,
+                                      presenterID: UUID? = nil) -> some View {
+        modifier(SyncAccountReviewModifier(store: store, unlocked: unlocked, active: active, presenterID: presenterID))
     }
 }
 #endif

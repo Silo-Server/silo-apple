@@ -9,6 +9,7 @@ struct ServerSetupView: View {
     @State private var discovery = ServerDiscovery()
     @State private var connecting = false
     @State private var destination: SyncDestination?
+    @State private var showsSyncRestore = false
     @State private var transferLabel: LocalizedStringResource?
     @State private var store = SyncStore.shared
     @FocusState private var focusedField: Field?
@@ -54,14 +55,17 @@ struct ServerSetupView: View {
             }
             // A TV sign-in link for a server this app lacks lands here with
             // that server's address filled in.
-            if let prefill = router.consumeServerSetupPrefill() {
-                viewModel.host = prefill
-                connecting = true
-            }
+            consumePrefill()
             if connecting { discovery.start() }
         }
-        .sheet(item: $destination) { target in
+        .sheet(item: $destination, onDismiss: consumePrefill) { target in
             SyncSettings(destination: target)
+        }
+        .sheet(isPresented: $showsSyncRestore, onDismiss: consumePrefill) {
+            SyncRestoreView(onConnectServer: {
+                showsSyncRestore = false
+                connecting = true
+            })
         }
         .onChange(of: connecting) { _, active in
             if active { discovery.start() } else { discovery.stop() }
@@ -147,6 +151,7 @@ struct ServerSetupView: View {
             }
         } else {
             let transferred = transferLabel != nil && store.canReceiveDevice
+            let resuming = store.enabled || !store.restoringAccounts.isEmpty
             MarqueeHeadline(
                 title: AppLanguage.string(transferred ? .siloSyncWelcomeBack : .siloSyncWelcomeTitle),
                 lead: AppLanguage.string(transferred ? .siloSyncTransferredHelp : .siloSyncWelcomeBody)
@@ -156,17 +161,23 @@ struct ServerSetupView: View {
                     Button(transferLabel) { destination = .transfer }
                         .buttonStyle(.marquee(.primary))
                 }
-                if !store.enabled && store.restoringAccounts.isEmpty {
-                    Button(.siloSyncUseAnotherDevice) { destination = .receive }
-                        .buttonStyle(.marquee(transferLabel == nil ? .primary : .glass))
-                } else {
-                    Button(.siloSyncRestoreAccounts) { destination = .accounts }
+                if resuming {
+                    Button(.siloSyncRestoreAccounts) { showsSyncRestore = true }
                         .buttonStyle(.marquee(.primary))
-                }
-                Button(.siloSyncConnectServer) { connecting = true }
+                    Button(.siloSyncConnectServer) { connecting = true }
+                        .buttonStyle(.marquee(.glass))
+                    Button(.siloSyncMoreOptions) { destination = store.enabled ? .settings : .options }
+                        .buttonStyle(.marquee(.plain))
+                } else {
+                    Button(.siloSyncConnectServer) { connecting = true }
+                        .buttonStyle(.marquee(transferred ? .glass : .primary))
+                    Button {
+                        showsSyncRestore = true
+                    } label: {
+                        Label(.siloSyncSignIn, systemImage: "person.badge.key")
+                    }
                     .buttonStyle(.marquee(.glass))
-                Button(.siloSyncMoreOptions) { destination = store.enabled ? .settings : .options }
-                    .buttonStyle(.marquee(.plain))
+                }
             }
             .padding(.top, 22)
         }
@@ -347,6 +358,13 @@ struct ServerSetupView: View {
                 viewModel.useRecent(server.url)
                 connect()
             }
+        }
+    }
+
+    private func consumePrefill() {
+        if let prefill = router.consumeServerSetupPrefill() {
+            viewModel.host = prefill
+            connecting = true
         }
     }
 }

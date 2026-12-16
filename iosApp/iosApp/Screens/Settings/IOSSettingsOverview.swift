@@ -16,6 +16,8 @@ struct IOSSettingsOverview: View {
     @State private var experimental = ExperimentalFeatures.shared
     @State private var searchText = ""
     @State private var showsSignInTV = false
+    @State private var showsSync = false
+    @State private var syncStore = SyncStore.shared
     @State private var accountSignIn = AccountSignInModel.live()
     @Environment(\.locale) private var locale
 
@@ -79,8 +81,14 @@ struct IOSSettingsOverview: View {
         .settingsPage(title: .settingsTitle)
         .siloNavigationTitleDisplayMode(.large)
         .siloToolbarColorSchemeDark()
-        .onAppear(perform: navPrefs.refresh)
+        .onAppear {
+            navPrefs.refresh()
+            try? syncStore.load()
+        }
         .task { await accountSignIn.load() }
+        .sheet(isPresented: $showsSync, onDismiss: { try? syncStore.load() }) {
+            SyncSettings()
+        }
         .sheet(isPresented: $showsSignInTV) {
             SignInTVView(onAddAccount: { server, link, choosingAccount in
                 showsSignInTV = false
@@ -209,18 +217,34 @@ struct IOSSettingsOverview: View {
 
     private var connectionSection: some View {
         Section(.settingsOverviewConnection) {
-            Button {
-                router.navigate(to: .accounts)
-            } label: {
-                SettingsOverviewRow(
-                    title: .accountsTitle,
-                    subtitle: .settingsOverviewAccountsSubtitle,
-                    systemImage: "person.2.fill",
-                    value: .verbatim(viewModel.serverDisplayName),
-                    showsChevron: true
-                )
+            if matchesConnectionName || matchesSync {
+                Button {
+                    showsSync = true
+                } label: {
+                    SettingsOverviewRow(
+                        title: .siloSyncTitle,
+                        subtitle: .siloSyncIntro,
+                        systemImage: "lock.icloud.fill",
+                        value: syncStatusValue,
+                        showsChevron: true
+                    )
+                }
+                .accessibilityIdentifier("settings.siloSync")
             }
-            if matchesSignInTV {
+            if matchesConnectionName || matchesAccounts {
+                Button {
+                    router.navigate(to: .accounts)
+                } label: {
+                    SettingsOverviewRow(
+                        title: .accountsTitle,
+                        subtitle: .settingsOverviewAccountsSubtitle,
+                        systemImage: "person.2.fill",
+                        value: .verbatim(viewModel.serverDisplayName),
+                        showsChevron: true
+                    )
+                }
+            }
+            if matchesConnectionName || matchesSignInTV {
                 Button {
                     showsSignInTV = true
                 } label: {
@@ -233,6 +257,30 @@ struct IOSSettingsOverview: View {
                 }
             }
         }
+    }
+
+    private var syncStatusValue: LocalizedStringResource {
+        if !syncStore.attention.isEmpty { return .siloSyncAttention }
+        return syncStore.enabled ? .settingsOn : .settingsOff
+    }
+
+    private var matchesConnectionName: Bool {
+        matches(.settingsOverviewConnection, "connection")
+    }
+
+    private var matchesAccounts: Bool {
+        matches(.settingsSearchIosTermsConnection, "server", "connection", "account", "sign out", viewModel.serverDisplayName)
+    }
+
+    private var matchesSync: Bool {
+        matches(
+            .siloSyncTitle,
+            "silo sync", "sync", "passkey", "recovery", "recovery kit",
+            "backup", "devices", "profiles",
+            AppLanguage.string(.siloSyncIntro, locale: locale),
+            AppLanguage.string(.siloSyncRecoveryKit, locale: locale),
+            AppLanguage.string(.siloSyncAddPasskey, locale: locale)
+        )
     }
 
     private var matchesSignInTV: Bool {
@@ -356,8 +404,7 @@ struct IOSSettingsOverview: View {
     }
 
     private var matchesConnectionSection: Bool {
-        matches(.settingsSearchIosTermsConnection, "server", "connection", "account", "sign out", viewModel.serverDisplayName)
-            || matchesSignInTV
+        matchesConnectionName || matchesSync || matchesAccounts || matchesSignInTV
     }
 
     private var matchesAboutSection: Bool {
