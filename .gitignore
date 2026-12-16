@@ -23,6 +23,10 @@ iosApp/Silo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
 iosApp/.spm-packages/
 iosApp/Pods/
 
+# The Silo Direct bundle, built locally by scripts/silo-direct-local.sh until
+# silo-direct publishes a release. A locally built binary is never committed.
+iosApp/.silo-direct/
+
 # Fastlane build outputs (IPAs, archives from the ipa_*_unsigned lanes)
 build/
 fastlane/README.md
