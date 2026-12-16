@@ -174,14 +174,17 @@ final class SyncEnrollmentCoordinator {
         step = .enrolling
         currentRow = current
         let retryingProfiles = memberships[row.id] == .enrolled
+        let previousProfile = retryingProfiles ? profiles[row.id] : nil
         if retryingProfiles { profiles[row.id] = nil }
         else { await attempt(current, pin: pin, replacement: replacement) }
         currentRow = nil
-        await activate(pin: pin, for: row.id, retryingProfiles: retryingProfiles)
+        await activate(pin: pin, for: row.id, retryingProfiles: retryingProfiles, previousProfile: previousProfile)
     }
 
     private func attempt(_ row: SyncEnrollmentAccountRow, pin: String, replacement: SyncReplacement.Review?) async {
         store.keyReview = nil
+        let previousOutcome = memberships[row.id]
+        let previousFailure = membershipFailures[row.id]
         membershipFailures[row.id] = nil
         defer { store.keyReview = nil }
         do {
@@ -199,6 +202,11 @@ final class SyncEnrollmentCoordinator {
             #if DEBUG
             store.recordActivationDiagnostic(error)
             #endif
+            if Task.isCancelled && (error is CancellationError || (error as? URLError)?.code == .cancelled) {
+                memberships[row.id] = previousOutcome ?? .unavailable
+                if previousOutcome != nil { membershipFailures[row.id] = previousFailure }
+                return
+            }
             switch error as? SyncFailure {
             case .profilePINRequired: memberships[row.id] = .requiresPIN
             case .renewSignIn, .sessionCannotManageKeys, .providerRenewal: memberships[row.id] = .requiresRenewal
@@ -225,8 +233,13 @@ final class SyncEnrollmentCoordinator {
         await activate()
     }
 
-    private func activate(pin: String = "", for id: String? = nil, retryingProfiles: Bool = false) async {
-        guard !Task.isCancelled else { recoverFromInterruption(); return }
+    private func activate(pin: String = "", for id: String? = nil, retryingProfiles: Bool = false,
+                          previousProfile: ProfileOutcome? = nil) async {
+        if Task.isCancelled {
+            if retryingProfiles, let id, let previousProfile, profiles[id] == nil { profiles[id] = previousProfile }
+            recoverFromInterruption()
+            return
+        }
         activationFailure = nil
         if !store.enabled {
             guard !members.isEmpty || (hadLocalAccounts && !store.accounts.isEmpty) else { step = .resolving; return }
@@ -244,7 +257,11 @@ final class SyncEnrollmentCoordinator {
             }
         }
         for row in trackedRows where memberships[row.id] == .enrolled && profiles[row.id] == nil {
-            guard !Task.isCancelled else { recoverFromInterruption(); return }
+            if Task.isCancelled {
+                if retryingProfiles, let id, let previousProfile, profiles[id] == nil { profiles[id] = previousProfile }
+                recoverFromInterruption()
+                return
+            }
             guard let target = member(for: row) else { memberships[row.id] = .changed; continue }
             currentRow = row
             do {
@@ -262,6 +279,11 @@ final class SyncEnrollmentCoordinator {
                 #if DEBUG
                 store.recordActivationDiagnostic(error)
                 #endif
+                if Task.isCancelled && (error is CancellationError || (error as? URLError)?.code == .cancelled) {
+                    profiles[row.id] = (row.id == id ? previousProfile : nil) ?? .unavailable
+                    recoverFromInterruption()
+                    return
+                }
                 let committed = member(for: row)?.consent == true
                 switch error as? SyncFailure {
                 case .unsupported: profiles[row.id] = .unsupported

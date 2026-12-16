@@ -472,5 +472,45 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
         XCTAssertEqual(resumed.profiles["a"], .synced)
         XCTAssertEqual(resumed.step, .backup)
     }
+
+    func testInterruptedMembershipRetryPreservesActionableOutcome() async throws {
+        let fixture = try Fixture(["a", "b"])
+        fixture.failures["b"] = .profilePINRequired
+        var retryTask: Task<Void, Never>?
+        var cancelNextB = false
+        let model = Coordinator(entry: .existingAccounts, store: fixture.store, base: "https://example.org",
+            enrollAccount: { row, pin, _ in
+                if row.id == "b" {
+                    if cancelNextB {
+                        cancelNextB = false
+                        retryTask?.cancel()
+                        throw CancellationError()
+                    }
+                    if pin != "1234" { throw SyncFailure.profilePINRequired }
+                }
+                return try fixture.add(row)
+            },
+            enableSync: { _ in try fixture.enable() },
+            applyProfileChoice: { _, _, _ in .synced },
+            chooseSeparate: { _, _ in XCTFail() })
+        try model.prepare(accounts: fixture.logins, servers: fixture.servers, activeID: "a")
+        await model.enroll()
+        XCTAssertTrue(model.enabledHere)
+        XCTAssertEqual(model.step, .resolving)
+        XCTAssertEqual(model.memberships["b"], .requiresPIN)
+
+        let rowB = try XCTUnwrap(model.trackedRows.first { $0.id == "b" })
+        cancelNextB = true
+        retryTask = Task { await model.retry(rowB, pin: "1234") }
+        await retryTask?.value
+        // Background cancellation must preserve `.requiresPIN` rather than turning row "b" into `.skipped`.
+        XCTAssertEqual(model.step, .resolving)
+        XCTAssertEqual(model.memberships["b"], .requiresPIN)
+
+        await model.retry(rowB, pin: "1234")
+        XCTAssertEqual(model.memberships["b"], .enrolled)
+        XCTAssertEqual(model.profiles["b"], .synced)
+        XCTAssertEqual(model.step, .backup)
+    }
 }
 #endif
