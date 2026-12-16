@@ -231,6 +231,35 @@ final class EpisodeSpoilerPreferencesTests: XCTestCase {
         XCTAssertFalse(store.allowsEditing)
     }
 
+    /// Upcoming and missing cards take the safe path until an answer
+    /// applies to the profile: no still and no overview before the first
+    /// read, or after one that failed with nothing cached.
+    /// The profile's answer then applies, and a
+    /// server without the switches hides nothing.
+    func testGapCardsHideStillsAndOverviewsUntilTheProfilesAnswerArrives() async {
+        let safe = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
+        let store = makeStore()
+        XCTAssertEqual(store.gapCardSettings, safe)
+        XCTAssertEqual(store.settings, safe)
+
+        transport.capabilities = .failed(.transport(description: "offline"))
+        await store.refresh()
+        XCTAssertEqual(store.gapCardSettings, safe)
+
+        transport.capabilities = .available(spoilerCapabilities(revision: 16))
+        let older = makeStore()
+        await older.refresh()
+        XCTAssertEqual(older.gapCardSettings, .off)
+        identity = Self.profileB
+        XCTAssertEqual(older.gapCardSettings, safe)
+        identity = Self.profileA
+
+        transport.capabilities = .available(spoilerCapabilities(revision: 17))
+        transport.effective = ["catalog.hide_unwatched_episode_images": true, "catalog.hide_unwatched_episode_overviews": false]
+        await store.refresh()
+        XCTAssertEqual(store.gapCardSettings, EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false))
+    }
+
     func testRevisionSixteenHidesTheRowsAndNeverReadsOrWrites() async {
         transport.capabilities = .available(spoilerCapabilities(revision: 16))
         let store = makeStore()

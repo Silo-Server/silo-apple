@@ -14,6 +14,7 @@ final class RequestsFeatureStore {
     private(set) var showsEntry = false
     private(set) var followSupported = false
     private(set) var removeFailedSupported = false
+    private(set) var missingSeasonsRequestable = false
     var isEnabled: Bool { access == .granted }
     var isResolved: Bool { isEnabled || isKnownUnavailable }
     var isKnownUnavailable: Bool { access == .denied }
@@ -75,6 +76,7 @@ final class RequestsFeatureStore {
         access = .checking
         followSupported = false
         removeFailedSupported = false
+        missingSeasonsRequestable = false
     }
 
     /// Keep the outgoing geometry until the transition commits. No probe
@@ -145,6 +147,7 @@ final class RequestsFeatureStore {
         checkFailed = false
         followSupported = status.isAvailable && status.followSupported == true
         removeFailedSupported = status.isAvailable && status.removeFailedSupported == true
+        missingSeasonsRequestable = status.isAvailable && status.missingSeasonsRequestable == true
         access = status.isAvailable ? .granted : .denied
         showsEntry = status.isAvailable
         if persistent {

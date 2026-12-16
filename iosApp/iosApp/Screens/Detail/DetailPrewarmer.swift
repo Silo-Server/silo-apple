@@ -69,7 +69,7 @@ struct DetailPrewarmEnvironment {
     static var live: Self {
         Self(
             fetchDetail: { try await MetadataRequestPool.shared.itemDetail(contentId: $0, libraryId: $1) },
-            fetchSeasons: { try await MetadataRequestPool.shared.seasons(seriesId: $0, libraryId: $1) },
+            fetchSeasons: { try await MetadataRequestPool.shared.seasons(seriesId: $0, libraryId: $1, posters: true) },
             fetchEpisodes: {
                 try await MetadataRequestPool.shared.episodes(seriesId: $0, seasonNumber: $1, libraryId: $2)
             },
@@ -100,7 +100,7 @@ struct DetailPrewarmEnvironment {
             },
             fresh: Fresh(
                 fetchDetail: { try await SiloAPI.shared.itemDetail(contentId: $0, libraryId: $1) },
-                fetchSeasons: { try await SiloAPI.shared.seasons(seriesId: $0, libraryId: $1) },
+                fetchSeasons: { try await SiloAPI.shared.seasons(seriesId: $0, libraryId: $1, posters: true) },
                 fetchEpisodes: {
                     try await SiloAPI.shared.episodes(seriesId: $0, seasonNumber: $1, libraryId: $2)
                 },

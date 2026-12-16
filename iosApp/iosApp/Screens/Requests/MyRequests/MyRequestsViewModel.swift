@@ -52,10 +52,11 @@ final class MyRequestsViewModel {
         error = nil
         defer { if generation == listGeneration { isLoading = false } }
         do {
+            let mineStartedAt = ContinuousClock.now
             let requests = try await api.myRequests()
             guard generation == listGeneration else { return }
             buckets = MyRequestsBucket.bucket(requests)
-            RequestDetailCache.shared.storeOwnRecords(requests)
+            RequestDetailCache.shared.storeOwnRecords(requests, startedAt: mineStartedAt)
             RequestDetailCache.shared.prefetch(buckets.flatMap(\.requests), api: api)
             hasLoaded = true
             releaseHeldActions(through: coveredHolds)

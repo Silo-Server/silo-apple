@@ -114,6 +114,13 @@ final class EpisodeSpoilerPreferences {
         return EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
     }
 
+    var gapCardSettings: EpisodeSpoilerSettings {
+        guard requestIdentity() != nil else {
+            return EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
+        }
+        return settings
+    }
+
     var awaitingAnswer: Bool {
         guard let identity = requestIdentity(), currentValues() == nil || partial != nil else { return false }
         let key = Self.cacheKey(for: identity)
