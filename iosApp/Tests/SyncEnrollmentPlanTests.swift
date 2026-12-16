@@ -114,5 +114,35 @@ final class SyncEnrollmentPlanTests: XCTestCase {
         XCTAssertFalse(SyncAuthPolicy.canBypassDeviceUnlockForFreshPasskey(store: store))
         XCTAssertFalse(SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store))
     }
+
+    @MainActor func testFreshJoinAndSettingsBypassDeviceUnlockUntilVaultHasData() throws {
+        var vault = try SyncVault.fresh()
+        let store = SyncStore(persist: { _ in })
+        try store.save(vault)
+
+        XCTAssertTrue(SyncAuthPolicy.canBypassSettingsUnlock(
+            root: .join, pathEmpty: true, isRelayLink: false, hasResume: false, hasSelection: false, store: store
+        ))
+        XCTAssertTrue(SyncAuthPolicy.canBypassSettingsUnlock(
+            root: .settings, pathEmpty: true, isRelayLink: false, hasResume: false, hasSelection: false, store: store
+        ))
+        XCTAssertTrue(SyncAuthPolicy.canBypassSettingsUnlock(
+            root: .options, pathEmpty: true, isRelayLink: false, hasResume: false, hasSelection: false, store: store
+        ))
+        XCTAssertFalse(SyncAuthPolicy.canBypassSettingsUnlock(
+            root: .join, pathEmpty: true, isRelayLink: true, hasResume: false, hasSelection: false, store: store
+        ))
+        XCTAssertFalse(SyncAuthPolicy.canBypassSettingsUnlock(
+            root: .accounts, pathEmpty: true, isRelayLink: false, hasResume: false, hasSelection: false, store: store
+        ))
+
+        var list = try vault.list
+        list["servers"] = [["server_id": "local"]]
+        vault.listBytes = try list.syncData
+        try store.save(vault)
+        XCTAssertFalse(SyncAuthPolicy.canBypassSettingsUnlock(
+            root: .join, pathEmpty: true, isRelayLink: false, hasResume: false, hasSelection: false, store: store
+        ))
+    }
 }
 #endif

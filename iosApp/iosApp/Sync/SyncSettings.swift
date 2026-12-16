@@ -1103,8 +1103,14 @@ struct SyncSettings: View {
 
     private func unlock() async {
         try? store.load()
-        let bypass = root == .settings && path.isEmpty && link.isEmpty && resume == nil && selected == nil &&
-            SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store)
+        let bypass = SyncAuthPolicy.canBypassSettingsUnlock(
+            root: root,
+            pathEmpty: path.isEmpty,
+            isRelayLink: link.hasPrefix(SyncRelay.prefix),
+            hasResume: resume != nil,
+            hasSelection: selected != nil,
+            store: store
+        )
         if !bypass {
             let context = LAContext()
             if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) {
@@ -1203,7 +1209,9 @@ struct SyncSettings: View {
             await store.run {
                 guard unlocked else { throw CancellationError() }
                 if !deviceAuthenticated {
-                    try await SyncAuthPolicy.unlock(locale: locale)
+                    if !SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store) {
+                        try await SyncAuthPolicy.unlock(locale: locale)
+                    }
                     deviceAuthenticated = true
                 }
                 try await action()
