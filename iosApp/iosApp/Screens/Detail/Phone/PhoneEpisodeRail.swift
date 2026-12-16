@@ -280,6 +280,10 @@ enum PhoneEpisodeRailLayout {
 }
 
 private struct PhoneEpisodeCard: View {
+    #if os(iOS)
+    @Environment(\.metadataSeries) private var metadataSeries
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
     let episode: EpisodeListItem
     /// Another card in the row shows episode tabs; keep the same height.
@@ -382,6 +386,12 @@ private struct PhoneEpisodeCard: View {
                     { actionFeedback.perform { await update(episode.contentId, !inWatchlist) } }
                 }
             )
+            #if os(iOS)
+            if let metadataSeries {
+                MetadataManageMenu(target: .from(episode: episode, part: episode.tabbedPart(selectedId: selectedPartId),
+                                                  seriesDetail: metadataSeries, libraryId: metadataLibrary, locale: locale))
+            }
+            #endif
         }
     }
 

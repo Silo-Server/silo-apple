@@ -130,6 +130,10 @@ struct ContentView: View {
         #if os(iOS)
         .environment(siloControl)
         .modifier(RemotePlaybackRoutingModifier(router: router, siloControl: siloControl))
+        .modifier(MetadataCurationHost(router: router, inDetail: false))
+        .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { note in
+            if let event = note.object as? MetadataItemChangeEvent { router.applyMetadataChange(event) }
+        }
         #endif
         .environmentObject(overlayPrefs)
         .preferredColorScheme(.dark)

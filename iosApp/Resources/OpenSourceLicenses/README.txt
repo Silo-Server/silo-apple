@@ -6,7 +6,7 @@ texts are bundled beside this file and are available from Settings > About >
 Acknowledgements.
 
 AetherEngine
-  Revision: 16ee9d866a6dd48f7a171a23736936d9873db37a (upstream release
+  Revision: 0ec76b86b802787c6afa4ad9efeb1bd38849eddd (upstream release
   7.82.0 and upstream main through commit 9f61a88a, plus Silo patches for
   subtitle renditions, source timing, primary ASS routing with normalized
   secondary/PiP text, refreshable authorization for native HLS, sidecar
@@ -17,8 +17,10 @@ AetherEngine
   ASS and SSA events from 9ed9577c)
   Silo also preserves PGS contrast on white backgrounds, keeps long text
   cues across seeks and assigns distinct names to HLS subtitles.
+  The fork also updates decoder selection, startup, buffering, seeking
+  and frame timing.
   License: GNU LGPL version 3 with the upstream Apple Store / DRM exception
-  Source (modified, as built): https://github.com/Silo-Server/AetherEngine/tree/16ee9d866a6dd48f7a171a23736936d9873db37a
+  Source (modified, as built): https://github.com/Silo-Server/AetherEngine/tree/0ec76b86b802787c6afa4ad9efeb1bd38849eddd
   Upstream base: https://github.com/superuser404notfound/AetherEngine/tree/9f61a88afb1e87543cc8d7cab4e8b39397266d19
   Rebuild: use Package.swift and the source tree at the Silo revision above.
   The default traits exclude TrueHD Atmos and DTS:X object rendering,
@@ -32,8 +34,8 @@ Anime4K
   Source: https://github.com/bloc97/Anime4K/tree/7684e9586f8dcc738af08a1cdceb024cc184f426
 
 FFmpegBuild and embedded media frameworks
-  Revision: fa2e1f0a0eacce8aec2cfcf10d3977e83a72e338 (release 4.1.1)
-  Source and rebuild script: https://github.com/superuser404notfound/FFmpegBuild/tree/fa2e1f0a0eacce8aec2cfcf10d3977e83a72e338
+  Revision: 1a76a7b839aaf3c1ae226e081c789767b8008084 (release 4.1.4)
+  Source and rebuild script: https://github.com/superuser404notfound/FFmpegBuild/tree/1a76a7b839aaf3c1ae226e081c789767b8008084
 
   Components built by that revision:
   - FFmpeg n9.1, currently 74e4393595cf2b5857f0da925c4e0dd74ea306e5:
@@ -51,14 +53,14 @@ FFmpegBuild and embedded media frameworks
   nonfree components. FFmpegBuild removes the three GPL libzvbi source files
   before compilation and publishes the replacement stubs and patches in its
   build.sh and patches/, including the patch that lets FFmpeg's dca decoder
-  read DTS:X heights. On arm64, the patches also exclude two AC-3 source
-  files with GPL headers and apply FFmpeg's LGPL header correction for CRC.
+  read DTS:X heights. On arm64, the patches apply FFmpeg's LGPL header
+  corrections for the AC-3 and CRC source files.
   The app embeds these nine libraries as separate dynamic
   frameworks: AetherLibavcodec, AetherLibavformat, AetherLibavutil,
   AetherLibswresample, AetherLibswscale, AetherLibavfilter, AetherLibdav1d,
   AetherLibzimg, and AetherLibzvbi.
 
-  "Currently" records the commits FFmpegBuild 4.1.1's BUILD-INFO.txt lists
+  "Currently" records the commits FFmpegBuild 4.1.4's BUILD-INFO.txt lists
   for those tags.
   FFmpegBuild's script records tag names rather than immutable upstream
   commit IDs; the dereferenced commits recorded here pin the exact sources if
@@ -79,9 +81,9 @@ LibDovi / libdovi
   packaging license and quietvoid's controlling MIT text are included here.
 
 Nuke and NukeUI
-  Revision: 30f7a7e72e0607d304fbf69c799474bd5fb6d1ce (release 13.2.0)
+  Revision: 9e37a277bdb527bf3ae71156ded1423f495f5168 (release 13.2.3)
   License: MIT
-  Source: https://github.com/kean/Nuke/tree/30f7a7e72e0607d304fbf69c799474bd5fb6d1ce
+  Source: https://github.com/kean/Nuke/tree/9e37a277bdb527bf3ae71156ded1423f495f5168
 
 ThumbHash decoder
   Revision: a652ce6ed691242f459f468f0a8756cda3b90a82
@@ -104,8 +106,8 @@ They are this build's corresponding-source pointer; keep them matched to the
 revisions each release actually resolves.
 
 SwiftLibass and local ASS rendering
-  SwiftLibass 1.4.0 (MIT)
-  Source and rebuild script: https://github.com/mihai8804858/swift-libass/tree/6513c488e377a26c06db327fb2acfc2653a041d5
+  SwiftLibass 1.5.0 (MIT)
+  Source and rebuild script: https://github.com/mihai8804858/swift-libass/tree/59ebafb826f1909c018bc1df10e16af3dc3ea1b7
   libass 0.17.3: ISC
   Fontconfig 2.15.0: permissive notices in Fontconfig.txt
   FreeType 2.13.2: FreeType License; this product uses the FreeType project

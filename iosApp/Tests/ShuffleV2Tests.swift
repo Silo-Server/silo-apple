@@ -40,7 +40,7 @@ final class ShuffleV2Tests: XCTestCase {
 
     private func shuffle(id: String = "s1", current: String, next: String, parent: String? = nil) -> String {
         let parentField = parent.map { #","parent_title":"\#($0)""# } ?? ""
-        return #"{"id":"\#(id)","scope":{"kind":"season","id":"series-1-S01","title":"Season 1"\#(parentField)},"current":\#(current),"next":\#(next),"created_at":"2026-10-05T00:00:00Z","updated_at":"2026-10-05T00:00:00Z"}"#
+        return #"{"id":"\#(id)","scope":{"kind":"season","id":"series-1-S01","title":"Origins"\#(parentField)},"current":\#(current),"next":\#(next),"created_at":"2026-10-05T00:00:00Z","updated_at":"2026-10-05T00:00:00Z"}"#
     }
 
     // MARK: Create

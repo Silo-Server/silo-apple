@@ -1,7 +1,7 @@
 # Local ASS subtitles
 
 The Apple video player renders primary ASS/SSA tracks with libass through
-SwiftLibass 1.4.0. Aether retains raw ASS events for the primary channel and exposes
+SwiftLibass 1.5.0. Aether retains raw ASS events for the primary channel and exposes
 script headers and embedded fonts. The overlay renders these over the video
 without encoding new video frames. The server receives ASS styling and font
 capabilities for the original and packaged video routes; audio-only playback

@@ -90,6 +90,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// site (which owns the view model) and rendered under the overview.
     @ViewBuilder let belowOverview: () -> BelowOverview
 
+    #if os(iOS)
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
     @Environment(AppRouter.self) private var router
     #if os(iOS)
@@ -146,6 +149,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         } belowFold: {
             belowFold
         }
+        #if os(iOS)
+        .environment(\.metadataSeries, detail)
+        #endif
         .environment(\.watchPartyEpisodePreview) { [detail, seasons] episode in
             WatchPartySelectedItem(previewing: episode, series: detail, seasons: seasons)
         }
@@ -604,6 +610,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         }
         .disabled(isFindingTrailers)
         NotInterestedMenuButton(isNotInterested: isNotInterested, action: onToggleNotInterested)
+        #if os(iOS)
+        MetadataManageMenu(target: .from(detail: detail, libraryId: metadataLibrary),
+                           season: selectedSeason, episode: nextUpEpisode, detail: detail)
+        #endif
     }
 
     private var canShuffleSeries: Bool {

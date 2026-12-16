@@ -60,6 +60,10 @@ extension ItemDetail {
         self.episodeNumber = try value.episodeNumber.map(catalogLegacyInt)
         self.episodeCount = try value.episodeCount.map(catalogLegacyInt)
         self.airDate = value.airDate
+        self.airTime = value.airTime
+        self.airTimezone = value.airTimezone
+        self.folderPaths = value.folderPaths
+        self.lockedFields = value.lockedFields
         self.episodeLabels = value.episodeLabels
         self.isSpecials = value.isSpecials
         self.userData = try value.userData.map(LeafItemUserData.init(catalog:))

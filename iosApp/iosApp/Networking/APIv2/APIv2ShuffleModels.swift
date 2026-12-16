@@ -46,10 +46,18 @@ struct APIv2Shuffle: Decodable, Equatable, Sendable {
 
     /// Names what the shuffle draws from: "Movies", "Breaking Bad · Season 2".
     var scopeLabel: String {
-        if let parent = scope.parentTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !parent.isEmpty {
-            return "\(parent) · \(scope.title)"
+        let title: String
+        if scope.kind == ShuffleScopeKind.season.rawValue {
+            title = (current.seasonNumber ?? next.seasonNumber).map {
+                EpisodeLabel.seasonName($0, locale: AppLanguage.formattingLocale)
+            } ?? AppLanguage.string(.downloadsSeriesSheetSeason)
+        } else {
+            title = scope.title
         }
-        return scope.title
+        if let parent = scope.parentTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !parent.isEmpty {
+            return "\(parent) · \(title)"
+        }
+        return title
     }
 
     /// The pick that follows `current`, or nil when the scope has only the
