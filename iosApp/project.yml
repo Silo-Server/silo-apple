@@ -410,7 +410,11 @@ targets:
       - path: Tests
         includes:
           - "WatchParty*Tests.swift"
+          # The Silo Direct bundle's key store needs a signed, provisioned
+          # process on macOS, which this bundle's host app is.
+          - "DirectConnections*Tests.swift"
           - "Support/APIv2TestStub.swift"
+          - "Support/Polling.swift"
           - "Support/StubURLProtocol.swift"
     dependencies:
       - target: SiloMac

@@ -213,6 +213,55 @@ final class BandwidthProbeDownloadTests: XCTestCase {
         XCTAssertEqual(result, .tooLittleData)
     }
 
+    /// The host that serves the bytes names the connection it measured in
+    /// `Silo-Connection-Receipt`, and the result carries what it said.
+    func testAMeasuredResultCarriesTheReceiptItsBytesCameWith() async throws {
+        // The first bytes are stamped at 0 and counted at 600 ms, in window
+        // 1; every later read is past that window's end, where its rate
+        // reaches the target and the test stops.
+        final class Clock: @unchecked Sendable {
+            private let lock = NSLock()
+            private var reads = 0
+            func read() -> Int {
+                lock.withLock {
+                    reads += 1
+                    return reads == 1 ? 0 : reads == 2 ? 600 : 1_001
+                }
+            }
+        }
+        let clock = Clock()
+        stub.route(StubURLProtocol.any) { _ in
+            .init(status: 200, headers: [BandwidthProbeDownload.receiptHeader: "receipt-1"],
+                  body: Data(count: 2_000_000), finishes: false)
+        }
+        let configuration = BandwidthProbeDownload.defaultConfiguration()
+        stub.install(into: configuration)
+        let probe = BandwidthProbeDownload(
+            mode: .quick(targetKbps: 100), configuration: configuration
+        ) { clock.read() }
+        guard case .measured(let measured, let receipt) = try await probe.measure(request()) else {
+            XCTFail("the window that reached the target is a result")
+            return
+        }
+        XCTAssertEqual(measured.kbps, 100)
+        XCTAssertEqual(receipt, "receipt-1")
+    }
+
+    /// A response with no receipt, an empty one, or one longer than the
+    /// report takes has none to return.
+    func testOnlyAReceiptTheReportCanCarryIsKept() throws {
+        func response(_ headers: [String: String]) throws -> URLResponse {
+            try XCTUnwrap(HTTPURLResponse(url: probeURL, statusCode: 200, httpVersion: nil, headerFields: headers))
+        }
+        let header = BandwidthProbeDownload.receiptHeader
+        XCTAssertEqual(BandwidthProbeDownload.receipt(in: try response([header: " receipt-1 "])), "receipt-1")
+        XCTAssertNil(BandwidthProbeDownload.receipt(in: try response([:])))
+        XCTAssertNil(BandwidthProbeDownload.receipt(in: try response([header: " "])))
+        let longest = String(repeating: "r", count: BandwidthProbeDownload.maxReceiptLength)
+        XCTAssertEqual(BandwidthProbeDownload.receipt(in: try response([header: longest])), longest)
+        XCTAssertNil(BandwidthProbeDownload.receipt(in: try response([header: longest + "r"])))
+    }
+
     func testCancellingTheCallerCancelsTheProbe() async throws {
         stub.route(StubURLProtocol.any) { _ in .init(status: 200, finishes: false) }
         let probe = download()
@@ -689,6 +738,36 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(scheduler.probeReading?.kbps, 115_000, "but it still describes this connection")
     }
 
+    /// The receipt a download came with goes back with its result, so the
+    /// server files the result under the connection that carried the bytes.
+    /// A device that holds a Direct connections enrollment is refused
+    /// without it.
+    func testAResultIsReportedWithTheReceiptItsDownloadCameWith() async {
+        server.automatic = false
+        await signIn()
+        let measured = BandwidthProbeMeter.Measurement(kbps: 48_000, lowerBound: false, bytes: 6_000_000, durationMs: 1_000)
+        server.result = .measured(measured, receipt: "receipt-1")
+        _ = await scheduler.runNow()
+        server.result = .measured(measured)
+        _ = await scheduler.runNow()
+        XCTAssertEqual(server.receipts, ["receipt-1", nil])
+    }
+
+    /// The member is sent only with a receipt: a server that issues none may
+    /// not know it, and would refuse a body that names it.
+    func testTheReportNamesAReceiptOnlyWhenItHasOne() throws {
+        func body(receipt: String?) throws -> [String: Any] {
+            let result = APIv2PlaybackBandwidthProbeResult(
+                kbps: 48_000, bytes: 6_000_000, durationMs: 1_000, transport: "wifi", lowerBound: false,
+                connectionReceipt: receipt)
+            let data = try APIv2Client.snakeCaseEncoder.encode(result)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        XCTAssertEqual(try body(receipt: "receipt-1")["connection_receipt"] as? String, "receipt-1")
+        XCTAssertNil(try body(receipt: nil)["connection_receipt"])
+        XCTAssertEqual(Set(try body(receipt: nil).keys), ["kbps", "bytes", "duration_ms", "transport"])
+    }
+
     /// A report still waiting when the network changes keeps nothing for the
     /// network it measured: the new network's readings stay as they are.
     func testAReportThatOutlivesItsNetworkKeepsNothing() async {
@@ -1128,6 +1207,7 @@ private final class FakeProbeServer: BandwidthProbeServer {
     private(set) var targetCount = 0
     private(set) var modes: [BandwidthProbeMeter.Mode] = []
     private(set) var reports: [BandwidthMeasurement] = []
+    private(set) var receipts: [String?] = []
 
     struct ReadFailed: Error {}
     /// The capability read throws.
@@ -1191,8 +1271,10 @@ private final class FakeProbeServer: BandwidthProbeServer {
     /// Runs while the report waits for its answer.
     var duringReport: (@MainActor () -> Void)?
 
-    func report(_ measurement: BandwidthMeasurement, to target: BandwidthProbeTarget) async -> BandwidthReportResult {
+    func report(_ measurement: BandwidthMeasurement, receipt: String?,
+                to target: BandwidthProbeTarget) async -> BandwidthReportResult {
         reports.append(measurement)
+        receipts.append(receipt)
         duringReport?()
         if reportResult == .stored {
             stored.probe = measurement.reading

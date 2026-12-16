@@ -1,0 +1,377 @@
+import Foundation
+import OSLog
+import SiloDirect
+
+/// Direct connections for the account in use: media carried over a direct
+/// UDP path to the API host by the Silo Direct bundle (silo-apple#1248).
+///
+/// It keeps one ``DirectConnectionsCoordinator`` for the signed-in account on
+/// the active server, makes it on the first capability document the server
+/// serves that account, and closes it when the account signs out or another
+/// takes its place. The rest of the app calls this type and never the bundle.
+///
+/// A client is named by the server's `server_id` and the account's ID on the
+/// server, so none is made until the app knows both. A migrated session
+/// learns its account ID from its first verified account read, and a saved
+/// server its `server_id` from the identity read; a refresh asks for whichever
+/// is missing once, and playback stays on the regular path until then.
+@MainActor
+final class DirectConnections {
+    static let shared = DirectConnections()
+
+    /// What the account in use allows now.
+    enum Resolution: Equatable, Sendable {
+        /// No account's login session is in use: there is no client.
+        case signedOut
+        /// A temporary playback identity is in use (tvOS remote playback).
+        /// Direct is not used under it, and the signed-in account's client
+        /// is left as it is.
+        case temporary
+        /// An account is signed in, and the pair cannot be named yet.
+        case unidentified(registryServerID: String, localAccountID: String, missing: MissingIdentity)
+        /// `auth` is nil while no profile is selected: the server operations
+        /// are profile-scoped, so nothing is fetched until one is.
+        case identified(DirectConnectionsCoordinator.Pair, auth: CapturedOrdinaryRequestAuth?)
+    }
+
+    enum MissingIdentity: Equatable, Sendable {
+        /// The saved server has no verified `server_id` yet.
+        case serverID
+        /// The session has no verified account ID yet.
+        case accountID
+        /// The saved address is not a URL the bundle can take.
+        case address
+    }
+
+    struct Environment {
+        var resolve: @MainActor () async -> Resolution
+        /// Asks the app to learn what is missing. Called at most once in a
+        /// refresh, which then resolves again.
+        var learn: @MainActor (MissingIdentity) async -> Void
+        var server: any DirectConnectionsServer
+        var makeEngine: @Sendable (_ baseURL: URL, _ deviceID: String, _ storageKey: String) async throws
+            -> any DirectConnectionsEngine
+        var deviceID: @MainActor () -> String
+        var connectionPath: @MainActor () -> SiloDirect.ConnectionPath
+        /// Whether the Local route to the server `ServerEntry.id` names is in
+        /// use now.
+        var localRouteActive: @MainActor (_ registryServerID: String) -> Bool
+        var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    }
+
+    /// An account whose sign-out is under way, as the rest of the app names
+    /// it. A nil account is every account on the server.
+    private struct SignOut: Equatable {
+        let registryServerID: String
+        let localAccountID: String?
+
+        func covers(_ pair: DirectConnectionsCoordinator.Pair) -> Bool {
+            pair.registryServerID == registryServerID && (localAccountID == nil || pair.localAccountID == localAccountID)
+        }
+    }
+
+    private let environment: Environment
+    private(set) var coordinator: DirectConnectionsCoordinator?
+    /// The last refresh or input queued. Each waits for the one before it,
+    /// so no two interleave.
+    private var tail: Task<Void, Never>?
+    private var retry: Task<Void, Never>?
+    /// The sign-outs between ``signOut`` and ``signOutEnded``. No client is
+    /// made for an account one of them covers: its enrollment was withdrawn
+    /// and its credentials are about to go.
+    private var signOuts: [SignOut] = []
+
+    static let retryReason = "capability_retry"
+    /// The server's `Retry-After` for a store or settings read that is not
+    /// ready (`docs/direct-connections-api.md`, "Problem Codes").
+    static let unavailableRetryDelay: Duration = .seconds(5)
+
+    private nonisolated static let logger = Logger(subsystem: "org.siloserver.silo", category: "direct.connections")
+
+    init(environment: Environment = .live) {
+        self.environment = environment
+    }
+
+    // MARK: - Capability
+
+    /// Fetches the capability document and hands it to the client of the
+    /// account in use, with the device's connection path and Local route.
+    /// Called after a profile is selected (which every sign-in leads to),
+    /// foregrounding, a reconnect and a change of the account's access: the
+    /// moments the server contract names (Silo rule 1), and a few more.
+    func refresh(reason: String) async {
+        await enqueue { await self.performRefresh(reason: reason) }
+    }
+
+    private func performRefresh(reason: String) async {
+        var resolution = await environment.resolve()
+        if case .unidentified(_, _, let missing) = resolution {
+            await environment.learn(missing)
+            resolution = await environment.resolve()
+        }
+        switch resolution {
+        case .signedOut:
+            await closeCoordinator()
+        case .temporary:
+            return
+        case .unidentified(let registryServerID, let localAccountID, let missing):
+            if let pair = coordinator?.pair,
+               pair.registryServerID != registryServerID || pair.localAccountID != localAccountID {
+                await closeCoordinator()
+            }
+            Self.logger.info("no client: \(String(describing: missing), privacy: .public) unknown")
+        case .identified(let pair, let auth):
+            if let current = coordinator, current.pair != pair { await closeCoordinator() }
+            guard let auth, !isSigningOut(pair) else { return }
+            let document: Data
+            do {
+                document = try await environment.server.capabilityDocument(auth: auth)
+            } catch {
+                Self.logger.notice(
+                    "capability not fetched (\(reason, privacy: .public)): \(DirectConnectionsCoordinator.describe(error), privacy: .public)")
+                retryIfUnavailable(error, reason: reason)
+                return
+            }
+            Self.logger.info("capability read (\(reason, privacy: .public))")
+            // The account in use can change, or begin to sign out, while the
+            // request runs.
+            guard case .identified(pair, _) = await environment.resolve(),
+                  let coordinator = await coordinator(for: pair) else { return }
+            await coordinator.setConnectionPath(environment.connectionPath())
+            await coordinator.setLocalRoute(environment.localRouteActive(pair.registryServerID))
+            await coordinator.setCapability(document)
+        }
+    }
+
+    /// A server that has not read its Direct settings yet answers `503` and
+    /// asks for another try in a few seconds. One more read is made then;
+    /// after that the next refresh the app makes reads again.
+    private func retryIfUnavailable(_ error: Error, reason: String) {
+        guard reason != Self.retryReason, Self.isUnavailable(error) else { return }
+        retry?.cancel()
+        let sleep = environment.sleep
+        retry = Task {
+            guard (try? await sleep(Self.unavailableRetryDelay)) != nil, !Task.isCancelled else { return }
+            await self.refresh(reason: Self.retryReason)
+        }
+    }
+
+    private static func isUnavailable(_ error: Error) -> Bool {
+        switch error {
+        case APIv2Error.problem(let problem): return problem.status == 503
+        case APIv2Error.httpStatus(503): return true
+        default: return false
+        }
+    }
+
+    /// The pair's coordinator, made now when there is none. Nil when the
+    /// account began to sign out meanwhile, or when the bundle refuses the
+    /// client: the address or key is malformed, or the node key store cannot
+    /// be read.
+    private func coordinator(for pair: DirectConnectionsCoordinator.Pair) async -> DirectConnectionsCoordinator? {
+        guard !isSigningOut(pair) else { return nil }
+        if let coordinator, coordinator.pair == pair { return coordinator }
+        let engine: any DirectConnectionsEngine
+        do {
+            engine = try await environment.makeEngine(pair.baseURL, environment.deviceID(), pair.storageKey)
+        } catch {
+            Self.logger.error("client not created: \(DirectConnectionsCoordinator.describe(error), privacy: .public)")
+            return nil
+        }
+        guard !isSigningOut(pair) else {
+            await engine.close()
+            return nil
+        }
+        let resolve = environment.resolve
+        let made = DirectConnectionsCoordinator(
+            pair: pair, engine: engine, server: environment.server,
+            currentAuth: {
+                guard case .identified(pair, let auth) = await resolve() else { return nil }
+                return auth
+            },
+            sleep: environment.sleep)
+        coordinator = made
+        Self.logger.info("client created")
+        return made
+    }
+
+    // MARK: - Inputs
+
+    /// The Local route to the active server came into use or went out of it.
+    func localRouteChanged() {
+        Task {
+            await enqueue {
+                guard let coordinator = self.coordinator else { return }
+                await coordinator.setLocalRoute(self.environment.localRouteActive(coordinator.pair.registryServerID))
+            }
+        }
+    }
+
+    /// The detail page of a video that plays from the server opened.
+    func noteDetailOpened() { note(.detail) }
+
+    /// A Play, a Resume or an autoplay was committed.
+    func notePlayCommitted() { note(.play) }
+
+    private func note(_ intent: SiloDirect.Intent) {
+        Task {
+            // Only the account in use reports intent: a client that waits to
+            // be closed after an account switch stays idle.
+            guard let coordinator = self.coordinator,
+                  case .identified(coordinator.pair, _) = await self.environment.resolve() else { return }
+            await coordinator.noteIntent(intent)
+        }
+    }
+
+    // MARK: - Ending
+
+    /// The account in use may have changed or signed out. Closes a client
+    /// that no longer belongs to it. Nothing is fetched and nothing is
+    /// withdrawn: the paths that discard credentials call ``signOut`` first,
+    /// while the login session can still withdraw. This is what is left for
+    /// a session the server ended, whose enrollment the server withdrew.
+    func accountChanged() {
+        Task {
+            await enqueue {
+                guard let pair = self.coordinator?.pair else { return }
+                switch await self.environment.resolve() {
+                case .temporary:
+                    return
+                case .signedOut:
+                    await self.closeCoordinator()
+                case .unidentified(let registryServerID, let localAccountID, _):
+                    if pair.registryServerID != registryServerID || pair.localAccountID != localAccountID {
+                        await self.closeCoordinator()
+                    }
+                case .identified(let current, _):
+                    if current != pair { await self.closeCoordinator() }
+                }
+            }
+        }
+    }
+
+    /// Before an account's credentials are discarded: withdraws the device's
+    /// enrollment with the login session and closes the client, in that
+    /// order, and makes no client for the account until ``signOutEnded``.
+    /// `localAccountID` nil means every account on the server.
+    ///
+    /// It does not wait behind a refresh in progress: signing out is bounded
+    /// by the withdrawal alone. Only the account in use has a client. Another
+    /// saved account's enrollment, if it holds one, was made within the last
+    /// ten minutes and ends with its lease or with the session's logout,
+    /// whichever is first.
+    func signOut(registryServerID: String, localAccountID: String?) async {
+        let signOut = SignOut(registryServerID: registryServerID, localAccountID: localAccountID)
+        signOuts.append(signOut)
+        retry?.cancel()
+        retry = nil
+        guard let coordinator, signOut.covers(coordinator.pair) else { return }
+        self.coordinator = nil
+        await coordinator.signOut()
+    }
+
+    /// The sign-out ``signOut`` began has finished, or was refused and left
+    /// the account signed in. Must follow every ``signOut``. A refused one
+    /// gets its client back from the read this starts.
+    func signOutEnded(registryServerID: String, localAccountID: String?) {
+        let signOut = SignOut(registryServerID: registryServerID, localAccountID: localAccountID)
+        guard let index = signOuts.firstIndex(of: signOut) else { return }
+        signOuts.remove(at: index)
+        Task { await refresh(reason: "sign_out_ended") }
+    }
+
+    /// ``signOutEnded`` for a caller that is not on the main actor, such as a
+    /// `defer`.
+    nonisolated static func signOutEnded(registryServerID: String, localAccountID: String?) {
+        Task { @MainActor in
+            shared.signOutEnded(registryServerID: registryServerID, localAccountID: localAccountID)
+        }
+    }
+
+    private func isSigningOut(_ pair: DirectConnectionsCoordinator.Pair) -> Bool {
+        signOuts.contains { $0.covers(pair) }
+    }
+
+    private func closeCoordinator() async {
+        guard let coordinator else { return }
+        self.coordinator = nil
+        await coordinator.close()
+    }
+
+    private func enqueue(_ work: @escaping @MainActor () async -> Void) async {
+        let previous = tail
+        let task = Task { @MainActor in
+            await previous?.value
+            await work()
+        }
+        tail = task
+        await task.value
+    }
+}
+
+// MARK: - Live environment
+
+extension DirectConnections.Environment {
+    static let live = DirectConnections.Environment(
+        resolve: { await DirectConnections.liveResolution() },
+        learn: { missing in
+            switch missing {
+            case .serverID:
+                guard let server = ServerRegistry.shared.activeServer else { return }
+                await AuthService.shared.refreshVerifiedServerId(for: server)
+            case .accountID:
+                // A verified account read binds the account ID to the session.
+                _ = try? await AuthService.shared.currentAccount()
+            case .address:
+                return
+            }
+        },
+        server: LiveDirectConnectionsServer(),
+        makeEngine: { baseURL, deviceID, storageKey in
+            try await SiloDirectClient(baseURL: baseURL, deviceID: deviceID, storageKey: storageKey)
+        },
+        deviceID: { AppleDeviceIdentity.current.id },
+        // The Connection path setting arrives with its settings row; until
+        // then every device is Automatic.
+        connectionPath: { .automatic },
+        localRouteActive: { LocalRoute.active?.serverID == $0 }
+    )
+}
+
+extension DirectConnections {
+    /// Reads the account in use from the token store and the server registry.
+    static func liveResolution() async -> Resolution {
+        let tokens = TokenStore.shared
+        guard let auth = await tokens.captureOrdinaryRequestAuth() else { return .signedOut }
+        let durable = await tokens.captureDurableAccountAuth()
+        return resolution(
+            auth: auth,
+            // The two reads are separate turns of the token store: an account
+            // ID read for another owner is not this session's.
+            accountID: durable.flatMap { $0.request.sameCredentialIdentity(as: auth) ? $0.accountID : nil },
+            verifiedServerID: ServerRegistry.shared.entry(with: auth.account.serverId)?.verifiedServerId)
+    }
+
+    /// What `auth` allows, given the account ID the server issued it (nil
+    /// until a verified account read has bound one) and the `server_id` the
+    /// saved server reported (nil until its identity was read).
+    nonisolated static func resolution(
+        auth: CapturedOrdinaryRequestAuth, accountID: String?, verifiedServerID: String?
+    ) -> Resolution {
+        guard auth.credentialOwner != .temporary else { return .temporary }
+        guard auth.accessToken?.isEmpty == false, let localAccountID = auth.account.localAccountId else {
+            return .signedOut
+        }
+        let registryServerID = auth.account.serverId
+        func unidentified(_ missing: MissingIdentity) -> Resolution {
+            .unidentified(registryServerID: registryServerID, localAccountID: localAccountID, missing: missing)
+        }
+        guard let accountID, !accountID.isEmpty else { return unidentified(.accountID) }
+        guard let serverID = ServerIdentity.usable(verifiedServerID) else { return unidentified(.serverID) }
+        guard let baseURL = URL(string: auth.account.serverURL), baseURL.host != nil else { return unidentified(.address) }
+        let pair = DirectConnectionsCoordinator.Pair(
+            serverID: serverID, accountID: accountID, baseURL: baseURL,
+            registryServerID: registryServerID, localAccountID: localAccountID)
+        return .identified(pair, auth: auth.profileId?.isEmpty == false ? auth : nil)
+    }
+}

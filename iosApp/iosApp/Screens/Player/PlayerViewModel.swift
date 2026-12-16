@@ -1711,6 +1711,15 @@ class PlayerViewModel {
         /// item. Keeps the viewer's choices about it; a failure surfaces like
         /// a user pick.
         case resumeAfterEnd
+
+        /// A Play, a Resume or an autoplay, as opposed to the app starting
+        /// the same viewing again on its own.
+        var isCommittedPlay: Bool {
+            switch self {
+            case .userInitiated, .autoplay, .resumeAfterEnd: true
+            case .recovery, .reconnect: false
+            }
+        }
     }
 
     private enum BeginFreshLoadError: Error {
@@ -6889,6 +6898,11 @@ class PlayerViewModel {
                             && LocalRoute.active?.serverID == startServerId
                     )
                     BandwidthProbeScheduler.shared.playbackStarting(by: self)
+                    // A Watch Party's media stays on the regular path, so it
+                    // reports no play.
+                    if origin.isCommittedPlay, !self.isWatchPartyPlayback {
+                        DirectConnections.shared.notePlayCommitted()
+                    }
                     prepared = try await self.runStartSession(
                         request: request,
                         resumePosition: resumePositionOverride,
