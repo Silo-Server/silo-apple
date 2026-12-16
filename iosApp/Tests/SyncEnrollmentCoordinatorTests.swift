@@ -298,5 +298,24 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
         XCTAssertTrue(model.hasUnresolvedIssues)
         XCTAssertTrue(model.allMembershipsEnrolled)
     }
+
+    func testEnrollmentPreservesSpecificMembershipFailureAndDebugDiagnostic() async throws {
+        let fixture = try Fixture(["a", "b"])
+        fixture.failures = ["a": .serverKeyChanged, "b": .primaryRequired]
+        let model = try fixture.make()
+        fixture.store.markActivation("E01")
+        await model.enroll()
+        XCTAssertEqual(model.memberships, ["a": .unavailable, "b": .unavailable])
+        XCTAssertEqual(model.membershipFailures["a"], .serverKeyChanged)
+        XCTAssertEqual(model.membershipFailures["b"], .primaryRequired)
+        #if DEBUG
+        XCTAssertEqual(fixture.store.activationDiagnostic, "SYNC-E01-primaryRequired")
+        #endif
+        fixture.failures["a"] = nil
+        let rowA = try XCTUnwrap(model.plan?.selected.first { $0.id == "a" })
+        await model.retry(rowA)
+        XCTAssertEqual(model.memberships["a"], .enrolled)
+        XCTAssertNil(model.membershipFailures["a"])
+    }
 }
 #endif

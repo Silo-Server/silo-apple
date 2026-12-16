@@ -20,6 +20,16 @@ struct SyncAddress: Codable, Equatable {
                       pinned: row["pinned"] as? Bool == true, kind: row["kind"] as? String ?? "public")
     }
 
+    /// A join link or a direct local sign-in not restored by Sync proves this
+    /// device reached `url` itself, even if an earlier list recorded it only as
+    /// `"reported"`. Sync-restored logins retain the saved route provenance.
+    static func enrollmentRoute(url: String, hasLink: Bool, localEpoch: UUID?, saved: SyncAddress?,
+                                sessionEpochs: [String: UUID]?) -> SyncAddress {
+        let directLocal = localEpoch.map { sessionEpochs?.values.contains($0) != true } ?? false
+        return SyncAddress(url, reached: hasLink || directLocal || saved?.reached != false,
+                           pinned: saved?.pinned == true)
+    }
+
     enum Proof: Equatable {
         case validated, matched, first(Data), plain
 

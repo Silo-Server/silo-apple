@@ -340,6 +340,15 @@ struct SyncEnrollmentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Divider()
         }
+        #if DEBUG
+        if let code = store.activationDiagnostic {
+            Text(verbatim: code)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        }
+        #endif
         Button {
             pins.removeAll()
             coordinator.finishResolution()
@@ -381,7 +390,7 @@ struct SyncEnrollmentView: View {
         case .denied: Text(.errorPermissionDenied)
         case .changed: Text(.siloSyncIdentityError)
         case .unavailable:
-            Text(.siloSyncError)
+            Text(SyncSettings.error(coordinator.membershipFailures[row.id] ?? .unavailable))
             Button(.commonRetry) { retry(row) }
         default: Text(.siloSyncRestoreLater)
         }

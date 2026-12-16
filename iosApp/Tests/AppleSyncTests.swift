@@ -199,6 +199,7 @@ final class AppleSyncTests: XCTestCase {
         ])
         XCTAssertEqual(SyncStore.activationCode("07", error: error), "SYNC-07-URL-1005")
         XCTAssertEqual(SyncStore.activationCode("02", error: SyncFailure.server(429)), "SYNC-02-HTTP429")
+        XCTAssertEqual(SyncStore.activationCode("E01", error: SyncFailure.serverKeyChanged), "SYNC-E01-serverKeyChanged")
         let provider = NSError(domain: ASAuthorizationError.errorDomain, code: 1004, userInfo: [
             NSUnderlyingErrorKey: NSError(domain: "private", code: -42),
             NSLocalizedDescriptionKey: "private details"

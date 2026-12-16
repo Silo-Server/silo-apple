@@ -221,7 +221,8 @@ extension SyncStore {
             else { throw SyncFailure.malformed }
             let known = accounts.first { $0.contains(url) }
             let saved = known?.routes?.first(where: { $0.url == url })
-            endpoint = SyncAddress(url, reached: link != nil || saved?.reached != false, pinned: saved?.pinned == true)
+            endpoint = SyncAddress.enrollmentRoute(url: url, hasLink: link != nil, localEpoch: local?.epoch,
+                                                   saved: saved, sessionEpochs: state.sessionEpochs)
             (transport, server) = try await endpoint.connect(pin: known?.pin, key: true)
             if let known, known.server != server { throw SyncFailure.identity }
             held = accounts.first { $0.server == server }?.pin

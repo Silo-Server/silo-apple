@@ -58,7 +58,7 @@ final class SyncStore {
     static func activationCode(_ step: String, error: Error) -> String {
         if let failure = error as? SyncFailure {
             if case let .server(status) = failure { return "SYNC-\(step)-HTTP\(status)" }
-            return "SYNC-\(step)"
+            return "SYNC-\(step)-\(failure)"
         }
         let value = error as NSError
         let type = switch value.domain {
@@ -73,6 +73,11 @@ final class SyncStore {
             code += "/\(cause.code)"
         }
         return code
+    }
+
+    func recordActivationDiagnostic(_ error: Error) {
+        guard !(error is CancellationError) else { return }
+        activationDiagnostic = Self.activationCode(activationStep ?? "00", error: error)
     }
     #endif
     var incomingLink: String?

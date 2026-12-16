@@ -33,6 +33,7 @@ final class SyncEnrollmentCoordinator {
     private(set) var plan: SyncEnrollmentPlan?
     private(set) var step: Step = .preparing
     private(set) var memberships = [String: MembershipOutcome]()
+    private(set) var membershipFailures = [String: SyncFailure]()
     private(set) var profiles = [String: ProfileOutcome]()
     private(set) var activationFailure: SyncFailure?
     private(set) var enabledHere = false
@@ -152,6 +153,7 @@ final class SyncEnrollmentCoordinator {
 
     private func attempt(_ row: SyncEnrollmentAccountRow, pin: String, replacement: SyncReplacement.Review?) async {
         store.keyReview = nil
+        membershipFailures[row.id] = nil
         defer { store.keyReview = nil }
         do {
             let scope = try await enrollAccount(row, pin, replacement)
@@ -165,6 +167,9 @@ final class SyncEnrollmentCoordinator {
             members[row.id] = SyncJoinReview(target)
             memberships[row.id] = .enrolled
         } catch {
+            #if DEBUG
+            store.recordActivationDiagnostic(error)
+            #endif
             switch error as? SyncFailure {
             case .profilePINRequired: memberships[row.id] = .requiresPIN
             case .renewSignIn, .sessionCannotManageKeys, .providerRenewal: memberships[row.id] = .requiresRenewal
@@ -174,7 +179,13 @@ final class SyncEnrollmentCoordinator {
                 } else { memberships[row.id] = .changed }
             case .approvalDenied, .providerDenied, .server(403): memberships[row.id] = .denied
             case .changed, .identity: memberships[row.id] = .changed
-            default: memberships[row.id] = error is CancellationError ? .skipped : .unavailable
+            default:
+                if error is CancellationError {
+                    memberships[row.id] = .skipped
+                } else {
+                    memberships[row.id] = .unavailable
+                    membershipFailures[row.id] = error as? SyncFailure ?? .unavailable
+                }
             }
         }
     }
@@ -195,6 +206,9 @@ final class SyncEnrollmentCoordinator {
                 guard store.enabled else { throw SyncFailure.changed }
                 enabledHere = true
             } catch {
+                #if DEBUG
+                store.recordActivationDiagnostic(error)
+                #endif
                 activationFailure = error as? SyncFailure ?? .unavailable
                 step = .resolving
                 return
@@ -216,6 +230,9 @@ final class SyncEnrollmentCoordinator {
                     profiles[row.id] = .separate
                 }
             } catch {
+                #if DEBUG
+                store.recordActivationDiagnostic(error)
+                #endif
                 let committed = member(for: row)?.consent == true
                 switch error as? SyncFailure {
                 case .unsupported: profiles[row.id] = .unsupported
