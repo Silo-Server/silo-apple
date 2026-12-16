@@ -1111,7 +1111,9 @@ struct SyncSettings: View {
             hasSelection: selected != nil,
             store: store
         )
-        if !bypass {
+        if bypass {
+            unlocked = true
+        } else {
             let context = LAContext()
             if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) {
                 guard (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
@@ -1209,7 +1211,9 @@ struct SyncSettings: View {
             await store.run {
                 guard unlocked else { throw CancellationError() }
                 if !deviceAuthenticated {
-                    if !SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store) {
+                    let bypassAction = SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store) ||
+                        (destination == .join && !store.enabled && !link.hasPrefix(SyncRelay.prefix))
+                    if !bypassAction {
                         try await SyncAuthPolicy.unlock(locale: locale)
                     }
                     deviceAuthenticated = true

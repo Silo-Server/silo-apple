@@ -140,6 +140,16 @@ final class SyncEnrollmentPlanTests: XCTestCase {
         list["servers"] = [["server_id": "local"]]
         vault.listBytes = try list.syncData
         try store.save(vault)
+        // Join displays no Sync vault data, so it still skips Sync unlock while Sync is off.
+        XCTAssertTrue(SyncAuthPolicy.canBypassSettingsUnlock(
+            root: .join, pathEmpty: true, isRelayLink: false, hasResume: false, hasSelection: false, store: store
+        ))
+        XCTAssertFalse(SyncAuthPolicy.canBypassSettingsUnlock(
+            root: .settings, pathEmpty: true, isRelayLink: false, hasResume: false, hasSelection: false, store: store
+        ))
+        vault.remote = .init(store: "https://example.org", record: Data(), token: Data(), wrappingKey: Data(),
+                             listKey: Data(), epoch: 1, version: 1)
+        try store.save(vault)
         XCTAssertFalse(SyncAuthPolicy.canBypassSettingsUnlock(
             root: .join, pathEmpty: true, isRelayLink: false, hasResume: false, hasSelection: false, store: store
         ))

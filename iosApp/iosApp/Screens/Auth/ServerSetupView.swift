@@ -177,8 +177,6 @@ struct ServerSetupView: View {
                         Label(.siloSyncSignIn, systemImage: "person.badge.key")
                     }
                     .buttonStyle(.marquee(.glass))
-                    Button(.siloSyncJoin, systemImage: "qrcode.viewfinder") { destination = .join }
-                        .buttonStyle(.marquee(.plain))
                 }
             }
             .padding(.top, 22)

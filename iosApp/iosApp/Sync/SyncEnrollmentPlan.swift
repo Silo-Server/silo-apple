@@ -121,8 +121,9 @@ enum SyncAuthPolicy {
 
     static func canBypassSettingsUnlock(root: SyncDestination, pathEmpty: Bool, isRelayLink: Bool,
                                         hasResume: Bool, hasSelection: Bool, store: SyncStore) -> Bool {
-        (root == .settings || root == .join || root == .options) && pathEmpty && !isRelayLink &&
-            !hasResume && !hasSelection && canBypassDeviceUnlockForInitialEnrollment(store: store)
+        guard pathEmpty, !isRelayLink, !hasResume, !hasSelection, store.vault != nil, !store.enabled else { return false }
+        if root == .join { return true }
+        return (root == .settings || root == .options) && !store.hasLocalData
     }
 
     static func unlock(locale: Locale) async throws {
