@@ -14,10 +14,10 @@ vendored manifest's revision, and the generated SettingKey.revision stop
 agreeing, which is the whole point of carrying the pair rather than the
 fixture alone.
 
-conformance.json commit=48187ee384d3dfcfa850a69d22563f4587339251
-manifest.json    commit=48187ee384d3dfcfa850a69d22563f4587339251
-copied from      commit=48187ee384d3dfcfa850a69d22563f4587339251 (Silo-Server/silo-server#6402)
-generated with   commit=48187ee384d3dfcfa850a69d22563f4587339251 (cmd/settingsgen -lang swift)
+conformance.json commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f
+manifest.json    commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f
+copied from      commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f (Silo-Server/silo-server#6402)
+generated with   commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f (cmd/settingsgen -lang swift)
 
 Revision 37 changes nav.show_audiobooks default_value to true and tightens descriptions for catalog.metadata_language, catalog.show_advisory_age, and catalog.hide_unwatched_episode_images.
 Revision 35 makes unset playback.audio_language prefer the original language.
