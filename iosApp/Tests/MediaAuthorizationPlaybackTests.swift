@@ -41,6 +41,70 @@ final class MediaAuthorizationPlaybackTests: XCTestCase {
         try await assertPlaybackContinues(rotation: .progressRequest)
     }
 
+    /// A Direct-only device's subtitle and font requests take the Local
+    /// route with the stream. The saved address's credentials are then
+    /// admitted for the route's address and for no other.
+    func testADirectOnlyDevicesSubtitleCredentialsAreAdmittedForTheLocalRouteAndNoOtherAddress() async throws {
+        let saved = "https://saved.example", local = "https://192.168.1.20:8443"
+        let media = try XCTUnwrap(URL(string: saved + "/api/v2/stream/session-one"))
+        let auth = try await authorizationHarness(sourceURL: media)
+        let route = LocalRoute(serverID: auth.owner.account.serverId, savedOrigin: saved, localOrigin: local, generation: 1)
+        let stream = StreamRequest(url: media, headers: [:], serverUrl: auth.serverURL, capturedAuth: auth.owner)
+            .routed(over: route)
+        XCTAssertEqual(stream.localRoute, route)
+        let path = "/api/v2/stream/session-one/subtitles/3/fonts"
+        let onRoute = try XCTUnwrap(URL(string: local + path)), onSavedAddress = try XCTUnwrap(URL(string: saved + path))
+
+        func resolver(directOnly: Bool) throws -> HTTPRequestAuthorization.Resolver {
+            try PlaybackMediaAuthorization.makeSubtitleResolver(
+                source: stream.subtitleSource(directOnly: directOnly), sessionID: "session-one",
+                expectedAuth: auth.owner, baseHeaders: [:], http: auth.http)
+        }
+        func assertCredentials(for url: URL, from resolver: HTTPRequestAuthorization.Resolver,
+                               line: UInt = #line) async throws {
+            let headers = try await resolver(url, nil)
+            XCTAssertEqual(headers["Authorization"]?.hasPrefix("Bearer "), true, line: line)
+            XCTAssertEqual(headers["X-Profile-Id"], "synthetic-profile", line: line)
+        }
+        func assertNoCredentials(for url: URL, from resolver: HTTPRequestAuthorization.Resolver,
+                                 line: UInt = #line) async {
+            do {
+                _ = try await resolver(url, nil)
+                XCTFail("credentials were handed out", line: line)
+            } catch {
+                XCTAssertEqual(error as? PlaybackMediaAuthorization.ValidationError, .outsideSessionScope, line: line)
+            }
+        }
+
+        let directOnly = try resolver(directOnly: true)
+        try await assertCredentials(for: onRoute, from: directOnly)
+        await assertNoCredentials(for: onSavedAddress, from: directOnly)
+        // Another private address is not the route.
+        await assertNoCredentials(for: try XCTUnwrap(URL(string: "https://192.168.1.21:8443" + path)), from: directOnly)
+
+        // An Automatic account's stay with the saved address, as before.
+        let automatic = try resolver(directOnly: false)
+        try await assertCredentials(for: onSavedAddress, from: automatic)
+        await assertNoCredentials(for: onRoute, from: automatic)
+
+        // The route has to be the owner's own: of its server, and of its
+        // saved address. No other source gets a resolver.
+        let foreignRoutes = [
+            LocalRoute(serverID: "another-server", savedOrigin: saved, localOrigin: local, generation: 1),
+            LocalRoute(serverID: auth.owner.account.serverId, savedOrigin: "https://other.example", localOrigin: local,
+                       generation: 1),
+        ]
+        let foreignSources = foreignRoutes.map { StreamRequest.SubtitleSource(serverURL: auth.serverURL, route: $0) }
+            + [StreamRequest.SubtitleSource(serverURL: "https://elsewhere.example", route: nil)]
+        for source in foreignSources {
+            XCTAssertThrowsError(try PlaybackMediaAuthorization.makeSubtitleResolver(
+                source: source, sessionID: "session-one", expectedAuth: auth.owner, baseHeaders: [:],
+                http: auth.http)) { error in
+                XCTAssertEqual(error as? PlaybackMediaAuthorization.ValidationError, .credentialOwnerMismatch)
+            }
+        }
+    }
+
     private func assertPlaybackContinues(rotation: Rotation) async throws {
         let origin = try RotatingMediaOrigin(bundle: Bundle(for: Self.self))
         let url = try await origin.start()
@@ -63,7 +127,8 @@ final class MediaAuthorizationPlaybackTests: XCTestCase {
         options.autoplay = false
         options.preserveASSMarkup = true
         let subtitleAuthorization = try PlaybackMediaAuthorization.makeSubtitleAuthorization(
-            serverURL: auth.serverURL, sessionID: RotatingMediaOrigin.sessionID,
+            source: StreamRequest.SubtitleSource(serverURL: auth.serverURL, route: nil),
+            sessionID: RotatingMediaOrigin.sessionID,
             expectedAuth: auth.owner, baseHeaders: options.httpHeaders, http: auth.http
         )
         let subtitleURL = try XCTUnwrap(URL(string: auth.serverURL + RotatingMediaOrigin.subtitlePath))

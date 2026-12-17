@@ -1039,6 +1039,157 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         }
     }
 
+    /// A regular plan with a subtitle file and a font bundle, whose stream
+    /// took a Local route.
+    private struct RoutedSubtitlePlan {
+        static let saved = "https://dev.example.test", local = "https://192.168.1.20:8443"
+        static let headers = ["Authorization": "Bearer current-token"]
+
+        let plan: PlaybackV3Plan
+        let sessionID: String
+        let stream: StreamRequest
+        /// The plan's subtitle file and font bundle, as the server names them.
+        let rawURL: String, fontURL: String
+        let fontTrackID: Int64
+        let authorization = HTTPRequestAuthorization { _, _ in RoutedSubtitlePlan.headers }
+
+        /// The load spec with the arguments the player gives it. `directOnly`
+        /// is the account's Connection path; nil leaves the subtitle source
+        /// out, which is the call from before a load had one.
+        @MainActor
+        func spec(directOnly: Bool?) throws -> AetherLoadSpec {
+            try AetherLoadSpec(
+                validating: plan, sessionID: sessionID, matchContentEnabled: false, sourceURLOverride: stream.url,
+                requestHeaders: Self.headers, subtitleRequestAuthorization: authorization,
+                resolveURL: {
+                    StreamRequest.resolve(
+                        rawURL: $0, serverURL: Self.saved, additionalHeaders: [:], accessToken: nil,
+                        requiresHeaderAuthenticatedMedia: true
+                    )?.url
+                },
+                apiOriginURL: URL(string: Self.saved),
+                subtitleSource: directOnly.map(stream.subtitleSource(directOnly:)),
+                panelIsInHDRMode: false)
+        }
+
+        /// A subtitle route of the session on the saved address, as the
+        /// player resolves one picked after the load.
+        func savedAddressURL(_ tail: String) throws -> URL {
+            try XCTUnwrap(URL(string: "\(Self.saved)/api/v2/stream/\(sessionID)/subtitles/\(tail)"))
+        }
+    }
+
+    private func routedSubtitlePlan() throws -> RoutedSubtitlePlan {
+        var object = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
+        var planObject = try XCTUnwrap(object["playback_plan"] as? [String: Any])
+        var subtitle = try XCTUnwrap(planObject["subtitle"] as? [String: Any])
+        let inventory = try XCTUnwrap(subtitle["inventory"] as? [[String: Any]])
+        let item = try XCTUnwrap(inventory.first { $0["url"] != nil && $0["font_bundle_url"] != nil })
+        let rawURL = try XCTUnwrap(item["url"] as? String), fontURL = try XCTUnwrap(item["font_bundle_url"] as? String)
+        let trackID = try XCTUnwrap(item["track_id"] as? String), index = try XCTUnwrap(item["combined_index"] as? Int)
+        subtitle["mode"] = "render"
+        subtitle["track_id"] = trackID
+        subtitle["artifact"] = [
+            "url": rawURL,
+            "format": try XCTUnwrap(URLComponents(string: rawURL)?.path.split(separator: ".").last.map(String.init)),
+            "mime_type": "text/plain", "timing_origin_seconds": 0,
+        ]
+        planObject["subtitle"] = subtitle
+        var tracks = try XCTUnwrap(planObject["selected_tracks"] as? [String: Any])
+        tracks["subtitle"] = ["id": trackID, "index": index]
+        planObject["selected_tracks"] = tracks
+        object["playback_plan"] = planObject
+        var playable: (plan: PlaybackV3Plan, sessionID: String)?
+        if case .playable(let plan, let sessionID) = try PlaybackV3FixtureTestSupport.v2Decision(object)
+            .validatedForApple() {
+            playable = (plan, sessionID)
+        }
+        let (plan, sessionID) = try XCTUnwrap(playable, "the fixture decodes to a playable plan")
+
+        let saved = RoutedSubtitlePlan.saved
+        let owner = CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(serverId: "server", serverURL: saved, credentialGenerationID: UUID()),
+            credentialOwner: .persistentServer(serverId: "server"),
+            accessToken: "token", profileId: nil, profileToken: nil)
+        let route = LocalRoute(serverID: "server", savedOrigin: saved, localOrigin: RoutedSubtitlePlan.local, generation: 1)
+        let stream = StreamRequest(
+            url: try XCTUnwrap(URL(string: "\(saved)/api/v2/stream/\(sessionID)")), headers: [:], serverUrl: saved,
+            capturedAuth: owner
+        ).routed(over: route)
+        XCTAssertEqual(stream.localRoute, route)
+        return RoutedSubtitlePlan(
+            plan: plan, sessionID: sessionID, stream: stream, rawURL: rawURL, fontURL: fontURL,
+            fontTrackID: SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: index))
+    }
+
+    /// A Direct-only device plays a regular plan over its Local route and
+    /// fetches nothing of it from the saved address. The plan's subtitle
+    /// file and font bundle go to the route's address with the stream, with
+    /// their credentials.
+    func testADirectOnlyDevicesSubtitleFileAndFontsFollowTheStreamOntoTheLocalRoute() throws {
+        let routed = try routedSubtitlePlan()
+        let (saved, local, headers) = (RoutedSubtitlePlan.saved, RoutedSubtitlePlan.local, RoutedSubtitlePlan.headers)
+        let later = try routed.savedAddressURL("7")
+
+        let directOnly = try routed.spec(directOnly: true)
+        let sidecar = try XCTUnwrap(directOnly.options.externalSubtitles.first)
+        XCTAssertEqual(sidecar.url.absoluteString, local + routed.rawURL)
+        XCTAssertEqual(sidecar.httpHeaders, headers)
+        XCTAssertTrue(sidecar.httpRequestAuthorization === routed.authorization)
+        let fonts = try XCTUnwrap(directOnly.subtitleFontRequests[routed.fontTrackID])
+        XCTAssertEqual(fonts.url?.absoluteString, local + routed.fontURL)
+        XCTAssertEqual(fonts.value(forHTTPHeaderField: "Authorization"), "Bearer current-token")
+        XCTAssertTrue(directOnly.subtitleRequestAuthorization(for: fonts.url) === routed.authorization)
+        XCTAssertNil(directOnly.subtitleRequestAuthorization(for: later),
+                     "the saved address gets none of the plan's subtitle credentials")
+        XCTAssertEqual(directOnly.refreshableSubtitleHeaders(for: later), [:])
+
+        // An Automatic device keeps them on the saved address. So did every
+        // load before one could say where its subtitles are fetched from.
+        for spec in [try routed.spec(directOnly: false), try routed.spec(directOnly: nil)] {
+            XCTAssertEqual(spec.options.externalSubtitles.first?.url.absoluteString, saved + routed.rawURL)
+            XCTAssertEqual(spec.options.externalSubtitles.first?.httpHeaders, headers)
+            XCTAssertEqual(spec.subtitleFontRequests[routed.fontTrackID]?.url?.absoluteString, saved + routed.fontURL)
+            XCTAssertEqual(spec.subtitleResourceURL(later), later)
+            XCTAssertTrue(spec.subtitleRequestAuthorization(for: later) === routed.authorization)
+            XCTAssertNil(spec.subtitleRequestAuthorization(for: fonts.url))
+        }
+    }
+
+    /// A subtitle picked after the load, and its fonts, as the player hands
+    /// them to the engine. The player resolves and keeps them on the saved
+    /// address; the load its controller holds says where they are fetched.
+    func testASubtitlePickedAfterTheLoadFollowsTheLoadTheControllerHolds() throws {
+        let routed = try routedSubtitlePlan()
+        let (local, headers) = (RoutedSubtitlePlan.local, RoutedSubtitlePlan.headers)
+        let later = try routed.savedAddressURL("7"), laterFonts = try routed.savedAddressURL("7/fonts")
+        let model = PlayerViewModel()
+        defer { model.aetherPlaybackController.stop() }
+        func track() -> ExternalSubtitleTrack {
+            model.makeExternalSubtitleTrack(
+                url: later, name: nil, language: nil, isForced: false, isHearingImpaired: false, isDefault: false,
+                formatHint: "srt")
+        }
+
+        model.aetherPlaybackController.beginLoad(try routed.spec(directOnly: true), shouldPlayWhenReady: false)
+        XCTAssertEqual(track().url.absoluteString, local + later.path)
+        XCTAssertEqual(track().httpHeaders, headers)
+        XCTAssertTrue(track().httpRequestAuthorization === routed.authorization)
+        var fonts = model.makeSubtitleFontRequest(laterFonts)
+        XCTAssertEqual(fonts.url?.absoluteString, local + laterFonts.path)
+        XCTAssertEqual(fonts.value(forHTTPHeaderField: "Authorization"), "Bearer current-token")
+
+        // The next load is an Automatic account's. The same subtitle, which
+        // the player kept on the saved address, is fetched from there.
+        model.aetherPlaybackController.beginLoad(try routed.spec(directOnly: false), shouldPlayWhenReady: false)
+        XCTAssertEqual(track().url, later)
+        XCTAssertEqual(track().httpHeaders, headers)
+        XCTAssertTrue(track().httpRequestAuthorization === routed.authorization)
+        fonts = model.makeSubtitleFontRequest(laterFonts)
+        XCTAssertEqual(fonts.url, laterFonts)
+        XCTAssertEqual(fonts.value(forHTTPHeaderField: "Authorization"), "Bearer current-token")
+    }
+
     func testV3SubtitleArtifactRejectsOffOriginAndNonMediaURLs() throws {
         let fixtureObject = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
 

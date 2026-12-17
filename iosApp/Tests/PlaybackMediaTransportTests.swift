@@ -147,6 +147,15 @@ final class PlaybackMediaTransportTests: XCTestCase {
                                            serverURL: "https://silo.example", capturedAuth: nil))
         XCTAssertNil(StreamRequest.gateway(rawURL: "/api/v2/stream/session-1",
                                            serverURL: "https://silo.example", capturedAuth: nil))
+        // Its subtitle files and fonts are the gateway's too, whatever the
+        // account's Connection path: nothing else is accepted for them.
+        for directOnly in [true, false] {
+            let subtitles = request.subtitleSource(directOnly: directOnly)
+            XCTAssertNil(subtitles.route)
+            XCTAssertEqual(subtitles.resolve(url + "/subtitles/3")?.absoluteString, url + "/subtitles/3")
+            XCTAssertNil(subtitles.resolve("/api/v2/stream/session-1/subtitles/3"))
+            XCTAssertNil(subtitles.resolve("https://silo.example/api/v2/stream/session-1/subtitles/3"))
+        }
     }
 
     func testTheTokensOfAnOpenedPlanAreFoundOnceEach() {

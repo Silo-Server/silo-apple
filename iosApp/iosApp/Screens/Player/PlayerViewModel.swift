@@ -5298,11 +5298,14 @@ class PlayerViewModel {
             // A Direct-only device plays a regular plan only over its Local
             // route (contract v1, step 7.5). This is the load that would
             // fetch it from the saved address instead.
-            if !streamRequest.isGateway, streamRequest.localRoute == nil,
-               let owner = streamRequest.capturedAuth, DirectConnections.shared.isDirectOnly(for: owner) {
+            let directOnly = streamRequest.capturedAuth.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
+            if !streamRequest.isGateway, streamRequest.localRoute == nil, directOnly {
                 throw DirectOnlyUnavailable()
             }
             streamLocalRoute = streamRequest.localRoute
+            // Its subtitle files and font bundles are the plan's media too,
+            // so there they follow the stream onto the Local route.
+            let subtitles = streamRequest.subtitleSource(directOnly: directOnly)
             let audioSourceStreamIndex: Int32?
             let selectedAudioOrdinal = v3.plan.selectedTracks.audio?.index
             let catalogAudioTracks = prepared.selectedVersion.audioTracks ?? []
@@ -5369,7 +5372,7 @@ class PlayerViewModel {
                 requestHeaderResolver = resolver
                 requestAuthorization = HTTPRequestAuthorization(resolver: resolver)
                 subtitleRequestAuthorization = try PlaybackMediaAuthorization.makeSubtitleAuthorization(
-                    serverURL: streamRequest.serverUrl,
+                    source: subtitles,
                     sessionID: prepared.session.sessionId,
                     expectedAuth: owner,
                     baseHeaders: streamRequest.headers,
@@ -5393,7 +5396,9 @@ class PlayerViewModel {
                 // relative API-origin routes even when the media itself moved
                 // to a proxy, so this resolver never accepts absolute URLs. A
                 // plan on the Direct gateway names them on the gateway too,
-                // and nothing else is accepted for it.
+                // and nothing else is accepted for it. The subtitle source
+                // below applies the same rule to the subtitle files and
+                // fonts, on the address they are fetched from.
                 resolveURL: { raw in
                     if streamRequest.isGateway { return PlaybackGatewayURL.admit(raw) }
                     return StreamRequest.resolve(
@@ -5405,6 +5410,7 @@ class PlayerViewModel {
                     )?.url
                 },
                 apiOriginURL: URL(string: streamRequest.serverUrl),
+                subtitleSource: subtitles,
                 audioSourceStreamIndex: audioSourceStreamIndex,
                 preferredAudioLanguages: preferredAudio,
                 forwardBufferSegments: forwardBufferSegments,
@@ -11377,8 +11383,8 @@ class PlayerViewModel {
     }
 
     /// Sidecar track for Aether, scoped to Silo's subtitle request headers and
-    /// the active timeline offset.
-    private func makeExternalSubtitleTrack(
+    /// the active timeline offset. Internal for tests.
+    func makeExternalSubtitleTrack(
         url: URL,
         name: String?,
         language: String?,
@@ -11387,7 +11393,8 @@ class PlayerViewModel {
         isDefault: Bool,
         formatHint: String?
     ) -> ExternalSubtitleTrack {
-        ExternalSubtitleTrack(
+        let url = fetchedSubtitleResourceURL(url)
+        return ExternalSubtitleTrack(
             url: url,
             name: name,
             language: language,
@@ -11401,10 +11408,18 @@ class PlayerViewModel {
         )
     }
 
-    private func makeSubtitleFontRequest(_ url: URL) -> URLRequest {
+    /// Internal for tests.
+    func makeSubtitleFontRequest(_ url: URL) -> URLRequest {
+        let url = fetchedSubtitleResourceURL(url)
         var request = URLRequest(url: url)
         request.allHTTPHeaderFields = aetherSubtitleRequestHeaders(for: url)
         return request
+    }
+
+    /// A subtitle file or font bundle on the address the stream on screen
+    /// fetches it from (``AetherLoadSpec/subtitleResourceURL(_:)``).
+    private func fetchedSubtitleResourceURL(_ url: URL) -> URL {
+        aetherPlaybackController.activeSpec?.subtitleResourceURL(url) ?? url
     }
 
     /// Aether interprets nil subtitle headers as "inherit every media header."
