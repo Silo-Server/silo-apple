@@ -78,6 +78,14 @@ packages:
   Nuke:
     url: https://github.com/kean/Nuke
     from: "13.2.3"
+  # The Silo Direct bundle (https://github.com/Silo-Server/silo-direct): one
+  # Go library behind the `SiloDirectClient` Swift actor. Until silo-direct
+  # publishes a release this is a local package that
+  # scripts/silo-direct-local.sh builds from the commit it pins; the release
+  # replaces this entry with the package's `url` and version. The bundle
+  # carries the app's only Go runtime: an app can link one Go library.
+  SiloDirect:
+    path: .silo-direct
 
 targets:
   Silo:
@@ -136,6 +144,8 @@ targets:
         product: Nuke
       - package: Nuke
         product: NukeUI
+      - package: SiloDirect
+        product: SiloDirect
       - target: SiloNotificationService
         embed: true
       - target: SiloDownloadsActivity
@@ -193,6 +203,8 @@ targets:
         product: Nuke
       - package: Nuke
         product: NukeUI
+      - package: SiloDirect
+        product: SiloDirect
       - target: SiloTVTopShelf
         embed: true
 
@@ -244,6 +256,8 @@ targets:
         product: Nuke
       - package: Nuke
         product: NukeUI
+      - package: SiloDirect
+        product: SiloDirect
 
   # Top Shelf extension: populates the Apple TV Home Screen with
   # Continue Watching / Next Up rows when the Silo app icon is
