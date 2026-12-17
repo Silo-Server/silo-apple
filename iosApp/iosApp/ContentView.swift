@@ -236,6 +236,14 @@ struct ContentView: View {
                 router.expiredSession()
             }
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: .carPlayProfileSelected)) { note in
+            guard let scope = note.object as? AccountScope, scope == AccountScope.current,
+                  scope.profileId != nil else { return }
+            audioStore.dismissFullPlayer()
+            router.resetAfterServerResolution(to: .authenticated)
+        }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: .siloProfileVerificationRequired)) { notification in
             guard let event = notification.object as? ProfileVerificationRequiredEvent else { return }
             Task { await AuthService.shared.recoverFromProfileVerificationRequired(event) }

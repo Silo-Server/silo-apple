@@ -2,7 +2,7 @@
 import CarPlay
 
 /// The Now Playing screen's own controls, beside the system's play, skip and
-/// progress: previous chapter, playback speed, next chapter and More (Mark as Finished, Start Over, Stop Listening), with the Chapters list
+/// progress: previous chapter, playback speed, next chapter and More (1×, Mark as Finished, Start Over, Stop Listening), with the Chapters list
 /// behind the Up Next button. They act on the shared audiobook player, as the
 /// phone's full player does.
 @MainActor
@@ -65,6 +65,14 @@ final class CarPlayNowPlaying: NSObject {
         guard interfaceController.topTemplate !== nowPlaying else { return }
         if interfaceController.templates.contains(where: { $0 === nowPlaying }) {
             CarPlayTemplates.pop(to: nowPlaying, on: interfaceController)
+        } else if interfaceController.templates.count == CarPlayTemplates.maximumDepth - 1 {
+            // Replace a deep detail page so Chapters and More still fit.
+            interfaceController.popTemplate(animated: false) { [weak self] success, _ in
+                MainActor.assumeIsolated {
+                    guard success, let self, self.observation != nil, self.player.context != nil else { return }
+                    CarPlayTemplates.push(CPNowPlayingTemplate.shared, on: self.interfaceController)
+                }
+            }
         } else {
             CarPlayTemplates.push(nowPlaying, on: interfaceController)
         }
@@ -138,7 +146,7 @@ final class CarPlayNowPlaying: NSObject {
     // MARK: - More
 
     /// The book's other actions, pushed as a list over Now Playing so all
-    /// three actions fit alongside a native Back button (CarPlay's action
+    /// actions fit alongside a native Back button (CarPlay's action
     /// sheet caps at three actions and would drop Cancel) and without racing
     /// modal dismissal against stack pops.
     private func showMore() {
@@ -148,6 +156,22 @@ final class CarPlayNowPlaying: NSObject {
         let capturedIdentity = capturedOwner != nil
             ? capturedOwner.flatMap(Self.requestIdentity(for:))
             : HTTPRequestIdentity.activeProfile()
+
+        let reset = CPListItem(
+            text: LocaleFormat.rate(1),
+            detailText: AppLanguage.string(.playerHudPickerPlaybackSpeed),
+            image: Self.symbol("arrow.counterclockwise.circle")
+        )
+        reset.handler = { [weak self] _, completion in
+            MainActor.assumeIsolated {
+                guard let self, self.player.activeSessionGeneration == generation,
+                      self.player.context?.contentId == contentId,
+                      self.interfaceController.topTemplate === self.moreTemplate else { return }
+                self.player.setPlaybackRate(1)
+                CarPlayTemplates.pop(to: CPNowPlayingTemplate.shared, on: self.interfaceController)
+            }
+            completion()
+        }
 
         let finished = CPListItem(
             text: AppLanguage.string(.detailAudiobookMarkFinished),
@@ -190,7 +214,7 @@ final class CarPlayNowPlaying: NSObject {
             completion()
         }
 
-        let template = CPListTemplate(title: player.title, sections: [CPListSection(items: [finished, startOverItem, stop])])
+        let template = CPListTemplate(title: player.title, sections: [CPListSection(items: [reset, finished, startOverItem, stop])])
         guard pushOverNowPlaying(template) else { return }
         moreTemplate = template
         moreSessionGeneration = generation

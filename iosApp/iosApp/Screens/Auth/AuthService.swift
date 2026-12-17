@@ -476,10 +476,16 @@ final class AuthService: @unchecked Sendable {
         profileId: String,
         pin: String? = nil,
         requiresPIN: Bool = false,
-        rememberSelection: Bool = true
+        rememberSelection: Bool = true,
+        pickerAccount: RefreshAccountIdentity? = nil
     ) async throws {
         guard let expectedAccount = await TokenStore.shared.refreshAccountIdentity() else {
             throw ProfileTransitionError.noActiveAccount
+        }
+        // An external picker must not replace a choice made on the phone
+        // while its account or profile list was loading.
+        if let pickerAccount, pickerAccount != expectedAccount {
+            throw ProfileTransitionError.identityChanged
         }
         guard !(await TokenStore.shared.hasTemporaryScope()) else {
             throw ProfileTransitionError.temporaryIdentityActive
@@ -497,7 +503,8 @@ final class AuthService: @unchecked Sendable {
             profileToken: profileToken,
             requiresPIN: requiresPIN,
             rememberSelection: rememberSelection,
-            expectedAccount: expectedAccount
+            expectedAccount: expectedAccount,
+            requiringNoOpenProfile: pickerAccount != nil
         )
         await MainActor.run { SessionConfiguration.shared.seed() }
     }
@@ -648,12 +655,16 @@ final class AuthService: @unchecked Sendable {
     /// the previous profile.
     /// `expectedProfileID` refuses the switch if another profile opened
     /// meanwhile.
-    func beginExplicitProfileSelection(expectedProfileID: String? = nil) async -> Bool {
+    func beginExplicitProfileSelection(
+        expectedProfileID: String? = nil,
+        pickerAccount: RefreshAccountIdentity? = nil
+    ) async -> Bool {
         await PlayerSettings.shared.flushPendingDeviceSettings()
         return await deactivateProfile(
             preserveRememberedProfile: true,
             markSelectionRequired: true,
-            expectedProfileID: expectedProfileID
+            expectedProfileID: expectedProfileID,
+            pickerAccount: pickerAccount
         )
     }
 
@@ -705,11 +716,13 @@ final class AuthService: @unchecked Sendable {
     func deactivateProfile(
         preserveRememberedProfile: Bool,
         markSelectionRequired: Bool = false,
-        expectedProfileID: String? = nil
+        expectedProfileID: String? = nil,
+        pickerAccount: RefreshAccountIdentity? = nil
     ) async -> Bool {
         guard !(await TokenStore.shared.hasTemporaryScope()) else { return false }
         if let expectedProfileID, profileId != expectedProfileID { return false }
         let expectedAccount = await TokenStore.shared.refreshAccountIdentity()
+        if let pickerAccount, pickerAccount != expectedAccount { return false }
         let localAccountID = expectedAccount?.localAccountId
         let removedRememberedProfile = preserveRememberedProfile
             ? nil
