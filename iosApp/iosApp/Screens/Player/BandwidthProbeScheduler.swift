@@ -168,6 +168,17 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
     /// lasted 7 days and automatic tests ran.
     static let fallbackMaxAge: TimeInterval = 7 * 24 * 60 * 60
 
+    /// Opens the Direct gateway's URL for one test download of `bytes`. A
+    /// test gives its own.
+    var openDirectProbe: @Sendable (_ bytes: Int, CapturedOrdinaryRequestAuth) async throws -> URL = {
+        try await DirectConnections.shared.openSpeedProbe(bytes: $0, for: $1)
+    }
+    /// The session configuration the direct path's download starts from,
+    /// with the device's own proxy settings. A test gives its own.
+    var directDownloadConfiguration: @Sendable () -> URLSessionConfiguration = {
+        BandwidthProbeDownload.defaultConfiguration()
+    }
+
     func target() async throws -> BandwidthProbeTarget? {
         guard let auth = await profileAuth() else { return nil }
         let capabilities: APIv2PlaybackCapabilities
@@ -257,10 +268,10 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
     }
 
     func measureDirect(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult {
-        let download = BandwidthProbeDownload(mode: mode)
+        let download = BandwidthProbeDownload.overGateway(mode: mode, base: directDownloadConfiguration())
         let url: URL
         do {
-            url = try await DirectConnections.shared.openSpeedProbe(bytes: download.requestedBytes, for: target.auth)
+            url = try await openDirectProbe(download.requestedBytes, target.auth)
         } catch is DirectSpeedTestUnavailable {
             return .unavailable(status: 0)
         }

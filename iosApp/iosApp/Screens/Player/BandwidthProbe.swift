@@ -135,6 +135,14 @@ struct BandwidthProbeMeter {
     private var receivedBytes = 0
     /// Whether the transfer's end, not a limit or the target, stopped the test.
     private var transferDidEnd = false
+    /// Whether the transfer was cut off under the test (``transferCut(at:)``).
+    private var transferWasCut = false
+    /// The fewest complete windows after the first that a cut transfer must
+    /// have filled for its rate to be reported: the span the quick test
+    /// settles on, and so the shortest the spec takes a rate from.
+    static let cutFloorWindows = BandwidthProbe.quickSettleWindows
+    /// Whether every requested byte arrived.
+    var hasEveryRequestedByte: Bool { receivedBytes >= requestedBytes }
     /// Windows whose end the clock has passed.
     private(set) var closedWindows = 0
     /// When the test stopped reading; nil while it runs.
@@ -201,6 +209,17 @@ struct BandwidthProbeMeter {
         transferDidEnd = true
     }
 
+    /// The transfer was cut off at `t`, before its bytes or its time ran
+    /// out and not by the test. A window it cut short does not count. The
+    /// complete windows are reported as a lower bound, when there are at
+    /// least ``cutFloorWindows`` of them: the link carried that much, and
+    /// the test never saw it settle.
+    mutating func transferCut(at t: Int) {
+        guard !advance(to: t) else { return }
+        stoppedAt = t
+        transferWasCut = true
+    }
+
     /// What the test measured once it stopped; nil when it measured nothing.
     var result: Measurement? {
         guard stoppedAt != nil else { return nil }
@@ -211,6 +230,7 @@ struct BandwidthProbeMeter {
             )
         }
         let complete = closedWindows - 1
+        if transferWasCut, complete < Self.cutFloorWindows { return nil }
         guard complete > 0 else { return wholeTransfer }
         let count = min(settleWindows, complete)
         let bytes = (closedWindows - count..<closedWindows).reduce(0) { $0 + self.bytes(of: $1) }
@@ -221,8 +241,8 @@ struct BandwidthProbeMeter {
             return Measurement(kbps: BandwidthProbe.maxKbps, lowerBound: true, bytes: bytes, durationMs: durationMs)
         }
         // A compare leg whose bytes ran out before its time.
-        let ranOut = mode == .compare && transferDidEnd && receivedBytes >= requestedBytes
-        return Measurement(kbps: kbps, lowerBound: ranOut, bytes: bytes, durationMs: durationMs)
+        let ranOut = mode == .compare && transferDidEnd && hasEveryRequestedByte
+        return Measurement(kbps: kbps, lowerBound: ranOut || transferWasCut, bytes: bytes, durationMs: durationMs)
     }
 
     /// `floor(bytes × 8 / ms)` from the first byte to the last, when the
@@ -274,6 +294,9 @@ final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked
     static let maxReceiptLength = 2_048
 
     private let configuration: URLSessionConfiguration
+    /// Whether a transfer cut off under the test still reports what it
+    /// measured (``overGateway(mode:base:)``).
+    private let keepsCutMeasurement: Bool
     /// Milliseconds on a monotonic clock.
     private let clock: @Sendable () -> Int
     /// Everything below is confined to this queue.
@@ -296,11 +319,32 @@ final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked
     init(
         mode: BandwidthProbeMeter.Mode,
         configuration: URLSessionConfiguration = BandwidthProbeDownload.defaultConfiguration(),
+        keepsCutMeasurement: Bool = false,
         clock: @escaping @Sendable () -> Int = { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
     ) {
         meter = BandwidthProbeMeter(mode: mode)
         self.configuration = configuration
+        self.keepsCutMeasurement = keepsCutMeasurement
         self.clock = clock
+    }
+
+    /// A download of the Direct gateway's speed test URL, which is a
+    /// loopback URL with its token in its path and stops working ten
+    /// seconds after the gateway hands it out.
+    ///
+    /// - It uses no proxy. A configured HTTP proxy is sent every URL it
+    ///   carries, loopback ones too: the request would end there, and the
+    ///   proxy would hold the token. `base` is the configuration it would
+    ///   otherwise have, with whatever proxy the device has.
+    /// - A transfer the gateway cuts keeps what it measured. A test whose
+    ///   first byte came late is still reading when its URL ends, and what
+    ///   it read by then is a rate the path carried.
+    static func overGateway(
+        mode: BandwidthProbeMeter.Mode,
+        base: URLSessionConfiguration = BandwidthProbeDownload.defaultConfiguration()
+    ) -> BandwidthProbeDownload {
+        base.connectionProxyDictionary = [:]
+        return BandwidthProbeDownload(mode: mode, configuration: base, keepsCutMeasurement: true)
     }
 
     /// The `size=` this test asks for.
@@ -460,6 +504,14 @@ final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked
         guard !isFinished else { return }
         // The end of a transfer the test stopped itself.
         guard stopped == nil else { return finishStopped() }
+        if keepsCutMeasurement, firstByteAt != nil, error != nil || !meter.hasEveryRequestedByte {
+            // Cut off: by an error, or by an end that came before the bytes
+            // asked for.
+            meter.transferCut(at: elapsed)
+            if let measurement = meter.result {
+                return finish(.measured(measurement, receipt: receipt, networkProtocol: networkProtocol))
+            }
+        }
         if let error {
             finish(.networkError(Self.describe(error)))
         } else if firstByteAt == nil {
