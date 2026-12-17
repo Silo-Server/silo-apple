@@ -67,8 +67,31 @@ protocol DirectConnectionsServer: Sendable {
 /// ``DirectConnectionsServer`` over `/api/v2`.
 struct LiveDirectConnectionsServer: DirectConnectionsServer {
     func capabilityDocument(auth: CapturedOrdinaryRequestAuth) async throws -> Data {
-        try await SiloAPI.shared.apiV2Client.directConnectionsCapabilityDocument(auth: auth)
+        let document = try await SiloAPI.shared.apiV2Client.directConnectionsCapabilityDocument(auth: auth)
+        #if DEBUG
+        if CommandLine.arguments.contains("-debugDirectNoPath") { return Self.namingNoHost(in: document) }
+        #endif
+        return document
     }
+
+    #if DEBUG
+    /// `-debugDirectNoPath`, for measuring: the document with a key no host
+    /// has in place of each host's. The device enrolls and its engine runs
+    /// as on any network, and finds no path, which is what a network
+    /// without a direct one looks like to the app. A document that does
+    /// not parse, or names no hosts, is passed on as it is.
+    private static func namingNoHost(in document: Data) -> Data {
+        guard var body = (try? JSONSerialization.jsonObject(with: document)) as? [String: Any],
+              let hosts = body["hosts"] as? [[String: Any]] else { return document }
+        let unknownKey = "nodekey:" + String(repeating: "5a", count: 32)
+        body["hosts"] = hosts.map { host in
+            var host = host
+            host["node_key"] = unknownKey
+            return host
+        }
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? document
+    }
+    #endif
 
     func enroll(nodeKey: String, connectionPath: String,
                 auth: CapturedOrdinaryRequestAuth) async throws -> APIv2DirectConnectionEnrollment {
