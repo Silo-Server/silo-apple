@@ -62,8 +62,9 @@ final class DirectConnectionsCoordinator {
     static let startPathWait: Duration = .seconds(8)
     /// How long a search that found no path is taken at its word. The
     /// bundle's own findings last one to ten minutes, and a network can come
-    /// to carry a direct path without the device seeing it change: after
-    /// this long a start gives the engine its time again.
+    /// to carry a direct path without the device seeing it change. After
+    /// this long a start waits again, if it comes within the time the
+    /// engine has had since it last began to look.
     static let findingLifetime: Duration = .seconds(600)
     /// Reads media on the app's own stack: ``DirectConnectionsSample/take``.
     typealias Sample = @Sendable (URLRequest, _ maxBytes: Int64, _ maxMilliseconds: Int64) async
@@ -88,9 +89,11 @@ final class DirectConnectionsCoordinator {
     /// what the server plans by. Nil until one succeeds.
     private(set) var enrolledPath: DirectConnectionPath?
     /// The Connection path of the ticket the engine holds, as far as this
-    /// client knows: the one it last took, and nil from the moment the
-    /// engine asks for another until it takes one. The status of a
-    /// Direct-only client does not say whether it is enrolled.
+    /// client knows: the one it last took. Nil from a change of the
+    /// Connection path, and from this client's answer to the engine's
+    /// asking for another, until the engine takes one. That counts a ticket
+    /// under renewal as gone, though the engine still holds it. The status
+    /// of a Direct-only client does not say whether it is enrolled.
     private var ticketPath: DirectConnectionPath?
 
     /// The server's capability document says Direct is usable here.
@@ -212,6 +215,9 @@ final class DirectConnectionsCoordinator {
     }
 
     func setConnectionPath(_ path: DirectConnectionPath) async {
+        // The engine drops its ticket at a change of path and asks for one
+        // made with the new path.
+        if path != connectionPath { ticketPath = nil }
         connectionPath = path
         await engine.setConnectionPath(path.engineValue)
     }
@@ -372,7 +378,7 @@ final class DirectConnectionsCoordinator {
         /// direct path, or advises the regular one for a reason no search
         /// changes. It runs on through a change of the Connection path: an
         /// engine on Direct only looks as one on Automatic does. The clock
-        /// stands still while the app is suspended, as the engine does.
+        /// stands still while the device sleeps.
         private var began: SuspendingClock.Instant?
         /// The engine, as last seen on this search, was enrolled and had
         /// only its path left to confirm. The advice of an Automatic device

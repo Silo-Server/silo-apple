@@ -2146,7 +2146,7 @@ final class DirectConnectionsPlanTests: XCTestCase {
 // MARK: - Direct by default
 
 /// The two clocks a test moves: the coordinator's polls for the path advance
-/// both, and time the app sleeps through moves only the wall's.
+/// both, and time the device sleeps through moves only the wall's.
 private final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var instant = SuspendingClock().now
@@ -2714,6 +2714,29 @@ final class DirectConnectionsStartTests: XCTestCase {
         await directOnly(directOnlyStatus(5, path: "regular", engine: "off",
                                           actions: [enrollAction(id: "a-3", enrollID: "e-3", path: "direct_only")]))
         await settled({ self.engine.calls.contains { $0.hasPrefix("failed e-3") } }, "the enrollment fails")
+        await directOnly(directOnlyStatus(6, path: "regular"))
+        clock.advance(.seconds(10))
+        await directOnly(directOnlyStatus(7, path: "regular", engine: "off"))
+
+        await leaveDirectOnly(8, engine: "off")
+        onNap = { [unowned self] in
+            guard self.naps == 3 else { return }
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(9))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(naps, 3)
+    }
+
+    /// Each change of the Connection path makes the engine drop its ticket.
+    /// A device that goes to Automatic and back to Direct only holds none
+    /// until it has enrolled again, whatever it held before.
+    func testAChangeOfPathLeavesNoTicketUntilTheDeviceEnrollsAgain() async {
+        await lookForThePath()
+        await searchOnDirectOnly(3)
+        await coordinator.setConnectionPath(.automatic)
+        await directOnly(directOnlyStatus(5, path: "regular", engine: "off"))
         await directOnly(directOnlyStatus(6, path: "regular"))
         clock.advance(.seconds(10))
         await directOnly(directOnlyStatus(7, path: "regular", engine: "off"))
