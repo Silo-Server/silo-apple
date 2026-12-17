@@ -361,10 +361,13 @@ final class DetailDismissalNavigationTests: XCTestCase {
         await model.reloadAfterCuration(contentId: id, fetchDetail: { _ in detail },
             fetchSeasons: { _ in SeasonsResponse(seasons: [remaining]) },
             fetchEpisodes: { _, number in
-                XCTAssertEqual(number, 1)
+                XCTAssertNotEqual(number, 3, "A season that left the library has no episodes to read")
                 return EpisodesResponse(episodes: [])
             })
-        XCTAssertEqual(model.selectedSeason?.seasonNumber, 1)
+        // The season stays selected without episodes. The season picker
+        // returns a selection no list holds to a library season.
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 3)
+        XCTAssertTrue(EpisodeGapRules.selectsUnavailableSeason(library: model.seasons, selected: model.selectedSeason))
         XCTAssertNil(model.episodesBySeason[3])
         XCTAssertTrue(model.episodes.isEmpty)
     }

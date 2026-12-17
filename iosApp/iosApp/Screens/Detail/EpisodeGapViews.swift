@@ -71,6 +71,8 @@ struct EpisodeGapStill<Accessory: View>: View {
     /// accessory (a Request chip) stays its own element, so its action can
     /// be reached.
     var accessibilityLabel: String? = nil
+    /// Called when the art's image fails to load.
+    var onArtLoadFailed: (() -> Void)? = nil
     @ViewBuilder var accessory: () -> Accessory
     @State private var pillSize: CGSize = .zero
     @State private var chipSize: CGSize = .zero
@@ -119,7 +121,8 @@ struct EpisodeGapStill<Accessory: View>: View {
                     targetSize: CGSize(width: width, height: height),
                     contentMode: .fill,
                     placeholderStyle: .artwork,
-                    placeholderSymbol: nil
+                    placeholderSymbol: nil,
+                    onLoadFailed: onArtLoadFailed.map { failed in { (_: Error) in failed() } }
                 )
                 .frame(width: width, height: height)
                 .grayscale(1)
@@ -342,6 +345,105 @@ struct EpisodeGapFoldStill: View {
                     style: StrokeStyle(lineWidth: 1.5 * scale, dash: [5 * scale, 4 * scale])
                 )
         )
+    }
+}
+
+/// How a season picker entry for fileless seasons looks: a missing season
+/// or a run of them in amber with the missing marker, an upcoming season
+/// dashed with a calendar, a Fold entry dashed amber with the fold icon.
+enum SeasonGapPillKind {
+    case missing
+    case upcoming
+    case run
+    case fold
+
+    init?(_ entry: SeasonPickerEntry) {
+        switch entry {
+        case .season: return nil
+        case .unavailable(let season): self = season.state == .upcoming ? .upcoming : .missing
+        case .run: self = .run
+        case .fold: self = .fold
+        }
+    }
+
+    /// The icon a pill leads with; Fold draws its chevrons itself.
+    var systemImage: String? {
+        switch self {
+        case .missing, .run: "exclamationmark.circle"
+        case .upcoming: "calendar"
+        case .fold: nil
+        }
+    }
+
+    /// The accent: amber for missing seasons, the foreground for upcoming.
+    var accent: Color {
+        self == .upcoming ? Color.siloOnSurface : EpisodeGapStyle.amber
+    }
+
+    var isDashed: Bool { self == .upcoming || self == .fold }
+}
+
+/// A season picker pill's text with its kind's icon, and an upcoming
+/// season's premiere date after its name.
+struct SeasonGapPillLabel: View {
+    let kind: SeasonGapPillKind
+    let title: String
+    var date: String? = nil
+    /// Filled (selected or focused): the icon takes the text's colour.
+    var isFilled = false
+    var iconSize: CGFloat = 13
+
+    var body: some View {
+        HStack(spacing: 6) {
+            icon
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(isFilled ? Color.black : kind.accent)
+            Text(title)
+            if let date {
+                Text(date)
+                    .opacity(0.65)
+            }
+        }
+        .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if let systemImage = kind.systemImage {
+            Image(systemName: systemImage)
+        } else {
+            // Fold: two chevrons pointing at each other, as on the web.
+            // Apart, so they never cross into a close "×".
+            HStack(spacing: iconSize * 0.1) {
+                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.left")
+            }
+            .imageScale(.small)
+            .environment(\.layoutDirection, .leftToRight)
+        }
+    }
+}
+
+/// A season picker pill's capsule: filled while selected or focused,
+/// otherwise outlined in its kind's accent (dashed for upcoming and Fold).
+struct SeasonGapPillBackground: View {
+    let kind: SeasonGapPillKind
+    let isFilled: Bool
+    var lineWidth: CGFloat = 1.5
+
+    var body: some View {
+        if isFilled {
+            Capsule().fill(kind == .upcoming ? Color.white : EpisodeGapStyle.amber)
+        } else {
+            Capsule()
+                .fill(kind.accent.opacity(0.08))
+                .overlay(
+                    Capsule().strokeBorder(
+                        kind.accent.opacity(kind == .upcoming ? 0.45 : 0.6),
+                        style: StrokeStyle(lineWidth: lineWidth, dash: kind.isDashed ? [5, 4] : [])
+                    )
+                )
+        }
     }
 }
 

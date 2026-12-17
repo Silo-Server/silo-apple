@@ -10,6 +10,7 @@ final class SeriesSeasonSelection {
 
     func select(
         _ season: Season,
+        filelessGaps: EpisodeGapsStore? = nil,
         load: @escaping @MainActor (Season) async -> String?,
         didSelect: @escaping @MainActor (String) -> Void
     ) {
@@ -20,7 +21,9 @@ final class SeriesSeasonSelection {
             let contentId = await load(season)
             guard !Task.isCancelled else { return }
             task = nil
-            if let contentId {
+            // A cached fileless season replaces the cards in the mounted
+            // rail. Target its first card, including a folded stack.
+            if let contentId = contentId ?? filelessGaps?.merged([], selectedSeasonId: season.contentId).items.first?.contentId {
                 // Keep the completed choice authoritative while SwiftUI still
                 // has focus callbacks carrying the previous rendered season.
                 didSelect(contentId)

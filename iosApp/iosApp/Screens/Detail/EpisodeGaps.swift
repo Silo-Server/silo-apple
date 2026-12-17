@@ -280,12 +280,17 @@ enum EpisodeGapRules {
         if !hidesStills, let still = episode.stillUrl, !still.isEmpty, episode.stillIsEpisodeStill != false {
             return .image(url: still, thumbhash: episode.stillThumbhash)
         }
-        for poster in [seasonPoster, seriesPoster] {
-            if let url = poster.url, !url.isEmpty {
-                return .image(url: url, thumbhash: poster.thumbhash)
-            }
+        return artCandidates([seasonPoster, seriesPoster]).first ?? .blank
+    }
+
+    /// The posters with a URL, in order, each URL once: what a card can
+    /// fall back through when one fails to load.
+    static func artCandidates(_ posters: [EpisodeGapImage]) -> [EpisodeGapArt] {
+        var seen = Set<String>()
+        return posters.compactMap { poster in
+            guard let url = poster.url, !url.isEmpty, seen.insert(url).inserted else { return nil }
+            return .image(url: url, thumbhash: poster.thumbhash)
         }
-        return .blank
     }
 
     /// Groups missing episodes into the cards the season shows: a run of more
@@ -388,18 +393,33 @@ enum EpisodeGapEntry: Hashable {
 struct EpisodeGapMerge {
     var items: [EpisodeListItem]
     var entries: [String: EpisodeGapEntry]
+    /// Apple TV: the markers among `items` for missing seasons the rail
+    /// skips, by id (see `EpisodeGapsStore.markingSkippedSeasons`).
+    var seasonMarkers: [String: SeasonGapMarker] = [:]
 
     static func plain(_ episodes: [EpisodeListItem]) -> EpisodeGapMerge {
         EpisodeGapMerge(items: episodes, entries: [:])
     }
 }
 
+/// What the server offers of upcoming and missing episodes and seasons.
+struct UnavailableEpisodesSupport: Equatable {
+    /// It lists a season's fileless episodes and answers season request states.
+    var episodes: Bool
+    /// It also lists a series' fileless seasons.
+    var seasons: Bool
+
+    static let unavailable = Self(episodes: false, seasons: false)
+    static let episodesOnly = Self(episodes: true, seasons: false)
+    static let all = Self(episodes: true, seasons: true)
+}
+
 /// The server calls gap cards need. `live` talks to the signed-in server.
 struct EpisodeGapsService {
-    /// `GET /api/v2/capabilities/unavailable-episodes` reports `available`.
-    /// Throws when there is no definite answer (cancelled, network, server
-    /// error), so the next season asks again.
-    var isAvailable: () async throws -> Bool
+    /// What `GET /api/v2/capabilities/unavailable-episodes` reports. Throws
+    /// when there is no definite answer (cancelled, network, server error),
+    /// so the next season asks again.
+    var support: () async throws -> UnavailableEpisodesSupport
     /// Both season reads take the library the page shows the series in.
     var unavailableEpisodes: (_ seasonId: String, _ libraryId: Int?) async throws -> [EpisodeListItem]
     var requestState: (_ seasonId: String, _ libraryId: Int?) async throws -> EpisodeGapSeasonRead
@@ -416,13 +436,17 @@ struct EpisodeGapsService {
     /// Synchronous so the request ID can be checked in the same main-actor
     /// turn as publication, after confirming the read still owns the page.
     var titleState: @MainActor (_ tmdbId: Int) -> RequestState? = { _ in nil }
+    /// The series' fileless seasons as of `today` (`YYYY-MM-DD`), in the
+    /// library the page shows the series in.
+    var unavailableSeasons: (_ seriesId: String, _ libraryId: Int?, _ today: String) async throws -> [UnavailableSeason]
+        = { _, _, _ in [] }
 
     static let live = EpisodeGapsService(
-        isAvailable: {
+        support: {
             do {
-                return try await SiloAPI.shared.unavailableEpisodesAvailable()
+                return try await SiloAPI.shared.unavailableEpisodesSupport()
             } catch where isNotOffered(error) {
-                return false
+                return .unavailable
             }
         },
         unavailableEpisodes: { try await SiloAPI.shared.unavailableEpisodes(seasonId: $0, libraryId: $1) },
@@ -438,7 +462,8 @@ struct EpisodeGapsService {
         },
         titleState: { tmdbId in
             RequestDetailCache.shared.requestState(mediaType: .series, tmdbId: tmdbId)
-        }
+        },
+        unavailableSeasons: { try await SiloAPI.shared.unavailableSeasons(seriesId: $0, libraryId: $1, today: $2) }
     )
 
     /// The server has no capability route: an older server answers 404.
@@ -497,9 +522,40 @@ final class EpisodeGapsStore {
     private let requests: RequestsFeatureStore
 
     /// Nil until the capability probe answers.
-    private var isAvailable: Bool?
-    /// Callers share a season's list read, with the latest caller's art.
-    @ObservationIgnored private var gapReads: [String: (season: EpisodeGapsSeason, task: Task<Void, Never>)] = [:]
+    private var support: UnavailableEpisodesSupport?
+    /// The capability probe under way, shared by every caller until it ends.
+    private var supportProbe: Task<UnavailableEpisodesSupport?, Never>?
+    /// The series' seasons no library has a file for: empty until read,
+    /// without the server's support, and after a failed read.
+    private(set) var unavailableSeasons: [UnavailableSeason] = []
+    /// Seasons whose gap read failed; nothing of theirs is kept.
+    private var failedSeasons: Set<String> = []
+    /// Each season's gap read under way, by season and library. Every
+    /// load of it waits for that read, which alone publishes the answer;
+    /// a caller leaving does not cancel it.
+    private var gapReads: [String: Task<Void, Never>] = [:]
+    /// The artwork the latest load of a season passed while its gap read
+    /// was under way: the read is shared, its cards take this artwork.
+    @ObservationIgnored private var pendingArt: [String: (poster: EpisodeGapImage, seriesPoster: EpisodeGapImage)] = [:]
+    private struct PickerScope: Equatable {
+        let seriesId: String
+        let libraryId: Int?
+        let owner: HTTPRequestIdentity?
+    }
+
+    private var pickerScope: PickerScope?
+    /// The capability probe failed before the picker could ask for its list.
+    private var interruptedPickerDate: Date?
+    /// The page's read of that series' unavailable seasons while it is
+    /// under way. Every caller for the series waits for it; a caller
+    /// leaving does not cancel it.
+    private var unavailableSeasonsRead: Task<Void, Never>?
+    /// This page's read of the unavailable seasons has answered, with the
+    /// list or a failure (none then). Until it has, a selected season it
+    /// does not hold yet may still be on it.
+    private(set) var unavailableSeasonsSettled = false
+    /// Ids of the runs of missing seasons the viewer unfolded in the picker.
+    private var unfoldedSeasonRuns: Set<String> = []
     private var interruptedProbes: [String: EpisodeGapsSeason] = [:]
     /// Season content id → its fileless episodes and art.
     private var seasons: [String: (
@@ -689,34 +745,49 @@ final class EpisodeGapsStore {
                 seasons[season.contentId] = (loaded.episodes, season.poster, season.seriesPoster, loaded.libraryId)
             }
         } else {
+            pendingArt[season.contentId] = (season.poster, season.seriesPoster)
+            let scope = pickerScope
             await readGaps(season)
+            if seasons[season.contentId] == nil, support?.episodes != false {
+                interruptedProbes[season.contentId] = season
+            }
+            if support != nil, let date = interruptedPickerDate, let scope, scope == pickerScope,
+               scope.libraryId == season.libraryId, scope.owner == requestIdentity() {
+                await loadUnavailableSeasons(seriesId: scope.seriesId, libraryId: scope.libraryId, today: date)
+            }
         }
-        guard !Task.isCancelled, seasons[season.contentId] != nil else { return }
+        // A caller that left keeps the shared read's answer but asks no more.
+        guard !Task.isCancelled, support?.episodes == true, seasons[season.contentId] != nil else { return }
         await retryRequestState(for: season.contentId)
     }
 
+    /// Reads `season`'s gaps, or waits for the read of it under way: a
+    /// Retry and a return to the season before it answers ask the server
+    /// once, and the season shows that one answer.
     private func readGaps(_ season: EpisodeGapsSeason) async {
-        let id = season.contentId
-        let key = "\(id) \(season.libraryId.map(String.init) ?? "-")"
+        let key = "\(season.contentId) \(season.libraryId.map(String.init) ?? "-")"
         if let read = gapReads[key] {
-            gapReads[key]?.season = season
-            await read.task.value
+            await read.value
             return
         }
+        failedSeasons.remove(season.contentId)
         let read = Task { [service] in
-            if isAvailable == nil, let answer = try? await service.isAvailable(), isAvailable == nil {
-                isAvailable = answer
+            var episodes: [EpisodeListItem]?
+            if await probeSupport()?.episodes == true {
+                // Any failure leaves the season without gap cards.
+                episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId)
             }
-            let episodes = isAvailable == true ? try? await service.unavailableEpisodes(id, season.libraryId) : nil
-            let latest = gapReads.removeValue(forKey: key)?.season ?? season
-            guard seasons[id] == nil else { return }
+            gapReads[key] = nil
+            let art = pendingArt.removeValue(forKey: season.contentId) ?? (season.poster, season.seriesPoster)
             if let episodes {
-                seasons[id] = (episodes, latest.poster, latest.seriesPoster, latest.libraryId)
-            } else if isAvailable != false {
-                interruptedProbes[id] = latest
+                if seasons[season.contentId] == nil {
+                    seasons[season.contentId] = (episodes, art.poster, art.seriesPoster, season.libraryId)
+                }
+            } else {
+                failedSeasons.insert(season.contentId)
             }
         }
-        gapReads[key] = (season, read)
+        gapReads[key] = read
         await read.value
     }
 
@@ -743,6 +814,131 @@ final class EpisodeGapsStore {
         }
         await refreshDay()
         await retryDeferredRequests(including: seasonId)
+    }
+
+    /// Where a season's gap read stands: a missing or upcoming season's
+    /// rail has nothing else to show, so it loads until the read answers
+    /// and says so when it failed.
+    enum GapRead: Equatable {
+        case loading
+        case loaded
+        /// Nothing was kept; loading the season again reads it again.
+        case failed
+    }
+
+    func gapRead(_ seasonId: String) -> GapRead {
+        if seasons[seasonId] != nil { return .loaded }
+        return failedSeasons.contains(seasonId) ? .failed : .loading
+    }
+
+    /// Where the selected season's gap read stands when the library has
+    /// none of it; nil for a library season, whose rail is its episodes.
+    func filelessGapRead(library: [Season], selected: Season?) -> GapRead? {
+        guard EpisodeGapRules.selectsUnavailableSeason(library: library, selected: selected),
+              let selected else { return nil }
+        return gapRead(selected.contentId)
+    }
+
+    /// The season the selection returns to when it is stranded: a season
+    /// the library does not have (it left the library, or the settled list
+    /// of unavailable seasons does not hold it, even inside a folded run)
+    /// would show no rail and no picker entry. It returns to the season the
+    /// page opened on (`opening`), else the library's default season. Nil
+    /// while the list is still being read, before the library's seasons
+    /// are, and for any selection one of them holds.
+    func strandedSelectionFallback(library: [Season], selected: Season?, opening: Int?) -> Season? {
+        guard unavailableSeasonsSettled,
+              EpisodeGapRules.selectsUnavailableSeason(library: library, selected: selected),
+              let selected else { return nil }
+        let entries = EpisodeGapRules.seasonPickerEntries(seasons: library, unavailable: unavailableSeasons)
+        guard EpisodeGapRules.selectedEntryId(in: entries, seasonId: selected.id) == nil else { return nil }
+        return library.first { $0.seasonNumber == opening } ?? library.preferredResumeSeason()
+    }
+
+    /// Asks the server what it offers, once it has answered: anything other
+    /// than an answer asks again next time. Callers that ask while a probe
+    /// is under way wait for that probe; a caller leaving does not cancel it.
+    private func probeSupport() async -> UnavailableEpisodesSupport? {
+        if let support { return support }
+        let probe = supportProbe ?? Task { [service] in try? await service.support() }
+        supportProbe = probe
+        let answer = await probe.value
+        if supportProbe == probe { supportProbe = nil }
+        if support == nil { support = answer }
+        return support
+    }
+
+    /// Reads the series' missing and upcoming seasons for the season picker,
+    /// as of the device's local date, once per page: back from another
+    /// page, it asks nothing again, and a view that comes back while the
+    /// read is under way waits for that read. A server without the list,
+    /// or a failed read, leaves the picker with the library's seasons.
+    func loadUnavailableSeasons(seriesId: String, libraryId: Int?, today: Date = Date()) async {
+        let scope = PickerScope(seriesId: seriesId, libraryId: libraryId, owner: requestIdentity())
+        guard pickerScope != scope || interruptedPickerDate != nil else {
+            await unavailableSeasonsRead?.value
+            return
+        }
+        // Nothing of another title's list carries over.
+        unavailableSeasonsRead?.cancel()
+        interruptedPickerDate = nil
+        unavailableSeasons = []
+        unavailableSeasonsSettled = false
+        unfoldedSeasonRuns = []
+        pickerScope = scope
+        let read = Task { [service] in
+            var seasons: [UnavailableSeason] = []
+            let available = await probeSupport()?.seasons
+            guard !Task.isCancelled, pickerScope == scope, scope.owner == requestIdentity() else { return }
+            if available == true {
+                seasons = (try? await service.unavailableSeasons(seriesId, libraryId, Self.calendarDate(today))) ?? []
+            }
+            // Another series replaced this read (and cancelled it).
+            guard !Task.isCancelled, pickerScope == scope, scope.owner == requestIdentity() else { return }
+            // Only a definitive capability answer consumes the page's one
+            // list attempt. An episode retry can recover a shared probe.
+            if available == nil { interruptedPickerDate = today }
+            unavailableSeasons = seasons
+            unavailableSeasonsSettled = true
+            unavailableSeasonsRead = nil
+        }
+        unavailableSeasonsRead = read
+        await read.value
+    }
+
+    /// `today` as the wire's `YYYY-MM-DD` in the device's time zone. The
+    /// wire date is Gregorian whatever calendar the device uses.
+    static func calendarDate(_ date: Date, calendar: Calendar = .current) -> String {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let day = gregorian.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
+    }
+
+    /// The season picker's entries: the library's seasons with the missing
+    /// and upcoming ones among them, each run of missing seasons folded
+    /// unless the viewer unfolded it.
+    func seasonPicker(_ seasons: [Season]) -> [SeasonPickerEntry] {
+        EpisodeGapRules.seasonPickerEntries(seasons: seasons, unavailable: unavailableSeasons).flatMap { entry in
+            guard case .run(let run) = entry, unfoldedSeasonRuns.contains(run.id) else { return [entry] }
+            return [.fold(run, atEnd: false)] + run.seasons.map { .unavailable($0) } + [.fold(run, atEnd: true)]
+        }
+    }
+
+    /// The viewer unfolded the run of missing seasons `id`.
+    func isSeasonRunUnfolded(_ id: String) -> Bool {
+        unfoldedSeasonRuns.contains(id)
+    }
+
+    /// Unfolds a folded run of missing seasons, or folds an unfolded one.
+    /// `id` is the run's id or the id of either of its Fold entries. Runs
+    /// stay as the viewer left them while seasons are picked, even one
+    /// inside the run; the page's store starts again for another title.
+    func toggleSeasonRun(_ id: String) {
+        let runId = id.hasPrefix(UnavailableSeasonRun.endIdPrefix)
+            ? UnavailableSeasonRun.idPrefix + id.dropFirst(UnavailableSeasonRun.endIdPrefix.count)
+            : id
+        if unfoldedSeasonRuns.remove(runId) == nil { unfoldedSeasonRuns.insert(runId) }
     }
 
     /// The page can become active before the session's capability refresh
@@ -781,15 +977,19 @@ final class EpisodeGapsStore {
     /// The real episodes with every loaded gap placed by episode number in
     /// its season, long missing runs folded into one stack card (or, while
     /// unfolded, a Fold card, the run, and a second Fold card). A gap whose
-    /// season has no real episode in the list is left out, and so is one the
-    /// list already holds (a file arrived since). Reads the store only, so
-    /// a view body can call it.
+    /// season has no real episode in the list is left out, unless its season
+    /// is `selectedSeasonId` and the library has none of it (a missing or
+    /// upcoming season picked in the season picker): its cards then follow
+    /// the list. A gap the list already holds (a file arrived since) is left
+    /// out. Reads the store only, so a view body can call it.
     func merged(
         _ episodes: [EpisodeListItem],
         spoilers: EpisodeSpoilerSettings = .off,
-        today: Date? = nil
+        today: Date? = nil,
+        selectedSeasonId: String? = nil
     ) -> EpisodeGapMerge {
-        guard !seasons.isEmpty, !episodes.isEmpty else { return .plain(episodes) }
+        let filelessId = unavailableSeasons.contains { $0.contentId == selectedSeasonId } ? selectedSeasonId : nil
+        guard !seasons.isEmpty, !episodes.isEmpty || filelessId != nil else { return .plain(episodes) }
         let listed = Self.listedIds(episodes)
         var realNumbers: [Int: [Int]] = [:]
         for episode in episodes {
@@ -816,7 +1016,7 @@ final class EpisodeGapsStore {
             let upcoming = split.upcoming.map { gap(.upcoming, $0) }
             let missing = split.missing.map { gap(.missing, $0) }
             guard let number = (upcoming.first ?? missing.first)?.episode.seasonNumber,
-                  let shown = realNumbers[number] else { continue }
+                  let shown = realNumbers[number] ?? (seasonId == filelessId ? [] : nil) else { continue }
 
             var items: [(number: Int, item: EpisodeListItem)] = []
             for gap in upcoming {
@@ -875,6 +1075,10 @@ final class EpisodeGapsStore {
                 result += rest.map(\.item)
                 inserts[season] = []
             }
+        }
+        // A fileless season's cards have no real episode to sit among.
+        for number in inserts.keys.sorted() {
+            result += inserts[number, default: []].map(\.item)
         }
         return EpisodeGapMerge(items: result, entries: found)
     }
@@ -1439,6 +1643,8 @@ final class EpisodeGapsStore {
             await requests.ensureAccess()
             guard requestIdentity() == pageOwner else { return }
         }
+        // A caller that left while it was asked starts no reads.
+        guard !Task.isCancelled else { return }
         guard missingSeasonsRequestable else {
             // A forced refresh can invalidate coverage we already showed.
             // Keep those actions hidden until a read succeeds.
