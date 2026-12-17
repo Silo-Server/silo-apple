@@ -17,6 +17,32 @@ protocol DirectConnectionsEngine: Sendable {
     /// code when there was no answer.
     func enrollFailed(enrollID: String, code: String) async throws
     func noteIntent(_ intent: SiloDirect.Intent) async
+    /// What the next start should name, and whether to send one at all. May
+    /// wait a short time the bundle sets; on a Direct-only device it waits
+    /// for enrollment and a ready path.
+    func mediaTransport() async throws -> SiloDirect.TransportAdvice
+    /// Takes a `playback_plan` as received and returns the route to play it
+    /// by. A Direct plan's media URLs come back as loopback URLs, and the
+    /// gateway sends `authorization` on every request of the route.
+    func openPlan(_ plan: Data, authorization: SiloDirect.MediaAuthorization) async throws -> SiloDirect.PlanRoute
+    /// Ends the open `route` names, and no other.
+    func closePlan(_ route: SiloDirect.PlanRoute) async
+    /// Gives a live open a new media authorization. Throws `.stale` when the
+    /// route is no longer live.
+    func updateAuthorization(_ route: SiloDirect.PlanRoute, _ authorization: SiloDirect.MediaAuthorization) async throws
+    /// Retires an action the app declines, or one plan's entry of a
+    /// `reopen_plans` action.
+    func dismissAction(_ actionID: String, planID: String?) async throws
+    /// The status now. An action a failed call raised is already in it.
+    func status() async throws -> SiloDirect.Status
+    /// Answers a `regular_sample` action with what the app's own stack read.
+    func recordReading(_ reading: SiloDirect.Reading) async throws
+    /// Answers a `regular_sample` action that produced no reading.
+    func sampleFailed(sampleID: String) async throws
+    /// Whether this client plays a gateway plan while the app is in the
+    /// background. Without the claim the gateway closes when the app leaves
+    /// the foreground, and the open plans are listed for reopening after.
+    func setBackgroundMedia(_ playing: Bool) async
     /// Ends the client. The node key stays stored under its storage key.
     func close() async
 }

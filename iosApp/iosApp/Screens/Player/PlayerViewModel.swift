@@ -1468,7 +1468,16 @@ class PlayerViewModel {
     private var currentSelectedVersion: FileVersion? {
         didSet { refreshStreamBadges() }
     }
-    private var activePreparedProtocolV3: PreparedPlaybackV3?
+    private var activePreparedProtocolV3: PreparedPlaybackV3? {
+        didSet {
+            if activePreparedProtocolV3?.route != oldValue?.route { directRouteChanged() }
+        }
+    }
+    /// The Direct gateway's authorization generation when the playing source
+    /// was loaded (``DirectConnections/authorizationGeneration``).
+    private var gatewayAuthorizationGeneration = 0
+    /// The gateway route this player last claimed background media for.
+    private var backgroundMediaRoute: PlaybackPlanRoute?
     private var activePlaybackSessionId: String?
     var watchPartyAdapter: WatchPartyPlaybackAdapter?
     private var watchPartyLocalPreparation = false
@@ -1894,6 +1903,7 @@ class PlayerViewModel {
             self?.handleAetherControllerEvent(event)
         }
         aetherPlaybackController.onTransportAvailabilityChanged = { [weak self] available in
+            self?.syncDirectBackgroundMedia()
             guard let self, !self.isDisposed, self.isWatchPartyPlayback else { return }
             self.cancelWatchPartyCorrection()
             self.publishWatchPartySnapshot()
@@ -2184,6 +2194,7 @@ class PlayerViewModel {
     }
 
     private func handleAetherEvent(_ scopedEvent: AetherPlaybackController.ScopedEvent) {
+        if case .transportIntentChanged = scopedEvent.event { syncDirectBackgroundMedia() }
         guard !isDisposed, scopedEvent.epoch == activeAetherLoadEpoch else { return }
         defer { syncBufferingQualitySignals() }
         guard !noteBufferingTransportEvent(scopedEvent) else { return }
@@ -2743,7 +2754,8 @@ class PlayerViewModel {
                   additionalHeaders: protocolV3.plan.stream.headers,
                   requiresHeaderAuthenticatedMedia: true,
                   allowsAuthorizedMediaOrigins:
-                      protocolV3.negotiatedAuthorizedMediaOrigins
+                      protocolV3.negotiatedAuthorizedMediaOrigins,
+                  route: protocolV3.route
               ),
               activePlaybackSessionId == sessionId,
               activePreparedProtocolV3?.plan.planId == protocolV3.plan.planId,
@@ -2765,11 +2777,15 @@ class PlayerViewModel {
         )
     }
 
+    /// With `reopensDirectPlan`, the same reload for a plan whose Direct
+    /// gateway moved while the app was away: the plan is opened again and
+    /// its new loopback URLs are loaded. No credential is involved.
     @discardableResult
     private func beginProtocolV3AuthenticationReload(
         fallbackClassification: String,
         fallbackMessage: String,
-        refreshedStreamRequest: StreamRequest? = nil
+        refreshedStreamRequest: StreamRequest? = nil,
+        reopensDirectPlan: Bool = false
     ) -> Bool {
         guard protocolV3ReplanTask == nil,
               let protocolV3 = activePreparedProtocolV3,
@@ -2811,7 +2827,11 @@ class PlayerViewModel {
         streamLoadGeneration &+= 1
         let recoveryGeneration = streamLoadGeneration
 
-        if refreshedStreamRequest == nil {
+        if reopensDirectPlan {
+            Self.logger.info(
+                "Direct gateway moved; reopening and reloading plan \(planId, privacy: .public) at source position \(resumePosition, privacy: .public)"
+            )
+        } else if refreshedStreamRequest == nil {
             Self.logger.warning(
                 "Protocol V3 media credential expired; refreshing and reloading plan \(planId, privacy: .public) at source position \(resumePosition, privacy: .public)"
             )
@@ -2862,7 +2882,9 @@ class PlayerViewModel {
 
             do {
                 var preparingOwner: CapturedOrdinaryRequestAuth?
-                if refreshedStreamRequest == nil, self.watchPartyAdapter?.awaitsFirstFrame == true {
+                if reopensDirectPlan {
+                    // The plan's URLs are gone, not its credential.
+                } else if refreshedStreamRequest == nil, self.watchPartyAdapter?.awaitsFirstFrame == true {
                     // The rejected static header must be refreshed before rebuilding
                     // the stream. Preparation has no playback sample to report.
                     guard let authority = await self.sessionBridge.committedProtocolV3Authority(sessionId: sessionId) else {
@@ -2882,12 +2904,26 @@ class PlayerViewModel {
                 }
                 try self.requireCurrentStreamLoad(recoveryGeneration)
                 guard self.activePlaybackSessionId == sessionId,
-                      self.activePreparedProtocolV3?.plan.planId == planId,
-                      let session = await self.sessionBridge.committedProtocolV3Session(
-                          planId: planId,
-                          sessionId: sessionId
-                      ) else {
+                      self.activePreparedProtocolV3?.plan.planId == planId else {
                     throw CancellationError()
+                }
+                var protocolV3 = protocolV3
+                let session: PlaybackSessionResponse
+                if reopensDirectPlan {
+                    guard let reopened = try await self.sessionBridge.reopenCommittedProtocolV3Plan(
+                        planId: planId, sessionId: sessionId, selectedVersion: selectedVersion
+                    ) else {
+                        throw CancellationError()
+                    }
+                    (session, protocolV3) = reopened
+                } else {
+                    guard let committed = await self.sessionBridge.committedProtocolV3Session(
+                        planId: planId,
+                        sessionId: sessionId
+                    ) else {
+                        throw CancellationError()
+                    }
+                    session = committed
                 }
                 try self.requireCurrentStreamLoad(recoveryGeneration)
 
@@ -2907,9 +2943,10 @@ class PlayerViewModel {
                         additionalHeaders: protocolV3.plan.stream.headers,
                         requiresHeaderAuthenticatedMedia: true,
                         allowsAuthorizedMediaOrigins:
-                            protocolV3.negotiatedAuthorizedMediaOrigins
+                            protocolV3.negotiatedAuthorizedMediaOrigins,
+                        route: protocolV3.route
                     ) else {
-                        throw AetherLoadSpec.ValidationError.invalidStreamURL(session.streamUrl)
+                        throw Self.invalidStreamURL(session, route: protocolV3.route)
                     }
                     if let preparingOwner, resolved.capturedAuth?.sameCredentialIdentity(as: preparingOwner) != true {
                         throw CancellationError()
@@ -2917,10 +2954,23 @@ class PlayerViewModel {
                     streamRequest = resolved
                 }
                 try self.requireCurrentStreamLoad(recoveryGeneration)
-                guard AetherAuthenticationRecoveryPolicy.shouldReload(
-                    failedHeaders: failedHeaders,
-                    refreshedHeaders: streamRequest.headers
-                ) else {
+                let reloads: Bool
+                if reopensDirectPlan {
+                    reloads = true
+                } else if streamRequest.isGateway {
+                    // The gateway holds the credential. The same URL is worth
+                    // another try only when it took a newer token since this
+                    // source loaded.
+                    reloads = await DirectConnections.shared.refreshAuthorization()
+                        != self.gatewayAuthorizationGeneration
+                    try self.requireCurrentStreamLoad(recoveryGeneration)
+                } else {
+                    reloads = AetherAuthenticationRecoveryPolicy.shouldReload(
+                        failedHeaders: failedHeaders,
+                        refreshedHeaders: streamRequest.headers
+                    )
+                }
+                guard reloads else {
                     Self.logger.warning(
                         "Protocol V3 media credential did not change; using bounded route recovery"
                     )
@@ -2954,13 +3004,13 @@ class PlayerViewModel {
                 self.bufferingReloadEpoch = self.activeAetherLoadEpoch
                 shouldFallbackToReplan = false
                 Self.logger.info(
-                    "Protocol V3 media credential reload succeeded for plan \(planId, privacy: .public)"
+                    "Protocol V3 \(reopensDirectPlan ? "Direct plan reopen" : "media credential reload", privacy: .public) succeeded for plan \(planId, privacy: .public)"
                 )
             } catch is CancellationError {
                 shouldFallbackToReplan = false
             } catch {
                 Self.logger.error(
-                    "Protocol V3 media credential reload failed; using bounded route recovery: \(MediaLogRedactor.sanitize(error), privacy: .public)"
+                    "Protocol V3 \(reopensDirectPlan ? "Direct plan reopen" : "media credential reload", privacy: .public) failed; using bounded route recovery: \(MediaLogRedactor.sanitize(error), privacy: .public)"
                 )
             }
         }
@@ -3403,6 +3453,9 @@ class PlayerViewModel {
             // The plan now owns the session, with the subtitle it asked for.
             var adoptedPlan = false
             var refusedSubtitlePick = false
+            // The plan a rollback restored is a Direct plan whose gateway
+            // open ended when the abandoned plan was opened.
+            var restoredDirectPlanEnded = false
             defer {
                 if let subtitlePick, !refusedSubtitlePick {
                     self.settleSubtitlePick(subtitlePick, adopted: adoptedPlan)
@@ -3443,6 +3496,15 @@ class PlayerViewModel {
                         classification: recovery.classification,
                         message: recovery.message
                     )
+                } else if restoredDirectPlanEnded,
+                          currentStreamLoadGeneration == self.streamLoadGeneration,
+                          self.beginProtocolV3AuthenticationReload(
+                              fallbackClassification: "network_degraded",
+                              fallbackMessage: "The restored plan's direct path could not be reopened.", // i18n-ignore: English data: logged or sent to the server (D44)
+                              reopensDirectPlan: true
+                          ) {
+                    // The plan that keeps playing gets live URLs again; that
+                    // reload drains what is still queued.
                 } else if let restore = self.deferredBufferingRestore {
                     self.deferredBufferingRestore = nil
                     self.issueBufferingReplan(restore)
@@ -3495,7 +3557,12 @@ class PlayerViewModel {
                     bandwidthEstimateKbps: requestedEstimateKbps,
                     bandwidthEstimateSource: bandwidthEstimateSource,
                     learnedLimit: learnedLimit,
-                    observedThroughputKbps: observedThroughputKbps
+                    observedThroughputKbps: observedThroughputKbps,
+                    // A change the viewer asked for (a track, a quality, an
+                    // output) reads the transport afresh. What the app starts
+                    // itself keeps the transport of the plan it replaces.
+                    mediaTransport: trackTarget != nil || subtitlePick != nil || viewerQualityChange
+                        || classification == "output_route_changed" ? self.mediaTransportChoice : nil
                 ) else {
                     if self.reconnectCycle.isActive {
                         // No session left to replan: start a new one.
@@ -3625,6 +3692,10 @@ class PlayerViewModel {
                 self.knownExternalSubtitles = self.pendingExternalSubtitles
                 self.currentTime = self.movieTime(for: prepared.session)
                 try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
+                // The server planned Direct and the direct path cannot carry
+                // the plan. It is never fetched on the regular stack: as a
+                // failed load, it is replanned onto the regular path.
+                if prepared.protocolV3?.directPlanNotRunnable == true { throw PlaybackPlanNotRunnable() }
                 guard let streamRequest = await self.makeStreamRequest(
                     session: prepared.session,
                     additionalHeaders: prepared.protocolV3?.plan.stream.headers ?? [:],
@@ -3632,9 +3703,10 @@ class PlayerViewModel {
                         PlaybackProtocolV3.headerAuthenticatedMediaFeature
                     ) == true,
                     allowsAuthorizedMediaOrigins:
-                        prepared.protocolV3?.negotiatedAuthorizedMediaOrigins == true
+                        prepared.protocolV3?.negotiatedAuthorizedMediaOrigins == true,
+                    route: prepared.protocolV3?.route
                 ) else {
-                    throw AetherLoadSpec.ValidationError.invalidStreamURL(prepared.session.streamUrl)
+                    throw Self.invalidStreamURL(prepared.session, route: prepared.protocolV3?.route)
                 }
                 try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
                 self.resolvedServerUrl = streamRequest.serverUrl
@@ -3690,7 +3762,8 @@ class PlayerViewModel {
                     _ = self.disposeAetherPlayback()
                 }
                 if let uncommittedPrepared {
-                    await self.sessionBridge.rollbackPendingProtocolV3Transition(uncommittedPrepared)
+                    restoredDirectPlanEnded = await self.sessionBridge
+                        .rollbackPendingProtocolV3Transition(uncommittedPrepared)
                 }
                 if currentStreamLoadGeneration == self.streamLoadGeneration {
                     restorePriorReplanState()
@@ -3746,7 +3819,8 @@ class PlayerViewModel {
                             return
                         }
                     }
-                    await self.sessionBridge.rollbackPendingProtocolV3Transition(uncommittedPrepared)
+                    restoredDirectPlanEnded = await self.sessionBridge
+                        .rollbackPendingProtocolV3Transition(uncommittedPrepared)
                 }
                 if currentStreamLoadGeneration == self.streamLoadGeneration {
                     restorePriorReplanState()
@@ -3924,6 +3998,9 @@ class PlayerViewModel {
         }
         if let failure = error as? AetherPlaybackController.EmbeddedSubtitleSelectionError {
             return (true, "subtitle_embedded_failed", failure.localizedDescription)
+        }
+        if error is PlaybackPlanNotRunnable {
+            return (true, "network_degraded", "The direct path could not carry the plan.") // i18n-ignore: English data: logged or sent to the server (D44)
         }
         if let loadFailure = error as? AetherPlaybackController.LoadFailure {
             let failure = loadFailure.failure
@@ -5155,7 +5232,10 @@ class PlayerViewModel {
         )
         let spec: AetherLoadSpec
         if let v3 = prepared.protocolV3 {
-            let resolvesRequestCredentials = v3.serverFeatures.contains(PlaybackProtocolV3.headerAuthenticatedMediaFeature)
+            // A plan on the Direct gateway needs no credentials from the
+            // player at all: the gateway holds the media authorization.
+            let resolvesRequestCredentials = !streamRequest.isGateway
+                && v3.serverFeatures.contains(PlaybackProtocolV3.headerAuthenticatedMediaFeature)
                 && AetherAuthenticationRecoveryPolicy.resolvesRequestCredentials(
                     delivery: v3.plan.delivery,
                     hasVideo: v3.plan.effectiveRecipe.videoCodec != nil
@@ -5257,9 +5337,12 @@ class PlayerViewModel {
                 subtitleRequestAuthorization: subtitleRequestAuthorization,
                 // Subtitle artifacts, inventory sidecars and font bundles stay
                 // relative API-origin routes even when the media itself moved
-                // to a proxy, so this resolver never accepts absolute URLs.
+                // to a proxy, so this resolver never accepts absolute URLs. A
+                // plan on the Direct gateway names them on the gateway too,
+                // and nothing else is accepted for it.
                 resolveURL: { raw in
-                    StreamRequest.resolve(
+                    if streamRequest.isGateway { return PlaybackGatewayURL.admit(raw) }
+                    return StreamRequest.resolve(
                         rawURL: raw,
                         serverURL: streamRequest.serverUrl,
                         additionalHeaders: [:],
@@ -5356,6 +5439,12 @@ class PlayerViewModel {
         isLoadingSubtitles = false
         bufferingProgress = nil
         scrubPreviewProvider.endSession()
+        // A gateway plan plays loopback URLs no receiver can reach, so it is
+        // never handed to AirPlay.
+        aetherPlaybackController.holdsGatewayPlan = streamRequest.isGateway
+        if streamRequest.isGateway {
+            gatewayAuthorizationGeneration = DirectConnections.shared.authorizationGeneration
+        }
         let loadEpoch = aetherPlaybackController.beginLoad(
             spec,
             shouldPlayWhenReady: shouldPlayWhenReady
@@ -7008,9 +7097,10 @@ class PlayerViewModel {
                         PlaybackProtocolV3.headerAuthenticatedMediaFeature
                     ) == true,
                     allowsAuthorizedMediaOrigins:
-                        prepared.protocolV3?.negotiatedAuthorizedMediaOrigins == true
+                        prepared.protocolV3?.negotiatedAuthorizedMediaOrigins == true,
+                    route: prepared.protocolV3?.route
                 ) else {
-                    throw AetherLoadSpec.ValidationError.invalidStreamURL(session.streamUrl)
+                    throw Self.invalidStreamURL(session, route: prepared.protocolV3?.route)
                 }
                 try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
                 guard currentFreshLoadGeneration == self.freshLoadGeneration else {
@@ -7222,7 +7312,8 @@ class PlayerViewModel {
                 watchPartyPreparation: preparation,
                 pinsVersion: request.pinsVersion,
                 startsAtFirstPart: request.startsAtFirstPart,
-                prefetchedWatchDetail: prefetchedDetail
+                prefetchedWatchDetail: prefetchedDetail,
+                mediaTransport: self.mediaTransportChoice
             )
         }
         guard let timeout else {
@@ -10816,13 +10907,103 @@ class PlayerViewModel {
     }
 
 
+    /// The error for a stream URL the player refuses. A gateway URL holds
+    /// its plan's token, so the error never carries one: this error's text
+    /// reaches the screen, the diagnostics and another device's remote.
+    private static func invalidStreamURL(_ session: PlaybackSessionResponse, route: PlaybackPlanRoute?) -> Error {
+        AetherLoadSpec.ValidationError.invalidStreamURL(route?.usesGateway == true ? "" : session.streamUrl)
+    }
+
+    /// The transport a start, or a replan the viewer asked for, may take. A
+    /// Watch Party's media stays on the regular path, and so does media an
+    /// AirPlay receiver is playing: a receiver cannot reach the gateway.
+    private var mediaTransportChoice: PlaybackTransportChoice {
+        isWatchPartyPlayback || Self.audioRouteIsAirPlay ? .fixed(.regular) : .advised
+    }
+
+    private static var audioRouteIsAirPlay: Bool {
+        #if os(iOS) || os(tvOS)
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        #else
+        false
+        #endif
+    }
+
+    /// The playing plan's route changed: names this player to the Direct
+    /// connections client as the holder of a gateway plan, so the client's
+    /// actions for the plan arrive here, and moves the background claim.
+    private func directRouteChanged() {
+        if let route = activePreparedProtocolV3?.route, route.usesGateway {
+            DirectConnections.shared.setPlayer(of: route) { [weak self] action in
+                self?.handleDirectPlanAction(action, planID: route.planID)
+            }
+        }
+        syncDirectBackgroundMedia()
+    }
+
+    /// Keeps the Direct gateway up in the background for as long as this
+    /// player means to play a gateway plan there (audio, or Picture in
+    /// Picture). Without the claim the gateway closes when the app leaves
+    /// the foreground, and the plan is opened again on return.
+    private func syncDirectBackgroundMedia() {
+        let route = activePreparedProtocolV3?.route
+        let plays = !isDisposed && route?.usesGateway == true
+            && aetherPlaybackController.shouldPlayWhenReady && !aetherPlaybackController.isTransportInterrupted
+        let claimed = plays ? route : nil
+        guard claimed != backgroundMediaRoute else { return }
+        DirectConnections.shared.moveBackgroundMedia(from: backgroundMediaRoute, to: claimed)
+        backgroundMediaRoute = claimed
+    }
+
+    /// Does what the Direct connections client asks for the playing plan
+    /// (contract v1, step 8).
+    private func handleDirectPlanAction(_ action: PlaybackPlanAction, planID: String) {
+        guard !isDisposed, let protocolV3 = activePreparedProtocolV3,
+              protocolV3.plan.planId == planID, protocolV3.route?.usesGateway == true else { return }
+        Self.logger.info("Direct connections asked the player to \(String(describing: action), privacy: .public)")
+        switch action {
+        case .replan:
+            // The direct path no longer carries the plan. The request names
+            // the transport the action gives (``PlaybackTransportChoice/recovery``).
+            recoverFailedProtocolV3Item(
+                classification: "network_degraded",
+                message: "The direct path stopped carrying the plan." // i18n-ignore: English data: logged or sent to the server (D44)
+            )
+        case .stop:
+            progressTask?.cancel()
+            let failure = DirectOnlyUnavailable()
+            finalizeTerminalPlaybackError(
+                Self.diagnosticMessage(for: failure), displayMessage: failure.localizedDescription)
+        case .reopen:
+            if !beginProtocolV3AuthenticationReload(
+                fallbackClassification: "network_degraded",
+                fallbackMessage: "The direct path's gateway moved and the plan could not be reopened.", // i18n-ignore: English data: logged or sent to the server (D44)
+                reopensDirectPlan: true
+            ) {
+                // A replan or a load is in progress, and it ends on new URLs
+                // or fails on the old ones; either way the plan is replaced.
+                Self.logger.info("Direct plan reopen left to the transition in progress")
+            }
+        }
+    }
+
     private func makeStreamRequest(
         session: PlaybackSessionResponse,
         additionalHeaders: [String: String] = [:],
         requiresHeaderAuthenticatedMedia: Bool = false,
-        allowsAuthorizedMediaOrigins: Bool = false
+        allowsAuthorizedMediaOrigins: Bool = false,
+        route: PlaybackPlanRoute? = nil
     ) async -> StreamRequest? {
         let owner = await TokenStore.shared.captureOrdinaryRequestAuth()
+        if route?.usesGateway == true {
+            // The Direct gateway sends the media authorization itself: the
+            // plan's loopback URL takes no credential and no header.
+            return StreamRequest.gateway(
+                rawURL: session.streamUrl,
+                serverURL: owner?.account.serverURL ?? "",
+                capturedAuth: owner
+            )
+        }
         let serverUrl: String
         let token: String?
         if let owner {

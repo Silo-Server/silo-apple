@@ -12,12 +12,30 @@ struct StreamRequest {
     /// stays the saved address: it owns the credentials and every subtitle
     /// and font route.
     var localRoute: LocalRoute? = nil
+    /// `url` is the Direct gateway's loopback URL for an opened plan
+    /// (``PlaybackGatewayURL``). The gateway sends the media authorization,
+    /// so the request carries no credential and no header, never takes the
+    /// Local route, and its URL is never logged or shown.
+    var isGateway = false
+
+    /// The request for a plan the Direct connections client routes through
+    /// its gateway. Nil unless `rawURL` has the gateway's exact shape.
+    static func gateway(
+        rawURL: String, serverURL: String, capturedAuth: CapturedOrdinaryRequestAuth?
+    ) -> StreamRequest? {
+        guard let url = PlaybackGatewayURL.admit(rawURL) else { return nil }
+        let normalizedServer = serverURL
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return StreamRequest(url: url, headers: [:], serverUrl: normalizedServer, capturedAuth: capturedAuth,
+                             isGateway: true)
+    }
 
     /// This request with its media moved to `route`'s local origin, when the
     /// route belongs to the credential owner's server and the media is on the
     /// saved origin. A proxy-node origin or a local file stays as it is.
     func routed(over route: LocalRoute?) -> StreamRequest {
-        guard let route, localRoute == nil,
+        guard let route, localRoute == nil, !isGateway,
               let owner = capturedAuth, owner.account.serverId == route.serverID,
               LocalRoute.origin(of: serverUrl) == route.savedOrigin,
               let local = route.localURL(for: url) else { return self }

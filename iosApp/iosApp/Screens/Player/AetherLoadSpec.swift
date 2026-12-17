@@ -457,7 +457,7 @@ struct AetherLoadSpec {
         }
         guard let sourceURL = sourceURLOverride ?? resolvedPlanSourceURL,
               ["http", "https", "file"].contains(sourceURL.scheme?.lowercased() ?? "") else {
-            throw ValidationError.invalidStreamURL(plan.stream.url)
+            throw ValidationError.invalidStreamURL(PlaybackGatewayURL.redacted(plan.stream.url))
         }
         let timeline = try PlaybackTimelineMapper(validating: plan.timeline)
         // `StreamRequest` adds the current Silo bearer to the plan-provided
@@ -500,7 +500,7 @@ struct AetherLoadSpec {
             }
             guard let artifactURL = resolvedArtifactURL,
                   ["http", "https", "file"].contains(artifactURL.scheme?.lowercased() ?? "") else {
-                throw ValidationError.invalidSubtitleArtifactURL(artifact.url)
+                throw ValidationError.invalidSubtitleArtifactURL(PlaybackGatewayURL.redacted(artifact.url))
             }
             // One shared resolution order for the selected row; see
             // `PlaybackV3Plan.selectedSubtitleInventoryItem`.
@@ -565,7 +565,7 @@ struct AetherLoadSpec {
         if let item = plan.selectedSubtitleInventoryItem, let value = item.fontBundleUrl {
             let url = resolveURL.map { $0(value) } ?? URL(string: value)
             guard let url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") else {
-                throw ValidationError.invalidSubtitleArtifactURL(value)
+                throw ValidationError.invalidSubtitleArtifactURL(PlaybackGatewayURL.redacted(value))
             }
             var request = URLRequest(url: url)
             request.allHTTPHeaderFields = Self.subtitleRequestHeaders(
