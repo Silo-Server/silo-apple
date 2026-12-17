@@ -620,6 +620,7 @@ enum TVSettingsDetailFocus: Hashable {
     case playbackMaxBitrate
     case playbackBufferingQualityMode
     case playbackLearnedLimitReset
+    case playbackConnectionPath
     case playbackConnectionSpeedTest
     case playbackAudioLanguage
     case playbackBufferAhead

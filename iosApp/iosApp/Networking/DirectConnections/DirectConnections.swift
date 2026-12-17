@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import OSLog
 import SiloDirect
 
@@ -16,6 +17,7 @@ import SiloDirect
 /// server its `server_id` from the identity read; a refresh asks for whichever
 /// is missing once, and playback stays on the regular path until then.
 @MainActor
+@Observable
 final class DirectConnections {
     static let shared = DirectConnections()
 
@@ -52,7 +54,10 @@ final class DirectConnections {
         var makeEngine: @Sendable (_ baseURL: URL, _ deviceID: String, _ storageKey: String) async throws
             -> any DirectConnectionsEngine
         var deviceID: @MainActor () -> String
-        var connectionPath: @MainActor () -> SiloDirect.ConnectionPath
+        /// The account's Connection path on this device, and where a new
+        /// choice is kept.
+        var connectionPath: @MainActor (DirectConnectionsCoordinator.Pair) -> DirectConnectionPath
+        var saveConnectionPath: @MainActor (DirectConnectionPath, DirectConnectionsCoordinator.Pair) -> Void
         /// Whether the Local route to the server `ServerEntry.id` names is in
         /// use now.
         var localRouteActive: @MainActor (_ registryServerID: String) -> Bool
@@ -137,7 +142,7 @@ final class DirectConnections {
             // request runs.
             guard case .identified(pair, _) = await environment.resolve(),
                   let coordinator = await coordinator(for: pair) else { return }
-            await coordinator.setConnectionPath(environment.connectionPath())
+            await coordinator.setConnectionPath(environment.connectionPath(pair))
             await coordinator.setLocalRoute(environment.localRouteActive(pair.registryServerID))
             await coordinator.setCapability(document)
         }
@@ -221,6 +226,49 @@ final class DirectConnections {
                   case .identified(coordinator.pair, _) = await self.environment.resolve() else { return }
             await coordinator.noteIntent(intent)
         }
+    }
+
+    // MARK: - Connection path
+
+    /// Whether the settings screens offer the Connection path choice: the
+    /// server offers Direct to the account in use, or the account is set to
+    /// Direct only on this device, so it can always be set back.
+    var offersConnectionPath: Bool {
+        guard let coordinator else { return false }
+        return coordinator.isOffered || coordinator.connectionPath == .directOnly
+    }
+
+    /// The Connection path of the account in use on this device.
+    var connectionPath: DirectConnectionPath { coordinator?.connectionPath ?? .automatic }
+
+    /// The server refused to enroll this device because the account holds
+    /// the most devices it may.
+    var deviceLimitReached: Bool { coordinator?.deviceLimitReached ?? false }
+
+    /// Saves the choice of the account in use and hands it to its client,
+    /// which enrolls the device again with it. Returns once the server holds
+    /// that enrollment (or a short wait has passed), so a start that follows
+    /// is advised and planned for the new choice.
+    func setConnectionPath(_ path: DirectConnectionPath) async {
+        guard let coordinator else {
+            // No client to tell: the choice is still kept for the account.
+            if case .identified(let pair, _) = await environment.resolve() {
+                environment.saveConnectionPath(path, pair)
+            }
+            return
+        }
+        guard coordinator.connectionPath != path else { return }
+        environment.saveConnectionPath(path, coordinator.pair)
+        await coordinator.setConnectionPath(path)
+        await coordinator.waitUntilEnrolled(with: path)
+    }
+
+    /// Whether `owner`'s account is set to Direct only on this device. Such
+    /// a device plays over the direct path or the Local route and nothing
+    /// else; the player checks each load, since the client raises no action
+    /// for a regular plan (contract v1, step 7.5).
+    func isDirectOnly(for owner: CapturedOrdinaryRequestAuth) -> Bool {
+        coordinator(serving: owner)?.connectionPath == .directOnly
     }
 
     // MARK: - Playback
@@ -418,9 +466,8 @@ extension DirectConnections.Environment {
             try await SiloDirectClient(baseURL: baseURL, deviceID: deviceID, storageKey: storageKey)
         },
         deviceID: { AppleDeviceIdentity.current.id },
-        // The Connection path setting arrives with its settings row; until
-        // then every device is Automatic.
-        connectionPath: { .automatic },
+        connectionPath: { DirectConnectionPathStore().path(for: $0) },
+        saveConnectionPath: { DirectConnectionPathStore().set($0, for: $1) },
         localRouteActive: { LocalRoute.active?.serverID == $0 }
     )
 }

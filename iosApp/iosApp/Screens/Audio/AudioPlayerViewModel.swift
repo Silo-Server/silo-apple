@@ -961,9 +961,14 @@ final class AudioPlayerViewModel {
                 clientCapabilities: snapshot.capabilities,
                 clientPlaybackContext: snapshot.context
             )
+            // Audiobooks play on the regular path from the saved address,
+            // never over the direct path or the Local route, so a
+            // Direct-only device does not play them.
+            guard await !DirectConnections.shared.isDirectOnly(for: authority.owner) else {
+                throw DirectOnlyUnavailable()
+            }
             // One identical resend after a transport failure: the server
-            // replays the attempt instead of starting it twice. Audiobooks
-            // stay on the regular path.
+            // replays the attempt instead of starting it twice.
             return (playbackAttemptId, authority,
                     try await authority.start(request, transport: .fixed(.regular)).decision)
         }

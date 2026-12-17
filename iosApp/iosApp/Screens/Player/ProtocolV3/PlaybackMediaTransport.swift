@@ -86,7 +86,57 @@ struct OpenedPlaybackPlan: Sendable {
 struct PlaybackPlanNotRunnable: Error, Equatable {}
 
 /// A Direct-only device cannot play now: no Direct path and no Local route.
-struct DirectOnlyUnavailable: Error, Equatable {}
+/// The player says so and offers the switch to Automatic.
+struct DirectOnlyUnavailable: LocalizedError, Equatable {
+    var errorDescription: String? { AppLanguage.string(.playerErrorDirectUnavailable) }
+
+    /// Whether `error` ends playback because the device is set to Direct
+    /// only: this error, or, on such a device, the server's answer that no
+    /// route satisfies its routing rules. The server gives that answer for
+    /// rules the Connection path has no part in, so on an Automatic device
+    /// it is an ordinary failure, which the switch would not change.
+    static func isCause(of error: Error, onDirectOnlyDevice: Bool) -> Bool {
+        error is DirectOnlyUnavailable
+            || (onDirectOnlyDevice && (error as? PlaybackV3TerminalFailure)?.reason == "routing_policy_unsatisfied")
+    }
+}
+
+extension PlaybackTransportChoice {
+    /// The transport a start, or a replan the viewer asked for, may take. A
+    /// Watch Party's media stays on the regular path. So does media that an
+    /// AirPlay receiver may take over: the receiver fetches it itself and
+    /// cannot reach the gateway. A Direct-only device has no regular path to
+    /// give the receiver, so it keeps the advice and plays on the device.
+    static func forStart(watchParty: Bool, airPlayRoute: Bool, directOnly: Bool) -> Self {
+        watchParty || (airPlayRoute && !directOnly) ? .fixed(.regular) : .advised
+    }
+}
+
+/// How a playing plan's media travels, for the playback stats (contract v1,
+/// step 11): from the plan's own route, never from what the client could
+/// reach now.
+enum PlaybackConnectionPathLabel: Equatable, Sendable {
+    case direct
+    case local
+    case regular
+
+    /// The label of a plan with `route`, whose media `usesLocalRoute`.
+    init(route: PlaybackPlanRoute, usesLocalRoute: Bool) {
+        if route.mediaTransport == .direct {
+            self = .direct
+        } else {
+            self = usesLocalRoute ? .local : .regular
+        }
+    }
+
+    var text: LocalizedStringResource {
+        switch self {
+        case .direct: .playerStatsConnectionPathDirect
+        case .local: .playerStatsConnectionPathLocal
+        case .regular: .playerStatsConnectionPathRegular
+        }
+    }
+}
 
 /// The Direct connections client for the account closed, as at sign-out.
 struct DirectConnectionsClosed: Error, Equatable {}

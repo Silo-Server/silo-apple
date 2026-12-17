@@ -596,6 +596,32 @@ final class SettingsViewModel {
         }
     }
 
+    // MARK: Connection path
+
+    static let connectionPathTitle: LocalizedStringResource = .settingsManifestPlaybackConnectionPathLabel
+    static let connectionPathDescription: LocalizedStringResource = .settingsManifestPlaybackConnectionPathDescription
+    static let directDeviceLimitMessage: LocalizedStringResource = .errorDirectDeviceLimit
+
+    /// Whether Playback settings offer the Connection path choice: the
+    /// server offers Direct connections to the account in use, or the
+    /// account is set to Direct only on this device.
+    @MainActor
+    var showsConnectionPath: Bool { DirectConnections.shared.offersConnectionPath }
+
+    /// The account's Connection path on this device.
+    @MainActor
+    var connectionPath: DirectConnectionPath { DirectConnections.shared.connectionPath }
+
+    @MainActor
+    func selectConnectionPath(_ path: DirectConnectionPath) {
+        Task { await DirectConnections.shared.setConnectionPath(path) }
+    }
+
+    /// The server refused to enroll this device for Direct connections
+    /// because the account holds the most devices it may.
+    @MainActor
+    var directDeviceLimitReached: Bool { DirectConnections.shared.deviceLimitReached }
+
     // MARK: Connection speed
 
     /// The server advertises `connection_speed_v1`: Playback settings show a
