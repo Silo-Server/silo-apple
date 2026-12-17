@@ -1697,6 +1697,9 @@ private struct TVSeriesSeasonRow: View {
 
     @Namespace private var focusNamespace
     @FocusState private var focusedId: String?
+    /// The tab focus last rested on. A run or Fold tab selects no season,
+    /// so coming back to the row returns to it until the selection changes.
+    @State private var lastFocusedId: String?
     @State private var presentedFocusedId: String?
     @State private var focusAppearanceTask: Task<Void, Never>?
     @State private var hasPositioned = false
@@ -1747,13 +1750,15 @@ private struct TVSeriesSeasonRow: View {
             .scrollClipDisabled()
             .focusScope(focusNamespace)
             .focusSection()
-            .defaultFocus($focusedId, selectedId, priority: .userInitiated)
+            .defaultFocus($focusedId, returnFocusId, priority: .userInitiated)
             .onAppear {
                 guard scrollSelection.seasonId != nil else { return }
                 proxy.scrollTo(selectedId, anchor: .center)
                 hasPositioned = true
             }
             .onChange(of: selectedId) { _, newId in
+                // A new selection, from this row or the rail, is where the row returns.
+                lastFocusedId = nil
                 // A click activates immediately, before the focus-paint dwell
                 // finishes. Promote that one focused tab without allowing an
                 // independently cached highlight to survive on the old tab.
@@ -1779,6 +1784,7 @@ private struct TVSeriesSeasonRow: View {
                 }
             }
             .onChange(of: focusedId) { _, id in
+                if let id { lastFocusedId = id }
                 updateFocusAppearance(for: id)
                 onFocusChange(id)
             }
@@ -1797,6 +1803,13 @@ private struct TVSeriesSeasonRow: View {
                 presentedFocusedId = nil
             }
         }
+    }
+
+    /// Where focus lands when it comes back to the row: the tab it left,
+    /// while that tab is still there, else the selected season.
+    private var returnFocusId: String {
+        guard let lastFocusedId, tabs.contains(where: { $0.id == lastFocusedId }) else { return selectedId }
+        return lastFocusedId
     }
 
     private func select(_ tab: Tab, proxy: ScrollViewProxy) {

@@ -180,9 +180,14 @@ final class SeasonGapTests: XCTestCase {
         profileToken: nil
     )
 
-    /// 10 December 2026, noon, in the test's calendar.
-    private static var today: Date {
-        Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12))!
+    /// 10 December 2026, noon, in the device's time zone. Gregorian, as
+    /// the wire date is, whatever calendar the device uses.
+    private static var today: Date { day(10) }
+
+    private static func day(_ day: Int) -> Date {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = .current
+        return gregorian.date(from: DateComponents(year: 2026, month: 12, day: day, hour: 12))!
     }
 
     /// The list is read in the page's library as of the device's local date,
@@ -195,6 +200,34 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "missing-2", "upcoming-3"])
         await store.loadUnavailableSeasons(seriesId: "series-pitt", libraryId: 8, today: Self.today)
         XCTAssertEqual(calls.calls, ["series-pitt 7 2026-12-10", "series-pitt 8 2026-12-10"])
+    }
+
+    /// A new local day reads the list again for that day: an upcoming
+    /// season can be missing by then. A failed read keeps the entries, and
+    /// the same day asks nothing again.
+    func testANewLocalDayReadsTheSeasonsListAgain() async {
+        let calls = ListCalls()
+        var list = Self.pittUnavailable
+        var fails = false
+        let store = seasonsStore(list: {
+            if fails { throw URLError(.timedOut) }
+            return list
+        }, calls: calls)
+        await store.loadUnavailableSeasons(seriesId: "series-pitt", libraryId: 7, today: Self.today)
+        await store.refreshDay(at: Self.today)
+        XCTAssertEqual(calls.calls, ["series-pitt 7 2026-12-10"])
+
+        list = [Self.missing(2, aired: 15), Self.missing(3, aired: 1)]
+        await store.refreshDay(at: Self.day(11))
+        XCTAssertEqual(calls.calls, ["series-pitt 7 2026-12-10", "series-pitt 7 2026-12-11"])
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "run:2,3"])
+
+        fails = true
+        await store.refreshDay(at: Self.day(12))
+        await store.loadUnavailableSeasons(seriesId: "series-pitt", libraryId: 7, today: Self.day(12))
+        XCTAssertEqual(calls.calls.count, 3)
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "run:2,3"])
+        XCTAssertTrue(store.unavailableSeasonsSettled)
     }
 
     /// A server without the seasons list, or a list that fails, leaves the
@@ -817,6 +850,52 @@ final class SeasonGapTests: XCTestCase {
         // Coming back to the season reads its request state.
         await load(store, Self.missing(2, aired: 2))
         XCTAssertEqual(stateReads.calls, ["missing-2"])
+    }
+
+    /// After an offline capability probe, a season whose gaps load reads its
+    /// request state without waiting for the picker's retried list.
+    func testAPickerRetryDoesNotHoldTheSeasonsRequestState() async {
+        let stateReads = ListCalls()
+        let listGate = SeasonReadGate()
+        var online = false
+        var listStarted = false
+        let aired = (1...2).map { Self.episode("s2e\($0)", season: 2, number: $0, airDate: "2026-01-08") }
+        let requests = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true, missingSeasonsRequestable: true)
+        })
+        let store = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                support: {
+                    guard online else { throw URLError(.timedOut) }
+                    return .all
+                },
+                unavailableEpisodes: { _, _ in aired },
+                requestState: { id, _ in
+                    stateReads.calls.append(id)
+                    throw CancellationError()
+                },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true },
+                unavailableSeasons: { _, _, _ in
+                    listStarted = true
+                    await listGate.wait()
+                    return [Self.missing(2, aired: 2)]
+                }
+            ),
+            requests: requests
+        )
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+        XCTAssertTrue(store.unavailableSeasons.isEmpty)
+
+        online = true
+        let loading = Task { await load(store, Self.missing(2, aired: 2)) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !listStarted || stateReads.calls.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertEqual(stateReads.calls, ["missing-2"])
+        XCTAssertTrue(store.unavailableSeasons.isEmpty, "The picker's list is still held")
+        await listGate.open()
+        await loading.value
+        XCTAssertEqual(store.unavailableSeasons.map(\.contentId), ["missing-2"])
     }
 
     /// A caller that leaves while the Requests status is still being asked

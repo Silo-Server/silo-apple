@@ -546,6 +546,8 @@ final class EpisodeGapsStore {
     private var pickerScope: PickerScope?
     /// The capability probe failed before the picker could ask for its list.
     private var interruptedPickerDate: Date?
+    /// The local day (`YYYY-MM-DD`) the picker's list was last read for.
+    private var pickerDate: String?
     /// The page's read of that series' unavailable seasons while it is
     /// under way. Every caller for the series waits for it; a caller
     /// leaving does not cancel it.
@@ -736,6 +738,7 @@ final class EpisodeGapsStore {
     /// the season without gap cards; the real episodes are never affected.
     func load(_ season: EpisodeGapsSeason) async {
         guard !Task.isCancelled else { return }
+        var pickerRetry: Task<Void, Never>?
         seriesTmdbId = season.seriesTmdbId
         interruptedProbes[season.contentId] = nil
         if let loaded = seasons[season.contentId] {
@@ -753,12 +756,16 @@ final class EpisodeGapsStore {
             }
             if support != nil, let date = interruptedPickerDate, let scope, scope == pickerScope,
                scope.libraryId == season.libraryId, scope.owner == requestIdentity() {
-                await loadUnavailableSeasons(seriesId: scope.seriesId, libraryId: scope.libraryId, today: date)
+                // The picker's list is a separate read: the season's
+                // request state does not wait for it.
+                pickerRetry = startUnavailableSeasonsRead(seriesId: scope.seriesId, libraryId: scope.libraryId, today: date)
             }
         }
         // A caller that left keeps the shared read's answer but asks no more.
-        guard !Task.isCancelled, support?.episodes == true, seasons[season.contentId] != nil else { return }
-        await retryRequestState(for: season.contentId)
+        if !Task.isCancelled, support?.episodes == true, seasons[season.contentId] != nil {
+            await retryRequestState(for: season.contentId)
+        }
+        await pickerRetry?.value
     }
 
     /// Reads `season`'s gaps, or waits for the read of it under way: a
@@ -801,7 +808,13 @@ final class EpisodeGapsStore {
         let day = Calendar.current.startOfDay(for: date)
         guard day != currentDay else { return }
         currentDay = day
+        // An upcoming season in the picker can be missing on the new day.
+        var pickerRefresh: Task<Void, Never>?
+        if let scope = pickerScope, scope.owner == requestIdentity() {
+            pickerRefresh = startUnavailableSeasonsRead(seriesId: scope.seriesId, libraryId: scope.libraryId, today: date)
+        }
         await readRequestStates(only: Set(seasons.keys))
+        await pickerRefresh?.value
     }
 
     func resume(including seasonId: String?) async {
@@ -869,41 +882,55 @@ final class EpisodeGapsStore {
     }
 
     /// Reads the series' missing and upcoming seasons for the season picker,
-    /// as of the device's local date, once per page: back from another
-    /// page, it asks nothing again, and a view that comes back while the
-    /// read is under way waits for that read. A server without the list,
-    /// or a failed read, leaves the picker with the library's seasons.
+    /// as of the device's local date, once per page and local day: back from
+    /// another page on the same day, it asks nothing again, and a view that
+    /// comes back while the read is under way waits for that read. A server
+    /// without the list, or a failed read, leaves the picker with the
+    /// library's seasons.
     func loadUnavailableSeasons(seriesId: String, libraryId: Int?, today: Date = Date()) async {
+        await startUnavailableSeasonsRead(seriesId: seriesId, libraryId: libraryId, today: today)?.value
+    }
+
+    /// Starts the picker's read and returns it, or returns the read under
+    /// way (nil when the list already answers for this day). Another series,
+    /// profile or library, or an interrupted read, starts over. A new local
+    /// day reads again and keeps the current entries until the new list
+    /// arrives, or for the rest of the day if that read fails.
+    private func startUnavailableSeasonsRead(seriesId: String, libraryId: Int?, today: Date) -> Task<Void, Never>? {
         let scope = PickerScope(seriesId: seriesId, libraryId: libraryId, owner: requestIdentity())
-        guard pickerScope != scope || interruptedPickerDate != nil else {
-            await unavailableSeasonsRead?.value
-            return
-        }
-        // Nothing of another title's list carries over.
+        let date = Self.calendarDate(today)
+        let startsOver = pickerScope != scope || interruptedPickerDate != nil
+        guard startsOver || (unavailableSeasonsRead == nil && pickerDate != date) else { return unavailableSeasonsRead }
         unavailableSeasonsRead?.cancel()
         interruptedPickerDate = nil
-        unavailableSeasons = []
-        unavailableSeasonsSettled = false
-        unfoldedSeasonRuns = []
-        pickerScope = scope
+        if startsOver {
+            // Nothing of another title's list carries over.
+            unavailableSeasons = []
+            unavailableSeasonsSettled = false
+            unfoldedSeasonRuns = []
+            pickerScope = scope
+        }
+        pickerDate = date
         let read = Task { [service] in
-            var seasons: [UnavailableSeason] = []
+            var seasons: [UnavailableSeason]?
             let available = await probeSupport()?.seasons
             guard !Task.isCancelled, pickerScope == scope, scope.owner == requestIdentity() else { return }
             if available == true {
-                seasons = (try? await service.unavailableSeasons(seriesId, libraryId, Self.calendarDate(today))) ?? []
+                seasons = try? await service.unavailableSeasons(seriesId, libraryId, date)
             }
             // Another series replaced this read (and cancelled it).
             guard !Task.isCancelled, pickerScope == scope, scope.owner == requestIdentity() else { return }
             // Only a definitive capability answer consumes the page's one
             // list attempt. An episode retry can recover a shared probe.
             if available == nil { interruptedPickerDate = today }
-            unavailableSeasons = seasons
+            // Without an answer the list stays: empty when starting over,
+            // the previous day's on a new day.
+            if let seasons { unavailableSeasons = seasons }
             unavailableSeasonsSettled = true
             unavailableSeasonsRead = nil
         }
         unavailableSeasonsRead = read
-        await read.value
+        return read
     }
 
     /// `today` as the wire's `YYYY-MM-DD` in the device's time zone. The
