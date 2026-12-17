@@ -830,6 +830,55 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertFalse(model.hasMore)
     }
 
+    func testPagingQueuedByACancelledReloadRunsAfterTheNextOne() async throws {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: "c2"))
+        server.pages["c2"] = .success(.init(items: [item("b")], nextCursor: nil))
+        // Reads honour cancellation the way URLSession does.
+        let model = NotInterestedListModel(dependencies: .init(page: { cursor in
+            let result = try await server.read(cursor)
+            try Task.checkCancellation()
+            return result
+        }, clear: { _, _ in .skipped }))
+        await model.loadIfNeeded()
+
+        server.park("c2")
+        let loadMore = Task { await model.loadMore() }
+        try await server.waitUntilParked("c2")
+        // The pane's reload takes over the page read, then the pane goes away.
+        server.park(nil)
+        let reload = Task { await model.loadIfNeeded() }
+        try await server.waitUntilParked(nil)
+        reload.cancel()
+        server.release(nil)
+        await reload.value
+        server.release("c2")
+        await loadMore.value
+
+        // The pane comes back.
+        await model.loadIfNeeded()
+        XCTAssertEqual(ids(model), ["a", "b"], "the queued page must still be read")
+    }
+
+    func testAPaneThatLeftDuringAReloadSchedulesNoFollowUp() async throws {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        server.park(nil)
+        let reload = Task { await model.refresh() }
+        try await server.waitUntilParked(nil)
+        // An event asks for a follow-up, then the pane disappears.
+        await model.refresh()
+        model.cancelScheduledRefresh()
+        server.release(nil)
+        await reload.value
+        // Past the refresh debounce.
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(server.reads.count, 2, "a pane that left needs no follow-up read")
+    }
+
     func testSubtitleShowsYearAndKind() {
         AppLanguage.inEnglish {
             XCTAssertEqual(item("m").notInterestedSubtitle, "2001 · Movie")

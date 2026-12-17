@@ -43,6 +43,18 @@ struct TVNotInterestedSettingsPane: View {
                 prefetchIfNear(focus)
             }
         }
+        .onChange(of: retryControl) { old, new in
+            if let old, old != new { followRemovedRetry(old) }
+        }
+    }
+
+    /// The Retry the pane shows, if any.
+    private var retryControl: TVSettingsDetailFocus? {
+        switch model.phase {
+        case .failed: .notInterestedRetry
+        case .loaded where model.hasMore && model.loadMoreFailed: .notInterestedLoadMore
+        default: nil
+        }
     }
 
     @ViewBuilder
@@ -154,6 +166,17 @@ struct TVNotInterestedSettingsPane: View {
             target = lastFocus.isNotInterestedRestore ? .notInterestedRestore(neighbour) : .notInterestedOpen(neighbour)
         }
         self.lastFocus = target
+        moveFocus(target)
+    }
+
+    /// The focused Retry gave way to a row that can't take focus (loading,
+    /// or the end of the list): hand focus to the last row, or to the rail
+    /// when no row is left.
+    private func followRemovedRetry(_ control: TVSettingsDetailFocus) {
+        guard ownsFocus, lastFocus == control else { return }
+        if let current = detailFocus.wrappedValue, current != control { return }
+        let target = model.items.last.map { TVSettingsDetailFocus.notInterestedOpen($0.contentId) }
+        lastFocus = target
         moveFocus(target)
     }
 }

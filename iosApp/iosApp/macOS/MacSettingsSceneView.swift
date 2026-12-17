@@ -188,7 +188,10 @@ struct MacSettingsSceneView: View {
         }
         .task(id: sessionKey) { [key = sessionKey] in
             if key != notInterestedSession { notInterestedSession = nil }
-            guard key.isAuthenticated,
+            // A read sent while dispatch is held would go unanswered, and
+            // nothing asks again until the session changes.
+            guard key.isAuthenticated, !key.switching,
+                  await HTTPClient.shared.waitForRequestDispatchOpen(),
                   let supported = await SiloAPI.shared.notInterestedListSupported(),
                   !Task.isCancelled, key == sessionKey else { return }
             notInterestedSession = supported ? key : nil

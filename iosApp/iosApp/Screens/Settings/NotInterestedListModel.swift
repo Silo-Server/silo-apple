@@ -113,9 +113,11 @@ final class NotInterestedListModel {
         }
     }
 
+    /// The pane went away; its next appearance reloads anyway.
     func cancelScheduledRefresh() {
         scheduledRefresh?.cancel()
         scheduledRefresh = nil
+        refreshPending = false
     }
 
     func loadMore() async {
@@ -313,6 +315,9 @@ final class NotInterestedListModel {
             if phase != .loaded, !Self.isCancellation(error) { phase = .failed }
         }
         isReloading = false
+        // A cancelled reload belongs to a pane that went away. Queued paging
+        // would fail at once in this task; the next reload runs it instead.
+        guard !Task.isCancelled else { return }
         if loadMorePending {
             loadMorePending = false
             await loadMore()
