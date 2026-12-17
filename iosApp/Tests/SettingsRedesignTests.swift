@@ -1,0 +1,459 @@
+import XCTest
+@testable import Silo
+
+/// Unit tests covering the Native Settings Redesign contract safeguards across
+/// iOS, iPadOS, macOS, and tvOS (`gpt-1`..`gpt-17`).
+@MainActor
+final class SettingsRedesignTests: XCTestCase {
+
+    // MARK: - Scoped Playback Reset (`gpt-3`)
+
+    func testScopedPlaybackResetPreservesSubtitlesBrightnessSyncSpeedGravityOrientationAndHardware() async throws {
+        let harness = try PlayerSettingsHarness()
+        var customAppearance = SubtitleAppearance.default
+        customAppearance.fontSize = .xxlarge
+        customAppearance.fontColor = "#facc15"
+        let customBrightness = SubtitleBrightness(sdr: 75, hdr: 55, dolbyVision: 45)
+
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playbackPreferredQuality.rawValue,
+                value: .string("720p"),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playbackAutoSkipRecap.rawValue,
+                value: .bool(true),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleAppearance.rawValue,
+                value: try SettingJSONValue.encoding(customAppearance),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleBrightness.rawValue,
+                value: try SettingJSONValue.encoding(customBrightness),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playerSubtitleSyncMs.rawValue,
+                value: .int(-350),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playerPlaybackSpeed.rawValue,
+                value: .double(1.5),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playerVideoGravity.rawValue,
+                value: .string("stretch"),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playerOrientationMode.rawValue,
+                value: .string("rotateFreely"),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playerHdrEnabled.rawValue,
+                value: .bool(false),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playerDolbyVisionEnabled.rawValue,
+                value: .bool(false),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playerSeekCacheEnabled.rawValue,
+                value: .bool(false),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+        ]
+        await harness.settings.refreshFromServer()
+        XCTAssertTrue(harness.settings.hasPlaybackDeviceOverrides)
+
+        // After playback deletes succeed, the server still returns the untouched
+        // subtitle, sync, speed, gravity, orientation, and hardware rows.
+        let preservedRows = harness.transport.effective.filter { row in
+            guard let key = SettingKey(rawValue: row.key) else { return false }
+            return !SettingKey.playbackResetKeys.contains(key)
+                && !SettingKey.playerCellularQualitySettings.contains(key)
+        }
+        harness.transport.reset()
+        harness.transport.effective = preservedRows
+
+        await harness.settings.resetPlaybackDeviceOverrides()
+
+        let deletedKeys = Set(harness.transport.deletes())
+        let expectedPlaybackKeys = Set(
+            SettingKey.playbackResetKeys
+                + (PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : [])
+        )
+        XCTAssertEqual(deletedKeys, expectedPlaybackKeys)
+
+        let forbiddenKeys: [SettingKey] = [
+            .playbackSubtitleAppearance,
+            .playbackSubtitleBrightness,
+            .playerSubtitleSyncMs,
+            .playerPlaybackSpeed,
+            .playerVideoGravity,
+            .playerOrientationMode,
+            .playerHdrEnabled,
+            .playerDolbyVisionEnabled,
+            .playerSeekCacheEnabled,
+        ]
+        for key in forbiddenKeys {
+            XCTAssertFalse(deletedKeys.contains(key), "Playback reset must never delete \(key.rawValue)")
+        }
+
+        XCTAssertFalse(harness.settings.hasPlaybackDeviceOverrides)
+        XCTAssertEqual(harness.settings.preferredQualityResolution, "auto")
+        XCTAssertFalse(harness.settings.autoSkipRecap)
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceAppearanceOverride)
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
+        XCTAssertEqual(harness.settings.subtitleAppearance.fontSize, .xxlarge)
+        XCTAssertEqual(harness.settings.subtitleBrightness, customBrightness)
+        XCTAssertEqual(harness.settings.subtitleSyncMs, -350)
+        XCTAssertEqual(harness.settings.playbackSpeed, 1.5)
+        XCTAssertEqual(harness.settings.videoGravity, .stretch)
+        XCTAssertEqual(harness.settings.playerOrientationMode, .rotateFreely)
+        XCTAssertFalse(harness.settings.hdrEnabled)
+        XCTAssertFalse(harness.settings.dolbyVisionEnabled)
+    }
+
+    // MARK: - Theme Music Single-Control Dual-Key Write (`gpt-11`)
+
+    func testThemeMusicSetModeWritesBothKeysInOrderForOffOnceAndLoop() async {
+        let transport = FakeThemeMusicTransport()
+        let identity = HTTPRequestIdentity(
+            serverId: "server-1",
+            serverURL: "https://silo.example",
+            profileId: "profile-a",
+            clientFamily: "mobile"
+        )
+        let store = ThemeMusicPreferences(transport: transport, requestIdentity: { identity })
+        await store.refresh()
+
+        store.setMode(.once)
+        XCTAssertEqual(store.mode, .once)
+        await store.waitForPendingWrites()
+        XCTAssertEqual(transport.writes.map(\.key), [.uiThemeMusicEnabled, .uiThemeMusicLoop])
+        XCTAssertEqual(transport.writes.map(\.scope), [.profileDevice, .profileDevice])
+        XCTAssertEqual(transport.writes.map(\.value), [true, false])
+
+        let beforeLoop = transport.writes.count
+        store.setMode(.loop)
+        XCTAssertEqual(store.mode, .loop)
+        await store.waitForPendingWrites()
+        let loopWrites = Array(transport.writes.dropFirst(beforeLoop))
+        XCTAssertEqual(loopWrites.map(\.key), [.uiThemeMusicEnabled, .uiThemeMusicLoop])
+        XCTAssertEqual(loopWrites.map(\.scope), [.profileDevice, .profileDevice])
+        XCTAssertEqual(loopWrites.map(\.value), [true, true])
+
+        let beforeOff = transport.writes.count
+        store.setMode(.off)
+        XCTAssertEqual(store.mode, .off)
+        await store.waitForPendingWrites()
+        let offWrites = Array(transport.writes.dropFirst(beforeOff))
+        XCTAssertEqual(offWrites.map(\.key), [.uiThemeMusicEnabled, .uiThemeMusicLoop])
+        XCTAssertEqual(offWrites.map(\.scope), [.profileDevice, .profileDevice])
+        XCTAssertEqual(offWrites.map(\.value), [false, false])
+    }
+
+    // MARK: - Buffer Ahead Migration from Seek Cache (`gpt-15`)
+
+    func testLegacySeekCacheOffMigratesToMinimalFourSegmentsAndClearingRestoresAutomatic() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playerSeekCacheEnabled.rawValue,
+                value: .bool(false),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+        ]
+
+        await harness.settings.refreshFromServer()
+
+        XCTAssertEqual(harness.settings.bufferAhead, .minimal)
+        XCTAssertEqual(harness.settings.effectiveForwardBufferSegments, 4)
+
+        // Explicit choice away from `.minimal` clears legacy `seekCacheEnabled == false`
+        // so `.automatic` doesn't remain stuck at 4 segments.
+        harness.settings.setBufferAhead(.automatic)
+        XCTAssertEqual(harness.settings.bufferAhead, .automatic)
+        XCTAssertTrue(harness.settings.seekCacheEnabled)
+        XCTAssertEqual(harness.settings.effectiveForwardBufferSegments, Int.max)
+
+        harness.settings.setBufferAhead(.minimal)
+        XCTAssertEqual(harness.settings.effectiveForwardBufferSegments, 4)
+    }
+
+    func testExplicitBufferAheadIsNotOverwrittenByLegacySeekCacheOff() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.settings.setBufferAhead(.extended)
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playerSeekCacheEnabled.rawValue,
+                value: .bool(false),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+        ]
+
+        await harness.settings.refreshFromServer()
+
+        XCTAssertEqual(harness.settings.bufferAhead, .extended)
+        XCTAssertEqual(harness.settings.effectiveForwardBufferSegments, 75)
+    }
+
+    // MARK: - Unified Subtitle "This device only" & Reset (`gpt-5`, `gpt-13`)
+
+    func testUnifiedSubtitleDeviceOverrideSeedsCompleteAppearanceAndBrightnessAndClearsAllThreeOnOff() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleAppearance.rawValue,
+                value: ["fontSize": "xlarge", "fontColor": "#facc15"],
+                source: .scope(.profile),
+                scope: .profile
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleBrightness.rawValue,
+                value: ["sdr": 90, "hdr": 65, "dolbyVision": 55],
+                source: .scope(.profile),
+                scope: .profile
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playerSubtitleSyncMs.rawValue,
+                value: .int(200),
+                source: .scope(.profile),
+                scope: .profile
+            ),
+        ]
+        await harness.settings.refreshFromServer()
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceOverride)
+
+        // Turning On seeds BOTH complete appearance AND complete `{sdr, hdr, dolbyVision}` brightness.
+        harness.transport.reset()
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
+
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceOverride)
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceAppearanceOverride)
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
+
+        let appearanceWrite = try XCTUnwrap(harness.transport.writesByKey()[.playbackSubtitleAppearance])
+        XCTAssertEqual(appearanceWrite.scope, .profileDevice)
+        XCTAssertEqual(appearanceWrite.value.objectValue?["fontSize"], .string("xlarge"))
+        XCTAssertEqual(appearanceWrite.value.objectValue?["fontColor"], .string("#facc15"))
+
+        let brightnessWrite = try XCTUnwrap(harness.transport.writesByKey()[.playbackSubtitleBrightness])
+        XCTAssertEqual(brightnessWrite.scope, .profileDevice)
+        XCTAssertEqual(brightnessWrite.value.objectValue?["sdr"], .int(90))
+        XCTAssertEqual(brightnessWrite.value.objectValue?["hdr"], .int(65))
+        XCTAssertEqual(brightnessWrite.value.objectValue?["dolbyVision"], .int(55))
+
+        // Turning Off deletes appearance, brightness, AND `player.subtitle_sync_ms` at `profile_device`.
+        harness.transport.reset()
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
+
+        XCTAssertEqual(
+            Set(harness.transport.scopedDeletes().map { "\($0.key.rawValue)@\($0.scope.rawValue)" }),
+            [
+                "playback.subtitle_appearance@profile_device",
+                "playback.subtitle_brightness@profile_device",
+                "player.subtitle_sync_ms@profile_device",
+            ]
+        )
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceOverride)
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceBrightnessOverride)
+    }
+
+    func testResetSubtitleStyleResetsBothAppearanceAndBrightnessAtActiveScope() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleAppearance.rawValue,
+                value: ["fontSize": "small"],
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleBrightness.rawValue,
+                value: ["sdr": 80, "hdr": 50, "dolbyVision": 40],
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+        ]
+        await harness.settings.refreshFromServer()
+        harness.transport.reset()
+
+        await harness.settings.resetSubtitleStyle()
+
+        XCTAssertEqual(harness.settings.subtitleAppearance, .default)
+        XCTAssertEqual(harness.settings.subtitleBrightness, .default)
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackSubtitleAppearance]?.scope, .profileDevice)
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackSubtitleBrightness]?.scope, .profileDevice)
+    }
+
+    // MARK: - Combined Next Episode (`gpt-12`)
+
+    func testNextEpisodeCombinedStateWritesNextUpEnabledAndAutoPlayNextPreserving30sDefault() async throws {
+        let harness = try PlayerSettingsHarness()
+        await harness.settings.refreshFromServer()
+        harness.transport.reset()
+
+        // Ask -> next_up_enabled = true, auto_play_next = false
+        harness.settings.setNextEpisodeMode(.ask)
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.settings.nextEpisodeMode, .ask)
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackNextUpEnabled]?.value, .bool(true))
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackAutoPlayNext]?.value, .bool(false))
+        XCTAssertNil(harness.transport.writesByKey()[.playbackNextUpPromptSeconds])
+        XCTAssertEqual(harness.settings.nextUpPromptSeconds, 30)
+
+        // Off -> next_up_enabled = false, auto_play_next = false
+        harness.transport.reset()
+        harness.settings.setNextEpisodeMode(.off)
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.settings.nextEpisodeMode, .off)
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackNextUpEnabled]?.value, .bool(false))
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackAutoPlayNext]?.value, .bool(false))
+        XCTAssertNil(harness.transport.writesByKey()[.playbackNextUpPromptSeconds])
+
+        // Auto-play -> next_up_enabled = true, auto_play_next = true
+        harness.transport.reset()
+        harness.settings.setNextEpisodeMode(.autoPlay)
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.settings.nextEpisodeMode, .autoPlay)
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackNextUpEnabled]?.value, .bool(true))
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackAutoPlayNext]?.value, .bool(true))
+    }
+
+    func testNextEpisodeHidesOffOnPreRevision33Server() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.revision = SettingKey.nextUpEnabledRevision - 1
+        await harness.settings.refreshFromServer()
+        harness.transport.reset()
+
+        XCTAssertEqual(harness.settings.availableNextEpisodeModes, [.autoPlay, .ask])
+
+        harness.settings.setNextEpisodeMode(.ask)
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertNil(harness.transport.writesByKey()[.playbackNextUpEnabled])
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackAutoPlayNext]?.value, .bool(false))
+    }
+
+    // MARK: - Additional Contract Safeguards (`gpt-2`, `gpt-4`, `gpt-16`, `gpt-17`)
+
+    func testPosterSizeWriteAutomaticallyClearsStaleDeviceOverride() async throws {
+        let suiteName = "redesign-cards-suite-\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        let identity = HTTPRequestIdentity(
+            serverId: "server",
+            serverURL: "http://settings-test.invalid",
+            profileId: "profile",
+            clientFamily: "mobile",
+            localAccountId: "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+        )
+        let cacheKey = identity.accountScopedKey("silo.uiCustomization", suffix: identity.clientFamily)
+        let transport = FakeUICustomizationTransport(
+            rows: [
+                try .init(.uiCardPresentation, .profileDevice, encoding: CardPresentationPreference(posterSize: .compact)),
+            ]
+        )
+        let preferences = UICustomizationPreferences(
+            defaults: defaults,
+            transport: transport,
+            cacheKey: { cacheKey },
+            requestIdentity: { identity },
+            initialCapabilityState: .supported
+        )
+        await preferences.refresh()
+        XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
+
+        preferences.setPosterSize(.large)
+        await preferences.waitForPendingSaves()
+
+        let putScopes = await transport.calls(.put).compactMap(\.scope)
+        let deleteScopes = await transport.calls(.delete).compactMap(\.scope)
+        XCTAssertTrue(putScopes.contains(.profileClient))
+        XCTAssertTrue(deleteScopes.contains(.profileDevice))
+        XCTAssertEqual(preferences.cardPresentation.posterSize, .large)
+        XCTAssertFalse(preferences.cardPresentationUsesDeviceOverride)
+    }
+
+    func testSubtitleTrackProfileWriteClearsStaleDeviceOverride() async throws {
+        let transport = FakeProfileSettingsTransport()
+        transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playbackShowForcedSubtitles.rawValue,
+                value: .bool(false),
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+        ]
+        let writer = ProfileSettingsWriter(transport: transport)
+        let editor = ProfilePrefsEditor(writer: writer)
+        await editor.load()
+
+        await editor.setShowForcedSubtitles(true)
+
+        XCTAssertEqual(transport.writesByKey()[.playbackShowForcedSubtitles]?.value, .bool(true))
+        XCTAssertEqual(transport.deviceDeletes(), [.playbackShowForcedSubtitles])
+        XCTAssertEqual(editor.showForcedSubtitles, "on")
+        XCTAssertNil(editor.subtitleProfileOverrideMessage)
+    }
+
+    func testOutlineBackgroundStylePreservesSelectionAndEnablesOutlineColor() {
+        XCTAssertEqual(SubtitleBackgroundStylePreset.selectableCases, [.box, .shadow, .outline, .none])
+
+        var appearance = SubtitleAppearance.default
+        appearance.backgroundStyle = .outline
+        appearance.textOutline = false
+        let sanitized = appearance.sanitized()
+        XCTAssertEqual(sanitized.backgroundStyle, .outline)
+        XCTAssertTrue(sanitized.hasOutline)
+        XCTAssertTrue(AetherSubtitleRenderStyle(appearance: sanitized).drawsOutline)
+    }
+
+    func testStillWatchingChoicesPreserveOffListValuesLosslessly() {
+        let ids = SettingsViewModel.stillWatchingChoices(including: 7).map(\.id)
+        XCTAssertEqual(ids, ["0", "2", "3", "4", "5", "7"])
+
+        let edgeIds = SettingsViewModel.stillWatchingChoices(including: 1).map(\.id)
+        XCTAssertEqual(edgeIds, ["0", "1", "2", "3", "4", "5"])
+    }
+
+    func testWatchPartyAndAudiobooksDefaultToOn() throws {
+        let suiteName = "redesign-defaults-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+
+        let features = ExperimentalFeatures(defaults: defaults)
+        XCTAssertTrue(features.isEnabled(.watchParty))
+        let navPrefs = AppNavPreferences(
+            defaults: SharedDefaults(suite: defaults, standard: defaults),
+            storageKey: { "redesign.test.showAudiobooks" }
+        )
+        XCTAssertTrue(navPrefs.showAudiobooks)
+    }
+}

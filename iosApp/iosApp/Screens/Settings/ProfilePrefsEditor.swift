@@ -533,11 +533,21 @@ final class ProfilePrefsEditor {
                             ProfilePrefsStore.shared.setPreferredSubtitleLanguage(write.language)
                         }
 
-                        if stillEditingWrittenProfile,
-                           Self.profileWriteMayBeShadowed(by: resolvedSources[write.key]) {
-                            needsEffectiveRefresh = true
-                        } else if stillEditingWrittenProfile {
-                            resolvedSources[write.key] = .scope(.profile)
+                        // Automatically clear any stale per-device override on
+                        // subtitle track keys so profile edits take effect here.
+                        let clearedDeviceOverride = await writer.clearDeviceOverride(
+                            write.key,
+                            profileId: write.profileId
+                        )
+
+                        if stillEditingWrittenProfile {
+                            if resolvedSources[write.key] == .scope(.profileDevice), clearedDeviceOverride {
+                                resolvedSources[write.key] = .scope(.profile)
+                            } else if Self.profileWriteMayBeShadowed(by: resolvedSources[write.key]) {
+                                needsEffectiveRefresh = true
+                            } else {
+                                resolvedSources[write.key] = .scope(.profile)
+                            }
                         }
                     } catch is ProfileSettingsWriter.Superseded {
                         // A newer edit of this control replaced the value

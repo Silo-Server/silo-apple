@@ -147,7 +147,7 @@ final class SubtitleBrightnessTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitleBrightness, SubtitleBrightness(sdr: 70, hdr: 50, dolbyVision: 100))
     }
 
-    func testResetAllDeviceSettingsClearsBrightnessOverrideWhenFollowUpReadFails() async throws {
+    func testUnifiedSubtitleOverrideOffClearsBrightnessWhenFollowUpReadFails() async throws {
         let harness = try PlayerSettingsHarness()
         harness.transport.effective = [
             EffectiveSettingValue(
@@ -160,6 +160,12 @@ final class SubtitleBrightnessTests: XCTestCase {
         await harness.settings.refreshFromServer()
         XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
 
+        // Playback reset must NOT clear subtitle brightness (`gpt-3`).
+        harness.transport.reset()
+        await harness.settings.resetPlaybackDeviceOverrides()
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
+        XCTAssertFalse(harness.transport.deletes().contains(.playbackSubtitleBrightness))
+
         harness.transport.reset()
         harness.transport.onEffectiveValues = { keys in
             harness.transport.effectiveError = keys == SettingKey.playerSubtitleBrightnessSettings
@@ -167,7 +173,7 @@ final class SubtitleBrightnessTests: XCTestCase {
                 : nil
         }
 
-        await harness.settings.resetAllDeviceSettings()
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
         XCTAssertFalse(harness.settings.subtitleUsesDeviceBrightnessOverride)
 
         // A later brightness edit must go to profile scope, not recreate a device override.

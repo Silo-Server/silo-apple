@@ -2014,6 +2014,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
     func testAProfileWriteReResolvesWhenADeviceOverrideStillWins() async throws {
         let transport = FakeProfileSettingsTransport()
+        transport.failDeviceDeletesWith = .transport(description: "offline")
         transport.effective = [
             .init(
                 key: SettingKey.playbackSubtitleLanguage.rawValue,
@@ -2028,9 +2029,14 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         await editor.setSubtitleLanguage("ja")
 
         XCTAssertEqual(
+            transport.deviceDeletes(),
+            [.playbackSubtitleLanguage],
+            "a subtitle track profile write must first attempt to clear any stale profile_device override"
+        )
+        XCTAssertEqual(
             transport.effectiveCalls().count,
             2,
-            "a successful profile write must refresh an effective value known to be shadowed"
+            "when clearing the shadowing override fails, a profile write must refresh the shadowed effective value"
         )
         XCTAssertEqual(
             editor.subtitleLanguage,
@@ -2045,6 +2051,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
     func testEditDuringShadowRefreshStillSavesNewestValue() async throws {
         let transport = FakeProfileSettingsTransport()
+        transport.failDeviceDeletesWith = .transport(description: "offline")
         transport.effective = [
             .init(
                 key: SettingKey.playbackSubtitleLanguage.rawValue,
@@ -2132,6 +2139,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     var effective: [EffectiveSettingValue] = []
     var failReadsWith: SettingsAPIError?
     var failWritesWith: SettingsAPIError?
+    var failDeviceDeletesWith: SettingsAPIError?
     var failWritesByKey: [SettingKey: SettingsAPIError] = [:]
     var writeDelays: [SettingJSONValue: Duration] = [:]
     var effectiveDelay: Duration?
@@ -2141,6 +2149,13 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     private var recordedWrites: [Write] = []
     private var recordedCompletions: [Write] = []
     private var recordedEffectiveCalls: [[SettingKey]] = []
+    private var recordedDeviceDeletes: [SettingKey] = []
+
+    func deviceDeletes() -> [SettingKey] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedDeviceDeletes
+    }
 
     func writes() -> [Write] {
         lock.lock()
@@ -2198,6 +2213,18 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
         lock.withLock { recordedCompletions.append(write) }
+    }
+
+    func deleteDeviceValue(
+        key: SettingKey,
+        profileId: String?,
+        requestIdentity: HTTPRequestIdentity?
+    ) async throws {
+        let failure = lock.withLock {
+            recordedDeviceDeletes.append(key)
+            return failDeviceDeletesWith
+        }
+        if let failure { throw failure }
     }
 }
 

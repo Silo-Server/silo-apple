@@ -137,10 +137,9 @@ enum SubtitleBackgroundStylePreset: String, Codable, CaseIterable, Identifiable 
 
     var id: String { rawValue }
 
-    /// The choices the pickers offer. Excludes the legacy `.outline`
-    /// value, which the UI now expresses through the Text Outline toggle.
+    /// The choices the pickers offer, matching the settings contract.
     static var selectableCases: [SubtitleBackgroundStylePreset] {
-        [.box, .shadow, .none]
+        [.box, .shadow, .outline, .none]
     }
 
     var labelResource: LocalizedStringResource {
@@ -388,14 +387,13 @@ struct SubtitleAppearance: Codable, Equatable {
         copy.captionWindowCornerRadius = copy.captionWindowCornerRadius.isFinite
             ? max(0, min(200, copy.captionWindowCornerRadius))
             : 0
-        // Legacy "outline" background style folds into the text-edge axis
-        // so the UI has a single outline concept. Rendering is identical:
-        // both paths draw a 2px border in the outline color.
-        if copy.backgroundStyle == .outline {
-            copy.backgroundStyle = .none
-            copy.textOutline = true
-        }
         return copy
+    }
+
+    /// True when either the independent text outline switch or the `Outline`
+    /// background style is active, so Outline color stays visible and rendered.
+    var hasOutline: Bool {
+        textOutline || backgroundStyle == .outline
     }
 
     /// Values for a stepped opacity picker: `lowest` up to 100 in `step`

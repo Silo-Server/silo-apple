@@ -27,7 +27,7 @@ extension View {
         #if os(macOS)
         siloGroupedListStyle()
             .formStyle(.grouped)
-            .toggleStyle(.switch)
+            .toggleStyle(SiloGreenSwitchToggleStyle())
             .siloScrollContentBackgroundHidden()
             .frame(maxWidth: MacSettingsMetrics.columnWidth)
             .frame(maxWidth: .infinity)

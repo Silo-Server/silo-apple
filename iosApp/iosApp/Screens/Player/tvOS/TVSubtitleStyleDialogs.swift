@@ -165,10 +165,10 @@ struct TVSubtitleAppearanceDialog: View {
 
                         HUDSettingRow(
                             label: .playerHudSubtitleOutline,
-                            value: viewModel.settings.subtitleAppearance.textOutline
+                            value: viewModel.settings.subtitleAppearance.hasOutline
                                 ? label(for: viewModel.settings.subtitleAppearance.textOutlineColor, in: Self.outlineColorOptions)
                                 : "—",
-                            colorHex: viewModel.settings.subtitleAppearance.textOutline
+                            colorHex: viewModel.settings.subtitleAppearance.hasOutline
                                 ? viewModel.settings.subtitleAppearance.textOutlineColor
                                 : nil
                         ) {

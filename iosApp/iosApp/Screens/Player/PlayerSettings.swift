@@ -53,6 +53,8 @@ enum BufferAheadMode: String, CaseIterable {
     /// Preserves the historical mapping, which is derived from the synced Seek
     /// Cache toggle rather than chosen here.
     case automatic = "automatic"
+    /// Minimal 4-segment buffer (~16 s), preserving the former Seek Cache Off behavior.
+    case minimal = "minimal"
     /// The engine's own default window, ~40 s.
     case standard = "standard"
     /// ~5 minutes, for links that drop out for longer than a few seconds.
@@ -65,6 +67,7 @@ enum BufferAheadMode: String, CaseIterable {
     var forwardBufferSegments: Int? {
         switch self {
         case .automatic: return nil
+        case .minimal:   return 4
         case .standard:  return 10
         case .extended:  return 75
         case .unlimited: return Int.max
@@ -74,9 +77,27 @@ enum BufferAheadMode: String, CaseIterable {
     var label: String {
         switch self {
         case .automatic: return AppLanguage.string(.playerSettingsAutomatic)
+        case .minimal:   return AppLanguage.string(.settingsPlaybackBufferAheadMinimal)
         case .standard:  return AppLanguage.string(.playerSettingsBufferAheadStandard(40))
         case .extended:  return AppLanguage.string(.playerSettingsBufferAheadExtended(5))
         case .unlimited: return AppLanguage.string(.playerSettingsBufferAheadUnlimited)
+        }
+    }
+}
+
+/// Combined Next Episode behavior replacing separate Auto-play and Next Up timing pickers.
+enum NextEpisodeMode: String, CaseIterable, Identifiable, Sendable {
+    case autoPlay
+    case ask
+    case off
+
+    var id: String { rawValue }
+
+    var label: LocalizedStringResource {
+        switch self {
+        case .autoPlay: return .settingsPlaybackNextEpisodeAutoPlay
+        case .ask:      return .settingsPlaybackNextEpisodeAsk
+        case .off:      return .settingsPlaybackNextEpisodeOff
         }
     }
 }
@@ -187,6 +208,29 @@ extension SettingKey {
     /// revision-gated batch with the cellular pair once the server reports
     /// ``SettingKey/nextUpEnabledRevision``.
     static let playerNextUpSettings: [SettingKey] = [.playbackNextUpEnabled]
+
+    /// The Playback keys cleared by "Reset playback for this device".
+    /// Strictly scoped to Playback overrides — never clears subtitle appearance,
+    /// subtitle brightness, subtitle timing (`player.subtitle_sync_ms`),
+    /// playback speed, video gravity, orientation, or hardware/local toggles.
+    static var playbackResetKeys: [SettingKey] {
+        var keys: [SettingKey] = [
+            .playbackPreferredQuality,
+            .playbackMaxBitrateKbps,
+            .playbackAudioLanguage,
+            .playbackIntroSkipMode,
+            .playbackAutoSkipRecap,
+            .playbackAutoSkipCredits,
+            .playbackAutoPlayNext,
+            .playbackNextUpPromptSeconds,
+            .playbackNextUpEnabled,
+            .playbackBufferingQualityMode,
+        ]
+        if PlayerSettings.offersCellularQuality {
+            keys.append(contentsOf: playerCellularQualitySettings)
+        }
+        return keys
+    }
 }
 
 /// A Playback setting the profile can hold as well as this device, so the
@@ -203,6 +247,7 @@ enum ProfileBackedPlaybackSetting: CaseIterable {
     case cellularQuality
     case audioLanguage
     case introSkipMode
+    case autoSkipRecap
     case autoSkipCredits
     case autoPlayNext
     case nextUpPrompt
@@ -216,6 +261,7 @@ enum ProfileBackedPlaybackSetting: CaseIterable {
         case .bufferingQualityMode: return SettingKey.playerBufferingQualitySettings
         case .audioLanguage: return [.playbackAudioLanguage]
         case .introSkipMode: return [.playbackIntroSkipMode]
+        case .autoSkipRecap: return [.playbackAutoSkipRecap]
         case .autoSkipCredits: return [.playbackAutoSkipCredits]
         case .autoPlayNext: return [.playbackAutoPlayNext]
         // One picker: the timing and Off are written and cleared together.
@@ -445,8 +491,7 @@ final class PlayerSettings {
         didSet { cache(autoSkipCredits, for: Keys.autoSkipCredits) }
     }
 
-    /// `playback.auto_skip_recap`, followed from the effective settings read.
-    /// Read only: Apple has no player setting for it.
+    /// `playback.auto_skip_recap`, synced for this device or inherited from the profile.
     private(set) var autoSkipRecap: Bool = false {
         didSet { cache(autoSkipRecap, for: Keys.autoSkipRecap) }
     }
@@ -1194,9 +1239,31 @@ final class PlayerSettings {
         enqueueDeviceValue(.autoSkipCredits, value: .bool(enabled))
     }
 
+    func setAutoSkipRecap(_ enabled: Bool) {
+        autoSkipRecap = enabled
+        enqueueDeviceValue(.autoSkipRecap, value: .bool(enabled))
+    }
+
     func setAutoPlayNextEpisode(_ enabled: Bool) {
         autoPlayNextEpisode = enabled
         enqueueDeviceValue(.autoPlayNext, value: .bool(enabled))
+    }
+
+    /// Writes the combined Next Episode control (`Auto-play | Ask | Off`).
+    /// Leaves `playback.next_up_prompt_seconds` untouched (keeping 30s default).
+    func setNextEpisodeMode(_ mode: NextEpisodeMode) {
+        switch mode {
+        case .autoPlay:
+            if offersNextUpOff { setNextUpEnabled(true) }
+            setAutoPlayNextEpisode(true)
+        case .ask:
+            if offersNextUpOff { setNextUpEnabled(true) }
+            setAutoPlayNextEpisode(false)
+        case .off:
+            guard offersNextUpOff else { return }
+            setNextUpEnabled(false)
+            setAutoPlayNextEpisode(false)
+        }
     }
 
     func setStillWatchingThreshold(_ threshold: Int) {
@@ -1247,10 +1314,51 @@ final class PlayerSettings {
         backgroundPlaybackEnabled = enabled
     }
 
+    /// Effective forward buffer segments passed to Aether. Preserves the
+    /// 4-segment behavior for migrated or explicitly chosen `.minimal` mode.
+    var effectiveForwardBufferSegments: Int {
+        if let segments = bufferAhead.forwardBufferSegments {
+            return segments
+        }
+        return seekCacheEnabled ? Int.max : 4
+    }
+
+    /// True when either subtitle appearance or brightness is currently scoped
+    /// to this device only.
+    var subtitleUsesDeviceOverride: Bool {
+        subtitleUsesDeviceAppearanceOverride || subtitleUsesDeviceBrightnessOverride
+    }
+
+    /// The choices offered by the combined Next Episode control.
+    var availableNextEpisodeModes: [NextEpisodeMode] {
+        offersNextUpOff ? [.autoPlay, .ask, .off] : [.autoPlay, .ask]
+    }
+
+    /// Combined Next Episode state derived from `showsNextUp` and `autoPlayNextEpisode`.
+    var nextEpisodeMode: NextEpisodeMode {
+        if !showsNextUp { return .off }
+        return autoPlayNextEpisode ? .autoPlay : .ask
+    }
+
+    /// True when this device overrides either `playback.auto_play_next` or Next Up keys.
+    var hasNextEpisodeDeviceOverride: Bool {
+        hasDeviceOverride(.autoPlayNext) || hasDeviceOverride(.nextUpPrompt)
+    }
+
+    /// True when this device holds at least one Playback override that
+    /// "Reset playback for this device" will clear.
+    var hasPlaybackDeviceOverrides: Bool {
+        SettingKey.playbackResetKeys.contains { deviceOverriddenKeys.contains($0) }
+    }
+
     /// Choose how far ahead Aether buffers. Purely local — there is no contract
-    /// key to enqueue.
+    /// key to enqueue. Moving away from Minimal also clears a legacy
+    /// `seekCacheEnabled == false` so Automatic doesn't stay stuck at 4 segments.
     func setBufferAhead(_ mode: BufferAheadMode) {
         bufferAhead = mode
+        if mode != .minimal && !seekCacheEnabled {
+            setSeekCacheEnabled(true)
+        }
     }
 
     /// Choose the deinterlacer for interlaced sources. Purely local — there is
@@ -1427,6 +1535,92 @@ final class PlayerSettings {
         }
         await flushPendingDeviceSettings()
         await refreshFromServer()
+    }
+
+    /// Unified "This device only" switch for subtitle style, timing, and
+    /// brightness.
+    ///
+    /// - Turning On seeds `profile_device` from the complete effective
+    ///   appearance AND (when supported at rev 32+) the complete
+    ///   `{sdr, hdr, dolbyVision}` brightness object.
+    /// - Turning Off deletes `profile_device` rows for appearance, brightness,
+    ///   and `player.subtitle_sync_ms`, then reconciles from the server.
+    @MainActor
+    func setUnifiedSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
+        if enabled {
+            let currentAppearance = subtitleAppearance.sanitized()
+            deviceSubtitleAppearance = currentAppearance
+            subtitleUsesDeviceAppearanceOverride = true
+            enqueueSubtitleAppearance(currentAppearance, scope: .profileDevice)
+
+            if offersSubtitleBrightness {
+                let currentBrightness = subtitleBrightness.sanitized()
+                subtitleBrightnessMutationGeneration &+= 1
+                deviceSubtitleBrightness = currentBrightness
+                subtitleUsesDeviceBrightnessOverride = true
+                enqueueSubtitleBrightness(currentBrightness, scope: .profileDevice)
+            }
+            await flushPendingDeviceSettings()
+            return
+        }
+
+        subtitleUsesDeviceAppearanceOverride = false
+        subtitleUsesDeviceBrightnessOverride = false
+        subtitleBrightnessMutationGeneration &+= 1
+
+        var cleared: [SettingKey] = [.subtitleAppearance]
+        if offersSubtitleBrightness {
+            cleared.append(.subtitleBrightness)
+        }
+        let clearsOffset = serverAcceptsProfileScope(for: .subtitleSyncMs)
+        if clearsOffset {
+            cleared.append(.subtitleSyncMs)
+        }
+        if let scopeID = scopeIdentifier() {
+            retireMigration(of: cleared, for: scopeID)
+        }
+        enqueueDeviceClear(.subtitleAppearance)
+        if offersSubtitleBrightness {
+            enqueueDeviceClear(.subtitleBrightness)
+        }
+        if clearsOffset {
+            deviceOverriddenKeys.remove(.subtitleSyncMs)
+            flusher.enqueueDelete(.subtitleSyncMs, onlyWhereProfileScoped: true)
+        }
+        await flushPendingDeviceSettings()
+        await refreshFromServer()
+    }
+
+    /// Normalizes a legacy partially-overridden state (where an older build
+    /// overrode only appearance or only brightness on this device) before an
+    /// edit from the unified Settings UI, so both keys stay in the same scope.
+    func ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive() {
+        guard subtitleUsesDeviceOverride else { return }
+        if !subtitleUsesDeviceAppearanceOverride {
+            let current = inheritedSubtitleAppearance.sanitized()
+            deviceSubtitleAppearance = current
+            subtitleUsesDeviceAppearanceOverride = true
+            enqueueSubtitleAppearance(current, scope: .profileDevice)
+        }
+        if offersSubtitleBrightness && !subtitleUsesDeviceBrightnessOverride {
+            let current = inheritedSubtitleBrightness.sanitized()
+            subtitleBrightnessMutationGeneration &+= 1
+            deviceSubtitleBrightness = current
+            subtitleUsesDeviceBrightnessOverride = true
+            enqueueSubtitleBrightness(current, scope: .profileDevice)
+        }
+    }
+
+    /// Resets subtitle appearance and (when supported) subtitle brightness
+    /// to their contract defaults at the active subtitle write scope.
+    @MainActor
+    func resetSubtitleStyle() async {
+        ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
+        stageSubtitleAppearance(.default)
+        if offersSubtitleBrightness {
+            stageSubtitleBrightness(.default)
+        }
+        await flushPendingDeviceSettings()
     }
 
     /// Clear a subtitle offset an older build left on this device, once per
@@ -1620,69 +1814,36 @@ final class PlayerSettings {
         autoSkipCredits = enabled
     }
 
+    /// Clears only this device's Playback overrides (`SettingKey.playbackResetKeys`),
+    /// leaving subtitle appearance, subtitle brightness, `player.subtitle_sync_ms`,
+    /// playback speed, video gravity, orientation, and hardware/local toggles intact.
     @MainActor
-    func resetAllDeviceSettings() async {
+    func resetPlaybackDeviceOverrides() async {
         let resetScopeID = scopeIdentifier()
-        // The device-local preferences have no canonical row to delete, so the
-        // DELETE loop below cannot reach them and the refresh that follows
-        // re-adopts whatever this device still has cached. Restore them here
-        // instead — before the first suspension, so each `didSet` writes its
-        // default into the partition this reset was started in rather than
-        // whichever profile is active by the time the network settles.
-        resetDeviceLocalPreferences()
-        // Reset is an explicit instruction to discard the pre-contract local
-        // values. Retire migration before the follow-up refresh or that refresh
-        // can snapshot and import the values whose canonical rows were just
-        // deleted.
+        let keysToReset = SettingKey.playbackResetKeys
         if let resetScopeID {
-            markMigrationComplete(for: resetScopeID)
+            retireMigration(of: keysToReset, for: resetScopeID)
         }
-        for key in SettingKey.playerReadSettings {
+        for key in keysToReset {
             enqueueDeviceClear(key)
         }
         if Self.offersCellularQuality {
-            for key in SettingKey.playerCellularQualitySettings {
-                enqueueDeviceClear(key)
-            }
             resetCellularQualityWhereNotServed()
-        }
-        for key in SettingKey.playerBufferingQualitySettings + SettingKey.playerNextUpSettings {
-            enqueueDeviceClear(key)
-        }
-        subtitleUsesDeviceBrightnessOverride = false
-        subtitleBrightnessMutationGeneration &+= 1
-        for key in SettingKey.playerSubtitleBrightnessSettings {
-            enqueueDeviceClear(key)
         }
         await flushPendingDeviceSettings()
         if await refreshFromServer() == .serverUpgradeRequired {
-            // A pre-contract server has no inherited canonical rows to read
-            // back. Persist defaults into the captured partition even if the
-            // user switched profiles while the DELETEs were suspended, but do
-            // not repaint a different profile's live state. An ordinary
-            // offline failure keeps the cached values instead.
-            cacheContractDefaults(for: resetScopeID)
+            cachePlaybackContractDefaults(for: resetScopeID)
             if scopeIdentifier() == resetScopeID {
                 applyCachedSettingsForCurrentScope()
             }
         }
     }
 
-    /// Restore the preferences this device owns outright to their defaults.
-    ///
-    /// These are the ones deliberately kept off the contract — lossless
-    /// multichannel audio, background playback, the buffer-ahead window and the
-    /// two deinterlacing choices. "Use Profile Settings" is a promise about
-    /// the whole screen, not only the rows that happen to sync, so they are
-    /// restored to the same values a fresh install would show.
-    private func resetDeviceLocalPreferences() {
-        losslessAudioEnabled = true
-        backgroundPlaybackEnabled = true
-        bufferAhead = .automatic
-        deinterlaceMode = .automatic
-        deinterlaceFieldRate = .fullMotion
-        trueHDAtmosEnabled = true
-        stillWatchingThreshold = Self.defaultStillWatchingThreshold
+    /// Back-compat entry point; strictly delegates to the Playback-only reset so
+    /// no caller can wipe subtitles or hardware calibration from Playback Settings.
+    @MainActor
+    func resetAllDeviceSettings() async {
+        await resetPlaybackDeviceOverrides()
     }
 
     /// Keep showing this device's own values for keys whose change has not
@@ -1892,6 +2053,7 @@ final class PlayerSettings {
         hdrEnabled = effectiveBool(.hdrEnabled, in: effectiveByKey, default: true)
         dolbyVisionEnabled = effectiveBool(.dolbyVisionEnabled, in: effectiveByKey, default: true)
         seekCacheEnabled = effectiveBool(.seekCacheEnabled, in: effectiveByKey, default: true)
+        migrateLegacySeekCacheToBufferAheadIfNeeded()
         playbackSpeed = Self.clampPlaybackSpeed(
             effectiveByKey[.playbackSpeed]?.value.doubleValue ?? 1.0
         )
@@ -2181,6 +2343,7 @@ final class PlayerSettings {
             defaultValue: true
         )
         bufferAhead = cachedChoice(Keys.bufferAhead, default: .automatic)
+        migrateLegacySeekCacheToBufferAheadIfNeeded()
         deinterlaceMode = cachedChoice(Keys.deinterlaceMode, default: .automatic)
         deinterlaceFieldRate = cachedChoice(Keys.deinterlaceFieldRate, default: .fullMotion)
         trueHDAtmosEnabled = Self.cachedBool(
@@ -2581,10 +2744,18 @@ final class PlayerSettings {
         defaults.set(retired.map(\.rawValue).sorted(), forKey: Self.retiredMigrationKey(for: scopeID))
     }
 
-    /// Store the canonical reset state in one explicit cache partition.
-    /// `cacheKey(_:)` normally follows the mutable active profile, which is
-    /// unsafe after the network suspensions in Reset.
-    private func cacheContractDefaults(for scopeID: String?) {
+    /// Migrates a legacy `seekCacheEnabled == false` onto `BufferAheadMode.minimal`
+    /// (4 segments) when the user has not explicitly stored a `Buffer ahead` choice.
+    private func migrateLegacySeekCacheToBufferAheadIfNeeded() {
+        let key = Self.cacheKey(Keys.bufferAhead)
+        guard defaults.string(forKey: key) == nil, !seekCacheEnabled else { return }
+        bufferAhead = .minimal
+        defaults.set(BufferAheadMode.minimal.rawValue, forKey: key)
+    }
+
+    /// Store the canonical Playback-only reset state in one explicit cache
+    /// partition without touching subtitle or hardware/local preferences.
+    private func cachePlaybackContractDefaults(for scopeID: String?) {
         func key(_ baseKey: String) -> String {
             Self.cacheKey(baseKey, scopeID: scopeID)
         }
@@ -2603,26 +2774,10 @@ final class PlayerSettings {
         defaults.set(true, forKey: key(Keys.autoPlayNextEpisode))
         defaults.set(30, forKey: key(Keys.nextUpPromptSeconds))
         defaults.set(true, forKey: key(Keys.nextUpEnabled))
-        defaults.set(true, forKey: key(Keys.hdrEnabled))
-        defaults.set(true, forKey: key(Keys.dolbyVisionEnabled))
-        defaults.set(true, forKey: key(Keys.seekCacheEnabled))
-        defaults.set(1.0, forKey: key(Keys.playbackSpeed))
-        defaults.set(0, forKey: key(Keys.subtitleSyncMs))
-        defaults.set(VideoGravity.fit.rawValue, forKey: key(Keys.videoGravity))
-        defaults.set(
-            PlayerOrientationMode.landscapeLocked.rawValue,
-            forKey: key(Keys.playerOrientationMode)
-        )
-        defaults.set(SubtitleAppearance.default.jsonString, forKey: key(Keys.subtitleAppearance))
-        defaults.set(
-            SubtitleAppearance.default.jsonString,
-            forKey: key(Keys.inheritedSubtitleAppearance)
-        )
-        defaults.set(false, forKey: key(Keys.subtitleUsesDeviceAppearanceOverride))
-        defaults.set(SubtitleBrightness.default.jsonString, forKey: key(Keys.subtitleBrightness))
-        defaults.set(SubtitleBrightness.default.jsonString, forKey: key(Keys.inheritedSubtitleBrightness))
-        defaults.set(false, forKey: key(Keys.subtitleUsesDeviceBrightnessOverride))
-        defaults.set([String](), forKey: key(Keys.deviceOverriddenKeys))
+        let resetSet = Set(SettingKey.playbackResetKeys.map(\.rawValue))
+        let existing = defaults.stringArray(forKey: key(Keys.deviceOverriddenKeys)) ?? []
+        let remaining = existing.filter { !resetSet.contains($0) }
+        defaults.set(remaining, forKey: key(Keys.deviceOverriddenKeys))
     }
 
     private static func cacheKey(_ baseKey: String) -> String {

@@ -382,8 +382,8 @@ final class UICustomizationPreferences {
     }
 
     func setCardPresentation(_ value: CardPresentationPreference) {
-        guard !cardPresentationUsesDeviceOverride,
-              let context = operationContext() else { return }
+        guard let context = operationContext() else { return }
+        let clearsStaleDeviceOverride = cardPresentationUsesDeviceOverride
         localMutationRevision += 1
         storedCardPresentation = value
         storedCardPresentationSource = .scope(.profileClient)
@@ -396,6 +396,15 @@ final class UICustomizationPreferences {
             value: value,
             context: context
         )
+        // Automatically clear any stale per-device row so this family-scoped
+        // choice takes effect immediately without requiring a separate reset.
+        if clearsStaleDeviceOverride {
+            scheduleDelete(
+                key: .uiCardPresentation,
+                scope: .profileDevice,
+                context: context
+            )
+        }
     }
 
     func setPosterSize(_ value: CardPosterSize) {
@@ -647,6 +656,14 @@ final class UICustomizationPreferences {
             pendingDeletes.removeValue(forKey: identity)
             saveCache(for: context.cacheKey)
             setSyncError(nil, for: key)
+            return
+        }
+
+        // If a newer profile_client write is queued for the same key, finish
+        // the delete without overwriting the pending write's optimistic value.
+        if pendingSyncWrites[key.rawValue] != nil {
+            pendingDeletes.removeValue(forKey: identity)
+            saveCache(for: context.cacheKey)
             return
         }
 

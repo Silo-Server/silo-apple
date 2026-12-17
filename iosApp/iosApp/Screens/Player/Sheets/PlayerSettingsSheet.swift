@@ -312,7 +312,7 @@ struct PlayerSettingsSheet: View {
                 } label: {
                     Text(.playerSubtitlesStyleOutlineColor)
                 }
-                .disabled(!viewModel.settings.subtitleAppearance.textOutline)
+                .disabled(!viewModel.settings.subtitleAppearance.hasOutline)
             } header: {
                 Text(.playerSubtitlesStyleTextSection)
             }

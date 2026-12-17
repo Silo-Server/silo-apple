@@ -1,9 +1,8 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// Download preferences: Wi-Fi-only, requested quality, series-monitoring
-/// retention defaults, and storage usage. Backed by the `DownloadSettings`
-/// singleton (local `UserDefaults`, same pattern as `PlayerSettings`).
+/// Download preferences: Wi-Fi-only, default quality, watched cleanup &
+/// subscription defaults, and storage management.
 struct DownloadsSettingsView: View {
     @Bindable private var settings = DownloadSettings.shared
     @Environment(\.locale) private var locale
@@ -16,25 +15,16 @@ struct DownloadsSettingsView: View {
         return available.isEmpty ? [.original] : available
     }
 
-    /// Mentions the resolution only when the server reports one; an older
-    /// server's presets are labelled by bitrate alone. A server without
-    /// batch quality downloads seasons and series in original quality.
-    private var qualityFooter: String {
-        let batches = manager.canChooseBatchQuality
-        let showsResolution = manager.capability?.qualityOptions.contains { ($0.maxHeight ?? 0) > 0 } ?? false
-        let monitors = manager.canChooseMonitorQuality
-        let presets: LocalizedStringResource = switch (batches, showsResolution) {
-        case (true, true): .downloadsSettingsQualityPresetsResolution
-        case (true, false): .downloadsSettingsQualityPresets
-        case (false, true): .downloadsSettingsQualitySinglePresetsResolution
-        case (false, false): .downloadsSettingsQualitySinglePresets
+    private var selectedFormatLabel: LocalizedStringResource {
+        let selected = DownloadFormat(rawValue: settings.preferredFormat) ?? .original
+        return .verbatim(manager.capability?.label(for: selected) ?? selected.displayName)
+    }
+
+    private var formatChoices: [SettingsChoice] {
+        formats.map { format in
+            let label = manager.capability?.label(for: format) ?? format.displayName
+            return SettingsChoice(id: format.rawValue, label: .verbatim(label))
         }
-        let scope: LocalizedStringResource = batches
-            ? (monitors ? .downloadsSettingsQualityScopeMonitors : .downloadsSettingsQualityScopeDownloads)
-            : .downloadsSettingsQualityScopeOriginalOnly
-        return [LocalizedStringResource.downloadsSettingsQualityOriginal, presets, scope]
-            .map { AppLanguage.string($0, locale: locale) }
-            .joined(separator: " ")
     }
 
     /// The server on this device the group belongs to, if any.
@@ -62,143 +52,20 @@ struct DownloadsSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                Toggle(isOn: $settings.wifiOnly) { Text(.downloadsSettingsWifiOnly) }
-                    .tint(.siloSwitchOn)
-                Picker(selection: $settings.simultaneousDownloads) {
-                    ForEach(DownloadSettings.simultaneousDownloadChoices, id: \.self) { count in
-                        Text(verbatim: LocaleFormat.integer(count)).tag(count)
-                    }
-                } label: {
-                    Text(.downloadsSettingsSimultaneous)
-                }
-                .settingsPickerStyle()
-                .onChange(of: settings.simultaneousDownloads) {
-                    manager.applyTransferLimit()
-                }
-                if formats.count > 1 {
-                    Picker(selection: $settings.preferredFormat) {
-                        ForEach(formats, id: \.self) { format in
-                            Text(manager.capability?.label(for: format) ?? format.displayName).tag(format.rawValue)
-                        }
-                    } label: {
-                        Text(.downloadsSettingsQuality)
-                    }
-                    .settingsPickerStyle()
-                }
-            } header: {
-                Text(.downloadsSettingsTitle)
-            } footer: {
-                // Quality-behavior copy only makes sense alongside the
-                // quality picker, which is hidden when the server offers a
-                // single preset.
-                if formats.count > 1 {
-                    Text(qualityFooter)
-                }
-            }
-            .listRowBackground(Color.siloGroupedCell)
-
-            Section {
-                Toggle(isOn: $settings.defaultDeleteWatched) { Text(.downloadsSettingsDeleteWatched) }
-                    .tint(.siloSwitchOn)
-                Stepper(
-                    value: $settings.defaultMaxStorageGB,
-                    in: 0...1000,
-                    step: 5
-                ) {
-                    if settings.defaultMaxStorageGB == 0 {
-                        Text(.downloadsSettingsStorageLimitUnlimited)
-                    } else {
-                        Text(.downloadsSettingsStorageLimitGb(LocaleFormat.integer(settings.defaultMaxStorageGB)))
-                    }
-                }
-            } header: {
-                Text(.downloadsSettingsMonitoringDefaults)
-            }
-            .listRowBackground(Color.siloGroupedCell)
-
-            Section {
-                Toggle(isOn: $settings.keepWatchedDownloads) { Text(.downloadsSettingsKeepWatched) }
-                    .tint(.siloSwitchOn)
-            } header: {
-                Text(.downloadsSettingsCleanup)
-            } footer: {
-                #if os(macOS)
-                Text(.downloadsSettingsCleanupFooterMac)
-                #else
-                Text(.downloadsSettingsCleanupFooter)
-                #endif
-            }
-            .listRowBackground(Color.siloGroupedCell)
-
-            Section {
-                HStack {
-                    Text(.downloadsSettingsUsed)
-                    Spacer()
-                    Text(DownloadFormatting.bytes(manager.totalBytesUsed))
-                        .foregroundColor(.siloSecondaryText)
-                }
-                if manager.hasRecords {
-                    Button(role: .destructive) {
-                        showDeleteAllConfirm = true
-                    } label: {
-                        Text(.downloadsSettingsRemoveAll)
-                    }
-                }
-            } header: {
-                Text(.downloadsSettingsStorage)
-            }
-            .listRowBackground(Color.siloGroupedCell)
+        TheatreGlassScrollPage {
+            transfersSection
+            watchedAndSubscriptionsSection
+            storageSection
 
             if !manager.otherDownloadStorage.isEmpty {
-                Section {
-                    ForEach(manager.otherDownloadStorage) { group in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(title(for: group))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text(detail(for: group))
-                                    .font(.caption)
-                                    .foregroundColor(.siloSecondaryText)
-                            }
-                            Spacer()
-                            Text(DownloadFormatting.bytes(group.bytes))
-                                .foregroundColor(.siloSecondaryText)
-                            Button(role: .destructive) {
-                                pendingOtherRemoval = group
-                            } label: {
-                                Text(.downloadsSettingsRemove)
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                } header: {
-                    Text(.downloadsSettingsOtherData)
-                } footer: {
-                    Text(.downloadsSettingsOtherDataFooter)
-                }
-                .listRowBackground(Color.siloGroupedCell)
+                otherStorageSection
             }
 
             if manager.heldProgressCount > 0 {
-                Section {
-                    Button(role: .destructive) {
-                        manager.discardHeldProgress()
-                    } label: {
-                        Text(.downloadsSettingsDiscardHeld)
-                    }
-                } header: {
-                    Text(.downloadsSettingsOfflineProgress)
-                } footer: {
-                    Text(.downloadsSettingsHeldProgressFooter(count: manager.heldProgressCount, LocaleFormat.integer(manager.heldProgressCount)))
-                }
-                .listRowBackground(Color.siloGroupedCell)
+                offlineProgressSection
             }
         }
-        .settingsListChrome()
-        .settingsPage(title: .downloadsSettingsTitle)
+        .settingsPage(title: .settingsCategoryDownloads)
         .task {
             await manager.refreshOtherDownloadStorage()
             // The quality picker is hidden when the cached capability only
@@ -206,12 +73,8 @@ struct DownloadsSettingsView: View {
             // without waiting for the next app foreground.
             await manager.refreshCapability()
         }
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
-        // Centered alert: a confirmation dialog anchors to the whole form
-        // and appears at the top of the page.
         .alert(
             Text(.downloadsSettingsRemoveAllTitle),
             isPresented: $showDeleteAllConfirm
@@ -239,6 +102,196 @@ struct DownloadsSettingsView: View {
             Button(role: .cancel) {} label: { Text(.commonCancel) }
         } message: { group in
             Text(removalMessage(for: group))
+        }
+    }
+
+    // MARK: - Transfers
+
+    private var transfersSection: some View {
+        TheatreGlassSection(title: .downloadsSettingsTitle) {
+            TheatreGlassToggleRow(
+                title: .downloadsSettingsWifiOnly,
+                isOn: $settings.wifiOnly
+            )
+
+            if formats.count > 1 {
+                TheatreGlassDivider()
+
+                TheatreGlassPickerRow(
+                    title: .downloadsSettingsQuality,
+                    subtitle: .settingsDownloadsQualityFooter,
+                    value: selectedFormatLabel,
+                    options: formatChoices,
+                    selection: $settings.preferredFormat
+                )
+            }
+        }
+    }
+
+    // MARK: - Watched & subscriptions
+
+    private var watchedAndSubscriptionsSection: some View {
+        TheatreGlassSection(title: .downloadsSettingsCleanup) {
+            TheatreGlassToggleRow(
+                title: .settingsDownloadsSuggestRemovingWatched,
+                subtitle: .settingsDownloadsSuggestRemovingWatchedCaption,
+                isOn: Binding(
+                    get: { !settings.keepWatchedDownloads },
+                    set: { settings.keepWatchedDownloads = !$0 }
+                )
+            )
+
+            if manager.canMonitorSeries {
+                TheatreGlassDivider()
+
+                TheatreGlassToggleRow(
+                    title: .settingsDownloadsAutoDeleteNewSubscriptions,
+                    subtitle: .settingsDownloadsAutoDeleteNewSubscriptionsCaption,
+                    isOn: $settings.defaultDeleteWatched
+                )
+
+                TheatreGlassDivider()
+
+                storageLimitRow
+            }
+        }
+    }
+
+    private var storageLimitRow: some View {
+        HStack(spacing: 12) {
+            Group {
+                if settings.defaultMaxStorageGB == 0 {
+                    Text(.downloadsSettingsStorageLimitUnlimited)
+                } else {
+                    Text(.downloadsSettingsStorageLimitGb(LocaleFormat.integer(settings.defaultMaxStorageGB)))
+                }
+            }
+            .font(.system(size: 14, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(Color.siloSettingsTextPrimary)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                storageStepButton(
+                    systemImage: "minus",
+                    disabled: settings.defaultMaxStorageGB <= 0
+                ) {
+                    settings.defaultMaxStorageGB = max(0, settings.defaultMaxStorageGB - 5)
+                }
+
+                storageStepButton(
+                    systemImage: "plus",
+                    disabled: settings.defaultMaxStorageGB >= 1000
+                ) {
+                    settings.defaultMaxStorageGB = min(1000, settings.defaultMaxStorageGB + 5)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(minHeight: 46)
+    }
+
+    private func storageStepButton(
+        systemImage: String,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(disabled ? Color.siloSettingsTextTertiary : Color.siloSettingsTextPrimary)
+                .frame(width: 28, height: 28)
+                .background(Color.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    // MARK: - Storage
+
+    private var storageSection: some View {
+        TheatreGlassSection(title: .downloadsSettingsStorage) {
+            TheatreGlassInfoRow(
+                title: .downloadsSettingsUsed,
+                value: .verbatim(DownloadFormatting.bytes(manager.totalBytesUsed))
+            )
+
+            if manager.hasRecords {
+                TheatreGlassDivider()
+
+                TheatreGlassActionRow(
+                    title: .downloadsSettingsRemoveAll,
+                    isDestructive: true
+                ) {
+                    showDeleteAllConfirm = true
+                }
+            }
+        }
+    }
+
+    private var otherStorageSection: some View {
+        TheatreGlassSection(
+            title: .downloadsSettingsOtherData,
+            footer: .downloadsSettingsOtherDataFooter
+        ) {
+            ForEach(Array(manager.otherDownloadStorage.enumerated()), id: \.element.id) { index, group in
+                if index > 0 {
+                    TheatreGlassDivider()
+                }
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title(for: group))
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Color.siloSettingsTextPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(detail(for: group))
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.siloSettingsTextSecondary)
+                    }
+                    Spacer(minLength: 8)
+                    Text(DownloadFormatting.bytes(group.bytes))
+                        .font(.system(size: 13))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.siloSettingsTextSecondary)
+                    Button(role: .destructive) {
+                        pendingOtherRemoval = group
+                    } label: {
+                        Text(.downloadsSettingsRemove)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color.siloSettingsDanger)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.siloSettingsDanger.opacity(0.14), in: Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+            }
+        }
+    }
+
+    private var offlineProgressSection: some View {
+        TheatreGlassSection(
+            title: .downloadsSettingsOfflineProgress,
+            footer: .downloadsSettingsHeldProgressFooter(
+                count: manager.heldProgressCount,
+                LocaleFormat.integer(manager.heldProgressCount)
+            )
+        ) {
+            TheatreGlassActionRow(
+                title: .downloadsSettingsDiscardHeld,
+                isDestructive: true
+            ) {
+                manager.discardHeldProgress()
+            }
         }
     }
 }

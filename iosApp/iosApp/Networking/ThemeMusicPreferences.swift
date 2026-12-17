@@ -19,9 +19,35 @@
 
 import Foundation
 
+/// Single three-way theme-music preference backed by `ui.theme_music_enabled`
+/// and `ui.theme_music_loop` at `profile_device` scope.
+enum ThemeMusicMode: String, CaseIterable, Identifiable, Sendable {
+    case off
+    case once
+    case loop
+
+    var id: String { rawValue }
+
+    var enabled: Bool { self != .off }
+    var loop: Bool { self == .loop }
+
+    var label: LocalizedStringResource {
+        switch self {
+        case .off: return .settingsThemeMusicOff
+        case .once: return .settingsThemeMusicOnce
+        case .loop: return .settingsThemeMusicLoop
+        }
+    }
+}
+
 struct ThemeMusicSetting: Equatable, Sendable {
     var enabled: Bool
     var loop: Bool
+
+    init(enabled: Bool, loop: Bool) {
+        self.enabled = enabled
+        self.loop = loop
+    }
 
     /// A missing or malformed row is the contract default, off.
     init(effective response: EffectiveSettingValuesResponse) {
@@ -51,6 +77,10 @@ final class ThemeMusicPreferences {
     /// Whether title pages may play theme music right now.
     var playsThemeMusic: Bool { currentSetting?.enabled ?? false }
     var loops: Bool { currentSetting?.loop ?? false }
+    var mode: ThemeMusicMode {
+        guard playsThemeMusic else { return .off }
+        return loops ? .loop : .once
+    }
     /// Whether settings should show the switches.
     var isOffered: Bool {
         currentSetting != nil || (self === Self.shared && SessionConfiguration.shared.layout.themeSettings == true)
@@ -142,6 +172,18 @@ final class ThemeMusicPreferences {
         write(.uiThemeMusicLoop, isOn) { $0.loop = isOn }
     }
 
+    /// Writes both `ui.theme_music_enabled` and `ui.theme_music_loop` in order
+    /// at `profile_device` scope so a profile-level loop flag can never shadow
+    /// `Once` or linger after switching to `Off`.
+    func setMode(_ mode: ThemeMusicMode) {
+        guard let current = currentSetting, let identity = loadedIdentity else { return }
+        guard mode != self.mode || current.enabled != mode.enabled || current.loop != mode.loop else { return }
+        setting = ThemeMusicSetting(enabled: mode.enabled, loop: mode.loop)
+        errorMessage = nil
+        enqueueWrite(.uiThemeMusicEnabled, mode.enabled, identity: identity)
+        enqueueWrite(.uiThemeMusicLoop, mode.loop, identity: identity)
+    }
+
     /// Resolves once every queued write, and the read-back after them, has finished. For tests.
     func waitForPendingWrites() async {
         var awaited: Task<Void, Never>?
@@ -157,6 +199,10 @@ final class ThemeMusicPreferences {
         guard next != setting else { return }
         setting = next
         errorMessage = nil
+        enqueueWrite(key, value, identity: identity)
+    }
+
+    private func enqueueWrite(_ key: SettingKey, _ value: Bool, identity: HTTPRequestIdentity) {
         pendingWrites[identity.profileKey, default: 0] += 1
         let prior = writeTail
         // Serialized so quick changes reach the server in the order made.

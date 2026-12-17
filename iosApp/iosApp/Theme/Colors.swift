@@ -30,6 +30,41 @@ extension Color {
     /// secondary grouped background, shared by Settings and Downloads.
     static let siloGroupedCell = Color(hex: "#1C1C1E")
 
+    // MARK: - Theatre Glass Settings tokens
+
+    /// Deep theatre canvas behind all native Settings surfaces (#060608).
+    static let siloSettingsCanvas = Color(hex: "#060608")
+
+    /// Single-layer dark translucent glass group fill (white @ 4.5%).
+    static let siloSettingsGlass = Color.white.opacity(0.045)
+
+    /// Subtle interactive hover / pressed glass fill (white @ 7.5%).
+    static let siloSettingsGlassHover = Color.white.opacity(0.075)
+
+    /// Crisp outer border of a Theatre Glass group (white @ 6.8%).
+    static let siloSettingsGlassBorder = Color.white.opacity(0.068)
+
+    /// 1px top specular highlight hairline on Theatre Glass groups (white @ 9%).
+    static let siloSettingsGlassSpecular = Color.white.opacity(0.09)
+
+    /// Hairline internal divider between rows inside a glass group (white @ 6%).
+    static let siloSettingsDivider = Color.white.opacity(0.06)
+
+    /// Primary ink on Theatre Glass surfaces (#F4F4F7).
+    static let siloSettingsTextPrimary = Color(hex: "#F4F4F7")
+
+    /// Secondary ink on Theatre Glass surfaces (#F4F4F7 @ 56%).
+    static let siloSettingsTextSecondary = Color(hex: "#F4F4F7").opacity(0.56)
+
+    /// Tertiary caption ink on Theatre Glass surfaces (#F4F4F7 @ 38%).
+    static let siloSettingsTextTertiary = Color(hex: "#F4F4F7").opacity(0.38)
+
+    /// Neutral off-state switch track on dark glass (white @ 15%).
+    static let siloSettingsSwitchOff = Color.white.opacity(0.15)
+
+    /// Destructive action ink on Theatre Glass surfaces (#FF453A).
+    static let siloSettingsDanger = Color(hex: "#FF453A")
+
     /// Graphite fill behind Settings row icons.
     static let siloIconTile = Color(hex: "#3A3A3C")
 

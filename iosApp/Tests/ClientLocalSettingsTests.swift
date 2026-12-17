@@ -44,11 +44,11 @@ final class ClientLocalSettingsTests: XCTestCase {
         let key = "ios.nav.showAudiobooks.test-server.test-profile"
 
         let settings = AppNavPreferences(defaults: defaults, storageKey: { key })
-        XCTAssertFalse(settings.showAudiobooks, "the contract makes audiobook navigation opt-in")
-        settings.setShowAudiobooks(true)
+        XCTAssertTrue(settings.showAudiobooks, "manifest rev 37 defaults audiobook navigation to on")
+        settings.setShowAudiobooks(false)
 
         let restored = AppNavPreferences(defaults: defaults, storageKey: { key })
-        XCTAssertTrue(restored.showAudiobooks)
+        XCTAssertFalse(restored.showAudiobooks)
         XCTAssertTrue(defaults.containsObject(forKey: key))
     }
 

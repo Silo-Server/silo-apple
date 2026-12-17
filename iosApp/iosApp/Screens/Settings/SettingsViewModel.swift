@@ -97,6 +97,17 @@ final class SettingsViewModel {
         set { PlayerSettings.shared.setAutoPlayNextEpisode(newValue) }
     }
 
+    /// Curated thresholds (`Off`, `2–5 episodes`), plus any stored off-list value
+    /// in `0...20` so values authored on another client stay lossless.
+    static func stillWatchingChoices(including current: Int) -> [(id: String, label: LocalizedStringResource)] {
+        var values = [0, 2, 3, 4, 5]
+        if PlayerSettings.stillWatchingThresholdRange.contains(current), !values.contains(current) {
+            values.append(current)
+            values.sort()
+        }
+        return values.map { (String($0), stillWatchingLabel($0)) }
+    }
+
     /// (id, label) for every allowed threshold, shared by the iOS/macOS and tvOS rows.
     /// Computed so the counts follow the app language's digits.
     static var stillWatchingChoices: [(id: String, label: LocalizedStringResource)] {
@@ -138,9 +149,31 @@ final class SettingsViewModel {
         set { PlayerSettings.shared.setIntroSkipMode(newValue) }
     }
 
+    var skipRecaps: Bool {
+        get { PlayerSettings.shared.autoSkipRecap }
+        set { PlayerSettings.shared.setAutoSkipRecap(newValue) }
+    }
+
     var skipCredits: Bool {
         get { PlayerSettings.shared.autoSkipCredits }
         set { PlayerSettings.shared.setAutoSkipCredits(newValue) }
+    }
+
+    var availableNextEpisodeModes: [NextEpisodeMode] {
+        PlayerSettings.shared.availableNextEpisodeModes
+    }
+
+    var nextEpisodeMode: NextEpisodeMode {
+        get { PlayerSettings.shared.nextEpisodeMode }
+        set { PlayerSettings.shared.setNextEpisodeMode(newValue) }
+    }
+
+    var hasNextEpisodeDeviceOverride: Bool {
+        PlayerSettings.shared.hasNextEpisodeDeviceOverride
+    }
+
+    var hasPlaybackDeviceOverrides: Bool {
+        PlayerSettings.shared.hasPlaybackDeviceOverrides
     }
 
     /// The player settings the HDR rows edit. Injectable so a test can drive
@@ -250,6 +283,9 @@ final class SettingsViewModel {
     var subtitleUsesDeviceBrightnessOverride: Bool {
         PlayerSettings.shared.subtitleUsesDeviceBrightnessOverride
     }
+    var subtitleUsesDeviceOverride: Bool {
+        PlayerSettings.shared.subtitleUsesDeviceOverride
+    }
 
     func effectiveSubtitleBrightness(for range: SubtitleDynamicRange) -> Int {
         PlayerSettings.shared.effectiveSubtitleBrightness(for: range)
@@ -358,6 +394,7 @@ final class SettingsViewModel {
         }
         return PlaybackLanguageOption.label(forCode: tag)
     }
+    #endif
 
     /// The app version, with the build number when it adds anything.
     static let versionString: String = {
@@ -370,7 +407,6 @@ final class SettingsViewModel {
         }
         return "\(version) (\(build))"
     }()
-    #endif
 
     /// Main-actor isolated: it publishes into observable state the settings
     /// views are already rendering, and seeds the profile editor, which is
@@ -503,7 +539,7 @@ final class SettingsViewModel {
 
     @MainActor
     func resetPlaybackDeviceSettings() async {
-        await PlayerSettings.shared.resetAllDeviceSettings()
+        await PlayerSettings.shared.resetPlaybackDeviceOverrides()
     }
 
     // MARK: Learned connection limit
@@ -832,6 +868,7 @@ final class SettingsViewModel {
         case .bufferingQualityMode: return bufferingQualityMode.wireValue
         case .audioLanguage: return audioLanguageChoiceID
         case .introSkipMode: return introSkipMode.wireValue
+        case .autoSkipRecap: return skipRecaps ? Self.onTag : Self.offTag
         case .autoSkipCredits: return skipCredits ? Self.onTag : Self.offTag
         case .autoPlayNext: return autoPlayNext ? Self.onTag : Self.offTag
         case .nextUpPrompt: return nextUpChoiceTag
@@ -875,6 +912,8 @@ final class SettingsViewModel {
         case .introSkipMode:
             guard let mode = IntroSkipMode(wireValue: tag) else { return }
             introSkipMode = mode
+        case .autoSkipRecap:
+            skipRecaps = tag == Self.onTag
         case .autoSkipCredits:
             skipCredits = tag == Self.onTag
         case .autoPlayNext:
@@ -933,6 +972,7 @@ final class SettingsViewModel {
 
     @MainActor
     func setSubtitleAppearance(_ appearance: SubtitleAppearance) async {
+        PlayerSettings.shared.ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         await PlayerSettings.shared.setSubtitleAppearance(appearance)
     }
 
@@ -943,6 +983,7 @@ final class SettingsViewModel {
 
     @MainActor
     func setSubtitleBrightness(_ brightness: SubtitleBrightness) async {
+        PlayerSettings.shared.ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         await PlayerSettings.shared.setSubtitleBrightness(brightness)
     }
 
@@ -955,6 +996,7 @@ final class SettingsViewModel {
         guard next != PlayerSettings.shared.subtitleBrightness || PlayerSettings.shared.subtitleMatchesSystemAppearance else {
             return
         }
+        PlayerSettings.shared.ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         PlayerSettings.shared.stageSubtitleBrightness(next)
         Task { await PlayerSettings.shared.flushPendingDeviceSettings() }
     }
@@ -962,6 +1004,16 @@ final class SettingsViewModel {
     @MainActor
     func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
         await PlayerSettings.shared.setSubtitleBrightnessDeviceOverrideEnabled(enabled)
+    }
+
+    @MainActor
+    func setUnifiedSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
+        await PlayerSettings.shared.setUnifiedSubtitleDeviceOverrideEnabled(enabled)
+    }
+
+    @MainActor
+    func resetSubtitleStyle() async {
+        await PlayerSettings.shared.resetSubtitleStyle()
     }
 
     func setSubtitleMatchesSystemAppearance(_ enabled: Bool) {
