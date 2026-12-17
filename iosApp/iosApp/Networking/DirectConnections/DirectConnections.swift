@@ -271,6 +271,29 @@ final class DirectConnections {
         coordinator(serving: owner)?.connectionPath == .directOnly
     }
 
+    // MARK: - Speed test
+
+    /// Whether **Test speed** as `owner` measures the direct path too.
+    func measuresDirectSpeed(for owner: CapturedOrdinaryRequestAuth) -> Bool {
+        coordinator(serving: owner)?.measuresDirectSpeed ?? false
+    }
+
+    /// Whether the account in use has a direct path to measure.
+    var measuresDirectSpeed: Bool { coordinator?.measuresDirectSpeed ?? false }
+
+    /// The loopback URL of one speed test download of `bytes` over
+    /// `owner`'s direct path. Throws ``DirectSpeedTestUnavailable`` when
+    /// there is none to measure.
+    func openSpeedProbe(bytes: Int, for owner: CapturedOrdinaryRequestAuth) async throws -> URL {
+        guard let coordinator = coordinator(serving: owner) else { throw DirectSpeedTestUnavailable() }
+        return try await coordinator.openSpeedProbe(bytes: bytes)
+    }
+
+    /// Tells `owner`'s Direct connections client of a finished speed test.
+    func record(_ test: DirectSpeedTestReading, for owner: CapturedOrdinaryRequestAuth) async {
+        await coordinator(serving: owner)?.record(test)
+    }
+
     // MARK: - Playback
 
     /// The coordinator that serves `owner`: the signed-in account's own,

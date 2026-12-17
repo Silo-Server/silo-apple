@@ -645,6 +645,8 @@ final class SettingsViewModel {
 
     static let connectionSectionTitle: LocalizedStringResource = .settingsConnectionTitle
     static let connectionSpeedTitle: LocalizedStringResource = .settingsConnectionSpeed
+    static let directSpeedTitle: LocalizedStringResource = .settingsConnectionDirectSpeed
+    static let directSpeedUnavailableText: LocalizedStringResource = .settingsConnectionDirectUnavailable
     static let testSpeedAction: LocalizedStringResource = .settingsConnectionTest
     static let testingSpeedLabel: LocalizedStringResource = .settingsConnectionTesting
     static let notMeasuredText: LocalizedStringResource = .settingsConnectionNotMeasured
@@ -685,6 +687,28 @@ final class SettingsViewModel {
             return Self.playbackSampleText(kbps: sample.kbps, measuredAt: sample.measuredAt, now: now)
         }
         return AppLanguage.string(Self.notMeasuredText)
+    }
+
+    /// The Direct connection speed row's line as of `now`: that the last
+    /// **Test speed** found no direct path, or the direct path's speed. Nil
+    /// hides the row: the account has no direct path to measure, or no test
+    /// has tried on this connection since the app started.
+    @MainActor
+    func directSpeedLine(at now: Date) -> String? {
+        guard connectionSpeedSkippedText == nil, DirectConnections.shared.measuresDirectSpeed else { return nil }
+        return Self.directSpeedText(
+            reading: BandwidthProbeScheduler.shared.directReading,
+            unavailable: BandwidthProbeScheduler.shared.directSpeedUnavailable, now: now)
+    }
+
+    /// "Direct unavailable" after a test that found no direct path, else the
+    /// direct path's speed, worded as the regular path's is.
+    static func directSpeedText(reading: BandwidthReading?, unavailable: Bool, now: Date) -> String? {
+        if unavailable { return AppLanguage.string(directSpeedUnavailableText) }
+        guard let reading, case .probe(let transport) = reading.source else { return nil }
+        return connectionSpeedText(
+            kbps: reading.kbps, lowerBound: reading.lowerBound, measuredAt: reading.measuredAt,
+            transport: transport, now: now)
     }
 
     /// Why speed tests are skipped on the network in use, or nil when they

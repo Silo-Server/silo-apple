@@ -181,6 +181,20 @@ struct TVPlaybackSettingsPane: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
+                    // After a Test speed that measured the direct path too.
+                    // Inside the row, so the pane gains no stop.
+                    if viewModel.directSpeedLine(at: Date()) != nil {
+                        Text(SettingsViewModel.directSpeedTitle)
+                            .font(.system(size: 26))
+                            .padding(.top, 8)
+                        TimelineView(.everyMinute) { context in
+                            Text(verbatim: viewModel.directSpeedLine(at: context.date) ?? "")
+                                .font(.system(size: 22))
+                                .opacity(0.7)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                    }
                 }
                 Spacer(minLength: 16)
                 if viewModel.connectionSpeedSkippedText == nil {
