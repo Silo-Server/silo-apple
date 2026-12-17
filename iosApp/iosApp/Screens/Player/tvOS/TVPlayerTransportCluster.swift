@@ -1,18 +1,10 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Transport controls under the scrubber: a row of discs with no container
-/// pill, floating on the bottom gradient so the overlay stays visually quiet.
-/// Next Up and the menu button carry their name beside the icon.
-/// A single `focusSection()` keeps D-pad left/right pinned within transport;
-/// vertical presses remain inside the visible controls.
-///
-/// Chapters, tracks and settings share one `options` button that opens
-/// `TVPlayerInfoHUD`; the HUD's tab bar routes to the right pane.
+/// Transport and playback menus share a single native focus row.
 struct TVPlayerTransportCluster: View {
     let viewModel: PlayerViewModel
-    let onOpenHUD: () -> Void
-    let onMoveToScrubber: () -> Void
+    let onOpenHUD: (TVPlayerMenu) -> Void
     let onDismiss: () -> Void
     /// False while the scrubber's timeline-scrub mode is active — pulls every
     /// button out of the focus graph so a Down press/swipe on the puck finds
@@ -22,8 +14,19 @@ struct TVPlayerTransportCluster: View {
     @FocusState.Binding var focusedButton: FocusTarget?
 
     enum FocusTarget: Hashable {
-        case skipBack, playPause, skipForward, nextUp, options, dismiss
+        case skipBack, playPause, skipForward, nextUp, menu(TVPlayerMenu), dismiss
+
+        @MainActor
+        func isAvailable(in player: PlayerViewModel) -> Bool {
+            switch self {
+            case .nextUp: player.canShowNextUpScreen
+            case .menu(let menu): TVPlayerMenu.controls(for: player).contains(menu)
+            default: true
+            }
+        }
     }
+
+    @State private var lastButton: FocusTarget = .playPause
 
     var body: some View {
         HStack(spacing: 14) {
@@ -32,10 +35,19 @@ struct TVPlayerTransportCluster: View {
             secondaryRow
         }
         .focusSection()
+        .defaultFocus($focusedButton, lastButton, priority: .userInitiated)
+        .onChange(of: focusedButton) { _, target in
+            if let target { lastButton = target }
+        }
+        .onChange(of: lastButton.isAvailable(in: viewModel)) { _, available in
+            guard !available else { return }
+            if focusedButton == lastButton { focusedButton = .playPause }
+            lastButton = .playPause
+        }
         .onMoveCommand { direction in
             switch direction {
-            case .up:
-                onMoveToScrubber()
+            case .down where allowsFocus:
+                onOpenHUD(.info)
             default:
                 break
             }
@@ -68,19 +80,21 @@ struct TVPlayerTransportCluster: View {
     private var secondaryRow: some View {
         HStack(spacing: 10) {
             if viewModel.canShowNextUpScreen {
-                labeledButton(
-                    systemName: "rectangle.stack.fill",
-                    title: .playerControlsNextUp,
+                iconButton(
+                    systemName: "forward.end.fill",
                     focus: .nextUp,
+                    accessibilityLabel: Text(.playerControlsNextUp),
                     action: viewModel.showNextUpNow
                 )
             }
-            labeledButton(
-                systemName: "slider.horizontal.3",
-                title: .playerControlsPlaybackMenu,
-                focus: .options,
-                action: onOpenHUD
-            )
+            ForEach(TVPlayerMenu.controls(for: viewModel), id: \.self) { menu in
+                labeledButton(
+                    systemName: menu.symbol,
+                    title: menu.title,
+                    focus: .menu(menu),
+                    action: { onOpenHUD(menu) }
+                )
+            }
             iconButton(
                 systemName: "xmark",
                 focus: .dismiss,
@@ -146,7 +160,8 @@ struct TVPlayerTransportCluster: View {
         focus: FocusTarget,
         action: @escaping () -> Void
     ) -> some View {
-        let isFocused = focusedButton == focus
+        let isFocused = focusedButton == focus && !viewModel.isHUDPresented
+        let isOpen = viewModel.isHUDPresented && focus == .menu(viewModel.tvMenu)
 
         HStack(spacing: 10) {
             Image(systemName: systemName)
@@ -154,13 +169,13 @@ struct TVPlayerTransportCluster: View {
             Text(title)
                 .font(.system(size: Self.labelTextSize, weight: .semibold))
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .minimumScaleFactor(0.8)
         }
         .foregroundStyle(isFocused ? Color.black : Color.white)
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 19)
         .frame(height: Self.buttonSize)
         .background(
-            Capsule().fill(isFocused ? Color.white : Color.black.opacity(0.35))
+            Capsule().fill(isFocused ? Color.white : isOpen ? Color.white.opacity(0.22) : Color.black.opacity(0.35))
         )
         .overlay(
             Capsule().stroke(

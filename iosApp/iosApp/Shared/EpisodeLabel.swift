@@ -161,7 +161,7 @@ enum EpisodeLabel {
     }
 
     /// "Season 1", or "Specials" for season 0.
-    private static func seasonName(_ season: Int, locale: Locale) -> String {
+    static func seasonName(_ season: Int, locale: Locale) -> String {
         AppLanguage.string(season == 0 ? .detailSpecials : .detailSeason(LocaleFormat.integer(season, locale: locale)), locale: locale)
     }
 }

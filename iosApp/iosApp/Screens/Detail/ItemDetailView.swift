@@ -13,6 +13,9 @@ struct ItemDetailView: View {
 
     @State private var resolvedSeries: SeriesDetailContext?
     @State private var resolvedSourceID: String?
+    #if os(iOS)
+    @Environment(AppRouter.self) private var router: AppRouter?
+    #endif
 
     private var seriesContext: SeriesDetailContext? {
         resolvedSourceID == contentId ? resolvedSeries : nil
@@ -42,6 +45,15 @@ struct ItemDetailView: View {
         )
         .id(CacheKey.itemDetail(destinationID, libraryId: libraryId))
         .environment(\.browseLibraryId, libraryId)
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { note in
+            // A deep link can still be recorded as a leaf while displaying its series.
+            guard let context = seriesContext, let change = note.object as? MetadataItemChangeEvent,
+                  let newID = change.replacement(for: context.seriesContentId, library: libraryId) else { return }
+            router?.applyMetadataChange(.init(contentId: contentId, replacedByContentId: newID,
+                                               seriesId: context.seriesContentId, libraryId: change.libraryId))
+        }
+        #endif
         #endif
     }
 }
@@ -160,6 +172,7 @@ struct PhoneDetailTopChrome: View {
     @State private var topSafeAreaInset: CGFloat = 0
     @Environment(\.detailPageWidthHint) private var pageWidthHint
     @Environment(\.detailIsPadVideo) private var isPadVideo
+    @Environment(\.detailUsesDuoPortraitArtwork) private var usesDuoPortraitArtwork
     @Environment(\.layoutDirection) private var layoutDirection
     #if os(iOS)
     @State private var statusColumn: StatusColumnLayout?
@@ -176,7 +189,7 @@ struct PhoneDetailTopChrome: View {
             horizontalSizeClass: horizontalSizeClass,
             verticalSizeClass: verticalSizeClass
         ) {
-            return .centered
+            return usesDuoPortraitArtwork ? .compact : .centered
         }
         return .forHero(isExpanded: PhoneDetailHeroLayout.usesExpandedLayout(
             availableWidth: layoutWidth,
@@ -635,6 +648,17 @@ private struct ItemDetailPhoneContent: View {
     /// Resolved sidebar width for split chrome (accounts for active book folds).
     @State private var splitSidebarWidth: CGFloat?
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var usesDuoPortraitArtwork: Bool {
+        guard supportsScrollGlassChrome, viewModel.detail?.isAudiobook == false else { return false }
+        return PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        )
+    }
+
     private var isPadVideo: Bool {
         guard let detail = viewModel.detail, !detail.isAudiobook else { return false }
         return PhoneDetailHeroLayout.isPadVideo(
@@ -747,6 +771,9 @@ private struct ItemDetailPhoneContent: View {
         .onChange(of: PlaybackConnection.shared.tier) { previousTier, _ in
             reconcileTracksAfterConnectionChange(previousTier: previousTier)
         }
+        #if !os(tvOS)
+        .task(id: contentId) { await DownloadManager.shared.ensureCapability() }
+        #endif
         .task(id: contentId) {
             // Returning from the player restarts this task. Keep the episode
             // and season the page was showing instead of the entry context.
@@ -847,6 +874,14 @@ private struct ItemDetailPhoneContent: View {
             guard hasStartedDetailLoad else { return }
             viewModel.reloadItemCollections()
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { note in
+            guard hasStartedDetailLoad, let change = note.object as? MetadataItemChangeEvent,
+                  change.contentId == contentId || change.seriesId == contentId || change.replacedByContentId == contentId,
+                  change.replacement(for: contentId, library: libraryId) == nil else { return }
+            Task { await viewModel.reloadAfterCuration(contentId: contentId) }
+        }
+        #endif
         .alert(
             Text(.detailOfflineChoiceTitle),
             isPresented: Binding(
@@ -899,6 +934,7 @@ private struct ItemDetailPhoneContent: View {
             detailTopControls
         }
         .environment(\.detailIsPadVideo, isPadVideo)
+        .environment(\.detailUsesDuoPortraitArtwork, usesDuoPortraitArtwork)
         .onGeometryChange(for: PhoneDetailSplitChromeMetrics.self) { proxy in
             PhoneDetailSplitChromeMetrics.resolve(
                 pageSize: proxy.size,
@@ -1110,6 +1146,7 @@ private struct ItemDetailPhoneContent: View {
         } else if detail.type == "series" {
             SeriesDetailContent(
                 detail: detail,
+                libraryId: viewModel.libraryId,
                 isFavorite: viewModel.isFavorite,
                 inWatchlist: viewModel.inWatchlist,
                 isWatched: viewModel.isWatched,

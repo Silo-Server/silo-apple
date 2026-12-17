@@ -48,6 +48,19 @@ final class LibraryScopedVersionsTests: XCTestCase {
         XCTAssertEqual(start.resumePosition, 0)
     }
 
+    func testWatchEnrichmentPreservesCatalogOnlyMetadata() throws {
+        var detail = try movie(versions: [])
+        detail.airTime = "22:00"
+        detail.airTimezone = "Europe/Paris"
+        detail.folderPaths = ["/synthetic"]
+        detail.lockedFields = [0, 14, 91]
+        let enriched = detail.applyingPlaybackMetadata(try watch(versions: []))
+        XCTAssertEqual(enriched.airTime, detail.airTime)
+        XCTAssertEqual(enriched.airTimezone, detail.airTimezone)
+        XCTAssertEqual(enriched.folderPaths, detail.folderPaths)
+        XCTAssertEqual(enriched.lockedFields, detail.lockedFields)
+    }
+
     private func version(_ fileId: Int, name: String) throws -> FileVersion {
         try JSONDecoder().decode(FileVersion.self, from: Data(#"{"fileId":\#(fileId),"fileName":"\#(name)"}"#.utf8))
     }

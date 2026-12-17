@@ -71,13 +71,13 @@ packages:
   # reviewed revision; Package.resolved also freezes its binary dependencies.
   AetherEngine:
     url: https://github.com/Silo-Server/AetherEngine
-    revision: 16ee9d866a6dd48f7a171a23736936d9873db37a
+    revision: 0ec76b86b802787c6afa4ad9efeb1bd38849eddd
   SwiftLibass:
     url: https://github.com/mihai8804858/swift-libass
-    exactVersion: 1.4.0
+    exactVersion: 1.5.0
   Nuke:
     url: https://github.com/kean/Nuke
-    from: "13.2.0"
+    from: "13.2.3"
 
 targets:
   Silo:
@@ -212,7 +212,6 @@ targets:
           - "Screens/Player/iOS/**"
           - "Screens/Player/tvOS/**"
           - "Screens/Player/PlayerView.swift"
-          - "Screens/WatchParty/**"
       - path: Resources
         buildPhase: resources
       # This app's permission prompt text (docs/i18n.md).
@@ -389,6 +388,27 @@ targets:
         BUNDLE_LOADER: "$(TEST_HOST)"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Silo.app/Silo"
 
+  # The Mac room and player use the same synchronization suite as iOS and tvOS.
+  SiloMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+        includes:
+          - "WatchParty*Tests.swift"
+          - "Support/APIv2TestStub.swift"
+          - "Support/StubURLProtocol.swift"
+    dependencies:
+      - target: SiloMac
+    settings:
+      base:
+        PRODUCT_NAME: SiloMacTests
+        GENERATE_INFOPLIST_FILE: "YES"
+        SDKROOT: macosx
+        SUPPORTED_PLATFORMS: "macosx"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Silo.app/Contents/MacOS/Silo"
+
   # Unit-test bundle for the tvOS SiloTV app. Same Tests/ tree as SiloTests
   # minus the files that reference iOS-only declarations (each exclusion says
   # which). Everything else compiles against the tvOS module, so the
@@ -522,10 +542,13 @@ schemes:
     build:
       targets:
         SiloMac: all
+        SiloMacTests: [test]
     run:
       config: Debug
     test:
       config: Debug
+      targets:
+        - SiloMacTests
     archive:
       config: Release
     analyze:

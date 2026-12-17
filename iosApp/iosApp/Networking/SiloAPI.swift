@@ -8,6 +8,9 @@ import Foundation
 actor SiloAPI {
     static let shared = SiloAPI()
 
+    // The setting stores each have a different transport, but share this facade.
+    var contractFlights: [SettingsContractRead] = []
+
     /// Non-private so playback can build media requests on the same transport.
     let http: HTTPClient
     private let tokenStore: TokenStore
@@ -370,20 +373,42 @@ actor SiloAPI {
         return filters
     }
 
-    func seasons(seriesId: String, libraryId: Int? = nil) async throws -> SeasonsResponse {
+    /// The series' seasons. Apple TV's season row shows labels only, so
+    /// there the posters are read only with `posters`: for the series
+    /// detail, whose missing and upcoming cards fall back to them. Other
+    /// platforms always read them.
+    func seasons(seriesId: String, libraryId: Int? = nil, posters: Bool = false) async throws -> SeasonsResponse {
         let auth = try await detailReadAuth()
         #if os(tvOS)
-        let includeArtwork: Bool? = false
+        let includeArtwork: Bool? = posters ? nil : false
         #else
         let includeArtwork: Bool? = nil
         #endif
         let seasons = try await apiV2Client.catalogSeasons(
             seriesId: seriesId, libraryId: libraryId.map(String.init),
-            artwork: await artworkQuery(.seasons), includeArtwork: includeArtwork, auth: auth
+            artwork: await artworkQuery(posters ? .seriesSeasons : .seasons), includeArtwork: includeArtwork,
+            auth: auth
         )
         let response = SeasonsResponse(seasons: try seasons.map { try Season(catalog: $0) })
         try await requireCurrentOwner(auth)
         return response
+    }
+
+    /// Whether the server lists a season's fileless episodes.
+    func unavailableEpisodesAvailable() async throws -> Bool {
+        try await apiV2Client.unavailableEpisodesAvailable()
+    }
+
+    /// The season's fileless episodes, upcoming and missing.
+    func unavailableEpisodes(seasonId: String, libraryId: Int? = nil) async throws -> [EpisodeListItem] {
+        let episodes = try await apiV2Client.catalogUnavailableEpisodes(
+            seasonId: seasonId, libraryId: libraryId.map(String.init), artwork: await artworkQuery(.episodes))
+        return try episodes.map { try EpisodeListItem(catalog: $0) }
+    }
+
+    /// What the season's missing cards offer to request.
+    func seasonRequestState(seasonId: String, libraryId: Int? = nil) async throws -> EpisodeGapSeasonRead {
+        try await apiV2Client.catalogRequestState(seasonId: seasonId, libraryId: libraryId.map(String.init))
     }
 
     func episodes(seriesId: String, seasonNumber: Int, libraryId: Int? = nil) async throws -> EpisodesResponse {
@@ -563,8 +588,8 @@ actor SiloAPI {
     /// `GET /api/v2/user/libraries`. The rows keep their numeric app IDs; a
     /// row whose ID is not a canonical positive integer fails the whole read
     /// rather than disappearing from the list.
-    func libraries() async throws -> LibrariesResponse {
-        let rows = try await apiV2Client.userLibraries()
+    func libraries(requestIdentity: HTTPRequestIdentity? = nil) async throws -> LibrariesResponse {
+        let rows = try await apiV2Client.userLibraries(expectedIdentity: requestIdentity)
         return LibrariesResponse(libraries: try rows.map(Library.init(v2:)))
     }
 
@@ -895,6 +920,13 @@ actor SiloAPI {
 
     // --- Profiles ---
 
+    func profileAvatarCatalog(locale: String) async -> [ProfileAvatarCatalog.Category] {
+        guard let catalog = try? await apiV2Client.profileAvatarCatalog(locale: locale), catalog.isValid else {
+            return ProfileAvatarCatalog.legacyCategories
+        }
+        return catalog.categories
+    }
+
     func listProfiles() async throws -> [UserProfile] {
         try await apiV2Client.householdProfiles()
     }
@@ -975,7 +1007,7 @@ enum APIError: LocalizedError {
     }
 }
 
-private extension APIv2Error {
+extension APIv2Error {
     /// A legacy server or an absent optional route, never a transient failure.
     var indicatesMissingEndpoint: Bool {
         switch self {

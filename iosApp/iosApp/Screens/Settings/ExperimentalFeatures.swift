@@ -1,4 +1,3 @@
-#if os(iOS) || os(tvOS)
 import Foundation
 import Observation
 
@@ -74,4 +73,3 @@ final class ExperimentalFeatures {
         #endif
     }
 }
-#endif

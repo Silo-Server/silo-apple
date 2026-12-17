@@ -80,6 +80,24 @@ final class HiddenLibraryPreferenceTests: XCTestCase {
         XCTAssertEqual(otherProfile, [])
     }
 
+    func testInvalidationDuringReadCannotReplaceStoredChoiceEvenForSameProfile() async throws {
+        let stored = await read(returning: .array([.int(7)]))
+        XCTAssertEqual(stored, [7])
+        var current = true
+        let result = await HiddenLibraryPreference.hiddenLibraryIds(
+            defaults: defaults,
+            requestIdentity: { Self.profileA },
+            isCurrent: { current },
+            read: { _ in
+                current = false
+                return try Self.response(.array([]))
+            }
+        )
+        XCTAssertEqual(result, [])
+        let offline = await read(throwing: SettingsAPIError.transport(description: "offline"))
+        XCTAssertEqual(offline, [7])
+    }
+
     // MARK: Helpers
 
     private func read(returning value: SettingJSONValue) async -> Set<Int> {
@@ -116,5 +134,16 @@ final class HiddenLibraryPreferenceTests: XCTestCase {
 
     private func library(_ id: Int) -> Library {
         Library(id: id, name: "Library \(id)", type: "movies", sortOrder: id, posterUrl: nil)
+    }
+}
+
+extension HiddenLibraryPreferenceTests {
+    func testMalformedValuePreservesHiddenIDs() async {
+        let before = await read(returning: .array([.int(7)]))
+        XCTAssertEqual(before, [7])
+        let damaged = await read(returning: .string("not valid JSON"))
+        XCTAssertEqual(damaged, [7], "Malformed input unhid a library")
+        let offline = await read(throwing: SettingsAPIError.transport(description: "offline"))
+        XCTAssertEqual(offline, [7], "Malformed input erased the fallback")
     }
 }

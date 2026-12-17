@@ -17,10 +17,10 @@ The authoritative dependency lock is
 
 | Component | Exact revision | Shipped form | License |
 | --- | --- | --- | --- |
-| AetherEngine 7.82.0 and upstream `main` through `9f61a88a` + Silo subtitle, HLS authorization and playback recovery patches, every optional component off | `16ee9d866a6dd48f7a171a23736936d9873db37a` | Swift package target linked into each host app | LGPL-3.0-only with AetherEngine's Apple Store / DRM exception |
-| FFmpegBuild 4.1.1 | `fa2e1f0a0eacce8aec2cfcf10d3977e83a72e338` | Nine separately embedded dynamic frameworks | See the component table below |
+| AetherEngine 7.82.0 and upstream `main` through `9f61a88a` + Silo subtitle, HLS authorization and playback recovery patches, every optional component off | `0ec76b86b802787c6afa4ad9efeb1bd38849eddd` | Swift package target linked into each host app | LGPL-3.0-only with AetherEngine's Apple Store / DRM exception |
+| FFmpegBuild 4.1.4 | `1a76a7b839aaf3c1ae226e081c789767b8008084` | Nine separately embedded dynamic frameworks | See the component table below |
 | LibDovi 2.2.0 | `caff700968700467c089a3f38c8b4180620518b5` | Static `Dovi.xcframework` linked through AetherEngine | MIT packaging; embedded libdovi is MIT |
-| Nuke and NukeUI 13.2.0 | `30f7a7e72e0607d304fbf69c799474bd5fb6d1ce` | Swift package targets linked into each host app | MIT |
+| Nuke and NukeUI 13.2.3 | `9e37a277bdb527bf3ae71156ded1423f495f5168` | Swift package targets linked into each host app | MIT |
 
 SwiftPM also resolves SMBClient 0.3.1 because AetherEngine publishes an
 optional `AetherEngineSMB` product. Silo depends only on the `AetherEngine`
@@ -40,7 +40,8 @@ authorization for native HLS, sidecar subtitles and font bundles, audio-switch
 tracking and dynamic range reporting. The fork also includes the upstream
 fix for zero duration ASS and SSA events from `9ed9577c`. Silo also preserves
 PGS contrast on white backgrounds, keeps long text cues across seeks
-and assigns distinct names to native HLS subtitle tracks.
+and assigns distinct names to native HLS subtitle tracks. The fork also
+updates decoder selection, startup, buffering, seeking and frame timing.
 
 Upstream offers five optional components that may require additional patent
 licenses. Silo disables all five by default, including `TrueHDObjectAudio`,
@@ -56,7 +57,7 @@ published under the LGPL at the exact source revision below. The bundled
 acknowledgements include AetherEngine's complete license and exception plus
 the GNU GPL version 3 text incorporated by LGPLv3.
 
-- Exact source: <https://github.com/Silo-Server/AetherEngine/tree/16ee9d866a6dd48f7a171a23736936d9873db37a>
+- Exact source: <https://github.com/Silo-Server/AetherEngine/tree/0ec76b86b802787c6afa4ad9efeb1bd38849eddd>
   (engine pull requests: <https://github.com/Silo-Server/AetherEngine/pull/2>,
   <https://github.com/Silo-Server/AetherEngine/pull/6>,
   <https://github.com/Silo-Server/AetherEngine/pull/15>,
@@ -76,7 +77,12 @@ the GNU GPL version 3 text incorporated by LGPLv3.
   <https://github.com/Silo-Server/AetherEngine/pull/32>,
   <https://github.com/Silo-Server/AetherEngine/pull/33>,
   <https://github.com/Silo-Server/AetherEngine/pull/34>,
-  <https://github.com/Silo-Server/AetherEngine/pull/35>)
+  <https://github.com/Silo-Server/AetherEngine/pull/35>,
+  <https://github.com/Silo-Server/AetherEngine/pull/36>,
+  <https://github.com/Silo-Server/AetherEngine/pull/37>,
+  <https://github.com/Silo-Server/AetherEngine/pull/38>,
+  <https://github.com/Silo-Server/AetherEngine/pull/39>,
+  <https://github.com/Silo-Server/AetherEngine/pull/40>)
 - Upstream base: <https://github.com/superuser404notfound/AetherEngine/tree/9f61a88afb1e87543cc8d7cab4e8b39397266d19>
 - Rebuild input: `Package.swift` and the source tree at that revision
 - Bundled texts: `AetherEngine-LGPL-3.0-App-Store-Exception.txt`,
@@ -96,7 +102,7 @@ Restore CNN (S) in its Metal shaders, even when the player uses another
 scaler. The app bundles bloc97's MIT notice in `Anime4K-MIT.txt`.
 
 - [Anime4K source](https://github.com/bloc97/Anime4K/tree/7684e9586f8dcc738af08a1cdceb024cc184f426)
-- [Generated shaders and license](https://github.com/Silo-Server/AetherEngine/blob/16ee9d866a6dd48f7a171a23736936d9873db37a/Sources/AetherEngine/Video/Metal/LineArtShaderSource.swift)
+- [Generated shaders and license](https://github.com/Silo-Server/AetherEngine/blob/0ec76b86b802787c6afa4ad9efeb1bd38849eddd/Sources/AetherEngine/Video/Metal/LineArtShaderSource.swift)
 
 ## FFmpegBuild and its component libraries
 
@@ -111,10 +117,10 @@ dynamic frameworks:
 | AetherLibzimg | zimg `release-3.0.6` (currently `f819b14e8f39d1282400b0d9543e8ef73c1b2bbd`) | WTFPL-2.0 |
 | AetherLibzvbi | libzvbi `v0.2.46` (currently `34bb6f660c5c1bacd4a66cc7b22311e4ca3c1ab5`) | LGPL-2.0-or-later, conveyed under LGPL-2.1; `src/ure.c` is MIT |
 
-FFmpegBuild 4.1.1 builds FFmpeg `n9.1` as shared libraries without enabling
-GPL, version 3 or nonfree components. Its arm64 patch excludes the AC-3
-assembly and initialization files that carried GPL headers. Its CRC patch
-applies [FFmpeg’s LGPL header correction](https://github.com/FFmpeg/FFmpeg/commit/2f2d6f21eb194ff127344c3b0d038f5069182cfa).
+FFmpegBuild 4.1.4 builds FFmpeg `n9.1` as shared libraries without enabling
+GPL, version 3 or nonfree components. The arm64 patches apply FFmpeg’s LGPL
+header corrections for [AC-3](https://github.com/FFmpeg/FFmpeg/commit/6fa44faf5d)
+and [CRC](https://github.com/FFmpeg/FFmpeg/commit/2f2d6f21eb194ff127344c3b0d038f5069182cfa).
 The build also removes three GPL source files from libzvbi (`packet-830.c`,
 `pdc.c` and `exp-vtx.c`) and supplies the replacement stubs.
 
@@ -122,12 +128,12 @@ The pinned `build.sh` and `patches/` supply the rebuild recipe, including
 the changes for DTS:X heights, Matroska seeking and VideoToolbox filters.
 `BUILD-INFO.txt` records the upstream revisions in the table, the recipe
 and patch hashes, the toolchain, the configure options and the binary
-hashes. It records repository HEAD `1b857738` at build time. Use the
+hashes. It records repository HEAD `739c70a8` at build time. Use the
 packaging revision below to retrieve the published binaries and build
 record.
 
 - Exact packaging source and rebuild script:
-  <https://github.com/superuser404notfound/FFmpegBuild/tree/fa2e1f0a0eacce8aec2cfcf10d3977e83a72e338>
+  <https://github.com/superuser404notfound/FFmpegBuild/tree/1a76a7b839aaf3c1ae226e081c789767b8008084>
 - Current upstream tag resolutions:
   [FFmpeg](https://github.com/FFmpeg/FFmpeg/tree/74e4393595cf2b5857f0da925c4e0dd74ea306e5),
   [dav1d](https://code.videolan.org/videolan/dav1d/-/tree/6c7bee685677fd997a431302be4fea8ea4017606),
@@ -167,7 +173,7 @@ Nuke and NukeUI are distributed under the MIT license, Copyright (c)
 2015-2026 Alexander Grebenyuk.
 
 - Exact source:
-  <https://github.com/kean/Nuke/tree/30f7a7e72e0607d304fbf69c799474bd5fb6d1ce>
+  <https://github.com/kean/Nuke/tree/9e37a277bdb527bf3ae71156ded1423f495f5168>
 - Bundled text: `Nuke-MIT.txt`
 
 ## ThumbHash decoder
@@ -213,7 +219,7 @@ external distribution:
 
 ## Local ASS rendering
 
-Silo uses SwiftLibass 1.4.0 (MIT) for libass bindings. The app composites
+Silo uses SwiftLibass 1.5.0 (MIT) for libass bindings. The app composites
 the subtitle images locally on all three Apple platforms.
 The native libraries are libass 0.17.3 (ISC), Fontconfig 2.15.0, FreeType 2.13.2
 (FreeType License), FriBidi 1.0.14 (LGPL-2.1-or-later), HarfBuzz 8.5.0, and
@@ -223,7 +229,7 @@ This product uses the FreeType project.
 The native XCFrameworks contain static `.a` libraries and headers. Silo links
 the libraries without embedding subtitle framework wrappers or generated stubs.
 
-- SwiftLibass source and binary artifacts: <https://github.com/mihai8804858/swift-libass/tree/6513c488e377a26c06db327fb2acfc2653a041d5>
+- SwiftLibass source and binary artifacts: <https://github.com/mihai8804858/swift-libass/tree/59ebafb826f1909c018bc1df10e16af3dc3ea1b7>
 - Rebuild entry point: `build-libraries.sh` at that revision.
 - The test-only `SiloASSFixture.ttf` is an original rectangular glyph
   generated by `iosApp/Tests/Fixtures/ASS/generate-font.py`; it is not shipped

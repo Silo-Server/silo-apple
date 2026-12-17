@@ -278,10 +278,14 @@ class BrowseViewModel {
     }
 
     /// Load the live facet vocabulary for the filter sheet.
-    func loadFacetsIfNeeded() async {
+    func loadFacetsIfNeeded(refresh: Bool = false) async {
+        if refresh { facets = nil }
         if facets != nil { return }
         let configuration = configurationGeneration
-        let loaded = try? await FacetLoader.shared.facets(libraryId: libraryId)
+        let key = CacheKey.catalogFilters(libraryId: libraryId)
+        let token = ResponseCache.shared.writeToken
+        guard let loaded = try? await FacetLoader.shared.facets(libraryId: libraryId),
+              !ResponseCache.shared.wasInvalidated(key, after: token) else { return }
         guard configuration == configurationGeneration, !Task.isCancelled else { return }
         facets = loaded
     }

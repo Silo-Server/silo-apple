@@ -53,7 +53,43 @@ final class OverlayPrefsStore: ObservableObject {
     private(set) var isLoading: Bool = false
     private(set) var lastError: String?
 
+    private struct Presentation: Codable {
+        let admin: String?
+        let profile: String?
+        let serverEnabled: Bool
+        let profileEnabled: Bool?
+        let imageRatios: [String: CGFloat]?
+    }
+
+    private var loadedIdentity: HTTPRequestIdentity?
     private var hasHydrated = false
+    private var confirmedAt: ContinuousClock.Instant?
+
+    func seed(_ identity: HTTPRequestIdentity?) {
+        guard api === SiloAPI.shared, identity != loadedIdentity else { return }
+        clear()
+        loadedIdentity = identity
+        guard let identity,
+              let data = SharedDefaults.shared.data(forKey: identity.accountScopedKey("silo.overlays.v1")),
+              let cached = try? JSONDecoder().decode(Presentation.self, from: data) else { return }
+        adminDefaultsRaw = cached.admin
+        serverEnabled = cached.serverEnabled
+        profileEnabled = cached.profileEnabled
+        enabled = profileEnabled ?? serverEnabled
+        storedPrefs = OverlaySchema.parse(cached.profile ?? cached.admin)
+        images = (cached.imageRatios ?? [:]).compactMapValues { ratio in
+            guard ratio.isFinite, ratio > 0 else { return nil }
+            return OverlayImageAsset(url: nil, aspectRatio: ratio)
+        }
+        prefs = OverlaySchema.withoutUnlistedImages(storedPrefs, listed: Set(images.keys))
+    }
+
+    func markStale() {
+        refreshGeneration &+= 1
+        isLoading = false
+        hasHydrated = false
+    }
+
     private var adminDefaultsRaw: String?
     /// The resolved document as stored, before unlisted image refs are dropped.
     private var storedPrefs: CardOverlayPrefs = OverlaySchema.buildDefaults()
@@ -82,6 +118,7 @@ final class OverlayPrefsStore: ObservableObject {
     /// `lastError` and reports a success it never observed.
     @discardableResult
     func hydrateIfNeeded() async -> Bool {
+        if let confirmedAt, ContinuousClock.now - confirmedAt >= .seconds(300) { hasHydrated = false }
         guard !hasHydrated, !isLoading else { return false }
         await refresh()
         return true
@@ -112,6 +149,12 @@ final class OverlayPrefsStore: ObservableObject {
     ///   user value is unreadable, so cards render from the admin baseline
     ///   (or registry defaults). There is no legacy fallback.
     func refresh() async {
+        let identity = api === SiloAPI.shared ? HTTPRequestIdentity.activeProfile() : nil
+        if api === SiloAPI.shared {
+            guard identity != nil, api.temporaryOwnerSnapshot == nil else { return }
+            seed(identity)
+        }
+        let owner = api.ownerSnapshot
         refreshGeneration &+= 1
         let generation = refreshGeneration
         isLoading = true
@@ -124,9 +167,10 @@ final class OverlayPrefsStore: ObservableObject {
 
         // The two reads are independent, so they run together.
         let api = self.api
-        async let configRead = Self.result { try await api.overlayConfig() }
+        async let configRead = Self.result { try await api.overlayConfig(requestIdentity: identity) }
         async let valuesRead = Self.result {
-            try await api.getEffectiveValues(keys: [.uiCardOverlays, .uiCardOverlaysEnabled])
+            try await api.getEffectiveValues(keys: [.uiCardOverlays, .uiCardOverlaysEnabled],
+                                             requestIdentity: identity)
         }
         let (configResult, valuesResult) = await (configRead, valuesRead)
 
@@ -171,7 +215,8 @@ final class OverlayPrefsStore: ObservableObject {
             userFetchFailed = true
         }
 
-        guard generation == refreshGeneration else { return }
+        guard generation == refreshGeneration, owner == api.ownerSnapshot, !Task.isCancelled else { return }
+        if let identity, identity != HTTPRequestIdentity.activeProfile() { return }
         lastError = resolvedError
 
         // Preserve cached config state on transient failures. The
@@ -213,12 +258,22 @@ final class OverlayPrefsStore: ObservableObject {
         // next `.task { await hydrateIfNeeded() }` retries.
         if !configFetchFailed && !userFetchFailed {
             self.hasHydrated = true
+            confirmedAt = .now
+            if let identity, AccountLocalData.permitsWrite(identity),
+               let data = try? JSONEncoder().encode(Presentation(admin: adminDefaultsRaw, profile: userRaw,
+                                                                 serverEnabled: serverEnabled, profileEnabled: profileEnabled,
+                                                                 imageRatios: images.mapValues(\.aspectRatio))),
+               data.count <= 65536 {
+                SharedDefaults.shared.set(data, forKey: identity.accountScopedKey("silo.overlays.v1"))
+            }
         }
     }
 
     /// Wipe local state on sign-out or a profile switch. The next
     /// profile gets a clean hydration cycle when it opens a card.
     func clear() {
+        loadedIdentity = nil
+        confirmedAt = nil
         // Let a new server start hydrating immediately while any old network
         // request winds down; its generation guard prevents stale application.
         refreshGeneration &+= 1

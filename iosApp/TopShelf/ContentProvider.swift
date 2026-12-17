@@ -38,12 +38,6 @@ final class ContentProvider: TVTopShelfContentProvider {
             )
             return nil
         }
-        // The profile's last confirmed spoiler answer, cached by the app. Read
-        // with the credentials, before any request suspends.
-        let hidesEpisodeStills = EpisodeSpoilerCache.hidesImages(
-            scope: AccountScope.current(defaults: SharedDefaults(suite: defaults)),
-            in: defaults
-        )
         let response: TopShelfSectionsResponse
         let imageSizeQuery = await http.fetchImageSizeQuery()
         do {
@@ -71,6 +65,11 @@ final class ContentProvider: TVTopShelfContentProvider {
             return nil
         }
 
+        // Recheck the preference after the last network suspension.
+        let hidesEpisodeStills = EpisodeSpoilerCache.hidesImages(
+            scope: AccountScope.current(defaults: SharedDefaults(suite: defaults)),
+            in: defaults
+        )
         let continueWatching = collection(
             title: AppLanguage.string(.homeSectionContinueWatching),
             items: cwItems,

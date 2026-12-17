@@ -16,8 +16,8 @@ struct SubtitleSettingsView: View {
     var body: some View {
         List {
             profileBackedSection
-            if AICapabilities.shared.metadataEnabled {
-                metadataLanguageSection
+            if AICapabilities.shared.showsMetadataSettings {
+                metadataLanguageSection.disabled(!AICapabilities.shared.metadataEnabled)
             }
             if viewModel.prefs.hasHeldChanges {
                 HeldSettingChangesSection(

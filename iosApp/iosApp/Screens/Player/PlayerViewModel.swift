@@ -440,6 +440,9 @@ class PlayerViewModel {
         let sheets = ServerTrickplaySheets(trickplay) {
             try? await SiloAPI.shared.watchTrickplay(contentId: contentId, fileId: fileId)
         }
+        #if os(tvOS)
+        chapterPreviews = sheets
+        #endif
         scrubPreviewProvider.serverPreviews = sheets
         return sheets
     }
@@ -451,6 +454,9 @@ class PlayerViewModel {
         if let sheets = scrubPreviewProvider.serverPreviews {
             Task { await sheets.shutdown() }
         }
+        #if os(tvOS)
+        chapterPreviews = nil
+        #endif
         scrubPreviewProvider.serverPreviews = nil
     }
 
@@ -862,7 +868,7 @@ class PlayerViewModel {
     /// True while the tvOS floating options HUD is presented. Single source
     /// of truth so both `TVPlayerControls` (presentation) and `PlayerView`
     /// (shell-level Menu / exit handling) can agree on state without relying
-    /// on an indirection flag. Driven by `openHUD()` / `closeHUD()`.
+    /// on an indirection flag. Driven by `openHUD(_:)` / `closeHUD()`.
     var isHUDPresented = false {
         // An open menu counts as the controls being down for the skip pills.
         didSet { if isHUDPresented != oldValue { syncIntroSkipPrompt() } }
@@ -925,7 +931,7 @@ class PlayerViewModel {
         if prompt.segment == .credits {
             skipCredits()
         } else {
-            seekTo(seconds: target, revealingControls: false)
+            seekTo(seconds: target, revealingControls: false, intent: "skip_recap")
         }
     }
 
@@ -974,12 +980,16 @@ class PlayerViewModel {
     var isHoldSeeking: Bool { holdSeekRate != 0 }
 
     #if os(tvOS)
-    enum TVHUDEntryPoint: Equatable {
-        /// Down with the controls hidden: the menu opens on Info.
-        case info
-    }
+    var tvMenu: TVPlayerMenu = .info
+    var tvPlaybackDetail: TVPlaybackDetail?
 
-    var requestedTVHUDEntryPoint: TVHUDEntryPoint?
+    var showsTVInfo: Bool {
+        isHUDPresented && (tvMenu == .info || tvPlaybackDetail == .info)
+    }
+    private var infoOpenedOverVideo = false
+
+    /// Also observed by the chapter strip if the manifest arrives while it is open.
+    private(set) var chapterPreviews: ServerTrickplaySheets?
     #endif
 
     /// Signed speed ladder the user steps through with Left/Right taps
@@ -2092,7 +2102,7 @@ class PlayerViewModel {
             recordOfflineProgress(context: offline)
             return
         }
-        guard activePlaybackSessionId != nil else { return }
+        guard activePlaybackSessionId != nil, watchPartyAdapter?.awaitsFirstFrame != true else { return }
         let position = progressReportPosition
         guard position.isFinite, position >= 0 else { return }
         let isPaused = !isPlaying
@@ -2842,7 +2852,17 @@ class PlayerViewModel {
             }
 
             do {
-                if refreshedStreamRequest == nil {
+                var preparingOwner: CapturedOrdinaryRequestAuth?
+                if refreshedStreamRequest == nil, self.watchPartyAdapter?.awaitsFirstFrame == true {
+                    // The rejected static header must be refreshed before rebuilding
+                    // the stream. Preparation has no playback sample to report.
+                    guard let authority = await self.sessionBridge.committedProtocolV3Authority(sessionId: sessionId) else {
+                        throw CancellationError()
+                    }
+                    try self.requireCurrentStreamLoad(recoveryGeneration)
+                    try await authority.refreshPreparedMedia(rejectedHeaders: failedHeaders)
+                    preparingOwner = authority.owner
+                } else if refreshedStreamRequest == nil {
                     // This request uses the normal API transport, whose 401 path
                     // refreshes TokenStore before retrying. Its result is otherwise
                     // best-effort; the header comparison below is authoritative.
@@ -2881,6 +2901,9 @@ class PlayerViewModel {
                             protocolV3.negotiatedAuthorizedMediaOrigins
                     ) else {
                         throw AetherLoadSpec.ValidationError.invalidStreamURL(session.streamUrl)
+                    }
+                    if let preparingOwner, resolved.capturedAuth?.sameCredentialIdentity(as: preparingOwner) != true {
+                        throw CancellationError()
                     }
                     streamRequest = resolved
                 }
@@ -4238,6 +4261,7 @@ class PlayerViewModel {
 
     private func shouldShowNextUpBeforeEnd(at movieTime: Double) -> Bool {
         canShowNextUpScreen
+            && closesAtEndInsteadOfNextUp == false
             && nextShufflePart == nil
             && PlayerNextUpCompletionPolicy.isInPromptWindow(
                 currentTime: movieTime,
@@ -4251,6 +4275,21 @@ class PlayerViewModel {
         guard canShowNextUpScreen else { return }
         stillWatchingGuard.recordViewerAction()
         beginNextUpPostroll(videoEnded: false, source: .hud)
+    }
+
+    /// Show Next Up is off: no Next Up before or at the end, and the player
+    /// closes when the item ends. A shuffle still moves on, and a Watch
+    /// Together room decides for everyone.
+    private var closesAtEndInsteadOfNextUp: Bool {
+        !settings.showsNextUp && shuffleState == nil && !isWatchPartyPlayback
+    }
+
+    /// The prompt window that counts an item as finished. With Show Next Up
+    /// off there is no prompt, so only the end (or a credits skip) finishes
+    /// it, as with Next Up at the end; a Next Up the viewer opens by hand
+    /// doesn't.
+    private var completionPromptSeconds: Int {
+        closesAtEndInsteadOfNextUp ? 0 : settings.nextUpPromptSeconds
     }
 
     private func beginNextUpPostroll(
@@ -4284,9 +4323,16 @@ class PlayerViewModel {
         startNextUpCountdownIfNeeded()
     }
 
+    /// Whether Next Up can auto-play at all, and so shows its Auto-play
+    /// toggle. With Show Next Up off nothing plays on by itself; a Next Up
+    /// the viewer opened waits for Play Now. A shuffle still moves on.
+    var nextUpOffersAutoPlay: Bool {
+        shuffleState != nil || (settings.nextUpChoiceKnown && settings.showsNextUp)
+    }
+
     /// Auto-play is on and there is a next episode or a shuffle's pick.
     private var nextUpPickAutoPlays: Bool {
-        guard settings.autoPlayNextEpisode, nextUpEpisode != nil else { return false }
+        guard nextUpOffersAutoPlay, settings.autoPlayNextEpisode, nextUpEpisode != nil else { return false }
         #if os(macOS)
         // The Mac player's Up Next card (`MacNextUpCard`) never asks whether
         // anyone is still watching, so it never gates.
@@ -4296,12 +4342,16 @@ class PlayerViewModel {
         #endif
     }
 
+    private var waitingForNextUpChoice: Bool {
+        shuffleState == nil && settings.checkingNextUpChoice
+    }
+
     private func startNextUpCountdownIfNeeded() {
         cancelNextUpCountdown()
         guard showNextUpScreen,
               !isStartingNextUp,
               !isPickingAnotherShufflePick,
-              nextUpPickAutoPlays,
+              nextUpPickAutoPlays || (waitingForNextUpChoice && nextUpEpisode != nil),
               !nextUpAutoplayCancelled else {
             return
         }
@@ -4312,13 +4362,24 @@ class PlayerViewModel {
         }
 
         nextUpCountdownTotalSeconds = Self.nextUpCountdownDefaultSeconds
-        nextUpCountdownSeconds = Self.nextUpCountdownDefaultSeconds
+        nextUpCountdownSeconds = waitingForNextUpChoice ? nil : Self.nextUpCountdownDefaultSeconds
         nextUpCountdownTask = Task { @MainActor [weak self] in
             guard let self else { return }
             var remaining = Self.nextUpCountdownDefaultSeconds
             while remaining > 0 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard !Task.isCancelled, !self.isDisposed, self.canContinueNextUpCountdown() else { return }
+                guard !Task.isCancelled, !self.isDisposed else { return }
+                // Opening Settings can span several ticks. Hide and pause the
+                // clock until the read settles. Cancellation still owns this task.
+                if self.waitingForNextUpChoice {
+                    self.nextUpCountdownSeconds = nil
+                    continue
+                }
+                guard self.canContinueNextUpCountdown() else { return }
+                if self.nextUpCountdownSeconds == nil {
+                    self.nextUpCountdownSeconds = remaining
+                    continue
+                }
                 remaining -= 1
                 self.nextUpCountdownSeconds = remaining
             }
@@ -4833,7 +4894,7 @@ class PlayerViewModel {
             hasReachedEndOfFile: finishedAtEndOfFile,
             currentTime: progressReportPosition,
             duration: duration,
-            promptSeconds: settings.nextUpPromptSeconds,
+            promptSeconds: completionPromptSeconds,
             skippedCredits: skippedCreditsToEnd,
             endedPrematurely: endedPrematurely
         )
@@ -6103,6 +6164,14 @@ class PlayerViewModel {
             playShufflePart(nextPart)
             return
         }
+        // Off closes at the natural end even if the viewer opened Next Up.
+        // A premature end still offers recovery through the postroll.
+        if !isPremature, closesAtEndInsteadOfNextUp {
+            // Ends the session here and closes however the player is shown,
+            // picture in picture included.
+            stopAndClose()
+            return
+        }
         beginNextUpPostroll(videoEnded: true)
 
         // After the postroll, which clears notices left over from playback;
@@ -6731,7 +6800,7 @@ class PlayerViewModel {
             if let snapshotPosition, snapshotPosition.isFinite, snapshotPosition >= 0 {
                 if shouldFinalizeCurrentSession {
                     await self.sessionBridge.stopSession(position: snapshotPosition, isPaused: true)
-                } else {
+                } else if self.watchPartyAdapter?.awaitsFirstFrame != true {
                     await self.sessionBridge.reportProgress(position: snapshotPosition, isPaused: true)
                 }
                 #if os(iOS) || os(macOS)
@@ -7092,6 +7161,7 @@ class PlayerViewModel {
             networkQuality?.sessionStarted(tier: networkTier, keepsViewerPick: keepsViewerPick)
         }
         let bufferingQualityMode = settings.bufferingQualityMode
+        let preparation = watchPartyAdapter?.preparation
         let startSession = { [sessionBridge] () async throws -> PreparedPlayback in
             let prefetchedDetail: WatchDetail?
             if let watchDetailPrefetch {
@@ -7135,6 +7205,7 @@ class PlayerViewModel {
                 probeEstimateKbps: probeEstimateKbps,
                 learnedLimit: learnedLimit,
                 allowAlternateVersions: request.allowAlternateVersions,
+                watchPartyPreparation: preparation,
                 pinsVersion: request.pinsVersion,
                 startsAtFirstPart: request.startsAtFirstPart,
                 prefetchedWatchDetail: prefetchedDetail
@@ -7825,10 +7896,23 @@ class PlayerViewModel {
     }
 
     #if os(tvOS)
-    /// Native-player Select behavior for timeline entry: pause immediately
-    /// and keep the full transport mounted. When controls were hidden,
-    /// `TVPlayerControls` consumes a separate request token to focus and
-    /// activate its timeline scrubber.
+    /// Select on the video acts on a pending seek or prompt first. Otherwise
+    /// it reveals the controls, where a second Select can start a scrub.
+    func handleTVSelect(selectBufferingTarget: () -> Void) {
+        if isHoldSeeking {
+            commitHoldSeek()
+        } else if showBufferingPill {
+            selectBufferingTarget()
+        } else if showIntroSkip {
+            selectIntroSkipPrompt()
+        } else if showSegmentSkip {
+            skipCurrentSegment()
+        } else {
+            revealControls()
+        }
+    }
+
+    /// Pause for an explicit scrub on the focused timeline.
     func pauseForTimelineSelection() {
         if watchPartyAdapter?.request(.pause) == true {
             pinControlsVisible()
@@ -8088,7 +8172,7 @@ class PlayerViewModel {
     /// Returns false when the player refuses the skip.
     @discardableResult
     func skipForward(_ seconds: Double? = nil, revealingControls: Bool = true) -> Bool {
-        guard !refusesSeekAtEndOfFile else { return false }
+        guard canRequestSeek, !refusesSeekAtEndOfFile else { return false }
         stillWatchingGuard.recordViewerAction()
         let seconds = seconds ?? Double(skipIntervals.forward)
         Self.logger.info(
@@ -8105,7 +8189,7 @@ class PlayerViewModel {
     /// Returns false when the player refuses the skip.
     @discardableResult
     func skipBackward(_ seconds: Double? = nil, revealingControls: Bool = true) -> Bool {
-        guard !refusesSeekAtEndOfFile else { return false }
+        guard canRequestSeek, !refusesSeekAtEndOfFile else { return false }
         stillWatchingGuard.recordViewerAction()
         let seconds = seconds ?? Double(skipIntervals.backward)
         Self.logger.info(
@@ -8137,7 +8221,7 @@ class PlayerViewModel {
         Self.logger.info(
             "[CMP-MARKERS] intro prompt selected target=\(target, privacy: .public) current=\(self.currentTime, privacy: .public)"
         )
-        seekTo(seconds: target)
+        seekTo(seconds: target, intent: "skip_intro")
     }
 
     /// Back / Menu / Escape while the intro pill is up. Returns true when it
@@ -8353,9 +8437,9 @@ class PlayerViewModel {
     @discardableResult
     private func commitSeek(
         to target: Double, source: String = "unspecified", roomCommand: Bool = false,
-        requestedPaused: Bool? = nil
+        requestedPaused: Bool? = nil, intent: String? = nil
     ) -> Bool {
-        if !roomCommand, let outcome = watchPartyAdapter?.submit(.seek(target), isPaused: requestedPaused),
+        if !roomCommand, let outcome = watchPartyAdapter?.submit(.seek(target), isPaused: requestedPaused, intent: intent),
            outcome != .solo {
             isScrubbing = false
             scrubPreviewProvider.endInteraction()
@@ -8539,14 +8623,14 @@ class PlayerViewModel {
     /// `revealingControls` is false, as it is for a recap or credits skip:
     /// hidden controls then stay hidden, and controls that are showing get a
     /// fresh auto-hide.
-    func seekTo(seconds: Double, revealingControls: Bool = true) {
+    func seekTo(seconds: Double, revealingControls: Bool = true, intent: String? = nil) {
         guard !refusesSeekAtEndOfFile else { return }
         skipDebounceTask?.cancel()
         skipDebounceTask = nil
         Self.logger.info(
             "[CMP-SEEK] absolute seek requested seconds=\(seconds, privacy: .public)"
         )
-        commitSeek(to: max(0, seconds), source: "absolute")
+        commitSeek(to: max(0, seconds), source: "absolute", intent: intent)
         if revealingControls || showControls {
             scheduleHideControls()
         }
@@ -8720,8 +8804,7 @@ class PlayerViewModel {
         held: Bool
     ) -> IntroSkipPrompt.Inputs {
         #if os(macOS)
-        // The Mac player draws only the intro pill.
-        let mode = IntroSkipMode.never
+        let mode: IntroSkipMode = isWatchPartyPlayback && canRequestSeek ? .ask : .never
         #else
         // A party member who may not seek has nothing to press, and a range
         // the automatic skip is about to take shows no pill first.
@@ -8846,8 +8929,10 @@ class PlayerViewModel {
     /// Returns false when the caller should finish the item at EOF instead.
     private func presentNextUpOverCredits() -> Bool {
         // A shuffle plays every part of a multi-part item first: skipping
-        // credits finishes the part at EOF, which starts the next one.
+        // credits finishes the part at EOF, which starts the next one. With
+        // Next Up off, finishing at EOF closes the player.
         guard !isWatchPartyPlayback,
+              !closesAtEndInsteadOfNextUp,
               canShowNextUpScreen,
               nextShufflePart == nil,
               !hasReachedEndOfFile,
@@ -10099,25 +10184,15 @@ class PlayerViewModel {
         scheduleHideControls()
     }
 
-    /// Open the tvOS options HUD. Synchronous so the shell-level Menu handler
-    /// and the transport overlay see a consistent state within one run loop.
-    func openHUD() {
-        if isHoldSeeking {
-            cancelHoldSeek()
-        }
+    #if os(tvOS)
+    func openHUD(_ menu: TVPlayerMenu) {
+        if isHoldSeeking { cancelHoldSeek() }
+        infoOpenedOverVideo = menu == .info && !showControls
+        tvPlaybackDetail = nil
+        tvMenu = menu
         pinControlsVisible()
         isHUDPresented = true
         refreshSubtitleProviders()
-    }
-
-    #if os(tvOS)
-    func openInfoHUD() {
-        requestedTVHUDEntryPoint = .info
-        openHUD()
-    }
-
-    func consumeTVHUDEntryRequest() {
-        requestedTVHUDEntryPoint = nil
     }
     #endif
 
@@ -10126,6 +10201,13 @@ class PlayerViewModel {
     func closeHUD() {
         guard isHUDPresented else { return }
         isHUDPresented = false
+        #if os(tvOS)
+        tvPlaybackDetail = nil
+        if infoOpenedOverVideo && isPlaying && !keepsControlsPinned {
+            dismissControls()
+            return
+        }
+        #endif
         scheduleHideControls()
     }
 
@@ -10145,7 +10227,7 @@ class PlayerViewModel {
             hasReachedEndOfFile: finishedAtEndOfFile,
             currentTime: reportedPosition,
             duration: duration,
-            promptSeconds: settings.nextUpPromptSeconds,
+            promptSeconds: completionPromptSeconds,
             skippedCredits: skippedCreditsToEnd,
             endedPrematurely: endedPrematurely
         )
@@ -10277,7 +10359,7 @@ class PlayerViewModel {
                 hasReachedEndOfFile: finishedAtEndOfFile,
                 currentTime: currentTime,
                 duration: duration,
-                promptSeconds: settings.nextUpPromptSeconds,
+                promptSeconds: completionPromptSeconds,
                 skippedCredits: skippedCreditsToEnd,
                 endedPrematurely: endedPrematurely
             )
@@ -11712,6 +11794,7 @@ class PlayerViewModel {
                     self.recordOfflineProgress(context: offline)
                     continue
                 }
+                if self.watchPartyAdapter?.awaitsFirstFrame == true { continue }
                 let result = await self.sessionBridge.reportProgress(
                     position: self.progressReportPosition,
                     isPaused: !self.isPlaying
@@ -13257,7 +13340,8 @@ extension PlayerViewModel {
                 && !transitioning && !seeking && !isBuffering && !watchPartyLocalPreparation
                 && !aetherPlaybackController.isTransportInterrupted,
             isSeeking: seeking,
-            isEnded: hasReachedEndOfFile
+            isEnded: hasReachedEndOfFile,
+            bufferedAhead: engineBufferedAheadSeconds
         )
     }
 

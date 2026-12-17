@@ -684,8 +684,12 @@ class ItemDetailViewModel {
                 // Re-point at the freshly-loaded instance of the same
                 // season so its progress counters are current, without
                 // re-fetching the episode rail the user is looking at.
-                selectedSeason = seasons.first(where: { $0.seasonNumber == keepSeason })
-                    ?? selectedSeason
+                if let retained = seasons.first(where: { $0.seasonNumber == keepSeason }) {
+                    selectedSeason = retained
+                } else if seasonsLoadState == .loaded, let fallback = preferredInitialSeason(seasons: seasons) {
+                    await selectSeason(fallback, forceRefresh: true, coalescesMetadataRequest: coalescesMetadataRequests,
+                                       fetchEpisodes: fetchEpisodes)
+                }
             }
         }
     }
@@ -1005,7 +1009,7 @@ class ItemDetailViewModel {
         }
         if episodes.isEmpty, !isLoadingEpisodes { isLoadingEpisodes = true }
         let fetchSeasons = fetchSeasons ?? { [libraryId] in
-            try await MetadataRequestPool.shared.seasons(seriesId: $0, libraryId: libraryId)
+            try await MetadataRequestPool.shared.seasons(seriesId: $0, libraryId: libraryId, posters: true)
         }
         let fetchEpisodes = fetchEpisodes ?? { [libraryId] in
             try await MetadataRequestPool.shared.episodes(seriesId: $0, seasonNumber: $1, libraryId: libraryId)
@@ -1100,9 +1104,11 @@ class ItemDetailViewModel {
             if let fetchSeasons {
                 response = try await fetchSeasons(seriesId)
             } else if coalescesMetadataRequest {
-                response = try await MetadataRequestPool.shared.seasons(seriesId: seriesId, libraryId: libraryId)
+                response = try await MetadataRequestPool.shared.seasons(
+                    seriesId: seriesId, libraryId: libraryId, posters: true
+                )
             } else {
-                response = try await SiloAPI.shared.seasons(seriesId: seriesId, libraryId: libraryId)
+                response = try await SiloAPI.shared.seasons(seriesId: seriesId, libraryId: libraryId, posters: true)
             }
             guard !Task.isCancelled, generation == seasonsLoadGeneration else { return }
             ResponseCache.shared.set(response, for: CacheKey.itemSeasons(seriesId, libraryId: libraryId))
@@ -1418,10 +1424,17 @@ class ItemDetailViewModel {
     /// Crossing a loaded season boundary is synchronous. Invalidate older
     /// requests without starting another fetch or discarding the focused card.
     func activateLoadedSeriesEpisode(_ contentId: String) {
-        guard let episode = seriesEpisodeWindow.episodes.first(where: { $0.contentId == contentId }),
-              selectedSeason?.seasonNumber != episode.seasonNumber,
-              let season = seasons.first(where: { $0.seasonNumber == episode.seasonNumber }),
-              let page = episodesBySeason[episode.seasonNumber] else { return }
+        guard let episode = seriesEpisodeWindow.episodes.first(where: { $0.contentId == contentId }) else { return }
+        selectLoadedSeason(episode.seasonNumber)
+    }
+
+    /// Selects an already loaded season without activating any episode: a
+    /// card of that season took focus (a gap card, or the active episode
+    /// again after one), and season-level actions must act on its season.
+    func selectLoadedSeason(_ seasonNumber: Int) {
+        guard selectedSeason?.seasonNumber != seasonNumber,
+              let season = seasons.first(where: { $0.seasonNumber == seasonNumber }),
+              let page = episodesBySeason[seasonNumber] else { return }
         episodeLoadGeneration += 1
         seasonChoiceGeneration += 1
         cancelDeferredEpisodePersonalListStateRefresh()
@@ -1429,6 +1442,8 @@ class ItemDetailViewModel {
         episodes = page
         loadedSeasonNumber = season.seasonNumber
         isLoadingEpisodes = false
+        episodesLoadFailed = false
+        failedEpisodeSeasonNumber = nil
     }
     #endif
 
@@ -1922,6 +1937,11 @@ class ItemDetailViewModel {
     private func refreshWatchedSeries(seriesId: String) async {
         guard seriesContentId == seriesId, !Task.isCancelled,
               let selectedNumber = selectedSeason?.seasonNumber else { return }
+        invalidateEpisodePages(seriesId: seriesId, keeping: selectedNumber)
+        await refreshWatchedSeason(seriesId: seriesId, seasonNumber: selectedNumber)
+    }
+
+    private func invalidateEpisodePages(seriesId: String, keeping selectedNumber: Int?) {
         #if !os(tvOS)
         // A page read before the write must not land after this refresh.
         stopEpisodePagePrefetch()
@@ -1936,8 +1956,31 @@ class ItemDetailViewModel {
         // Restarts the rail's neighbour load, cancelling any read begun before the write.
         episodePagesRevision &+= 1
         #endif
-        await refreshWatchedSeason(seriesId: seriesId, seasonNumber: selectedNumber)
     }
+
+    #if os(iOS)
+    func reloadAfterCuration(
+        contentId: String,
+        fetchDetail: (@Sendable (String) async throws -> ItemDetail)? = nil,
+        fetchSeasons: (@Sendable (String) async throws -> SeasonsResponse)? = nil,
+        fetchEpisodes: (@Sendable (String, Int) async throws -> EpisodesResponse)? = nil
+    ) async {
+        let selected = seriesContentId == contentId ? selectedSeason?.seasonNumber : nil
+        if seriesContentId == contentId {
+            episodeLoadGeneration += 1
+            invalidateEpisodePages(seriesId: contentId, keeping: nil)
+        }
+        let selectionGeneration = episodeLoadGeneration
+        await loadDetail(contentId: contentId, preserveSeasonSelection: true, coalescesMetadataRequests: false,
+                         fetchDetail: fetchDetail, fetchSeasons: fetchSeasons, fetchEpisodes: fetchEpisodes)
+        // Preserving a season refreshes its heading only. Fetch its rows too,
+        // unless a later selection or refresh has already taken ownership.
+        guard let selected, seriesContentId == contentId, selectionGeneration == episodeLoadGeneration,
+              selectedSeason?.seasonNumber == selected, !Task.isCancelled else { return }
+        await loadEpisodes(seriesId: contentId, seasonNumber: selected, refreshFavoriteStates: false,
+                           coalescesMetadataRequest: false, fetchEpisodes: fetchEpisodes)
+    }
+    #endif
 
     private func refreshWatchedSeason(seriesId: String, seasonNumber: Int) async {
         guard seriesContentId == seriesId, !Task.isCancelled else { return }
@@ -2176,6 +2219,10 @@ extension ItemDetail {
             episodeNumber: episodeNumber,
             episodeCount: episodeCount,
             airDate: airDate,
+            airTime: airTime,
+            airTimezone: airTimezone,
+            folderPaths: folderPaths,
+            lockedFields: lockedFields,
             episodeLabels: episodeLabels,
             isSpecials: isSpecials,
             userData: userData,

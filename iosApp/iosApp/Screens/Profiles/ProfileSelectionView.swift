@@ -14,7 +14,6 @@ struct ProfileSelectionView: View {
     /// The profile under a finger, then the one being opened; either tints
     /// the backdrop with that profile's color.
     @State private var pressedProfileID: String?
-    @State private var selectingProfileID: String?
     /// The person asked for this picker (Switch Profile), so it shows even
     /// when there is only one profile to choose.
     @State private var requestedByPerson = false
@@ -253,7 +252,7 @@ struct ProfileSelectionView: View {
     }
 
     private var tintedProfileID: String? {
-        pinEntryContext?.profile.id ?? selectingProfileID ?? pressedProfileID
+        pinEntryContext?.profile.id ?? viewModel.selectingProfileID ?? pressedProfileID
     }
 
     /// Loads the list and opens its only profile when that is due;
@@ -280,7 +279,8 @@ struct ProfileSelectionView: View {
               !viewModel.requiresPasswordChange else { return }
         router.skipsSingleProfilePicker = false
         guard viewModel.profiles.count == 1, let only = viewModel.profiles.first, !only.hasPin else { return }
-        await viewModel.selectProfile(only, router: router)
+        guard viewModel.beginSelection(only) else { return }
+        await viewModel.completeSelection(only, router: router)
     }
 
     /// With one profile and no PIN there is nothing to choose: open it
@@ -291,7 +291,8 @@ struct ProfileSelectionView: View {
         guard viewModel.error == nil, !viewModel.requiresPasswordChange,
               router.authState == .needsProfile, viewModel.rememberOffer == nil,
               viewModel.profiles.count == 1, let only = viewModel.profiles.first, !only.hasPin else { return }
-        await viewModel.selectProfile(only, router: router)
+        guard viewModel.beginSelection(only) else { return }
+        await viewModel.completeSelection(only, router: router)
     }
 
     // MARK: - Content
@@ -352,13 +353,16 @@ struct ProfileSelectionView: View {
             header
             accountLine
                 .padding(.top, 14)
-            tileRow
-                .padding(.horizontal, 80)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 84)
-                // Room for a focused name in the last row, which drops below
-                // the tile's frame, so it clears the footer.
-                .padding(.bottom, ProfileTile.focusedNameDrop)
+            // Long names and account labels can make even two rows too
+            // tall. Keep the footer outside the grid's scroll area.
+            ViewThatFits(in: .vertical) {
+                tileRow.fixedSize(horizontal: false, vertical: true)
+                ScrollView { tileRow.padding(.vertical, 36) }
+            }
+            .padding(.horizontal, 80)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 84)
+            .padding(.bottom, ProfileTile.focusedNameDrop)
             Spacer(minLength: 0)
             // Full width so Down from any avatar column finds the section,
             // not only from the avatars directly above the two buttons.
@@ -610,21 +614,21 @@ struct ProfileSelectionView: View {
     }
 
     private func handleProfileTap(_ profile: UserProfile) {
+        guard viewModel.selectingProfileID == nil, viewModel.rememberOffer == nil,
+              !isPINEntryPresented, !isVerifyingPIN, !isCancellingSwitch else { return }
         #if os(tvOS)
         returnFocus = .profile(profile.id)
         #endif
         if profile.hasPin {
             pinEntryContext = PINEntryContext(profile: profile, purpose: .profileSelection)
         } else {
-            selectingProfileID = profile.id
-            Task {
-                await viewModel.selectProfile(profile, router: router)
-                selectingProfileID = nil
-            }
+            guard viewModel.beginSelection(profile) else { return }
+            Task { await viewModel.completeSelection(profile, router: router) }
         }
     }
 
     private func handleAddProfileTap() {
+        guard viewModel.selectingProfileID == nil, viewModel.rememberOffer == nil else { return }
         guard let primaryProfile = viewModel.primaryProfile else {
             viewModel.error = ErrorState(
                 statusCode: nil,
@@ -666,7 +670,7 @@ struct ProfileSelectionView: View {
     /// Ignored while the picker is opening a profile or lending the primary
     /// one to Add Profile: the switch has an owner until that finishes.
     private func cancelSwitch() {
-        guard selectingProfileID == nil, !isVerifyingPIN, !isPreparingManagement,
+        guard viewModel.selectingProfileID == nil, !isVerifyingPIN, !isPreparingManagement,
               viewModel.rememberOffer == nil,
               !viewModel.isUsingTemporaryManagementContext,
               !viewModel.isClearingTemporaryManagementContext else { return }

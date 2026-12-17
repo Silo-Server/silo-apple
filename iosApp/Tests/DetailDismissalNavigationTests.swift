@@ -326,6 +326,49 @@ final class DetailDismissalNavigationTests: XCTestCase {
         ResponseCache.shared.removeAll(withPrefix: "item:resume-speed-series")
     }
 
+    func testCurationRefreshReplacesVisibleEpisodesAndDropsOtherPagesDespiteLateReads() async throws {
+        let (detail, seasons, fresh) = try resumeLoadFixture()
+        defer { clearResumeLoadFixture() }
+        let id = detail.contentId
+        let model = ItemDetailViewModel()
+        ResponseCache.shared.set(detail, for: CacheKey.itemDetail(id))
+        ResponseCache.shared.set(seasons, for: CacheKey.itemSeasons(id))
+        model.hydrateFromCache(contentId: id)
+        model.selectedSeason = seasons.seasons[0]
+        model.episodesBySeason = [1: [], 3: []]
+        let gate = ContinueWatchingResponseGate()
+        let started = expectation(description: "Read started before the change")
+        let earlier = Task {
+            await model.loadEpisodes(seriesId: id, seasonNumber: 3, refreshFavoriteStates: false) { _, _ in
+                started.fulfill()
+                await gate.wait()
+                return EpisodesResponse(episodes: [])
+            }
+        }
+        await fulfillment(of: [started], timeout: 2)
+        ResponseCache.shared.removeItemMetadata(contentId: id)
+        await model.reloadAfterCuration(contentId: id, fetchDetail: { _ in detail },
+            fetchSeasons: { _ in seasons }, fetchEpisodes: { _, _ in fresh })
+        await gate.open()
+        await earlier.value
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 3)
+        XCTAssertEqual(model.episodes.map(\.episodeNumber), [1, 2])
+        XCTAssertNil(model.episodesBySeason[1])
+        XCTAssertEqual(model.episodesBySeason[3], model.episodes)
+
+        let remaining = try JSONDecoder().decode(Season.self, from: Data(#"{"contentId":"remaining","seasonNumber":1,"episodeCount":1}"#.utf8))
+        ResponseCache.shared.removeItemMetadata(contentId: id)
+        await model.reloadAfterCuration(contentId: id, fetchDetail: { _ in detail },
+            fetchSeasons: { _ in SeasonsResponse(seasons: [remaining]) },
+            fetchEpisodes: { _, number in
+                XCTAssertEqual(number, 1)
+                return EpisodesResponse(episodes: [])
+            })
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 1)
+        XCTAssertNil(model.episodesBySeason[3])
+        XCTAssertTrue(model.episodes.isEmpty)
+    }
+
     func testContinueWatchingCachedSeasonAndEpisodesPaintWithoutAwaitingNetwork() throws {
         let (detail, seasons, episodes) = try resumeLoadFixture()
         defer { clearResumeLoadFixture() }

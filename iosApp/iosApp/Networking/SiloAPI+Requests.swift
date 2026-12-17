@@ -9,8 +9,8 @@ import Foundation
 extension SiloAPI {
     /// Profile-scoped capability probe. Entry points gate on
     /// `RequestsFeatureStatus.isAvailable`.
-    func requestsStatus() async throws -> RequestsFeatureStatus {
-        try await apiV2Client.requestsStatus()
+    func requestsStatus(expectedIdentity: HTTPRequestIdentity? = nil) async throws -> RequestsFeatureStatus {
+        try await apiV2Client.requestsStatus(expectedIdentity: expectedIdentity)
     }
 
     /// TMDB search annotated with availability + per-user request state.
@@ -49,6 +49,13 @@ extension SiloAPI {
         }
     }
 
+    /// A request offered by a read for `owner`, sent only for that owner.
+    func createRequest(_ input: CreateRequestInput, owner: CapturedOrdinaryRequestAuth) async throws -> MediaRequest {
+        try await reprobingWhenRequestsAreOff {
+            try await apiV2Client.createRequest(input, owner: owner)
+        }
+    }
+
     /// Every request the profile can see, newest first, loaded completely or
     /// not at all.
     func myRequests() async throws -> [MediaRequest] {
@@ -78,26 +85,45 @@ extension SiloAPI {
     /// points hide and an open Requests screen closes (see
     /// `RequestsFeatureStore.shouldReprobe(after:)` and `isKnownUnavailable`).
     private func reprobingWhenRequestsAreOff<T>(_ call: () async throws -> T) async throws -> T {
+        let owner = ownerSnapshot
+        let revision = await RequestsFeatureStore.shared.revision
         do {
             return try await call()
         } catch {
             if RequestsFeatureStore.shouldReprobe(after: error) {
-                Task { @MainActor in await RequestsFeatureStore.shared.refresh() }
+                Task { @MainActor in
+                    let store = RequestsFeatureStore.shared
+                    guard self === SiloAPI.shared, self.ownerSnapshot == owner,
+                          revision == store.revision else { return }
+                    store.requireFreshCheck()
+                    await store.ensureAccess()
+                }
             }
             throw error
         }
     }
 
     /// Notify the viewer when a title someone else requested lands.
-    func followRequestMedia(mediaType: RequestMediaType, tmdbId: Int) async throws -> RequestState {
+    /// With `owner`, sent only for the owner of the read that offered it.
+    func followRequestMedia(
+        mediaType: RequestMediaType, tmdbId: Int, catalogSeasonId: String? = nil,
+        owner: CapturedOrdinaryRequestAuth? = nil
+    ) async throws -> RequestState {
         try await reprobingWhenRequestsAreOff {
-            try await apiV2Client.followRequestMedia(mediaType: mediaType, tmdbId: tmdbId)
+            try await apiV2Client.followRequestMedia(
+                mediaType: mediaType, tmdbId: tmdbId, catalogSeasonId: catalogSeasonId, owner: owner
+            )
         }
     }
 
-    func unfollowRequestMedia(mediaType: RequestMediaType, tmdbId: Int) async throws {
+    func unfollowRequestMedia(
+        mediaType: RequestMediaType, tmdbId: Int, catalogSeasonId: String? = nil,
+        owner: CapturedOrdinaryRequestAuth? = nil
+    ) async throws {
         try await reprobingWhenRequestsAreOff {
-            try await apiV2Client.unfollowRequestMedia(mediaType: mediaType, tmdbId: tmdbId)
+            try await apiV2Client.unfollowRequestMedia(
+                mediaType: mediaType, tmdbId: tmdbId, catalogSeasonId: catalogSeasonId, owner: owner
+            )
         }
     }
 }

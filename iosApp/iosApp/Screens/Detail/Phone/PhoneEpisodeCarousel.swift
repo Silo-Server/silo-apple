@@ -17,6 +17,9 @@ struct PhoneEpisodeCarousel: View {
     var watchlistStates: [String: Bool] = [:]
     var onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)? = nil
     var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
+    /// Upcoming and missing episode cards merged into `episodes`, by id.
+    var gapEntries: [String: EpisodeGapEntry] = [:]
+    var gaps: EpisodeGapsStore? = nil
 
     /// The last real page height is retained while a new season is loading.
     /// Without this, replacing the carousel with a small spinner collapses the
@@ -65,7 +68,9 @@ struct PhoneEpisodeCarousel: View {
                     favoriteStates: favoriteStates,
                     watchlistStates: watchlistStates,
                     onSetFavorite: onSetFavorite,
-                    onSetWatchlist: onSetWatchlist
+                    onSetWatchlist: onSetWatchlist,
+                    gapEntries: gapEntries,
+                    gaps: gaps
                 )
             } else {
                 PhoneEpisodeRail(
@@ -80,7 +85,9 @@ struct PhoneEpisodeCarousel: View {
                     favoriteStates: favoriteStates,
                     watchlistStates: watchlistStates,
                     onSetFavorite: onSetFavorite,
-                    onSetWatchlist: onSetWatchlist
+                    onSetWatchlist: onSetWatchlist,
+                    gapEntries: gapEntries,
+                    gaps: gaps
                 )
             }
         }

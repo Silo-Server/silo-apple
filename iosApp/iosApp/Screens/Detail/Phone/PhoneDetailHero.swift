@@ -33,6 +33,8 @@ final class PhoneDetailScrollState {
 }
 
 extension EnvironmentValues {
+    @Entry var detailUsesDuoPortraitArtwork = false
+
     /// The open Duo canvas's scroll state, for `DuoCanvasPlayRow` to report
     /// whether its Play has scrolled off.
     @Entry var duoDetailScrollState: PhoneDetailScrollState? = nil
@@ -60,10 +62,8 @@ enum PhoneDetailScrollCoordinateSpace {
     static let name = "phone-detail-scroll"
 }
 
-/// Artwork-matched surface shared by mobile video-detail pages. Compact iPhone
-/// movie/series cards keep a saturated, heavily softened copy of the hero fixed
-/// behind the ScrollView. It supplies the colour field that remains visible as
-/// the sharp artwork drifts away more slowly than the foreground content.
+/// Compact phones and the open Duo in portrait keep a blurred copy of the
+/// movie or series artwork behind the page as the sharp hero scrolls away.
 struct PhoneDetailPageSurface<Content: View>: View {
     let backdropURL: String?
     let backdropThumbhash: String?
@@ -126,6 +126,7 @@ private struct PhoneDetailPageBackdrop: View {
 
     @State private var sampledTint: Color
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.detailUsesDuoPortraitArtwork) private var duoPortrait
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private static let defaultTint = Color.siloDefaultHeroTint
@@ -162,7 +163,15 @@ private struct PhoneDetailPageBackdrop: View {
                 }
                 .allowsHitTesting(false)
 
-                Color.black.opacity(0.28)
+                if duoPortrait {
+                    LinearGradient(
+                        colors: [.black.opacity(0.40), .black.opacity(0.65)],
+                        startPoint: .center,
+                        endPoint: .bottom
+                    )
+                } else {
+                    Color.black.opacity(0.28)
+                }
                 sampledTint.opacity(0.10)
                 PhoneDetailGrainOverlay()
             } else {
@@ -191,7 +200,7 @@ private struct PhoneDetailPageBackdrop: View {
         guard enablesArtworkGlass, !reduceTransparency else { return false }
         #if os(iOS)
         return UIDevice.current.userInterfaceIdiom == .phone
-            && horizontalSizeClass != .regular
+            && (horizontalSizeClass != .regular || duoPortrait)
         #else
         return false
         #endif
@@ -460,11 +469,11 @@ enum PhoneDetailHeroLayout {
         return min(centeredColumnWidth, max(pageWidth - 2 * SiloTheme.safePadding, 0))
     }
 
-    /// Height of the full-width artwork above the centred column. Shorter
-    /// than the compact artwork, which is taller than wide, so the title,
-    /// Play and the actions all start on the first screen.
-    static func centeredArtworkHeight(forWidth width: CGFloat) -> CGFloat {
+    /// On the open Duo the artwork fills just over half the portrait screen,
+    /// leaving room for the title, Play and the actions before scrolling.
+    static func centeredArtworkHeight(forWidth width: CGFloat, duoPortrait: Bool) -> CGFloat {
         let width = width > 0 ? width : 669
+        if duoPortrait { return min(width * 0.74, 500) }
         return min(max(width * 0.6, 360), 460)
     }
 
@@ -637,6 +646,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.detailPageTopSafeArea) private var detailPageTopSafeArea
+    @Environment(\.detailUsesDuoPortraitArtwork) private var duoPortrait
     @Environment(\.detailUsesCenteredColumn) private var detailUsesCenteredColumn
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.locale) private var locale
@@ -830,7 +840,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// with the title on its lower edge, then the facts, actions, overview
     /// and selectors in one centred column.
     private var centeredHeader: some View {
-        let artworkHeight = PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: layoutWidth)
+        let artworkHeight = PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: layoutWidth, duoPortrait: duoPortrait)
             * compactArtworkHeightFactor
         let columnWidth = PhoneDetailHeroLayout.centeredColumnWidth(forPageWidth: layoutWidth)
         return VStack(spacing: 0) {

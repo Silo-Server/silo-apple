@@ -1,18 +1,58 @@
 import SwiftUI
 
-/// The Requests hub. On iOS/macOS: search TMDB to request (primary
-/// interaction), a status summary and the user's own requests one glance
-/// down, then the discover carousels — with the same large-title chrome,
-/// section headers, and card grammar as the library pages. On tvOS the hub
-/// is a Skyline page (`TVRequestsPage`) that the profile menu opens under the
-/// top bar (`TVMainTabView`). Entry points are
-/// hidden unless the server reports `requests_enabled`.
+/// Keep protected views (and their loading tasks) unmounted until the status
+/// check for this profile grants access. A cached sidebar entry is only layout.
+struct RequestsAccessGate<Content: View>: View {
+    var onBack: (() -> Void)? = nil
+    @ViewBuilder let content: () -> Content
+    @Environment(\.dismiss) private var dismiss
+    private let store = RequestsFeatureStore.shared
+    @State private var slow = false
+    @State private var mountedOwner: Int?
+
+    var body: some View {
+        if store.canSend || (store.isEnabled && mountedOwner == store.generation) {
+            content()
+                .id(store.generation)
+                .onAppear { mountedOwner = store.generation }
+                .overlay {
+                    if store.checkFailed {
+                        Button(.commonRetry) { Task { await store.ensureAccess() } }
+                    }
+                }
+        } else {
+            VStack {
+                if store.needsCheck && !store.checkFailed && !slow { ProgressView() }
+                if store.checkFailed || store.access == .failed || (store.needsCheck && slow) {
+                    Button(.commonRetry) { Task { await store.ensureAccess(force: true) } }
+                }
+                Button(.commonBack) {
+                    if let onBack { onBack() } else { dismiss() }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .siloPageBackground()
+            .task(id: store.needsCheck && !store.checkFailed) {
+                slow = false
+                guard store.needsCheck, !store.checkFailed else { return }
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                slow = true
+            }
+            .task(id: store.generation) {
+                if store.needsCheck && !store.checkFailed { await store.ensureAccess() }
+            }
+        }
+    }
+}
+
 struct RequestsHubView: View {
+    var onBack: (() -> Void)? = nil
+
     var body: some View {
         #if os(tvOS)
         TVRequestsPage(mode: .hub)
         #else
-        PhoneRequestsHubView()
+        RequestsAccessGate(onBack: onBack) { PhoneRequestsHubView() }
         #endif
     }
 }

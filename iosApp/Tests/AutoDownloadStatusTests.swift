@@ -175,7 +175,7 @@ final class AutoDownloadStatusTests: XCTestCase {
           ]},
           {"date": "2026-10-20", "items": [
             {"content_id": "s4", "type": "season_premiere", "title": "Northwind", "series_id": "n",
-             "season_number": 4, "local_air_date": "2026-10-20"}
+             "season_number": 4, "episode_title": "Second Wave", "local_air_date": "2026-10-20"}
           ]}
         ]}
         """
@@ -189,6 +189,7 @@ final class AutoDownloadStatusTests: XCTestCase {
         XCTAssertEqual(episodes[0].title, "Low Water")
         XCTAssertEqual(episodes[0].airDate, ISO8601DateFormatter().date(from: "2026-10-08T21:00:00Z"))
         XCTAssertEqual(episodes[1].episodeNumber, 1)
+        XCTAssertNil(episodes[1].title)
     }
 
     // MARK: - Fixtures

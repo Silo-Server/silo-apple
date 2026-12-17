@@ -60,7 +60,7 @@ final class DiagnosticsViewModel {
     private let consentStore: DiagnosticsConsentStore
     private let pendingStore: PendingReportStore
     private let destinationStore: DiagnosticsDestinationStore
-    private let statusRefresher: (DiagnosticsDestinationChoice) async throws -> DiagnosticsStatusSnapshot
+    private let statusRefresher: (DiagnosticsDestinationChoice, StartupContentPrefetcher.ForegroundProfiles?) async throws -> DiagnosticsStatusSnapshot
     private let cachedStatusProvider: (DiagnosticsDestinationChoice) async -> DiagnosticsStatusSnapshot?
     private var statusSnapshot: DiagnosticsStatusSnapshot?
     private var generation = 0
@@ -82,8 +82,9 @@ final class DiagnosticsViewModel {
         self.consentStore = consentStore
         self.pendingStore = pendingStore
         self.destinationStore = destinationStore
-        self.statusRefresher = statusRefresher ?? { destination in
-            try await coordinator.refreshStatus(destination: destination)
+        self.statusRefresher = { destination, profiles in
+            if let statusRefresher { return try await statusRefresher(destination) }
+            return try await coordinator.refreshStatus(destination: destination, foreground: profiles)
         }
         self.cachedStatusProvider = cachedStatusProvider ?? { destination in
             await coordinator.cachedStatusForActiveServer(destination: destination)
@@ -132,7 +133,7 @@ final class DiagnosticsViewModel {
         statusSnapshot = nil
     }
 
-    func handleForeground() async {
+    func handleForeground(profiles: StartupContentPrefetcher.ForegroundProfiles? = nil) async {
         synchronizeSelectedDestination()
         await coordinator.scheduleHostedDeletionMaintenance()
         // Collapse overlapping triggers (auth-state, server/profile,
@@ -151,7 +152,11 @@ final class DiagnosticsViewModel {
         let profile: UserProfile?
         do {
             if let id = startingIdentity.profileID {
-                profile = try await lookupProfile(id)
+                if let profiles {
+                    profile = try await profiles.values().first { $0.id == id }
+                } else {
+                    profile = try await lookupProfile(id)
+                }
             } else {
                 profile = nil
             }
@@ -165,7 +170,7 @@ final class DiagnosticsViewModel {
         prepare(profile: profile)
         guard prompt == nil else { return }
         let startingGeneration = generation
-        await refreshStatusAndLocalState()
+        await refreshStatusAndLocalState(foreground: profiles)
         guard startingGeneration == generation,
               startingIdentity == (await currentIdentity()) else {
             reset()
@@ -443,20 +448,22 @@ final class DiagnosticsViewModel {
         )
     }
 
-    private func refreshStatusAndLocalState() async {
+    private func refreshStatusAndLocalState(foreground: StartupContentPrefetcher.ForegroundProfiles? = nil) async {
         guard let profile, selectedDestination.allowsReports(isChild: profile.isChild, explicitChoice: destinationStore.explicitChoice) else { return }
         await refreshStatusAndLocalState(
             destination: selectedDestination,
-            expectedGeneration: generation
+            expectedGeneration: generation,
+            foreground: foreground
         )
     }
 
     private func refreshStatusAndLocalState(
         destination: DiagnosticsDestinationChoice,
-        expectedGeneration: Int
+        expectedGeneration: Int,
+        foreground: StartupContentPrefetcher.ForegroundProfiles? = nil
     ) async {
         do {
-            let snapshot = try await statusRefresher(destination)
+            let snapshot = try await statusRefresher(destination, foreground)
             guard isCurrent(destination: destination, generation: expectedGeneration) else {
                 return
             }

@@ -150,6 +150,8 @@ final class TitleArtPreferences {
     private var hasServerAnswer = false
     /// The last answer the server confirmed; a failed change rolls back here.
     @ObservationIgnored private var confirmed: TitleArtSetting?
+    func invalidateRead() { refreshSequence &+= 1 }
+
     @ObservationIgnored private var refreshSequence = 0
     @ObservationIgnored private var pendingWrites: [String: Int] = [:]
     @ObservationIgnored private var settledWrites: [String: Int] = [:]

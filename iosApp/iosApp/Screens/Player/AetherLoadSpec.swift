@@ -37,8 +37,10 @@ enum AetherInitialAudioPreference {
             return selectedLanguage.isEmpty ? [] : [selectedLanguage]
         }
 
+        // The original-language sentinel matches no track tag; only the
+        // server resolves it. Leave the choice to the file's default track.
         let fallback = fallbackLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
-        return fallback.isEmpty ? [] : [fallback]
+        return fallback.isEmpty || PlaybackPrefSentinel.isOriginalLanguage(fallback) ? [] : [fallback]
     }
 
     /// Whether an original-file load must resolve the plan's dense ordinal to

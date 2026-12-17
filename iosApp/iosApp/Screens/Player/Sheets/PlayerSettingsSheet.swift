@@ -476,13 +476,15 @@ struct PlayerSettingsSheet: View {
                     Text(.playerSettingsSpeed)
                 }
 
-                Toggle(isOn: Binding(
-                    get: { viewModel.settings.autoPlayNextEpisode },
-                    set: { viewModel.setNextUpAutoPlayEnabled($0) }
-                )) {
-                    Text(.settingsControlAutoplay)
+                if viewModel.nextUpOffersAutoPlay {
+                    Toggle(isOn: Binding(
+                        get: { viewModel.settings.autoPlayNextEpisode },
+                        set: { viewModel.setNextUpAutoPlayEnabled($0) }
+                    )) {
+                        Text(.settingsControlAutoplay)
+                    }
+                    .tint(.siloSwitchOn)
                 }
-                .tint(.siloSwitchOn)
             }
 
             sleepTimerPicker

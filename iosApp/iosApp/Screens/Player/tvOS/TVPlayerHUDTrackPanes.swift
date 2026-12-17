@@ -6,27 +6,33 @@ import SwiftUI
 struct HUDAudioPane: View {
     let viewModel: PlayerViewModel
 
+    @FocusState private var focusedTrack: Int64?
+
+    private var initialTrack: Int64? {
+        viewModel.audioTracks.first { $0.trackId == viewModel.selectedAudioId }?.trackId
+            ?? viewModel.audioTracks.first?.trackId
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 48) {
-            HUDPaneColumn(.playerHudTracks) {
-                ScrollView(showsIndicators: false) {
-                    // Keep the complete focus graph mounted so native tvOS
-                    // movement and keep-visible scrolling share one owner.
-                    VStack(spacing: 2) {
-                        ForEach(viewModel.audioTracks) { track in
-                            HUDTrackRow(
-                                name: track.primaryLabel,
-                                attributes: track.attributesLabel,
-                                isSelected: viewModel.selectedAudioId == track.trackId
-                            ) {
-                                viewModel.selectAudio(track)
-                            }
+        HUDMenuList {
+            HUDPaneColumn(.optionsTabAudio) {
+                VStack(spacing: 2) {
+                    ForEach(viewModel.audioTracks) { track in
+                        HUDTrackRow(
+                            name: track.primaryLabel,
+                            attributes: track.attributesLabel,
+                            isSelected: viewModel.selectedAudioId == track.trackId
+                        ) {
+                            viewModel.selectAudio(track)
+                            viewModel.closeHUD()
                         }
+                        .focused($focusedTrack, equals: track.trackId)
                     }
                 }
             }
-            .focusSection()
         }
+        .defaultFocus($focusedTrack, initialTrack)
+        .modifier(HUDPaneEntry { focusedTrack = initialTrack })
     }
 }
 
@@ -34,19 +40,17 @@ struct HUDAudioPane: View {
 
 struct HUDSubtitlesPane: View {
     let viewModel: PlayerViewModel
-    @Binding var overlayActive: Bool
     @Binding var showSubtitleSearchMenu: Bool
     @Binding var showAITranslateMenu: Bool
+    @State private var trackPicker: HUDSubtitleTrackPicker.Kind?
     @State private var showAppearanceDialog = false
     @State private var showBrightnessDialog = false
     @State private var activePicker: HUDPickerPresentation<Option>?
     @FocusState private var focusedOption: Option?
-    @FocusState private var entryTrackFocused: Bool
     @Environment(\.locale) private var locale
 
-    /// Identity for the options-column rows, used only to restore focus when
-    /// a picker dialog, the appearance dialog, or the AI/search menu closes.
     private enum Option: Hashable {
+        case primary, secondary
         case translate
         case search
         case syncTiming
@@ -58,32 +62,43 @@ struct HUDSubtitlesPane: View {
     }
 
     private var hasPresentedOverlay: Bool {
-        showAppearanceDialog || showBrightnessDialog || activePicker != nil || showAITranslateMenu
+        trackPicker != nil || showAppearanceDialog || showBrightnessDialog || activePicker != nil || showAITranslateMenu
             || showSubtitleSearchMenu
     }
 
-    var body: some View {
-        ZStack {
-            HStack(alignment: .top, spacing: 58) {
-                HUDPaneColumn(.playerHudTracks) { trackRows }
-                    .frame(width: 470, alignment: .topLeading)
-                    .focusSection()
-                optionRows
-                    .frame(width: 440, alignment: .topLeading)
-                    .focusSection()
-            }
-            // The Subtitles pill is geometrically closest to the Options
-            // column. Explicitly route Down into the leftmost Tracks column
-            // so entering this pane is consistent with the other track panes.
-            .defaultFocus($entryTrackFocused, true, priority: .userInitiated)
-            .disabled(hasPresentedOverlay)
-            .opacity(hasPresentedOverlay ? 0.28 : 1)
+    private var offersSecondary: Bool {
+        guard let primary = viewModel.selectedSubtitleId else { return false }
+        return viewModel.availableSecondarySubtitleTracks.contains { $0.trackId != primary }
+    }
 
-            if showAppearanceDialog {
+    private var initialOption: Option {
+        if !viewModel.subtitleTracks.isEmpty { return .primary }
+        return aiSubtitlesAvailable ? .translate : .search
+    }
+
+    var body: some View {
+        HUDMenuList {
+            if !viewModel.subtitleTracks.isEmpty { trackRows }
+            optionRows
+        }
+        .defaultFocus($focusedOption, initialOption)
+        .disabled(hasPresentedOverlay)
+        .modifier(HUDPaneEntry {
+            if !hasPresentedOverlay { focusedOption = initialOption }
+        })
+        .opacity(hasPresentedOverlay ? 0 : 1)
+        .overlay(alignment: .bottomTrailing) {
+            if let trackPicker {
+                HUDSubtitleTrackPicker(viewModel: viewModel, kind: trackPicker) {
+                    self.trackPicker = nil
+                    restoreFocus(trackPicker == .secondary ? .secondary : .primary)
+                }
+            } else if showAppearanceDialog {
                 TVSubtitleAppearanceDialog(
                     viewModel: viewModel,
                     onClose: closeAppearanceDialog
                 )
+                .fixedSize(horizontal: false, vertical: true)
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
 
@@ -92,26 +107,34 @@ struct HUDSubtitlesPane: View {
                     viewModel: viewModel,
                     onClose: closeBrightnessDialog
                 )
+                .fixedSize(horizontal: false, vertical: true)
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
 
             if let activePicker {
-                HUDPickerDialog(presentation: activePicker, onClose: closePicker)
+                HUDPickerDialog(presentation: activePicker, onClose: closePicker, onCommit: viewModel.closeHUD)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
         }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showAppearanceDialog)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showBrightnessDialog)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: activePicker?.id)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showAITranslateMenu)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showSubtitleSearchMenu)
-        // The HUD rail selects panes on focus. Keep it out of the focus graph
-        // while a dialog replaces its rows during search or other actions.
-        .onChange(of: hasPresentedOverlay, initial: true) { _, presented in
-            overlayActive = presented
-        }
-        .onDisappear { overlayActive = false }
         .onAppear { viewModel.refreshSubtitleSync() }
+        .onChange(of: viewModel.subtitleTracks.isEmpty) { _, empty in
+            if empty && (trackPicker != nil || focusedOption == .primary) {
+                trackPicker = nil
+                restoreFocus(initialOption)
+            }
+        }
+        .onChange(of: offersSecondary) { _, available in
+            guard !available else { return }
+            if trackPicker == .secondary || focusedOption == .secondary {
+                trackPicker = nil
+                restoreFocus(initialOption)
+            }
+        }
         // A refusal (403) swaps the Sync row for its unfocusable variant, and
         // a reset removes the Reset row; hand focus to a neighbour then.
         .onChange(of: timingFocusTargets) { _, targets in
@@ -122,43 +145,27 @@ struct HUDSubtitlesPane: View {
             } else if viewModel.backendCapabilities.supportsSubtitleDelay {
                 focusedOption = .delay
             } else {
-                entryTrackFocused = true
+                focusedOption = initialOption
             }
         }
         .onChange(of: showSubtitleSearchMenu) { _, presented in
-            if !presented {
-                // Restore after the HUD becomes visible and focusable again.
-                DispatchQueue.main.async {
-                    guard !showSubtitleSearchMenu else { return }
-                    restoreSubtitleSearchFocus()
-                }
-            }
+            if !presented { restoreFocus(viewModel.subtitleSearchEnabled ? .search : initialOption) }
         }
         .onChange(of: showAITranslateMenu) { _, presented in
-            if !presented {
-                DispatchQueue.main.async {
-                    guard !showAITranslateMenu else { return }
-                    if aiSubtitlesAvailable {
-                        focusedOption = .translate
-                    } else {
-                        entryTrackFocused = true
-                    }
-                }
-            }
+            if !presented { restoreFocus(aiSubtitlesAvailable ? .translate : initialOption) }
         }
     }
 
-    /// Restore focus to the "Search Subtitles…" row — unless the provider
-    /// probe answered "unavailable" while the menu was open, which removes
-    /// that row.
-    /// Returning focus to an unreachable target would leave the pane with
-    /// nothing focused, so fall back to the Tracks column's "Off" row, which
-    /// is always present (docs/tvos-focus.md).
-    private func restoreSubtitleSearchFocus() {
-        if viewModel.subtitleSearchEnabled {
-            focusedOption = .search
-        } else {
-            entryTrackFocused = true
+    private func restoreFocus(_ option: Option) {
+        DispatchQueue.main.async {
+            guard !hasPresentedOverlay else { return }
+            switch option {
+            case .primary where viewModel.subtitleTracks.isEmpty,
+                 .secondary where !offersSecondary:
+                focusedOption = initialOption
+            default:
+                focusedOption = option
+            }
         }
     }
 
@@ -182,17 +189,17 @@ struct HUDSubtitlesPane: View {
     private func closePicker() {
         guard let field = activePicker?.returnField else { return }
         activePicker = nil
-        focusedOption = field
+        restoreFocus(field)
     }
 
     private func closeAppearanceDialog() {
         showAppearanceDialog = false
-        focusedOption = .appearance
+        restoreFocus(.appearance)
     }
 
     private func closeBrightnessDialog() {
         showBrightnessDialog = false
-        focusedOption = .brightness
+        restoreFocus(.brightness)
     }
 
     private var brightnessSummary: String {
@@ -209,71 +216,29 @@ struct HUDSubtitlesPane: View {
             && viewModel.settings.offersSubtitleBrightness
     }
 
-    @ViewBuilder
     private var trackRows: some View {
-        ScrollView(showsIndicators: false) {
-            // Eager by design: every native Button stays in one stable focus
-            // graph, and the ScrollView performs its own keep-visible motion.
-            VStack(alignment: .leading, spacing: 2) {
-                HUDTrackRow(
-                    name: AppLanguage.string(.playerTracksSubtitlesOff, locale: locale),
-                    attributes: nil,
-                    isSelected: viewModel.selectedSubtitleId == nil
-                ) {
-                    viewModel.disableSubtitles()
-                }
-                .focused($entryTrackFocused)
-                ForEach(viewModel.orderedSubtitleTracks) { track in
-                    HUDTrackRow(
-                        name: track.primaryLabel,
-                        attributes: attributes(for: track),
-                        isSelected: viewModel.selectedSubtitleId == track.trackId,
-                        isDisabled: track.hasUnsupportedFormat
-                    ) {
-                        viewModel.selectSubtitle(track)
-                    }
-                }
+        HUDPaneColumn(.playerHudTracks) {
+            VStack(spacing: 2) {
+                HUDSettingRow(
+                    label: .optionsTabSubtitles,
+                    value: selectionLabel(viewModel.selectedSubtitleId)
+                ) { trackPicker = .primary }
+                .focused($focusedOption, equals: .primary)
 
-                if viewModel.supportsSecondarySubtitles,
-                   viewModel.selectedSubtitleId != nil,
-                   !viewModel.availableSecondarySubtitleTracks.isEmpty {
-                    Text(.playerHudSecondaryHeading)
-                        .font(.system(size: 14, weight: .semibold))
-                        .tracking(1.6)
-                        .foregroundStyle(.white.opacity(0.45))
-                        .padding(.top, 20)
-                        .padding(.bottom, 4)
-                        .padding(.leading, 14)
-                    HUDTrackRow(
-                        name: AppLanguage.string(.playerTracksSubtitlesOff, locale: locale),
-                        attributes: nil,
-                        isSelected: viewModel.selectedSecondarySubtitleId == nil
-                    ) {
-                        viewModel.disableSecondarySubtitles()
-                    }
-                    ForEach(viewModel.availableSecondarySubtitleTracks) { track in
-                        HUDTrackRow(
-                            name: track.primaryLabel,
-                            attributes: track.attributesLabel,
-                            isSelected: viewModel.selectedSecondarySubtitleId == track.trackId,
-                            isDisabled: track.trackId == viewModel.selectedSubtitleId
-                        ) {
-                            viewModel.selectSecondarySubtitle(track)
-                        }
-                    }
+                if offersSecondary {
+                    HUDSettingRow(
+                        label: .playerTracksSecondarySubtitles,
+                        value: selectionLabel(viewModel.selectedSecondarySubtitleId)
+                    ) { trackPicker = .secondary }
+                    .focused($focusedOption, equals: .secondary)
                 }
             }
         }
     }
 
-    /// The track's attributes, followed by its sync status when it can be
-    /// synced ("Syncing… 40%", "Synced −3.0 s").
-    private func attributes(for track: PlayerTrack) -> String? {
-        let status = track.hasUnsupportedFormat
-            ? PlayerTrack.unsupportedFormatLabel
-            : viewModel.subtitleSyncStatus(for: track)
-        let parts = [track.attributesLabel, status].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    private func selectionLabel(_ id: Int64?) -> String {
+        viewModel.subtitleTracks.first { $0.trackId == id }?.singleLineLabel
+            ?? AppLanguage.string(.playerTracksSubtitlesOff, locale: locale)
     }
 
     /// The selected track's sync entry, when timing actions apply.
@@ -382,35 +347,24 @@ struct HUDSubtitlesPane: View {
         return nil
     }
 
-    /// The right-hand column, in three groups that each carry their own
-    /// heading and appear only when they have a row: getting subtitles,
-    /// their timing, and their style. One group per job keeps a row where a
-    /// viewer looks for it, whichever capabilities the server offers.
-    ///
-    /// Scrollable: with every capability present the column outgrows the
-    /// fixed panel height; without a ScrollView the last row clips at the
-    /// panel edge and focus can't bring it fully into view.
+    @ViewBuilder
     private var optionRows: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 20) {
-                if aiSubtitlesAvailable || viewModel.subtitleSearchEnabled {
-                    HUDPaneColumn(.playerHudOptions) {
-                        VStack(spacing: 2) { sourceRows }
-                    }
+        if aiSubtitlesAvailable || viewModel.subtitleSearchEnabled {
+            HUDPaneColumn(.playerHudOptions) {
+                VStack(spacing: 2) { sourceRows }
+            }
+        }
+        if viewModel.backendCapabilities.supportsSubtitleDelay || selectedTiming != nil {
+            HUDPaneColumn(.playerTracksTiming) {
+                VStack(spacing: 2) {
+                    delayRow
+                    timingRows
                 }
-                if viewModel.backendCapabilities.supportsSubtitleDelay || selectedTiming != nil {
-                    HUDPaneColumn(.playerTracksTiming) {
-                        VStack(spacing: 2) {
-                            delayRow
-                            timingRows
-                        }
-                    }
-                }
-                if viewModel.backendCapabilities.supportsSubtitleStyling || showsSubtitleBrightness {
-                    HUDPaneColumn(.playerHudStyle) {
-                        VStack(spacing: 2) { styleRows }
-                    }
-                }
+            }
+        }
+        if viewModel.backendCapabilities.supportsSubtitleStyling || showsSubtitleBrightness {
+            HUDPaneColumn(.playerHudStyle) {
+                VStack(spacing: 2) { styleRows }
             }
         }
     }
@@ -514,6 +468,74 @@ struct HUDSubtitlesPane: View {
 
     private var delayText: String {
         HUDPickerOptions.delayLabel(viewModel.settings.subtitleSyncMs)
+    }
+}
+
+/// Only the track picker grows with the number of languages. Opening it
+/// resolves the current inventory again after downloads or track changes.
+struct HUDSubtitleTrackPicker: View {
+    enum Kind { case primary, secondary }
+    private enum Choice: Hashable { case off, track(Int64) }
+
+    let viewModel: PlayerViewModel
+    let kind: Kind
+    let onClose: () -> Void
+    @FocusState private var focus: Choice?
+    @Environment(\.locale) private var locale
+
+    private var tracks: [PlayerTrack] {
+        switch kind {
+        case .primary: viewModel.orderedSubtitleTracks
+        case .secondary: viewModel.availableSecondarySubtitleTracks.filter { $0.trackId != viewModel.selectedSubtitleId }
+        }
+    }
+
+    private func selected(in tracks: [PlayerTrack]) -> Choice {
+        let id = kind == .primary ? viewModel.selectedSubtitleId : viewModel.selectedSecondarySubtitleId
+        guard let track = tracks.first(where: { $0.trackId == id && !$0.hasUnsupportedFormat }) else { return .off }
+        return .track(track.trackId)
+    }
+
+    var body: some View {
+        let tracks = self.tracks
+        let selected = selected(in: tracks)
+        HUDMenuList {
+            HUDPaneColumn(kind == .primary ? .optionsTabSubtitles : .playerTracksSecondarySubtitles) {
+                VStack(spacing: 2) {
+                    HUDTrackRow(
+                        name: AppLanguage.string(.playerTracksSubtitlesOff, locale: locale),
+                        attributes: nil, isSelected: selected == .off
+                    ) {
+                        if kind == .primary { viewModel.disableSubtitles() }
+                        else { viewModel.disableSecondarySubtitles() }
+                        viewModel.closeHUD()
+                    }
+                    .focused($focus, equals: .off)
+                    ForEach(tracks) { track in
+                        HUDTrackRow(
+                            name: track.primaryLabel, attributes: attributes(for: track),
+                            isSelected: selected == .track(track.trackId),
+                            isDisabled: track.hasUnsupportedFormat
+                        ) {
+                            if kind == .primary { viewModel.selectSubtitle(track) }
+                            else { viewModel.selectSecondarySubtitle(track) }
+                            viewModel.closeHUD()
+                        }
+                        .focused($focus, equals: .track(track.trackId))
+                    }
+                }
+            }
+        }
+        .defaultFocus($focus, selected)
+        .modifier(HUDPaneEntry { focus = selected })
+        .onExitCommand(perform: onClose)
+    }
+
+    private func attributes(for track: PlayerTrack) -> String? {
+        let status = track.hasUnsupportedFormat ? PlayerTrack.unsupportedFormatLabel
+            : (kind == .primary ? viewModel.subtitleSyncStatus(for: track) : nil)
+        let parts = [track.attributesLabel, status].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 #endif

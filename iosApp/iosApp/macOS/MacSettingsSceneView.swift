@@ -25,6 +25,8 @@ struct MacSettingsSceneView: View {
 
     private struct SessionKey: Equatable, Hashable {
         let isAuthenticated: Bool
+        let generation: UInt64
+        let switching: Bool
         let serverId: String?
         let localAccountId: String?
         let profileId: String?
@@ -59,6 +61,8 @@ struct MacSettingsSceneView: View {
         let localAccountId = serverId.flatMap { AccountScope.localAccountId(onServer: $0) }
         return SessionKey(
             isAuthenticated: isAuthenticated,
+            generation: SessionConfiguration.shared.generation,
+            switching: SessionConfiguration.shared.switchingAccounts,
             serverId: serverId,
             localAccountId: localAccountId,
             profileId: registry.activeProfileId
@@ -116,10 +120,10 @@ struct MacSettingsSceneView: View {
                     Label(.settingsSubtitles, systemImage: "captions.bubble")
                 }
 
-                if downloadManager.downloadsEnabled {
+                if downloadManager.showsDownloads {
                     Tab(value: Pane.downloads) {
                         NavigationStack {
-                            DownloadsSettingsView()
+                            DownloadStoreGate(onBack: { selectedPane = .general }) { DownloadsSettingsView() }
                         }
                         .id(sessionKey)
                     } label: {
@@ -146,10 +150,23 @@ struct MacSettingsSceneView: View {
             }
         }
         .frame(width: 680, height: 540)
+        .modifier(ConfigurationVisibility(authenticated: isAuthenticated))
         .modifier(AccountRemovalConfirmationModifier(router: router, scene: scene))
         .onAppear { router.settingsScene = scene }
+        .task(id: sessionKey) {
+            guard isAuthenticated, await HTTPClient.shared.waitForRequestDispatchOpen(), !Task.isCancelled,
+                  !SessionConfiguration.shared.switchingAccounts else { return }
+            SessionConfiguration.shared.seed()
+            guard SessionConfiguration.shared.owner != nil else { return }
+            async let config: Void = SessionConfiguration.shared.refresh(reason: "mac_settings")
+            async let capability: Void = downloadManager.ensureCapability()
+            _ = await (config, capability)
+        }
         .onDisappear {
             if router.settingsScene == scene { router.settingsScene = nil }
+        }
+        .onChange(of: downloadManager.showsDownloads) { _, available in
+            if !available && selectedPane == .downloads { selectedPane = .general }
         }
         .onChange(of: isAuthenticated) { wasAuthenticated, nowAuthenticated in
             if !nowAuthenticated, selectedPane.requiresSession {

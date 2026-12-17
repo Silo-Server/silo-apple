@@ -20,8 +20,31 @@ struct SiloControlTarget: Identifiable, Equatable {
     /// With `.sealed`, the ID of the Roku's current pairing key (TXT `kid`).
     var keyId: String? = nil
 
+    /// Keep the room name local to the picker, out of saved connection records.
+    var pickerTitle: String {
+        guard !transport.isRoku, name == "Apple TV",
+              case let .service(instance, _, _, _) = endpoint else { return name }
+        let room = instance.trimmingCharacters(in: .whitespacesAndNewlines)
+        return room.isEmpty || room.hasPrefix("SiloCast-") ? name : room
+    }
+
+    var deviceLabel: String? { pickerTitle.hasPrefix(name) ? nil : name }
+
+    /// Keep a short, stable distinction even if several TVs have the
+    /// same room name. Extend the suffix only when the last four match.
+    func distinguishingSuffix(in targets: [Self]) -> String? {
+        let others = targets.filter { $0.pickerTitle == pickerTitle && $0.id != id }
+        guard !others.isEmpty else { return nil }
+        var length = 4
+        while length < id.count && others.contains(where: { $0.id.suffix(length) == id.suffix(length) }) {
+            length += 1
+        }
+        return String(id.suffix(length))
+    }
+
     static func == (lhs: SiloControlTarget, rhs: SiloControlTarget) -> Bool {
-        lhs.id == rhs.id && lhs.isPlaying == rhs.isPlaying
+        lhs.id == rhs.id && lhs.name == rhs.name && lhs.pickerTitle == rhs.pickerTitle
+            && lhs.serverName == rhs.serverName && lhs.isPlaying == rhs.isPlaying
             && lhs.serverId == rhs.serverId && lhs.protocolVersion == rhs.protocolVersion
             && lhs.serverIdentity == rhs.serverIdentity
             && lhs.transport == rhs.transport && lhs.keyId == rhs.keyId
@@ -127,7 +150,7 @@ final class SiloControlBrowser {
         return serviceTypes
             .flatMap { byType[$0] ?? [] }
             .filter { seen.insert($0.id).inserted }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted { $0.pickerTitle.localizedStandardCompare($1.pickerTitle) == .orderedAscending }
     }
 
     /// The target a TXT record describes. A Roku's transport comes from

@@ -85,6 +85,23 @@ final class LibraryDetailScopeTests: XCTestCase {
         XCTAssertEqual(stub.requests[1].query["library_id"], "7")
     }
 
+    /// A season read for the series detail, which wants the posters, does
+    /// not join one that skipped them (Apple TV's Next Up lookup).
+    func testASeasonReadWithPostersDoesNotJoinOneWithout() async throws {
+        let stub = APIv2TestStub()
+        let (api, tokens) = try await client(stub: stub)
+        let pool = MetadataRequestPool(api: api, tokenStore: tokens)
+        stub.reply(200, #"{"items":[]}"#)
+        stub.hold()
+        let bare = Task { try await pool.seasons(seriesId: "series") }
+        await stub.waitUntilHeld()
+        // This must finish while the read without posters is still parked.
+        _ = try await pool.seasons(seriesId: "series", posters: true)
+        stub.release()
+        _ = try await bare.value
+        XCTAssertEqual(stub.requests.count, 2)
+    }
+
     @MainActor
     func testAudioPreparationReadsTheSelectedLibraryAndGlobalEntryClearsIt() async throws {
         let stub = APIv2TestStub()
