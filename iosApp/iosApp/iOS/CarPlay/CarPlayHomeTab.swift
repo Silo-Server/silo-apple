@@ -193,13 +193,14 @@ final class CarPlayHomeTab {
             CPListImageRowItemRowElement(image: placeholder, title: book.title, subtitle: shelf.isListening ? book.detail : nil)
         }
         let item = CPListImageRowItem(text: shelf.title, elements: elements, allowsMultipleLines: false)
-        item.listImageRowHandler = { [weak self] _, index, completion in
+        item.listImageRowHandler = { [weak self] item, index, completion in
             MainActor.assumeIsolated {
                 guard let self, let controller = self.controller, shelf.books.indices.contains(index) else {
                     return completion()
                 }
                 controller.play(
                     shelf.books[index],
+                    selection: .cover(item, index),
                     expectedScope: expectedScope,
                     expectedGeneration: expectedGeneration,
                     completion: completion
