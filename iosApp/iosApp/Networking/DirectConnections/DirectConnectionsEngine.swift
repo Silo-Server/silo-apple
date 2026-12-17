@@ -35,8 +35,13 @@ protocol DirectConnectionsEngine: Sendable {
     func dismissAction(_ actionID: String, planID: String?) async throws
     /// The status now. An action a failed call raised is already in it.
     func status() async throws -> SiloDirect.Status
-    /// Answers a `regular_sample` action with what the app's own stack read.
+    /// Takes a finished speed reading: a speed test's, or the answer to a
+    /// `regular_sample` action.
     func recordReading(_ reading: SiloDirect.Reading) async throws
+    /// Waits for a direct path and returns the loopback URL of one speed
+    /// test download of `sizeBytes`. Throws `.notReady` when no direct path
+    /// came up, and at once while the Local route is in use.
+    func openProbe(sizeBytes: Int64, authorization: SiloDirect.MediaAuthorization) async throws -> SiloDirect.ProbeRoute
     /// Answers a `regular_sample` action that produced no reading.
     func sampleFailed(sampleID: String) async throws
     /// Whether this client plays a gateway plan while the app is in the

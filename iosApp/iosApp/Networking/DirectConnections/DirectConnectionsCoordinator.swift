@@ -284,11 +284,7 @@ final class DirectConnectionsCoordinator {
     /// (`reopen_plans`), once the direct path is up or ``reopenPathWait`` has
     /// passed.
     func reopenPlan(_ plan: Data) async throws -> OpenedPlaybackPlan? {
-        let clock = ContinuousClock()
-        let deadline = clock.now + Self.reopenPathWait
-        while !isClosed, !isEnding, status?.path != .direct, clock.now < deadline {
-            guard (try? await sleep(.milliseconds(100))) != nil else { break }
-        }
+        _ = await waitForDirectPath(Self.reopenPathWait)
         return try await openPlan(plan)
     }
 
@@ -602,6 +598,81 @@ final class DirectConnectionsCoordinator {
             startedUnixMs: Int64((result.startedAt.timeIntervalSince1970 * 1000).rounded(.down)),
             lanes: 1, source: .sample, httpProtocol: httpProtocol,
             lowerBound: result.endedAtTimeLimit, sampleID: action.sampleID)
+    }
+
+    // MARK: - Speed test
+
+    /// Whether **Test speed** measures the direct path too: the server
+    /// offers Direct connections to the account.
+    var measuresDirectSpeed: Bool { !isClosed && !isEnding && isOffered }
+
+    /// How long a speed test waits for the direct path after the engine's
+    /// own wait ended without one.
+    static let probePathWait: Duration = .seconds(3)
+
+    /// The loopback URL of one test download of `bytes` over the direct path
+    /// (contract v1, step 10). It serves one GET, on which the gateway sends
+    /// the account's token and the device ID, and stops working 10 s after
+    /// this call. Throws ``DirectSpeedTestUnavailable`` when no direct path
+    /// is ready, which is always so while the Local route is in use.
+    ///
+    /// The engine waits for a path itself, and from a parked engine that
+    /// wait has ended a moment before the path came up. So after a first
+    /// `not_ready` the test waits for the path once more and asks again.
+    func openSpeedProbe(bytes: Int) async throws -> URL {
+        do {
+            do {
+                return try await openProbe(bytes: bytes)
+            } catch let error as SiloDirectError where error.code == .notReady {
+                guard await waitForDirectPath(Self.probePathWait) else { throw error }
+                return try await openProbe(bytes: bytes)
+            }
+        } catch let error as SiloDirectError {
+            // Any refusal of the engine's is no direct path to measure.
+            Self.logger.info("direct speed test unavailable: \(Self.describe(error), privacy: .public)")
+            throw DirectSpeedTestUnavailable()
+        }
+    }
+
+    /// One `OpenProbe`, with the account's token as it is now.
+    private func openProbe(bytes: Int) async throws -> URL {
+        guard !isClosed, !isEnding, let bearer = await currentAuth()?.accessToken, !bearer.isEmpty else {
+            throw DirectSpeedTestUnavailable()
+        }
+        return try await engine.openProbe(
+            sizeBytes: Int64(bytes), authorization: MediaAuthorization(bearer: bearer)).url
+    }
+
+    /// Whether the direct path came up within `limit`.
+    private func waitForDirectPath(_ limit: Duration) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + limit
+        while !isClosed, !isEnding, status?.path != .direct, clock.now < deadline {
+            guard (try? await sleep(.milliseconds(100))) != nil else { return false }
+        }
+        return !isClosed && !isEnding && status?.path == .direct
+    }
+
+    /// Tells the engine of a finished speed test, as it asks for every one:
+    /// it sets a regular reading against the direct path's own rate. A
+    /// regular test whose protocol is unknown is not told, for the reason a
+    /// sample's is not (``regularReading(for:)``). A direct test read the
+    /// loopback gateway, which speaks HTTP/1.1 whatever URLSession reports.
+    func record(_ test: DirectSpeedTestReading) async {
+        guard !isClosed, !isEnding, test.durationMs > 0,
+              let httpProtocol = Self.httpProtocol(test.networkProtocol) ?? (test.path == .direct ? .h1 : nil)
+        else { return }
+        let reading = SiloDirect.Reading(
+            transport: test.path == .direct ? .direct : .regular, kbps: Int64(test.kbps), bytes: Int64(test.bytes),
+            ms: Int64(test.durationMs),
+            startedUnixMs: Int64((test.startedAt.timeIntervalSince1970 * 1000).rounded(.down)),
+            lanes: 1, source: test.manual ? .manual : .quick, httpProtocol: httpProtocol, lowerBound: test.lowerBound)
+        do {
+            try await engine.recordReading(reading)
+        } catch {
+            // `stale`: the test began before the network changed.
+            Self.logger.info("speed reading not taken: \(Self.describe(error), privacy: .public)")
+        }
     }
 
     /// URLSession's name for the negotiated protocol as the reading's value,

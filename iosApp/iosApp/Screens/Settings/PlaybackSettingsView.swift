@@ -144,6 +144,18 @@ struct PlaybackSettingsView: View {
                             .foregroundStyle(Color.siloSecondaryText)
                     }
                 }
+                // After a Test speed that measured the direct path too.
+                if viewModel.directSpeedLine(at: Date()) != nil {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(SettingsViewModel.directSpeedTitle)
+                            .foregroundStyle(Color.siloOnSurface)
+                        TimelineView(.everyMinute) { context in
+                            Text(verbatim: viewModel.directSpeedLine(at: context.date) ?? "")
+                                .font(.footnote)
+                                .foregroundStyle(Color.siloSecondaryText)
+                        }
+                    }
+                }
                 if viewModel.connectionSpeedSkippedText == nil {
                     Button {
                         Task { await viewModel.testConnectionSpeed() }

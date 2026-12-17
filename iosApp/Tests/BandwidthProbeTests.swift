@@ -10,6 +10,44 @@ final class BandwidthProbeMeterTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     }
 
+    /// A leg of a Test speed that also measures the direct path: the
+    /// accurate test on half the bytes, so both legs of one tap stay under
+    /// the account's byte limit, and short enough to end before the bundle
+    /// revokes the direct probe's URL, 10 s after handing it out.
+    func testACompareLegIsTheAccurateTestOnHalfTheBytesForLessTime() {
+        let accurate = BandwidthProbeMeter(mode: .accurate), compare = BandwidthProbeMeter(mode: .compare)
+        XCTAssertEqual(compare.requestedBytes, 500_000_000)
+        XCTAssertEqual(compare.requestedBytes * 2, accurate.requestedBytes)
+        XCTAssertEqual(compare.maxMs, 8_000)
+        XCTAssertLessThan(compare.maxMs, accurate.maxMs)
+    }
+
+    /// A link that delivers the leg's bytes before its time is up is faster
+    /// than the leg could show (silo-direct contract v1, step 10).
+    func testACompareLegThatRunsOutOfBytesIsALowerBound() {
+        /// `megabytes` arrive in each of `windows` windows; then the
+        /// transfer ends, or the leg's time does.
+        func settled(_ mode: BandwidthProbeMeter.Mode, windows: Int, megabytes: Int,
+                     transferEnds: Bool) -> BandwidthProbeMeter.Measurement? {
+            var meter = BandwidthProbeMeter(mode: mode)
+            for window in 0..<windows { meter.receive(megabytes * 1_000_000, at: window * 500 + 10) }
+            if transferEnds { meter.transferEnded(at: windows * 500 + 10) } else { meter.advance(to: meter.maxMs) }
+            return meter.result
+        }
+        // 800 Mbps: the leg's 500 MB are gone in 5 s.
+        let fast = settled(.compare, windows: 10, megabytes: 50, transferEnds: true)
+        XCTAssertEqual(fast?.kbps, 800_000)
+        XCTAssertEqual(fast?.lowerBound, true)
+        XCTAssertEqual(settled(.accurate, windows: 10, megabytes: 50, transferEnds: true)?.lowerBound, false,
+                       "the accurate test is unchanged")
+        // 320 Mbps: the leg's time ends first, so it measured the link.
+        let slow = settled(.compare, windows: 16, megabytes: 20, transferEnds: false)
+        XCTAssertEqual(slow?.kbps, 320_000)
+        XCTAssertEqual(slow?.lowerBound, false)
+        // A transfer that ended short of its bytes proved no such thing.
+        XCTAssertEqual(settled(.compare, windows: 6, megabytes: 50, transferEnds: true)?.lowerBound, false)
+    }
+
     func testEveryProbeCase() throws {
         let cases = try XCTUnwrap(try probeVectors()["probe_cases"] as? [[String: Any]])
         XCTAssertFalse(cases.isEmpty)
@@ -239,7 +277,7 @@ final class BandwidthProbeDownloadTests: XCTestCase {
         let probe = BandwidthProbeDownload(
             mode: .quick(targetKbps: 100), configuration: configuration
         ) { clock.read() }
-        guard case .measured(let measured, let receipt) = try await probe.measure(request()) else {
+        guard case .measured(let measured, let receipt, _) = try await probe.measure(request()) else {
             XCTFail("the window that reached the target is a result")
             return
         }
@@ -456,6 +494,123 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         await signIn()
         _ = await scheduler.runNow()
         XCTAssertEqual(server.modes, [.accurate])
+        XCTAssertEqual(server.directModes, [], "an account with no direct path measures one")
+    }
+
+    // MARK: The direct path
+
+    /// Where the account has a direct path, Test speed measures the regular
+    /// path and then the direct one, each on half the bytes. The direct
+    /// result goes to the server with its receipt, which is what files it
+    /// under the direct connection.
+    func testTestSpeedMeasuresTheRegularPathThenTheDirectOne() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.result = .measured(
+            .init(kbps: 115_000, lowerBound: true, bytes: 7_187_500, durationMs: 500),
+            receipt: "regular-receipt", networkProtocol: "h2")
+        await signIn()
+        let outcome = await scheduler.runNow()
+
+        XCTAssertEqual(server.modes, [.compare])
+        XCTAssertEqual(server.directModes, [.compare])
+        XCTAssertEqual(server.receipts, ["regular-receipt", "direct-receipt"])
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000, 80_000])
+        XCTAssertEqual(server.reports.map(\.manual), [true, true])
+        // The test's outcome is the regular path's, as without a direct one.
+        guard case .measured(let measurement) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(measurement.kbps, 115_000)
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertEqual(scheduler.directReading?.kbps, 80_000)
+        XCTAssertEqual(scheduler.directReading?.source, .probe(transport: "wifi"))
+        // The Direct connections client is told of both.
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct])
+        XCTAssertEqual(server.recorded.map(\.networkProtocol), ["h2", "http/1.1"])
+        XCTAssertEqual(server.recorded.map(\.manual), [true, true])
+        XCTAssertEqual(server.recorded.last?.kbps, 80_000)
+        // Another network has its own direct path, not yet measured.
+        scheduler.networkChanged(Self.otherWifi)
+        XCTAssertNil(scheduler.directReading)
+    }
+
+    func testATestSpeedWithNoDirectPathSaysSoAndFilesNothingForIt() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .unavailable(status: 0)
+        await signIn()
+        let outcome = await scheduler.runNow()
+
+        if case .measured = outcome {} else { XCTFail("the regular path was measured, not \(outcome)") }
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertEqual(server.reports.count, 1, "nothing is filed for the direct path")
+        XCTAssertEqual(server.recorded.map(\.path), [.regular])
+
+        // The next test that finds the path clears the note.
+        server.directResult = .measured(
+            .init(kbps: 80_000, lowerBound: false, bytes: 30_000_000, durationMs: 3_000), receipt: "direct-receipt")
+        _ = await scheduler.runNow()
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+    }
+
+    /// A download the server refused over a path that is there is a failed
+    /// test, not a missing path.
+    func testARefusedDirectDownloadIsNotCalledAMissingPath() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .unavailable(status: 503)
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertEqual(server.reports.count, 1)
+    }
+
+    /// Over the Local route the direct path carries nothing and its probe is
+    /// refused, so Test speed stays the one accurate test.
+    func testOverTheLocalRouteTestSpeedMeasuresOnePath() async {
+        server.automatic = false
+        server.offersDirect = true
+        scheduler.localRouteServerId = { "server" }
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertEqual(server.modes, [.accurate])
+        XCTAssertEqual(server.directModes, [])
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+    }
+
+    /// Without a receipt the server would file the result under the regular
+    /// path, so it is not sent. The client is still told what was measured.
+    func testADirectResultWithoutAReceiptIsNotSentToTheServer() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .measured(
+            .init(kbps: 80_000, lowerBound: false, bytes: 30_000_000, durationMs: 3_000), networkProtocol: "http/1.1")
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000])
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct])
+    }
+
+    /// An automatic test measures the regular path only (contract v1, step
+    /// 10), and the client is told of it as a quick reading.
+    func testAnAutomaticTestNeverMeasuresTheDirectPath() async {
+        server.offersDirect = true
+        await signIn()
+        XCTAssertEqual(server.modes, [.quick(targetKbps: 115_000)])
+        XCTAssertEqual(server.directModes, [])
+        XCTAssertEqual(server.recorded.map(\.path), [.regular])
+        XCTAssertEqual(server.recorded.map(\.manual), [false])
+    }
+
+    func testANetworkChangeDuringTheDirectLegFilesNothingForIt() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        server.duringDirect = { [unowned self] in self.scheduler.networkChanged(Self.otherWifi) }
+        _ = await scheduler.runNow()
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000])
+        XCTAssertEqual(server.recorded.map(\.path), [.regular])
     }
 
     /// A start in the first seconds sends the server's reading.
@@ -1267,6 +1422,28 @@ private final class FakeProbeServer: BandwidthProbeServer {
         return result
     }
 
+    /// Whether the account has a direct path to measure after the regular one.
+    var offersDirect = false
+    var directResult: BandwidthProbeResult = .measured(
+        .init(kbps: 80_000, lowerBound: false, bytes: 30_000_000, durationMs: 3_000),
+        receipt: "direct-receipt", networkProtocol: "http/1.1")
+    private(set) var directModes: [BandwidthProbeMeter.Mode] = []
+    private(set) var recorded: [DirectSpeedTestReading] = []
+    /// Runs while the direct download waits for its answer.
+    var duringDirect: (@MainActor () -> Void)?
+
+    func measuresDirect(_ target: BandwidthProbeTarget) async -> Bool { offersDirect }
+
+    func measureDirect(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult {
+        directModes.append(mode)
+        duringDirect?()
+        return directResult
+    }
+
+    func record(_ reading: DirectSpeedTestReading, for target: BandwidthProbeTarget) async {
+        recorded.append(reading)
+    }
+
     var reportResult = BandwidthReportResult.stored
     /// Runs while the report waits for its answer.
     var duringReport: (@MainActor () -> Void)?
@@ -1315,6 +1492,17 @@ final class ConnectionSpeedTextTests: XCTestCase {
             VM.playbackSampleText(kbps: 51_200, measuredAt: measured, now: measured.addingTimeInterval(2 * 3_600)),
             "Faster than 51 Mbps · seen during playback 2 hours ago"
         )
+    }
+
+    /// The direct path's line: its speed worded as the regular path's, or
+    /// that the last test found no direct path. Nothing before a test.
+    func testTheDirectSpeedLine() {
+        let now = measured.addingTimeInterval(180)
+        let reading = BandwidthReading(kbps: 80_000, lowerBound: true, measuredAt: measured, source: .probe(transport: "wifi"))
+        XCTAssertNil(VM.directSpeedText(reading: nil, unavailable: false, now: now))
+        XCTAssertEqual(VM.directSpeedText(reading: reading, unavailable: false, now: now),
+                       "Faster than 80 Mbps · measured 3 minutes ago on Wi-Fi")
+        XCTAssertEqual(VM.directSpeedText(reading: reading, unavailable: true, now: now), "Direct unavailable")
     }
 
     /// Rounded down, so a lower bound or the budget never overstates the

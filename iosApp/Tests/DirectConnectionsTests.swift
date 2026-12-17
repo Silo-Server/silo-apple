@@ -199,6 +199,15 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
     func sampleFailed(sampleID: String) async throws { log.add("\(name).sampleFailed \(sampleID)") }
     func setBackgroundMedia(_ playing: Bool) async { log.add("\(name).background \(playing)") }
 
+    /// What the next calls of `openProbe` throw, one each.
+    var probeErrors: [Error] = []
+
+    func openProbe(sizeBytes: Int64, authorization: SiloDirect.MediaAuthorization) async throws -> SiloDirect.ProbeRoute {
+        log.add("\(name).probe \(sizeBytes)")
+        if let error = lock.withLock({ probeErrors.isEmpty ? nil : probeErrors.removeFirst() }) { throw error }
+        return SiloDirect.ProbeRoute(url: URL(string: "http://127.0.0.1:5000/d/\(String(repeating: "1", count: 32))/api/v2/playback/bandwidth-probe")!)
+    }
+
     func close() async {
         log.add("\(name).close")
         lock.withLock { continuation }?.finish()
@@ -1423,6 +1432,94 @@ final class DirectConnectionsPlanTests: XCTestCase {
         engine.publish(status(2, actions: [sampleAction(sample: "sample-4", plan: "plan-1")]))
         await settled({ self.engine.calls.contains("sampleFailed sample-4") }, "the failure is given")
         XCTAssertFalse(engine.calls.contains { $0.hasPrefix("reading") })
+    }
+
+    // MARK: The speed test
+
+    private func test(_ path: DirectSpeedTestReading.Path, manual: Bool = true,
+                      networkProtocol: String? = "h2") -> DirectSpeedTestReading {
+        DirectSpeedTestReading(
+            path: path, kbps: 48_000, lowerBound: path == .direct, bytes: 18_000_000, durationMs: 3_000,
+            startedAt: Date(timeIntervalSince1970: 1_800_000_000), manual: manual, networkProtocol: networkProtocol)
+    }
+
+    func testTheDirectProbeIsOpenedWithTheTestsSize() async throws {
+        let url = try await coordinator.openSpeedProbe(bytes: 500_000_000)
+        XCTAssertEqual(engine.calls, ["probe 500000000"])
+        XCTAssertEqual(url.host, "127.0.0.1")
+    }
+
+    private var notReady: Error { SiloDirectError.native(#"{"code":"not_ready"}"#) }
+
+    /// From a parked engine the engine's own wait ends just before the path
+    /// comes up. The test waits for the path and asks once more.
+    func testAProbeTheEngineWasNotReadyForIsAskedAgainOnceThePathIsUp() async throws {
+        engine.probeErrors = [notReady]
+        naps = 0
+        onNap = { [unowned self] in
+            if self.naps == 2 { self.engine.publish(directStatus(5)) }
+        }
+        let url = try await coordinator.openSpeedProbe(bytes: 500_000_000)
+        XCTAssertEqual(url.host, "127.0.0.1")
+        XCTAssertEqual(engine.calls, ["probe 500000000", "probe 500000000"])
+        XCTAssertGreaterThanOrEqual(naps, 2, "it waited for the path")
+    }
+
+    /// `not_ready` with the path up, or any other refusal: nothing is
+    /// measured another way in its place.
+    func testADirectProbeWithNoPathIsUnavailable() async {
+        engine.publish(directStatus(5))
+        await settled({ self.coordinator.status?.generation == 5 }, "the status is read")
+        for refusals in [[notReady, notReady], [SiloDirectError.native(#"{"code":"internal"}"#)]] {
+            engine.probeErrors = refusals
+            do {
+                _ = try await coordinator.openSpeedProbe(bytes: 500_000_000)
+                XCTFail("expected the probe to be unavailable")
+            } catch {
+                XCTAssertTrue(error is DirectSpeedTestUnavailable, "\(error)")
+            }
+            XCTAssertTrue(engine.probeErrors.isEmpty, "every refusal was met")
+        }
+        session = nil
+        do {
+            _ = try await coordinator.openSpeedProbe(bytes: 500_000_000)
+            XCTFail("expected no probe without a token")
+        } catch {
+            XCTAssertTrue(error is DirectSpeedTestUnavailable, "\(error)")
+        }
+    }
+
+    func testEveryFinishedSpeedTestIsGivenToTheEngine() async {
+        await coordinator.record(test(.regular, manual: false))
+        await coordinator.record(test(.regular))
+        await coordinator.record(test(.direct, networkProtocol: "http/1.1"))
+        XCTAssertEqual(engine.calls, [
+            "reading regular 48000kbps 18000000B 3000ms lanes=1 quick h2 lower=false ",
+            "reading regular 48000kbps 18000000B 3000ms lanes=1 manual h2 lower=false ",
+            "reading direct 48000kbps 18000000B 3000ms lanes=1 manual h1 lower=true ",
+        ])
+    }
+
+    /// The engine weighs a regular reading by its protocol, so a regular
+    /// test whose protocol is unknown is not given as a guess. A direct test
+    /// read the loopback gateway, which is HTTP/1.1 by construction.
+    func testARegularSpeedTestWhoseProtocolIsUnknownIsNotGiven() async {
+        await coordinator.record(test(.regular, networkProtocol: nil))
+        XCTAssertEqual(engine.calls, [])
+        await coordinator.record(test(.direct, networkProtocol: nil))
+        XCTAssertEqual(engine.calls, ["reading direct 48000kbps 18000000B 3000ms lanes=1 manual h1 lower=true "])
+    }
+
+    func testOnlyAnAccountTheServerOffersDirectToMeasuresTheDirectPath() async {
+        XCTAssertFalse(coordinator.measuresDirectSpeed, "no status yet")
+        engine.publish(status(2, reason: "capability_unavailable"))
+        await settled({ self.coordinator.status?.generation == 2 }, "the status is read")
+        XCTAssertFalse(coordinator.measuresDirectSpeed)
+        engine.publish(status(3, reason: "not_enrolled"))
+        await settled({ self.coordinator.status?.generation == 3 }, "the status is read")
+        XCTAssertTrue(coordinator.measuresDirectSpeed)
+        await coordinator.signOut()
+        XCTAssertFalse(coordinator.measuresDirectSpeed)
     }
 
     // MARK: The background claim
