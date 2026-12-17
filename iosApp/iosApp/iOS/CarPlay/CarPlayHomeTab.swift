@@ -4,7 +4,7 @@ import Nuke
 
 /// The Home tab: the current audiobook library's own rows from the server
 /// (Continue Listening, Next in Your Series, Recently Added, ...), each a
-/// strip of covers from iOS 26 and a short list before. A cover plays its
+/// strip of covers from iOS 26 and a short list before. A cover previews its
 /// book; the row's title opens the whole row. When the server lists nothing
 /// in progress, the book started last comes first under Resume.
 @MainActor
@@ -198,7 +198,7 @@ final class CarPlayHomeTab {
                 guard let self, let controller = self.controller, shelf.books.indices.contains(index) else {
                     return completion()
                 }
-                controller.play(
+                controller.showBook(
                     shelf.books[index],
                     expectedScope: expectedScope,
                     expectedGeneration: expectedGeneration,

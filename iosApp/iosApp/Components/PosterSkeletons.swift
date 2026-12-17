@@ -48,6 +48,10 @@ struct PosterRowsSkeleton: View {
         // the skeleton off the leading edge, as `RequestRailSkeleton` did.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
+        #if os(iOS)
+        // Let posters continue beneath the Duo’s vertical tab bar.
+        .ignoresSafeArea(.container, edges: .trailing)
+        #endif
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(.commonLoading))
     }

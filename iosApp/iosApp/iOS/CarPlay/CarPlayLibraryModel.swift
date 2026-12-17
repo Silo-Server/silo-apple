@@ -1,6 +1,27 @@
 #if os(iOS)
 import Foundation
 
+/// Only signed-in accounts can be opened from the car. Keep the current
+/// identity first even when the car limits the number of visible rows.
+struct CarPlayAccountRow {
+    let account: ChangeAccountRow
+    let serverName: String
+    let title: String
+
+    static func rows(servers: [ChangeAccountServer], profileId: String?) -> [Self] {
+        var rows: [Self] = []
+        for server in servers {
+            for row in server.rows where !row.needsSignIn {
+                let profile = row.isCurrent ? row.account.cachedProfiles.first { $0.id == profileId } : nil
+                let title = profile.map { "\($0.name) · \(row.username)" } ?? row.username
+                let item = Self(account: row, serverName: server.name, title: title)
+                if row.isCurrent { rows.insert(item, at: 0) } else { rows.append(item) }
+            }
+        }
+        return rows
+    }
+}
+
 /// One book as a CarPlay list shows it. Built from Silo's models without
 /// any CarPlay types, so the mapping can be tested on its own.
 struct CarPlayBookRow: Equatable, Identifiable {
@@ -90,11 +111,8 @@ enum CarPlayLibraryModel {
             CarPlayBookRow(
                 contentId: item.contentId,
                 title: item.title,
-                detail: HomeFeedMeta.remaining(
-                    position: item.positionSeconds,
-                    duration: item.durationSeconds,
-                    locale: locale
-                ),
+                detail: bookDetail(position: item.positionSeconds, duration: item.durationSeconds,
+                                   runtime: item.runtime, locale: locale),
                 progress: progress(position: item.positionSeconds, duration: item.durationSeconds),
                 artworkURL: item.posterUrl.flatMap(URL.init(string:)),
                 libraryId: libraryId
@@ -271,11 +289,22 @@ enum CarPlayLibraryModel {
         return min(max(position / duration, 0), 1)
     }
 
+    private static func bookDetail(position: Double?, duration: Double?, runtime: Int?, locale: Locale) -> String? {
+        if let remaining = HomeFeedMeta.remaining(position: position, duration: duration, locale: locale) {
+            return remaining
+        }
+        if let duration, duration >= 60, duration < Double(Int.max) {
+            return MediaTextFormatting.runtime(minutes: Int(duration) / 60, locale: locale)
+        }
+        return MediaTextFormatting.runtime(minutes: runtime, locale: locale)
+    }
+
     private static func row(_ item: SectionItem, libraryId: Int, locale: Locale) -> CarPlayBookRow {
         CarPlayBookRow(
             contentId: item.contentId,
             title: item.title,
-            detail: HomeFeedMeta.remaining(position: item.positionSeconds, duration: item.durationSeconds, locale: locale),
+            detail: bookDetail(position: item.positionSeconds, duration: item.durationSeconds,
+                               runtime: item.runtime, locale: locale),
             progress: progress(position: item.positionSeconds, duration: item.durationSeconds),
             artworkURL: item.posterUrl.flatMap(URL.init(string:)),
             libraryId: libraryId

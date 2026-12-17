@@ -1,8 +1,117 @@
+import CarPlay
 import XCTest
 @testable import Silo
 
 final class CarPlayLibraryModelTests: XCTestCase {
     private let english = Locale(identifier: "en")
+
+    @MainActor
+    func testBookDetailWaitsForExplicitPlayAndReflectsProgress() throws {
+        for progress: Double? in [nil, 0.4, 1] {
+            let row = CarPlayBookRow(contentId: "book", title: "The Odyssey", detail: "Homer",
+                                     progress: progress, artworkURL: nil, libraryId: 7)
+            var starts = 0
+            var completions = 0
+            let template = CarPlayTemplates.bookDetail(row) { item, finish in
+                XCTAssertEqual(item.text, AppLanguage.string(progress == 0.4 ? .detailResume : .commonPlay))
+                starts += 1
+                finish()
+            }
+            let items = try XCTUnwrap(template.sections.first?.items as? [CPListItem])
+            XCTAssertEqual(items.count, 2)
+            let summary = try XCTUnwrap(items.first)
+            XCTAssertEqual(summary.text, row.title)
+            XCTAssertEqual(summary.detailText, row.detail)
+            XCTAssertNil(summary.handler)
+            XCTAssertEqual(starts, 0)
+            let action = try XCTUnwrap(items.last)
+            XCTAssertEqual(action.text, AppLanguage.string(progress == 0.4 ? .detailResume : .commonPlay))
+            action.handler?(action) { completions += 1 }
+            XCTAssertEqual(starts, 1)
+            XCTAssertEqual(completions, 1)
+        }
+    }
+
+    func testAccountsDistinguishServersAndOnlyShowTheActiveProfileOnItsAccount() {
+        let profile = AccountProfile(id: "p", name: "Reader", avatarEmoji: nil, avatarImageUrl: nil,
+                                     hasPin: false, isChild: false)
+        func account(_ id: String, server: String, expired: Bool = false) -> SavedAccountSummary {
+            SavedAccountSummary(Account(localAccountId: id, serverId: server, origin: "https://example.com",
+                                        username: "Alex", accessToken: "test", refreshToken: nil, epoch: UUID(),
+                                        cachedProfiles: [profile], needsSignIn: expired))
+        }
+        let servers = ["East", "West"].map {
+            ServerEntry(id: $0, url: "https://example.com", fetchedName: $0, lastUsedAt: .now)
+        }
+        let saved = ChangeAccountList.servers(
+            servers, accounts: [account("a", server: "East"), account("b", server: "West"),
+                                account("c", server: "West", expired: true)], openAccountId: "b"
+        )
+        let rows = CarPlayAccountRow.rows(servers: saved, profileId: "p")
+        XCTAssertEqual(rows.map(\.serverName), ["West", "East"])
+        XCTAssertEqual(rows.map(\.title), ["Reader · Alex", "Alex"])
+        XCTAssertEqual(rows.map(\.account.id), ["b", "a"])
+    }
+
+    func testUnstartedBookShowsDurationWithoutResumeProgress() throws {
+        var book = try browseItem("book")
+        book.durationSeconds = 5400
+        let row = try XCTUnwrap(CarPlayLibraryModel.libraryRows([book], libraryId: 1, locale: english).first)
+        XCTAssertEqual(row.detail, MediaTextFormatting.runtime(minutes: 90, locale: english))
+        XCTAssertNil(row.progress)
+    }
+
+    @MainActor
+    func testCarPlayOnlyOffersDirectSelectionForProfilesWithoutAPIN() throws {
+        var selections = 0
+        var completions = 0
+        for locked in [true, false] {
+            let profile = UserProfile(id: "reader", name: "Reader", avatarEmoji: nil, hasPin: locked, isChild: false)
+            let item = CarPlayTemplates.profileItem(profile, current: false) { selections += 1 }
+            XCTAssertEqual(item.text, profile.name)
+            if locked {
+                XCTAssertFalse(item.isEnabled)
+                XCTAssertNil(item.handler)
+                XCTAssertEqual(item.detailText, AppLanguage.string(.profilesPinProtected))
+            } else {
+                let select = try XCTUnwrap(item.handler)
+                select(item) { completions += 1 }
+            }
+        }
+        XCTAssertEqual(selections, 1)
+        XCTAssertEqual(completions, 1)
+    }
+
+    @MainActor
+    func testLoadingSurvivesAnEarlierStartFinishingAndRestoresTheBookDetail() {
+        let loading = CarPlayBookLoading()
+        let item = CPListItem(text: "Book", detailText: "Author")
+        let first = loading.begin(.list(item))
+        let second = loading.begin(.list(item))
+        first()
+        XCTAssertEqual(item.detailText, AppLanguage.string(.commonLoading))
+        second()
+        XCTAssertEqual(item.detailText, "Author")
+    }
+
+    @MainActor
+    func testLoadingMovesToTheSelectedCoverAndPreservesNewArtwork() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Cover strips require iOS 26") }
+        let loading = CarPlayBookLoading()
+        let first = CPListImageRowItemRowElement(image: UIImage(), title: "One", subtitle: nil)
+        let second = CPListImageRowItemRowElement(image: UIImage(), title: "Two", subtitle: "10 min")
+        let strip = CPListImageRowItem(text: "Books", elements: [first, second], allowsMultipleLines: false)
+        let done = loading.begin(.cover(strip, 0))
+        let finish = loading.begin(.cover(strip, 1))
+        done()
+        XCTAssertNil(first.subtitle)
+        XCTAssertEqual(second.subtitle, AppLanguage.string(.commonLoading))
+        let cover = try XCTUnwrap(UIImage(systemName: "book"))
+        second.image = cover
+        finish()
+        XCTAssertEqual(second.subtitle, "10 min")
+        XCTAssertTrue(second.image === cover)
+    }
 
     // MARK: Home
 
