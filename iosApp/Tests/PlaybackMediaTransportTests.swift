@@ -179,6 +179,136 @@ final class PlaybackMediaTransportTests: XCTestCase {
             "key-new", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: false))
     }
 
+    /// The server answers a replan that changes only the transport under
+    /// the failed plan's own `plan_attempt_key`: the key carries no
+    /// transport. The fallback plan is taken; the same key from a recovery
+    /// that stays where it was is still a loop.
+    func testTheFallbackPlanComesBackUnderTheFailedPlansKey() {
+        func isLoop(failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?) -> Bool {
+            PlaybackSessionBridge.isReplanLoop(
+                "key", attemptedKeys: ["key"], failedKey: "key",
+                leavesDirectPath: PlaybackSessionBridge.leavesDirectPath(failed: failed, requested: requested))
+        }
+        XCTAssertFalse(isLoop(failed: .direct, requested: .regular))
+        XCTAssertFalse(isLoop(failed: .direct, requested: nil), "a request that names no transport plans as regular")
+        XCTAssertTrue(isLoop(failed: .direct, requested: .direct))
+        XCTAssertTrue(isLoop(failed: .regular, requested: .regular))
+        XCTAssertTrue(isLoop(failed: .regular, requested: .direct))
+    }
+
+    // MARK: A replan the client asks for
+
+    private static let directReplanMessage = "The direct path stopped carrying the plan."
+
+    private func watchDetail() throws -> WatchDetail {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let version = try decoder.decode(FileVersion.self, from: Data(#"{"file_id":42}"#.utf8))
+        return WatchDetail(
+            contentId: "movie-1", type: "movie", title: "Movie", year: nil, overview: nil,
+            versions: [version], subtitles: nil, intro: nil, credits: nil, userData: nil,
+            seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
+            effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+            effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil)
+    }
+
+    /// `model` playing a Direct plan on the gateway.
+    @MainActor
+    private func playDirectPlan(on model: PlayerViewModel) throws -> PreparedPlaybackV3 {
+        var plan = try decision().plan
+        plan.mediaTransport = "direct"
+        let prepared = PreparedPlaybackV3(
+            playbackAttemptId: "apple:attempt", planAttemptId: "apple-plan:attempt",
+            planAttemptKey: plan.planAttemptKey, outputContextId: nil, serverFeatures: [], plan: plan,
+            route: PlaybackPlanRoute(
+                id: UUID(), planID: plan.planId, usesGateway: true, mediaTransport: .direct, requiresHTTP11: false))
+        model.installPlayingProtocolV3(watchDetail: try watchDetail(), prepared: prepared)
+        model.adoptBufferingPlan(prepared, sessionId: "session", activeQualityId: "auto")
+        return prepared
+    }
+
+    /// Waits until the replan in flight, and any it started, has settled.
+    @MainActor
+    private func settled(_ model: PlayerViewModel) async {
+        for _ in 0..<300 where model.isLoading && model.error == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// The bridge holds no session in these tests, so a recovery gets no
+    /// plan and ends with its own message: that message shows the recovery
+    /// ran.
+    @MainActor
+    func testAReplanTheClientAsksForRunsAtOnceWhenNothingElseDoes() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        let prepared = try playDirectPlan(on: model)
+
+        model.handleDirectPlanAction(.replan, planID: "another-plan")
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(model.error, "the player does not hold that plan")
+
+        model.handleDirectPlanAction(.replan, planID: prepared.plan.planId)
+        await settled(model)
+        XCTAssertEqual(model.error, Self.directReplanMessage)
+    }
+
+    /// The client asks once. While another replan is in flight the request
+    /// cannot start, and a replan that then keeps the same plan playing,
+    /// as a lowering the server never answers does, would leave the player
+    /// on the route that failed. The request is answered when it settles.
+    @MainActor
+    func testAReplanTheClientAsksForDuringAnotherIsAnsweredWhenThatOneKeepsThePlan() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        let prepared = try playDirectPlan(on: model)
+
+        model.issueBufferingReplan(.init(qualityPreference: "auto", bandwidthEstimateKbps: 5_600))
+        model.handleDirectPlanAction(.replan, planID: prepared.plan.planId)
+        await settled(model)
+        XCTAssertEqual(model.error, Self.directReplanMessage)
+    }
+
+    /// A plan that replaced the one the client named, or a reopen of it,
+    /// ended that open, and the client retired its request with it. A
+    /// recovery sent for it now would name the direct path again and get
+    /// another recipe.
+    @MainActor
+    func testAReplanTheClientAskedForIsDroppedWhenItsOpenNoLongerPlays() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        let prepared = try playDirectPlan(on: model)
+
+        model.issueBufferingReplan(.init(qualityPreference: "auto", bandwidthEstimateKbps: 5_600))
+        model.handleDirectPlanAction(.replan, planID: prepared.plan.planId)
+        var reopened = prepared
+        reopened.route = PlaybackPlanRoute(
+            id: UUID(), planID: prepared.plan.planId, usesGateway: true, mediaTransport: .direct, requiresHTTP11: false)
+        model.installPlayingProtocolV3(watchDetail: try watchDetail(), prepared: reopened)
+        await settled(model)
+        XCTAssertNil(model.error)
+        XCTAssertFalse(model.isLoading)
+    }
+
+    /// A stop ends playback when it arrives, whatever is in flight, and an
+    /// action that waited for that work is not answered after it.
+    @MainActor
+    func testAStopDuringAReplanInFlightEndsPlayback() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        let prepared = try playDirectPlan(on: model)
+        let unavailable = AppLanguage.string(.playerErrorDirectUnavailable)
+
+        model.issueBufferingReplan(.init(qualityPreference: "auto", bandwidthEstimateKbps: 5_600))
+        model.handleDirectPlanAction(.replan, planID: prepared.plan.planId)
+        model.handleDirectPlanAction(.stop, planID: prepared.plan.planId)
+        XCTAssertEqual(model.error, unavailable)
+        // The lowering in flight settles without a plan.
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.error, unavailable)
+        XCTAssertEqual(model.retryButtonTitle, AppLanguage.string(.playerErrorSwitchToAutomatic))
+    }
+
     // MARK: Direct only
 
     func testThePathLabelComesFromThePlansOwnRoute() {
