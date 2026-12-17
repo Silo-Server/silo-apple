@@ -22,7 +22,7 @@ struct AccountAndServerSettingsView: View {
             activeServerCard
             managementSection
         }
-        .navigationTitle(Text(.settingsCategoryAccountServer))
+        .settingsPage(title: .settingsCategoryAccountServer)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .task { await accountSignIn.load() }

@@ -26,7 +26,7 @@ struct SupportAndAboutSettingsView: View {
             #endif
             aboutSection
         }
-        .navigationTitle(Text(.settingsCategorySupportAbout))
+        .settingsPage(title: .settingsCategorySupportAbout)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         #if os(iOS)

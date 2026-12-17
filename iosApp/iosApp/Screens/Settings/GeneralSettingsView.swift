@@ -44,7 +44,7 @@ struct GeneralSettingsView: View {
                 featuresSection
             }
         }
-        .navigationTitle(Text(.settingsCategoryGeneral))
+        .settingsPage(title: .settingsCategoryGeneral)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .onAppear(perform: navPrefs.refresh)

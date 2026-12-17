@@ -2,12 +2,34 @@
 import SwiftUI
 import UIKit
 
-/// Theatre Glass Settings entry screen for iOS & iPadOS.
-///
-/// - iPhone & compact iPad layouts: searchable single-column overview of the
-///   7 unified categories with active profile card and Sign Out.
-/// - Regular-width iPad layouts: true 2-pane split layout with a persistent
-///   left category rail + profile switcher alongside the active detail screen.
+/// Leave room for a phone-sized settings form beside the category list.
+/// An unfolded Duo still has the phone idiom in both orientations.
+enum SettingsSplitLayout {
+    static func railWidth(width: CGFloat, regular: Bool, isPad: Bool) -> CGFloat? {
+        guard regular else { return nil }
+        if isPad { return width >= 720 ? 280 : nil }
+        guard width >= 620 else { return nil }
+        return min(264, max(212, (width * 0.32).rounded()))
+    }
+}
+
+private struct ReturnToSettingsSplit: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Binding var pushedCategory: AppleSettingsCategory?
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: Bool.self) { proxy in
+            SettingsSplitLayout.railWidth(
+                width: proxy.size.width, regular: horizontalSizeClass == .regular, isPad: false
+            ) != nil
+        } action: { expanded in
+            if expanded && UIDevice.current.userInterfaceIdiom == .phone {
+                pushedCategory = nil
+            }
+        }
+    }
+}
+
 struct IOSSettingsOverview: View {
     let viewModel: SettingsViewModel
     let diagnosticsModel: DiagnosticsViewModel
@@ -22,41 +44,52 @@ struct IOSSettingsOverview: View {
     @State private var accountSignIn = AccountSignInModel.live()
     @State private var downloadManager = DownloadManager.shared
     @State private var searchText = ""
-    @State private var selectedCategory: AppleSettingsCategory = .general
+    @State private var selectedCategory: AppleSettingsCategory?
+    @State private var pushedCategory: AppleSettingsCategory?
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {
         let _ = locale
         GeometryReader { proxy in
-            if usesTwoPaneSplit(for: proxy.size.width) {
-                iPadSplitLayout
-            } else {
-                mobileOverviewLayout
+            let railWidth = SettingsSplitLayout.railWidth(
+                width: proxy.size.width, regular: horizontalSizeClass == .regular, isPad: isPad
+            )
+            Group {
+                if let railWidth {
+                    splitLayout(railWidth: railWidth, category: selectedCategory ?? .general)
+                } else {
+                    mobileOverviewLayout
+                }
             }
+            .onChange(of: railWidth != nil) { _, expanded in
+                // Keep the selected page when the Duo changes displays.
+                guard !isPad else { return }
+                pushedCategory = expanded ? nil : selectedCategory
+            }
+        }
+        .navigationDestination(item: $pushedCategory) { category in
+            detailView(for: category, isTwoPane: false)
+                // The overview no longer receives geometry changes while
+                // this page covers it. Hand the selection back on unfold.
+                .modifier(ReturnToSettingsSplit(pushedCategory: $pushedCategory))
         }
         .background { SettingsBackdrop() }
         .onAppear(perform: navPrefs.refresh)
         .task { await accountSignIn.load() }
         .onChange(of: downloadManager.showsDownloads) { _, available in
             if !available && selectedCategory == .downloads {
-                selectedCategory = .general
+                selectedCategory = nil
+                pushedCategory = nil
             }
         }
     }
 
-    private func usesTwoPaneSplit(for width: CGFloat) -> Bool {
-        horizontalSizeClass == .regular && width >= 720
-    }
+    // MARK: - Expanded layout
 
-    // MARK: - iPadOS / Unfolded Duo 2-Pane Split Layout
-
-    /// Embedded directly in the outer tab `NavigationStack` (never nested
-    /// inside a second `NavigationStack`, which breaks iPad push transitions
-    /// and hides the outer Back button). Sub-routes inside the detail pane
-    /// push cleanly onto the outer stack.
-    private var iPadSplitLayout: some View {
+    private func splitLayout(railWidth: CGFloat, category: AppleSettingsCategory) -> some View {
         HStack(spacing: 0) {
-            iPadRail
-                .frame(width: 280)
+            categoryRail
+                .frame(width: railWidth)
 
             Rectangle()
                 .fill(Color.siloSettingsDivider)
@@ -64,13 +97,13 @@ struct IOSSettingsOverview: View {
                 .ignoresSafeArea(edges: .bottom)
 
             VStack(alignment: .leading, spacing: 0) {
-                iPadDetailHeader(for: selectedCategory)
+                detailHeader(for: category)
 
                 // The tab already owns the navigation path, including Back to the
                 // screen that opened Settings and any links in this detail pane.
-                detailView(for: selectedCategory, isTwoPane: true)
+                detailView(for: category, isTwoPane: true)
                     .environment(\.isTwoPaneSettingsDetail, true)
-                    .id(selectedCategory)
+                    .id(category)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,7 +114,7 @@ struct IOSSettingsOverview: View {
         .siloToolbarColorSchemeDark()
     }
 
-    private func iPadDetailHeader(for category: AppleSettingsCategory) -> some View {
+    private func detailHeader(for category: AppleSettingsCategory) -> some View {
         HStack(spacing: 12) {
             TheatreGlassIconChip(
                 systemImage: category.systemImage,
@@ -103,8 +136,8 @@ struct IOSSettingsOverview: View {
         .padding(.bottom, 10)
     }
 
-    private var iPadRail: some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private var categoryRail: some View {
+        VStack(alignment: .leading, spacing: isPad ? 14 : 10) {
             profileCard(compact: true)
                 .padding(.top, 10)
 
@@ -117,7 +150,7 @@ struct IOSSettingsOverview: View {
                             .padding(.vertical, 28)
                     } else {
                         ForEach(matchingCategories) { category in
-                            iPadRailRow(category)
+                            categoryRow(category)
                         }
                     }
                 }
@@ -125,7 +158,7 @@ struct IOSSettingsOverview: View {
             }
             .scrollDismissesKeyboard(.interactively)
 
-            Spacer(minLength: 4)
+            if isPad { Spacer(minLength: 4) }
 
             if matchesSignOut {
                 Button(role: .destructive) {
@@ -150,13 +183,13 @@ struct IOSSettingsOverview: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
+        .padding(.horizontal, isPad ? 16 : 12)
+        .padding(.bottom, isPad ? 16 : 10)
         .background(Color.black.opacity(0.24).ignoresSafeArea())
     }
 
-    private func iPadRailRow(_ category: AppleSettingsCategory) -> some View {
-        let isSelected = selectedCategory == category
+    private func categoryRow(_ category: AppleSettingsCategory) -> some View {
+        let isSelected = (selectedCategory ?? .general) == category
         return Button {
             withAnimation(.easeOut(duration: 0.16)) {
                 selectedCategory = category
@@ -173,15 +206,17 @@ struct IOSSettingsOverview: View {
                         .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? Color.white : Color.siloSettingsTextPrimary)
                         .lineLimit(1)
-                    Text(category.subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(isSelected ? Color.siloSettingsTextSecondary : Color.siloSettingsTextTertiary)
-                        .lineLimit(1)
+                    if isPad {
+                        Text(category.subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(isSelected ? Color.siloSettingsTextSecondary : Color.siloSettingsTextTertiary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 9)
+            .padding(.vertical, isPad ? 9 : 8)
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -217,14 +252,18 @@ struct IOSSettingsOverview: View {
                             if index > 0 {
                                 TheatreGlassDivider(inset: 54)
                             }
-                            TheatreGlassNavigationRow(
-                                title: category.title,
-                                subtitle: category.subtitle,
-                                systemImage: category.systemImage,
-                                value: summaryValue(for: category)
-                            ) {
-                                detailView(for: category, isTwoPane: false)
+                            Button {
+                                selectedCategory = category
+                                pushedCategory = category
+                            } label: {
+                                TheatreGlassNavigationLabel(
+                                    title: category.title,
+                                    subtitle: category.subtitle,
+                                    systemImage: category.systemImage,
+                                    value: summaryValue(for: category)
+                                )
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                 }

@@ -329,46 +329,60 @@ struct TheatreGlassNavigationRow<Destination: View>: View {
 
     var body: some View {
         NavigationLink(destination: destination) {
-            HStack(spacing: 12) {
-                if let systemImage {
-                    TheatreGlassIconChip(systemImage: systemImage)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 7) {
-                        Text(title)
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Color.siloSettingsTextPrimary)
-                        if isCustom {
-                            TheatreGlassCustomBadge()
-                        }
-                    }
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.siloSettingsTextSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 8)
-                if let value {
-                    Text(value)
-                        .font(.system(size: 13.5))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.siloSettingsTextSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.siloSettingsTextTertiary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(minHeight: 46, alignment: .leading)
-            .contentShape(Rectangle())
+            TheatreGlassNavigationLabel(
+                title: title, subtitle: subtitle, systemImage: systemImage, value: value, isCustom: isCustom
+            )
         }
         .buttonStyle(.plain)
+    }
+}
+
+struct TheatreGlassNavigationLabel: View {
+    let title: LocalizedStringResource
+    var subtitle: LocalizedStringResource? = nil
+    var systemImage: String? = nil
+    var value: LocalizedStringResource? = nil
+    var isCustom: Bool = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let systemImage {
+                TheatreGlassIconChip(systemImage: systemImage)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 7) {
+                    Text(title)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color.siloSettingsTextPrimary)
+                    if isCustom {
+                        TheatreGlassCustomBadge()
+                    }
+                }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.siloSettingsTextSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            if let value {
+                Text(value)
+                    .font(.system(size: 13.5))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.siloSettingsTextSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            Image(systemName: "chevron.forward")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.siloSettingsTextTertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(minHeight: 46, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 

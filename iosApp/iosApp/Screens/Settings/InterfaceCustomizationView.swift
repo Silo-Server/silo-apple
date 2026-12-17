@@ -37,7 +37,7 @@ struct InterfaceCustomizationView: View {
                 )
             }
         }
-        .navigationTitle(Text(.settingsCategoryAppearance))
+        .settingsPage(title: .settingsCategoryAppearance)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .task { await refresh() }
@@ -117,16 +117,30 @@ struct InterfaceCustomizationView: View {
                 )
                 .disabled(!titleArt.allowsEditing)
 
-                TheatreGlassDivider()
-
-                TheatreGlassToggleRow(
-                    title: .settingsInterfaceApplyToAllDevices,
-                    subtitle: .settingsInterfaceApplyToAllDevicesSubtitle,
-                    isOn: Binding(
-                        get: { titleArt.appliesToAllDevices },
-                        set: { titleArt.setAppliesToAllDevices($0) }
-                    )
-                )
+                Toggle(isOn: Binding(
+                    get: { titleArt.appliesToAllDevices },
+                    set: { titleArt.setAppliesToAllDevices($0) }
+                )) {
+                    HStack(alignment: .top, spacing: 9) {
+                        Image(systemName: "arrow.turn.down.right")
+                            .flipsForRightToLeftLayoutDirection(true)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(.settingsInterfaceApplyToAllDevices)
+                                .fontWeight(.medium)
+                            Text(.settingsInterfaceApplyToAllDevicesSubtitle)
+                                .font(.system(size: 12))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.siloSettingsTextSecondary)
+                }
+                .siloSettingsSwitchStyle()
+                .padding(.leading, 22)
+                .padding(.trailing, 14)
+                .padding(.bottom, 10)
+                .frame(minHeight: 44)
                 .disabled(!titleArt.allowsEditing)
             }
 
