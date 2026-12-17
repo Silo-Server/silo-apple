@@ -1064,7 +1064,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         let settings = harness.settings
         // The snapshot carries this device's own appearance, which only an
         // edit made while the device keeps its own appearance stores.
-        await settings.setSubtitleDeviceOverrideEnabled(true)
+        await settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
         // Store every synced key the way this device would have.
         settings.setQualityPreset(try XCTUnwrap(SiloQualityPresets.preset(id: "1080p-high")))
         settings.setAudioLanguage("ja")
@@ -2198,7 +2198,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         )
 
         harness.transport.effective = []
-        await harness.settings.resetAllDeviceSettings()
+        await harness.settings.resetPlaybackDeviceOverrides()
 
         XCTAssertTrue(harness.transport.deletes().contains(.playbackAutoSkipRecap))
         XCTAssertFalse(harness.settings.autoSkipRecap)
@@ -2316,16 +2316,12 @@ final class PlayerSettingsFlushTests: XCTestCase {
     func testResetClearsOnlyPlaybackKeysAtTheDeviceScope() async throws {
         let harness = try PlayerSettingsHarness()
 
-        await harness.settings.resetAllDeviceSettings()
+        await harness.settings.resetPlaybackDeviceOverrides()
 
-        // Playback reset is strictly scoped to Playback keys (`gpt-3`):
+        // Playback reset is strictly scoped to Playback keys:
         // subtitles, brightness, subtitle sync, playback speed, video gravity,
         // orientation, and HDR/DV/SeekCache hardware settings stay untouched.
-        let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
-        XCTAssertEqual(
-            Set(harness.transport.deletes()),
-            Set(SettingKey.playbackResetKeys + cellular)
-        )
+        XCTAssertEqual(Set(harness.transport.deletes()), Set(SettingKey.playbackResetKeys))
     }
 
     func testAnOldServerResetAppliesPlaybackContractDefaultsAndPreservesSubtitlesAndHardware() async throws {
@@ -2338,12 +2334,12 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await harness.settings.setSubtitleAppearance(appearance)
         harness.transport.reset()
         harness.transport.failNextDeletes(
-            SettingKey.playbackResetKeys.count + SettingKey.playerCellularQualitySettings.count,
+            SettingKey.playbackResetKeys.count,
             with: .serverUpgradeRequired
         )
         harness.transport.effectiveError = .serverUpgradeRequired
 
-        await harness.settings.resetAllDeviceSettings()
+        await harness.settings.resetPlaybackDeviceOverrides()
 
         XCTAssertEqual(harness.settings.preferredQualityResolution, "auto")
         XCTAssertNil(harness.settings.maxBitrateKbps)

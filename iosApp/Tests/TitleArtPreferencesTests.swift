@@ -6,10 +6,10 @@ final class TitleArtWritePlanTests: XCTestCase {
     private let perDevice = TitleArtSetting(showTitleArt: true, appliesToAllDevices: false)
     private let allDevices = TitleArtSetting(showTitleArt: false, appliesToAllDevices: true)
 
-    func testMainSwitchAlwaysWritesTheProfileScope() {
+    func testMainSwitchWritesThisDeviceWhileNotApplyingToAllDevices() {
         XCTAssertEqual(
             TitleArtWritePlan.steps(from: perDevice, showTitleArt: false),
-            [.put(scope: .profile, value: false)]
+            [.put(scope: .profileDevice, value: false)]
         )
     }
 
@@ -136,7 +136,7 @@ final class TitleArtPreferencesTests: XCTestCase {
         XCTAssertEqual(transport.requestedKeys, [.uiTitleArt])
     }
 
-    func testTheMainSwitchWritesProfileByDefault() async {
+    func testTheMainSwitchWritesThisDeviceByDefault() async {
         let store = makeStore()
         await store.refresh()
 
@@ -144,7 +144,7 @@ final class TitleArtPreferencesTests: XCTestCase {
         XCTAssertFalse(store.showsTitleArt, "the change shows before the write returns")
         await store.waitForPendingWrites()
 
-        XCTAssertEqual(transport.calls, [.put(.profile, false)])
+        XCTAssertEqual(transport.calls, [.put(.profileDevice, false)])
         XCTAssertEqual(transport.identities, [Self.profileA])
         XCTAssertNil(store.errorMessage)
     }
@@ -376,7 +376,7 @@ final class TitleArtPreferencesTests: XCTestCase {
         gate.open()
         await store.waitForPendingWrites()
 
-        XCTAssertEqual(transport.calls, [.put(.profile, false), .put(.profile, false)])
+        XCTAssertEqual(transport.calls, [.put(.profileDevice, false), .put(.profileDevice, false)])
         XCTAssertEqual(transport.identities, [Self.profileA, Self.profileB])
         XCTAssertFalse(store.showsTitleArt)
         transport.capabilities = .failed(.transport(description: "offline"))
@@ -404,22 +404,24 @@ final class TitleArtPreferencesTests: XCTestCase {
         XCTAssertFalse(store.showsTitleArt)
     }
 
-    /// Writing Show title art writes `.profile` (which resolves ahead of any
-    /// stale `profile_device` override per contract).
+    /// Review: this device last read "on, per-device", then another device
+    /// turned on Apply to All Devices. The change here is planned as a device
+    /// write, which the profile value still overrides; the store must show
+    /// and cache what the server resolves, not the plan.
     func testASavedChangeAdoptsWhatTheServerResolves() async {
         let store = makeStore()
         await store.refresh()
-        transport.effective = (true, "profile_device")
+        transport.effective = (true, "profile")
 
         store.setShowTitleArt(false)
         await store.waitForPendingWrites()
 
-        XCTAssertEqual(transport.calls, [.put(.profile, false)])
-        XCTAssertFalse(store.showsTitleArt, "profile scope overrides stale device value")
+        XCTAssertEqual(transport.calls, [.put(.profileDevice, false)])
+        XCTAssertTrue(store.showsTitleArt, "the profile value still wins")
         XCTAssertTrue(store.appliesToAllDevices)
         transport.capabilities = .failed(.transport(description: "offline"))
         let relaunched = makeStore()
-        XCTAssertFalse(relaunched.showsTitleArt, "the cache holds the server's answer")
+        XCTAssertTrue(relaunched.showsTitleArt, "the cache holds the server's answer")
         XCTAssertTrue(relaunched.appliesToAllDevices)
     }
 
@@ -437,7 +439,7 @@ final class TitleArtPreferencesTests: XCTestCase {
         }
         await store.waitForPendingWrites()
 
-        XCTAssertEqual(transport.calls, [.put(.profile, false), .put(.profile, false)])
+        XCTAssertEqual(transport.calls, [.put(.profileDevice, false), .put(.profileDevice, false)])
         XCTAssertFalse(store.showsTitleArt)
         XCTAssertNil(store.errorMessage)
     }
@@ -493,7 +495,7 @@ final class TitleArtPreferencesTests: XCTestCase {
         store.setShowTitleArt(false)
         await store.waitForPendingWrites()
 
-        XCTAssertEqual(transport.calls, [.put(.profile, false)])
+        XCTAssertEqual(transport.calls, [.put(.profileDevice, false)])
         XCTAssertFalse(store.showsTitleArt)
         XCTAssertFalse(store.allowsEditing)
         XCTAssertNotNil(store.readErrorMessage)
@@ -518,7 +520,7 @@ final class TitleArtPreferencesTests: XCTestCase {
         gate.open()
         await store.waitForPendingWrites()
 
-        XCTAssertEqual(transport.calls, [.put(.profile, false)], "only the write already in flight went out")
+        XCTAssertEqual(transport.calls, [.put(.profileDevice, false)], "only the write already in flight went out")
         XCTAssertTrue(store.showsTitleArt)
         XCTAssertFalse(store.isOffered)
         XCTAssertTrue(makeStore().showsTitleArt, "nothing was cached for the older server")

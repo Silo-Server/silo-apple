@@ -1589,6 +1589,16 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
     }
 
     /// A refusal retrying cannot change is reported, not retried.
+    func testRefusedMetadataLanguageRestoresTheConfirmedSelection() async {
+        let transport = FakeProfileSettingsTransport()
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.seed(from: nil)
+        transport.failWritesWith = .invalidValue(message: "refused")
+        await editor.setPreferredMetadataLanguage("fr")
+        XCTAssertEqual(editor.preferredMetadataLanguage, PlaybackPrefSentinel.none)
+        guard case .failed = editor.saveState else { return XCTFail("Expected failure") }
+    }
+
     func testARefusedWriteIsNotRetried() async throws {
         let transport = FakeProfileSettingsTransport()
         transport.failWritesWith = .invalidValue(message: "not a language tag")
@@ -2087,7 +2097,16 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
             "en",
             "the device override remains the displayed effective value after the profile write lands"
         )
-        XCTAssertEqual(editor.saveState, .saved)
+        XCTAssertEqual(editor.saveState, .held)
+        transport.failDeviceDeletesWith = nil
+        transport.effective = [.init(
+            key: SettingKey.playbackSubtitleLanguage.rawValue, value: .string("ko"),
+            source: .scope(.profile), scope: .profile
+        )]
+        await editor.retryHeldChanges()
+        XCTAssertEqual(editor.subtitleLanguage, "ko")
+        XCTAssertFalse(editor.hasHeldChanges)
+        XCTAssertEqual(transport.writes().count, 2, "Retry only the unfinished cleanup")
     }
 
     func testMetadataEditRevertedDuringWriteStillLandsNewestValue() async throws {

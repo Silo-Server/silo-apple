@@ -156,9 +156,9 @@ struct TVSubtitleAppearanceDialog: View {
 
                         HUDToggleRow(
                             label: .playerSubtitlesStyleTextOutline,
-                            isOn: viewModel.settings.subtitleAppearance.textOutline
+                            isOn: viewModel.settings.subtitleAppearance.hasOutline
                         ) { enabled in
-                            viewModel.updateSubtitleAppearance { $0.textOutline = enabled }
+                            viewModel.updateSubtitleAppearance { $0.hasOutline = enabled }
                         }
                         .focused($focusedField, equals: .outlineToggle)
                         .id(Field.outlineToggle)
@@ -436,9 +436,9 @@ struct TVSubtitleBrightnessDialog: View {
 
                         HUDToggleRow(
                             label: .playerHudOnlyOnThisAppleTv,
-                            isOn: viewModel.settings.subtitleUsesDeviceBrightnessOverride
+                            isOn: viewModel.settings.subtitleUsesDeviceOverride
                         ) { enabled in
-                            Task { await viewModel.setSubtitleBrightnessDeviceOverrideEnabled(enabled) }
+                            Task { await viewModel.setSubtitleDeviceOverrideEnabled(enabled) }
                         }
                         .disabled(matchesSystem)
                         .opacity(matchesSystem ? 0.45 : 1)

@@ -611,7 +611,7 @@ private struct TVSettingsSwatchRowContent: View {
 
 /// Single-button stepped percentage row displaying a 10-segment visual meter
 /// and tabular percentage value. Activating it opens the picker sheet with
-/// off-list values preserved losslessly (`gpt-17`).
+/// off-list values preserved losslessly.
 struct TVSettingsMeterRow: View {
     let title: LocalizedStringResource
     let value: Int

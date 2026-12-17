@@ -160,7 +160,7 @@ final class SubtitleBrightnessTests: XCTestCase {
         await harness.settings.refreshFromServer()
         XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
 
-        // Playback reset must NOT clear subtitle brightness (`gpt-3`).
+        // Playback reset must NOT clear subtitle brightness.
         harness.transport.reset()
         await harness.settings.resetPlaybackDeviceOverrides()
         XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
@@ -389,7 +389,7 @@ final class SubtitleBrightnessTests: XCTestCase {
         XCTAssertEqual(brightnessScopes, [.profileDevice], "only the newer write is sent, never the forgotten profile value")
     }
 
-    func testBrightnessDeviceOverrideIsIndependentOfAppearanceOverride() async throws {
+    func testDeviceBrightnessAndSystemCaptionsRespectUnifiedScope() async throws {
         let harness = try PlayerSettingsHarness()
         harness.transport.effective = [
             EffectiveSettingValue(
@@ -411,15 +411,10 @@ final class SubtitleBrightnessTests: XCTestCase {
         XCTAssertFalse(harness.settings.subtitleUsesDeviceBrightnessOverride)
         XCTAssertEqual(harness.settings.subtitleBrightness, SubtitleBrightness(sdr: 100, hdr: 65, dolbyVision: 55))
 
-        // Enabling device override for brightness must NOT flip appearance override.
-        harness.transport.reset()
-        await harness.settings.setSubtitleBrightnessDeviceOverrideEnabled(true)
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
         XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
-        XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
-        XCTAssertEqual(harness.transport.writesByKey()[.playbackSubtitleBrightness]?.scope, .profileDevice)
-        XCTAssertNil(harness.transport.writesByKey()[.playbackSubtitleAppearance])
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceAppearanceOverride)
 
-        // Editing brightness writes only profile_device; editing appearance still writes profile.
         harness.transport.reset()
         var nextBrightness = harness.settings.subtitleBrightness
         nextBrightness.dolbyVision = 45
@@ -433,7 +428,6 @@ final class SubtitleBrightnessTests: XCTestCase {
         harness.settings.setSubtitleMatchesSystemAppearance(false)
         XCTAssertEqual(harness.settings.effectiveSubtitleBrightness(for: .dolbyVision), 45)
 
-        // Turning brightness device override off clears only playback.subtitle_brightness.
         harness.transport.reset()
         harness.transport.effective = [
             EffectiveSettingValue(
@@ -443,8 +437,8 @@ final class SubtitleBrightnessTests: XCTestCase {
                 scope: .profile
             ),
         ]
-        await harness.settings.setSubtitleBrightnessDeviceOverrideEnabled(false)
-        XCTAssertEqual(harness.transport.deletes(), [.playbackSubtitleBrightness])
+        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
+        XCTAssertTrue(harness.transport.deletes().contains(.playbackSubtitleBrightness))
         XCTAssertFalse(harness.settings.subtitleUsesDeviceBrightnessOverride)
         XCTAssertEqual(harness.settings.subtitleBrightness, SubtitleBrightness(sdr: 100, hdr: 75, dolbyVision: 100))
     }

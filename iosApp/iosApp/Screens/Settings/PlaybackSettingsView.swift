@@ -556,6 +556,17 @@ struct PlaybackAdvancedSettingsView: View {
                         }
                     )
                 )
+
+                TheatreGlassDivider()
+
+                TheatreGlassSegmentedRow(
+                    title: .settingsPlaybackDeinterlacingFieldRate,
+                    options: DeinterlaceFieldRatePreference.allCases.map {
+                        TheatreGlassSegmentedOption(id: $0, label: .verbatim($0.label))
+                    },
+                    selection: $viewModel.deinterlaceFieldRate
+                )
+                .disabled(viewModel.deinterlaceMode == .software)
             }
         }
         .settingsPage(title: .settingsPlaybackAdvanced)

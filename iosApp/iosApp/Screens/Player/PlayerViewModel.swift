@@ -5842,7 +5842,7 @@ class PlayerViewModel {
     }
 
     func setSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
-        await settings.setSubtitleDeviceOverrideEnabled(enabled)
+        await settings.setUnifiedSubtitleDeviceOverrideEnabled(enabled)
     }
 
     /// Applies `mutate` to the current subtitle brightness, stages it
@@ -5857,10 +5857,6 @@ class PlayerViewModel {
         Task { [settings] in
             await settings.flushPendingDeviceSettings()
         }
-    }
-
-    func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
-        await settings.setSubtitleBrightnessDeviceOverrideEnabled(enabled)
     }
 
     func setSubtitleMatchesSystemAppearance(_ enabled: Bool) {

@@ -102,7 +102,7 @@ struct GeneralSettingsView: View {
     }
 
     /// Metadata language is gated on localization availability (canonical
-    /// settings contract support), NOT AI-only (`gpt-10`).
+    /// settings contract support), NOT AI-only.
     private var showsMetadataLanguage: Bool {
         isAuthenticated && !activeViewModel.prefs.serverUpgradeRequired
     }
@@ -154,7 +154,7 @@ struct GeneralSettingsView: View {
     }
 
     private var languagesFooter: LocalizedStringResource? {
-        if let error = appLanguage.errorMessage {
+        if let error = activeViewModel.prefs.metadataError ?? appLanguage.errorMessage {
             return error
         }
         if let stored = appLanguage.currentChoice?.tag,

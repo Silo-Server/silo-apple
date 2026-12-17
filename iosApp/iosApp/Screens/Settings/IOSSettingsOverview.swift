@@ -29,7 +29,8 @@ struct IOSSettingsOverview: View {
         GeometryReader { proxy in
             if usesTwoPaneSplit(for: proxy.size.width) {
                 iPadSplitLayout
-                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationTitle(Text(selectedCategory.title))
+                    .navigationBarTitleDisplayMode(.inline)
             } else {
                 mobileOverviewLayout
             }
@@ -62,11 +63,11 @@ struct IOSSettingsOverview: View {
                 .frame(width: 1)
                 .ignoresSafeArea()
 
-            NavigationStack {
-                detailView(for: selectedCategory, isTwoPane: true)
-            }
-            .id(selectedCategory)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The tab already owns the navigation path, including Back to the
+            // screen that opened Settings and any links in this detail pane.
+            detailView(for: selectedCategory, isTwoPane: true)
+                .id(selectedCategory)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background { SettingsBackdrop() }
     }

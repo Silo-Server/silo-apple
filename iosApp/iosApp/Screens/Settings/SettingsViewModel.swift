@@ -108,12 +108,6 @@ final class SettingsViewModel {
         return values.map { (String($0), stillWatchingLabel($0)) }
     }
 
-    /// (id, label) for every allowed threshold, shared by the iOS/macOS and tvOS rows.
-    /// Computed so the counts follow the app language's digits.
-    static var stillWatchingChoices: [(id: String, label: LocalizedStringResource)] {
-        PlayerSettings.stillWatchingThresholdRange.map { (String($0), stillWatchingLabel($0)) }
-    }
-
     /// The threshold as a picker tag.
     var stillWatchingSelection: String {
         get { String(stillWatchingThreshold) }
@@ -261,9 +255,6 @@ final class SettingsViewModel {
     // language/behavior selection that lives server-side). Changed through
     // the subtitle setters below.
     var subtitleAppearance: SubtitleAppearance { PlayerSettings.shared.subtitleAppearance }
-    var subtitleUsesDeviceAppearanceOverride: Bool {
-        PlayerSettings.shared.subtitleUsesDeviceAppearanceOverride
-    }
     var subtitleMatchesSystemAppearance: Bool {
         PlayerSettings.shared.subtitleMatchesSystemAppearance
     }
@@ -280,9 +271,6 @@ final class SettingsViewModel {
     }
 
     var subtitleBrightness: SubtitleBrightness { PlayerSettings.shared.subtitleBrightness }
-    var subtitleUsesDeviceBrightnessOverride: Bool {
-        PlayerSettings.shared.subtitleUsesDeviceBrightnessOverride
-    }
     var subtitleUsesDeviceOverride: Bool {
         PlayerSettings.shared.subtitleUsesDeviceOverride
     }
@@ -949,41 +937,13 @@ final class SettingsViewModel {
         return code.isEmpty ? PlaybackPrefSentinel.originalLanguage : PlaybackPrefSentinel.canonical(code)
     }
 
-    // MARK: Use Profile Settings
-
-    static let useProfileSettingsTitle: LocalizedStringResource = .settingsProfileSettingsConfirmTitle
-
-    /// The confirmation's message. It says plainly that settings the profile
-    /// has no value for — the device-only ones — go back to their defaults,
-    /// since there is no profile setting for them to return to.
-    var useProfileSettingsMessage: String {
-        let count = PlayerSettings.shared.deviceChangedSettingCount
-        let removes: LocalizedStringResource = switch count {
-        case 0: .settingsProfileSettingsRemovesAny
-        case 1: .settingsProfileSettingsRemovesOne
-        default: .settingsProfileSettingsRemovesCount(count)
-        }
-        var message = AppLanguage.string(removes)
-        if count == 0 || PlayerSettings.shared.deviceChangesIncludeDeviceOnlySettings {
-            message += " " + AppLanguage.string(.settingsProfileSettingsDeviceOnlyDefaults)
-        }
-        return message
-    }
-
     @MainActor
     func setSubtitleAppearance(_ appearance: SubtitleAppearance) async {
-        PlayerSettings.shared.ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         await PlayerSettings.shared.setSubtitleAppearance(appearance)
     }
 
     @MainActor
-    func setSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
-        await PlayerSettings.shared.setSubtitleDeviceOverrideEnabled(enabled)
-    }
-
-    @MainActor
     func setSubtitleBrightness(_ brightness: SubtitleBrightness) async {
-        PlayerSettings.shared.ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         await PlayerSettings.shared.setSubtitleBrightness(brightness)
     }
 
@@ -996,14 +956,8 @@ final class SettingsViewModel {
         guard next != PlayerSettings.shared.subtitleBrightness || PlayerSettings.shared.subtitleMatchesSystemAppearance else {
             return
         }
-        PlayerSettings.shared.ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         PlayerSettings.shared.stageSubtitleBrightness(next)
         Task { await PlayerSettings.shared.flushPendingDeviceSettings() }
-    }
-
-    @MainActor
-    func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
-        await PlayerSettings.shared.setSubtitleBrightnessDeviceOverrideEnabled(enabled)
     }
 
     @MainActor

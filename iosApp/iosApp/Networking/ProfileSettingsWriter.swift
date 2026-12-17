@@ -90,16 +90,13 @@ final class SiloProfileSettingsTransport: ProfileSettingsTransport {
         profileId: String?,
         requestIdentity: HTTPRequestIdentity?
     ) async throws {
-        do {
-            try await api.deleteValue(
-                key: key,
-                scope: .profileDevice,
-                profileId: profileId,
-                requestIdentity: requestIdentity
-            )
-        } catch SettingsAPIError.noValueAtScope {
-            // Already clear.
-        }
+        guard let requestIdentity else { throw SettingsAPIError.ownerChanged }
+        try await api.deleteValue(
+            key: key,
+            scope: .profileDevice,
+            profileId: profileId,
+            requestIdentity: requestIdentity
+        )
     }
 }
 

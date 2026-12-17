@@ -64,12 +64,4 @@ final class ExperimentalFeatures {
     private static func key(for feature: ExperimentalFeature) -> String {
         "experimental.\(feature.rawValue)"
     }
-
-    nonisolated static var isDebugBuild: Bool {
-        #if DEBUG
-        true
-        #else
-        false
-        #endif
-    }
 }

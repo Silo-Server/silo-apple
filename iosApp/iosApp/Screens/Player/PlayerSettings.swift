@@ -175,11 +175,7 @@ extension SettingKey {
         .playerOrientationMode,
     ]
 
-    /// Profile settings the player follows but has no Apple setting for.
-    /// `playback.auto_skip_recap` is set from the profile, for example on the
-    /// web, so the player never writes or migrates it. The web can still give
-    /// this device its own value, which "Use Profile Settings" clears like any
-    /// other.
+    /// Read alongside migrated preferences. Recap has no legacy value to import.
     static let playerFollowedSettings: [SettingKey] = [.playbackAutoSkipRecap]
 
     /// What a player refresh reads: the synced keys plus the followed ones.
@@ -645,9 +641,7 @@ final class PlayerSettings {
     }
 
     /// Whether this device holds its own `playback.subtitle_brightness` value,
-    /// tracked independently of ``subtitleUsesDeviceAppearanceOverride`` so a TV
-    /// can adjust HDR/Dolby Vision brightness without detaching from the
-    /// profile's font, size, outline, and position.
+    /// tracked separately to read partial overrides left by earlier clients.
     private(set) var subtitleUsesDeviceBrightnessOverride: Bool = false {
         didSet { cache(subtitleUsesDeviceBrightnessOverride, for: Keys.subtitleUsesDeviceBrightnessOverride) }
     }
@@ -987,7 +981,7 @@ final class PlayerSettings {
         await flushPendingDeviceSettings()
 
         let scopeID = scopeIdentifier()
-        let nextUpWritesAtStart = flusher.nextUpWriteRevision
+        let writesAtStart = flusher.settingsWriteRevision
         let brightnessMutationGenAtStart = subtitleBrightnessMutationGeneration
 
         do {
@@ -1038,7 +1032,7 @@ final class PlayerSettings {
             let effective = overlaying(flusher.unsettledScopedValues(), on: effectiveByKey)
             // Check after the overlay: a write that settled during the read
             // may be absent from both the old answer and the queue.
-            if flusher.nextUpWriteRevision != nextUpWritesAtStart {
+            if flusher.settingsWriteRevision != writesAtStart {
                 return await refreshFromServer()
             }
             applyEffectiveSettings(
@@ -1254,10 +1248,10 @@ final class PlayerSettings {
     func setNextEpisodeMode(_ mode: NextEpisodeMode) {
         switch mode {
         case .autoPlay:
-            if offersNextUpOff { setNextUpEnabled(true) }
+            if knownManifestRevision == nil || offersNextUpOff { setNextUpEnabled(true) }
             setAutoPlayNextEpisode(true)
         case .ask:
-            if offersNextUpOff { setNextUpEnabled(true) }
+            if knownManifestRevision == nil || offersNextUpOff { setNextUpEnabled(true) }
             setAutoPlayNextEpisode(false)
         case .off:
             guard offersNextUpOff else { return }
@@ -1401,6 +1395,7 @@ final class PlayerSettings {
     /// device value; while the revision is unknown the flusher decides at send
     /// time.
     func setSubtitleSyncMs(_ milliseconds: Int) {
+        ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         subtitleSyncMs = max(-10000, min(milliseconds, 10000))
         let value = SettingJSONValue.int(subtitleSyncMs)
         if subtitleDisplayWriteScope == .profileDevice || !serverAcceptsProfileScope(for: .subtitleSyncMs) {
@@ -1418,6 +1413,7 @@ final class PlayerSettings {
     /// unless this device keeps its own appearance (the device override is
     /// on), in which case only this device's value changes.
     func stageSubtitleAppearance(_ appearance: SubtitleAppearance) {
+        ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         let sanitized = appearance.sanitized()
         // A manual edit takes over from the system-matching source.
         subtitleMatchesSystemAppearance = false
@@ -1442,6 +1438,7 @@ final class PlayerSettings {
     /// Saved for the profile unless this device keeps its own brightness
     /// override (`subtitleUsesDeviceBrightnessOverride`).
     func stageSubtitleBrightness(_ brightness: SubtitleBrightness) {
+        ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         let sanitized = brightness.sanitized()
         subtitleBrightnessMutationGeneration &+= 1
         subtitleMatchesSystemAppearance = false
@@ -1459,27 +1456,6 @@ final class PlayerSettings {
         await flushPendingDeviceSettings()
     }
 
-    /// Turn this device's own subtitle brightness override on or off,
-    /// independently of ``subtitleUsesDeviceAppearanceOverride``.
-    @MainActor
-    func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
-        guard enabled != subtitleUsesDeviceBrightnessOverride else { return }
-        subtitleBrightnessMutationGeneration &+= 1
-        if enabled {
-            let current = inheritedSubtitleBrightness.sanitized()
-            deviceSubtitleBrightness = current
-            subtitleUsesDeviceBrightnessOverride = true
-            enqueueSubtitleBrightness(current, scope: .profileDevice)
-            await flushPendingDeviceSettings()
-            return
-        }
-
-        subtitleUsesDeviceBrightnessOverride = false
-        enqueueDeviceClear(.subtitleBrightness)
-        await flushPendingDeviceSettings()
-        await refreshFromServer()
-    }
-
     /// Toggle mirroring the device's Subtitles & Captioning accessibility
     /// preferences. Purely local; the saved Silo appearance is untouched
     /// so switching back restores it.
@@ -1492,56 +1468,11 @@ final class PlayerSettings {
         subtitleMatchesSystemAppearance = enabled
     }
 
-    /// Turn this device's own subtitle display settings on or off.
-    ///
-    /// On: the device keeps a copy of the appearance on screen now, and later
-    /// appearance and timing edits change only this device. Off: this
-    /// device's own values are deleted so the profile's apply again.
-    @MainActor
-    func setSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
-        guard enabled != subtitleUsesDeviceAppearanceOverride else { return }
-        if enabled {
-            // Start from what is on screen, not from a device copy cached by
-            // an earlier override, so turning this on changes nothing visible.
-            let current = inheritedSubtitleAppearance.sanitized()
-            deviceSubtitleAppearance = current
-            subtitleUsesDeviceAppearanceOverride = true
-            enqueueSubtitleAppearance(current, scope: .profileDevice)
-            await flushPendingDeviceSettings()
-            return
-        }
-
-        subtitleUsesDeviceAppearanceOverride = false
-        var cleared: [SettingKey] = [.subtitleAppearance]
-        // The device's own offset goes too, but only where the profile can
-        // hold one: on an older server the device value is the only offset.
-        // Before the revision is known (an offline launch) the flusher makes
-        // that call once a read reports it. Sent whether or not
-        // ``deviceOverriddenKeys`` lists it, for the reason
-        // ``enqueueProfileValue(_:value:)`` gives; no device offset is success.
-        let clearsOffset = serverAcceptsProfileScope(for: .subtitleSyncMs)
-        if clearsOffset {
-            cleared.append(.subtitleSyncMs)
-        }
-        // A first refresh for this scope must not import these keys straight
-        // back as device values.
-        if let scopeID = scopeIdentifier() {
-            retireMigration(of: cleared, for: scopeID)
-        }
-        enqueueDeviceClear(.subtitleAppearance)
-        if clearsOffset {
-            deviceOverriddenKeys.remove(.subtitleSyncMs)
-            flusher.enqueueDelete(.subtitleSyncMs, onlyWhereProfileScoped: true)
-        }
-        await flushPendingDeviceSettings()
-        await refreshFromServer()
-    }
-
     /// Unified "This device only" switch for subtitle style, timing, and
     /// brightness.
     ///
     /// - Turning On seeds `profile_device` from the complete effective
-    ///   appearance AND (when supported at rev 32+) the complete
+    ///   appearance and timing, plus (when supported at rev 32+) the complete
     ///   `{sdr, hdr, dolbyVision}` brightness object.
     /// - Turning Off deletes `profile_device` rows for appearance, brightness,
     ///   and `player.subtitle_sync_ms`, then reconciles from the server.
@@ -1552,6 +1483,9 @@ final class PlayerSettings {
             deviceSubtitleAppearance = currentAppearance
             subtitleUsesDeviceAppearanceOverride = true
             enqueueSubtitleAppearance(currentAppearance, scope: .profileDevice)
+            if serverAcceptsProfileScope(for: .subtitleSyncMs) {
+                enqueueDeviceValue(.subtitleSyncMs, value: .int(subtitleSyncMs))
+            }
 
             if offersSubtitleBrightness {
                 let currentBrightness = subtitleBrightness.sanitized()
@@ -1593,8 +1527,8 @@ final class PlayerSettings {
 
     /// Normalizes a legacy partially-overridden state (where an older build
     /// overrode only appearance or only brightness on this device) before an
-    /// edit from the unified Settings UI, so both keys stay in the same scope.
-    func ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive() {
+    /// Settings or player edit, so all controls use the displayed scope.
+    private func ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive() {
         guard subtitleUsesDeviceOverride else { return }
         if !subtitleUsesDeviceAppearanceOverride {
             let current = inheritedSubtitleAppearance.sanitized()
@@ -1615,7 +1549,6 @@ final class PlayerSettings {
     /// to their contract defaults at the active subtitle write scope.
     @MainActor
     func resetSubtitleStyle() async {
-        ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive()
         stageSubtitleAppearance(.default)
         if offersSubtitleBrightness {
             stageSubtitleBrightness(.default)
@@ -1839,13 +1772,6 @@ final class PlayerSettings {
         }
     }
 
-    /// Back-compat entry point; strictly delegates to the Playback-only reset so
-    /// no caller can wipe subtitles or hardware calibration from Playback Settings.
-    @MainActor
-    func resetAllDeviceSettings() async {
-        await resetPlaybackDeviceOverrides()
-    }
-
     /// Keep showing this device's own values for keys whose change has not
     /// reached the server (queued, failed or held): the server's answer does
     /// not have them yet, and painting it would silently undo the edit.
@@ -1891,7 +1817,7 @@ final class PlayerSettings {
         discardReadsInFlight += 1
         defer { discardReadsInFlight -= 1 }
         let discardScopeID = scopeIdentifier()
-        let nextUpWritesAtStart = flusher.nextUpWriteRevision
+        let writesAtStart = flusher.settingsWriteRevision
         let brightnessMutationGenAtStart = subtitleBrightnessMutationGeneration
         let response: EffectiveSettingValuesResponse
         do {
@@ -1900,7 +1826,7 @@ final class PlayerSettings {
             guard scopeIdentifier() == discardScopeID else { return false }
             // The server stores no settings for this device at all, so the
             // local value is the only one there is.
-            return flusher.discardHeldChanges(ifNextUpWriteRevision: nextUpWritesAtStart) != nil
+            return flusher.discardHeldChanges(ifSettingsWriteRevision: writesAtStart) != nil
         } catch {
             return false
         }
@@ -1920,7 +1846,7 @@ final class PlayerSettings {
         let brightnessReadFresh = subtitleBrightnessMutationGeneration == brightnessMutationGenAtStart
         guard let remaining = flusher.discardHeldChanges(
             excluding: brightnessReadFresh ? [] : [.subtitleBrightness],
-            ifNextUpWriteRevision: nextUpWritesAtStart
+            ifSettingsWriteRevision: writesAtStart
         ) else { return false }
         var merged = response.byKey
             .merging(gated) { _, value in value }

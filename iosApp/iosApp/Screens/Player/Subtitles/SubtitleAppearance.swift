@@ -128,10 +128,7 @@ struct SubtitleFontFamilyPreset: RawRepresentable, Codable, CaseIterable, Hashab
 enum SubtitleBackgroundStylePreset: String, Codable, CaseIterable, Identifiable {
     case box
     case shadow
-    /// Legacy value. Outline is an independent text-edge axis
-    /// (`textOutline`), not a background; `sanitized()` migrates this to
-    /// `.none` + `textOutline = true`. The case stays so stored JSON from
-    /// older builds and the web client keeps decoding.
+    /// The outline background draws an edge even when textOutline is false.
     case outline
     case none
 
@@ -393,7 +390,11 @@ struct SubtitleAppearance: Codable, Equatable {
     /// True when either the independent text outline switch or the `Outline`
     /// background style is active, so Outline color stays visible and rendered.
     var hasOutline: Bool {
-        textOutline || backgroundStyle == .outline
+        get { textOutline || backgroundStyle == .outline }
+        set {
+            textOutline = newValue
+            if !newValue && backgroundStyle == .outline { backgroundStyle = .none }
+        }
     }
 
     /// Values for a stepped opacity picker: `lowest` up to 100 in `step`

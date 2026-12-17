@@ -445,6 +445,7 @@ struct TVPlaybackAdvancedOverlay: View {
         case trueHDAtmos
         case bufferAhead
         case deinterlacing
+        case fieldRate
         case done
     }
 
@@ -546,6 +547,18 @@ struct TVPlaybackAdvancedOverlay: View {
                             viewModel.deinterlaceMode = mode
                         }
                         .focused($focusedRow, equals: .deinterlacing)
+
+                        TVSettingsSegmentedCycleRow(
+                            title: .settingsPlaybackDeinterlacingFieldRate,
+                            options: DeinterlaceFieldRatePreference.allCases.map {
+                                TVSegmentedOption(id: $0, label: .verbatim($0.label))
+                            },
+                            selection: viewModel.deinterlaceFieldRate
+                        ) { rate in
+                            viewModel.deinterlaceFieldRate = rate
+                        }
+                        .focused($focusedRow, equals: .fieldRate)
+                        .disabled(viewModel.deinterlaceMode == .software)
 
                         Button(action: dismiss) {
                             Text(.commonDone)

@@ -116,6 +116,18 @@ struct InterfaceCustomizationView: View {
                     )
                 )
                 .disabled(!titleArt.allowsEditing)
+
+                TheatreGlassDivider()
+
+                TheatreGlassToggleRow(
+                    title: .settingsInterfaceApplyToAllDevices,
+                    subtitle: .settingsInterfaceApplyToAllDevicesSubtitle,
+                    isOn: Binding(
+                        get: { titleArt.appliesToAllDevices },
+                        set: { titleArt.setAppliesToAllDevices($0) }
+                    )
+                )
+                .disabled(!titleArt.allowsEditing)
             }
 
             if showThemeMusic {

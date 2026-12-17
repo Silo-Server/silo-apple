@@ -80,9 +80,7 @@ enum TitleArtWritePlan {
         appliesToAllDevices: Bool? = nil
     ) -> [TitleArtWriteStep] {
         if let showTitleArt {
-            // `profile` resolves ahead of `profile_device` in the contract, so
-            // writing at `profile` always takes effect on this and every device.
-            return [.put(scope: .profile, value: showTitleArt)]
+            return [.put(scope: current.appliesToAllDevices ? .profile : .profileDevice, value: showTitleArt)]
         }
         guard let appliesToAllDevices, appliesToAllDevices != current.appliesToAllDevices else {
             return []
@@ -296,7 +294,6 @@ final class TitleArtPreferences {
         guard let current = setting, current.showTitleArt != isOn else { return }
         var next = current
         next.showTitleArt = isOn
-        next.appliesToAllDevices = true
         enqueue(
             next: next,
             steps: TitleArtWritePlan.steps(from: current, showTitleArt: isOn)

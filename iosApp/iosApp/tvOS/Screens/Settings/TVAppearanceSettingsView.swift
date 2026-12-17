@@ -144,6 +144,15 @@ struct TVAppearanceSettingsPane: View {
             .focused(detailFocus, equals: .appearanceTitleArt)
             .disabled(!titleArt.allowsEditing)
 
+            TVSettingsToggleRow(
+                title: .settingsInterfaceApplyToAllDevices,
+                isOn: titleArt.appliesToAllDevices
+            ) {
+                titleArt.setAppliesToAllDevices(!titleArt.appliesToAllDevices)
+            }
+            .focused(detailFocus, equals: .appearanceTitleArtScope)
+            .disabled(!titleArt.allowsEditing)
+
             if let message = titleArt.errorMessage ?? titleArt.readErrorMessage {
                 TVSettingsWarningFooter(.verbatim(message))
             }

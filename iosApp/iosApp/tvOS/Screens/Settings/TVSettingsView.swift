@@ -441,18 +441,8 @@ struct TVSettingsView: View {
     }
 
     private func confirmPlaybackReset() {
-        withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
-            showPlaybackResetConfirm = false
-        }
-        Task {
-            await viewModel.resetPlaybackDeviceSettings()
-            let target: TVSettingsDetailFocus = viewModel.hasPlaybackDeviceOverrides
-                ? .playbackResetForDevice
-                : .playbackAdvanced
-            preferredFocusOwner = .detail
-            preferredDetailFocus = target
-            restoreDetailFocus(to: target)
-        }
+        dismissModal(returnTo: .playbackAdvanced) { showPlaybackResetConfirm = false }
+        Task { await viewModel.resetPlaybackDeviceSettings() }
     }
 
     private func presentSubtitleResetConfirm() {
@@ -464,15 +454,8 @@ struct TVSettingsView: View {
     }
 
     private func confirmSubtitleReset() {
-        withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
-            showSubtitleResetConfirm = false
-        }
-        Task {
-            await viewModel.resetSubtitleStyle()
-            preferredFocusOwner = .detail
-            preferredDetailFocus = .subtitleResetStyle
-            restoreDetailFocus(to: .subtitleResetStyle)
-        }
+        dismissModal(returnTo: .subtitleResetStyle) { showSubtitleResetConfirm = false }
+        Task { await viewModel.resetSubtitleStyle() }
     }
 
     private func presentLeaveWatchPartyConfirm() {
@@ -775,6 +758,8 @@ struct TVSettingsView: View {
             return AppLanguage.string(.homeCustomizeSettingsDescription, locale: locale)
         case .appearancePosterSize:
             return AppLanguage.string(.settingsGeneralPosterSizeSyncsTv, locale: locale)
+        case .appearanceTitleArtScope:
+            return AppLanguage.string(.settingsInterfaceApplyToAllDevicesSubtitle, locale: locale)
         case .appearanceTitleArt:
             return AppLanguage.string(.settingsTitleArtFooter, locale: locale)
         case .appearanceThemeMusic:
@@ -865,6 +850,7 @@ enum TVSettingsDetailFocus: Hashable {
     case appearanceLibrary(Int)
     case appearancePosterSize
     case appearanceTitleArt
+    case appearanceTitleArtScope
     case appearanceThemeMusic
     case appearanceAdvisoryAge
     case appearanceBlurThumbnails

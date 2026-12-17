@@ -84,7 +84,7 @@ struct TVGeneralSettingsPane: View {
     }
 
     /// Metadata language is gated on localization availability (canonical
-    /// settings contract support), NOT AI-only (`gpt-10`).
+    /// settings contract support), NOT AI-only.
     private var showsMetadataLanguage: Bool {
         !viewModel.prefs.serverUpgradeRequired
     }
@@ -137,6 +137,9 @@ struct TVGeneralSettingsPane: View {
                 ))
             }
             .focused(detailFocus, equals: .generalMetadataLanguage)
+            if let message = viewModel.prefs.metadataError {
+                TVSettingsWarningFooter(message)
+            }
         }
     }
 

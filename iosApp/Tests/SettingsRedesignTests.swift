@@ -2,11 +2,11 @@ import XCTest
 @testable import Silo
 
 /// Unit tests covering the Native Settings Redesign contract safeguards across
-/// iOS, iPadOS, macOS, and tvOS (`gpt-1`..`gpt-17`).
+/// iOS, iPadOS, macOS, and tvOS.
 @MainActor
 final class SettingsRedesignTests: XCTestCase {
 
-    // MARK: - Scoped Playback Reset (`gpt-3`)
+    // MARK: - Scoped Playback Reset
 
     func testScopedPlaybackResetPreservesSubtitlesBrightnessSyncSpeedGravityOrientationAndHardware() async throws {
         let harness = try PlayerSettingsHarness()
@@ -135,7 +135,7 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertFalse(harness.settings.dolbyVisionEnabled)
     }
 
-    // MARK: - Theme Music Single-Control Dual-Key Write (`gpt-11`)
+    // MARK: - Theme Music Single-Control Dual-Key Write
 
     func testThemeMusicSetModeWritesBothKeysInOrderForOffOnceAndLoop() async {
         let transport = FakeThemeMusicTransport()
@@ -174,7 +174,7 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertEqual(offWrites.map(\.value), [false, false])
     }
 
-    // MARK: - Buffer Ahead Migration from Seek Cache (`gpt-15`)
+    // MARK: - Buffer Ahead Migration from Seek Cache
 
     func testLegacySeekCacheOffMigratesToMinimalFourSegmentsAndClearingRestoresAutomatic() async throws {
         let harness = try PlayerSettingsHarness()
@@ -221,7 +221,7 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertEqual(harness.settings.effectiveForwardBufferSegments, 75)
     }
 
-    // MARK: - Unified Subtitle "This device only" & Reset (`gpt-5`, `gpt-13`)
+    // MARK: - Unified Subtitle "This device only" & Reset
 
     func testUnifiedSubtitleDeviceOverrideSeedsCompleteAppearanceAndBrightnessAndClearsAllThreeOnOff() async throws {
         let harness = try PlayerSettingsHarness()
@@ -256,6 +256,9 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertTrue(harness.settings.subtitleUsesDeviceAppearanceOverride)
         XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
 
+        let timing = try XCTUnwrap(harness.transport.writesByKey()[.playerSubtitleSyncMs])
+        XCTAssertEqual(timing.scope, .profileDevice)
+        XCTAssertEqual(timing.value, .int(200))
         let appearanceWrite = try XCTUnwrap(harness.transport.writesByKey()[.playbackSubtitleAppearance])
         XCTAssertEqual(appearanceWrite.scope, .profileDevice)
         XCTAssertEqual(appearanceWrite.value.objectValue?["fontSize"], .string("xlarge"))
@@ -311,7 +314,58 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertEqual(harness.transport.writesByKey()[.playbackSubtitleBrightness]?.scope, .profileDevice)
     }
 
-    // MARK: - Combined Next Episode (`gpt-12`)
+    // MARK: - Combined Next Episode
+
+    func testActiveNextEpisodeChoiceMadeOfflineSurvivesAnInheritedOff() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.settings.setNextEpisodeMode(.ask)
+        // The initial flush can send autoplay immediately. Next Up must
+        // wait for the manifest, so the first read still inherits Off.
+        harness.transport.effective = [
+            .init(key: SettingKey.playbackAutoPlayNext.rawValue, value: .bool(false),
+                  source: .scope(.profileDevice), scope: .profileDevice),
+            .init(key: SettingKey.playbackNextUpEnabled.rawValue, value: .bool(false),
+                  source: .scope(.profile), scope: .profile),
+        ]
+        await harness.settings.refreshFromServer()
+        XCTAssertEqual(harness.settings.nextEpisodeMode, .ask)
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackAutoPlayNext]?.value, .bool(false))
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackNextUpEnabled]?.value, .bool(true))
+    }
+
+    func testRecapChoiceSurvivesARefreshThatBeganBeforeTheEdit() async throws {
+        let harness = try PlayerSettingsHarness()
+        let gate = SettingsWriteGate()
+        await gate.block()
+        harness.transport.nextUpResponseGate = gate
+        let refresh = Task { await harness.settings.refreshFromServer() }
+        await gate.waitUntilEntered()
+        harness.settings.setAutoSkipRecap(true)
+        await harness.settings.flushPendingDeviceSettings()
+        harness.transport.effective = [.init(
+            key: SettingKey.playbackAutoSkipRecap.rawValue, value: .bool(true),
+            source: .scope(.profileDevice), scope: .profileDevice
+        )]
+        await gate.release()
+        _ = await refresh.value
+        XCTAssertTrue(harness.settings.autoSkipRecap)
+    }
+
+    func testEditsFromPlayerRespectABrightnessOnlyDeviceOverride() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [.init(
+            key: SettingKey.playbackSubtitleBrightness.rawValue, value: ["hdr": 60],
+            source: .scope(.profileDevice), scope: .profileDevice
+        )]
+        await harness.settings.refreshFromServer()
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceOverride)
+        harness.settings.setSubtitleSyncMs(125)
+        await harness.settings.setSubtitleAppearance(.default)
+        let writes = harness.transport.writesByKey()
+        XCTAssertEqual(writes[.playerSubtitleSyncMs]?.scope, .profileDevice)
+        XCTAssertEqual(writes[.playerSubtitleSyncMs]?.value, .int(125))
+        XCTAssertEqual(writes[.playbackSubtitleAppearance]?.scope, .profileDevice)
+    }
 
     func testNextEpisodeCombinedStateWritesNextUpEnabledAndAutoPlayNextPreserving30sDefault() async throws {
         let harness = try PlayerSettingsHarness()
@@ -359,7 +413,7 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertEqual(harness.transport.writesByKey()[.playbackAutoPlayNext]?.value, .bool(false))
     }
 
-    // MARK: - Additional Contract Safeguards (`gpt-2`, `gpt-4`, `gpt-16`, `gpt-17`)
+    // MARK: - Additional Contract Safeguards
 
     func testPosterSizeWriteAutomaticallyClearsStaleDeviceOverride() async throws {
         let suiteName = "redesign-cards-suite-\(UUID().uuidString)"
@@ -575,6 +629,9 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertEqual(sanitized.backgroundStyle, .outline)
         XCTAssertTrue(sanitized.hasOutline)
         XCTAssertTrue(AetherSubtitleRenderStyle(appearance: sanitized).drawsOutline)
+        appearance.hasOutline = false
+        XCTAssertEqual(appearance.backgroundStyle, .none)
+        XCTAssertFalse(AetherSubtitleRenderStyle(appearance: appearance).drawsOutline)
     }
 
     func testStillWatchingChoicesPreserveOffListValuesLosslessly() {

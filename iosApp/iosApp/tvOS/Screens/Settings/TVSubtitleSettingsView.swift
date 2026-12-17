@@ -215,10 +215,10 @@ struct TVSubtitleSettingsPane: View {
 
             TVSettingsToggleRow(
                 title: .settingsSubtitlesTextOutline,
-                isOn: viewModel.subtitleAppearance.textOutline
+                isOn: viewModel.subtitleAppearance.hasOutline
             ) {
                 var next = viewModel.subtitleAppearance
-                next.textOutline.toggle()
+                next.hasOutline.toggle()
                 Task { await viewModel.setSubtitleAppearance(next) }
             }
             .focused(detailFocus, equals: .subtitleTextOutline)

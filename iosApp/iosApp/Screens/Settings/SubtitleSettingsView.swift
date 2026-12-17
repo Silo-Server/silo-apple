@@ -278,7 +278,7 @@ struct SubtitleSettingsView: View {
 
                 TheatreGlassToggleRow(
                     title: .settingsSubtitlesTextOutline,
-                    isOn: appearanceBinding(\.textOutline)
+                    isOn: appearanceBinding(\.hasOutline)
                 )
 
                 if viewModel.subtitleAppearance.hasOutline {

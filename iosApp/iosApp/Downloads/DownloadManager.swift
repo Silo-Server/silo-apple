@@ -50,9 +50,8 @@ final class DownloadManager {
 
     private static let logger = Logger.downloads
 
-    /// Records fetching their manifest at once. Running transfers are capped
-    /// separately, by the Simultaneous Downloads setting.
-    nonisolated private static let maxConcurrentPipelines = 3
+    /// A preparing record reserves the same slot as its upcoming transfer.
+    nonisolated private static let transferLimit = 1
     nonisolated private static let maxRetries = 4
     /// Bounds one flush at 10,000 queued items (100 per batch).
     private static let maxProgressBatchesPerFlush = 100
@@ -1950,42 +1949,28 @@ final class DownloadManager {
         let transferring = file.records.values.filter {
             $0.localStatus == .downloading && $0.taskIdentifier != nil
         }.count
-        var slots = Self.queueSlots(
+        guard Self.canStartDownload(
             runningPipelines: restartOwners.pipelineCount,
-            transferring: transferring,
-            limit: DownloadSettings.shared.simultaneousDownloads
-        )
-        guard slots.pipelines > 0, slots.transfers > 0 else { return }
+            transferring: transferring
+        ) else { return }
 
         let queued = file.records.values
             .filter { $0.localStatus == .queued }
             .sorted { $0.registeredAt < $1.registeredAt }
-
-        for record in queued where slots.pipelines > 0 && slots.transfers > 0 {
-            guard !exceedsStorageCap(for: record) else { continue }
-            if startQueuedRecord(record) { slots.pipelines -= 1 }
-            slots.transfers -= 1
+        if let record = queued.first(where: { !exceedsStorageCap(for: $0) }) {
+            startQueuedRecord(record)
         }
     }
 
-    /// How many more queued records may start now: a pipeline slot for the
-    /// manifest fetch, and room among the `limit` transfers the session runs
-    /// at once (counting pipelines about to start one). More transfers would
-    /// split the bandwidth so thinly that every file crawls, and their
-    /// progress callbacks alone keep the app busy. A retry waiting out its
-    /// back-off holds neither slot.
-    nonisolated static func queueSlots(
-        runningPipelines: Int, transferring: Int, limit: Int
-    ) -> (pipelines: Int, transfers: Int) {
-        (max(0, maxConcurrentPipelines - runningPipelines),
-         max(0, limit - transferring - runningPipelines))
+    /// A retry waiting out its backoff holds no slot.
+    nonisolated static func canStartDownload(runningPipelines: Int, transferring: Int) -> Bool {
+        runningPipelines + transferring < transferLimit
     }
 
-    /// Puts transfers beyond the simultaneous-downloads limit back in the
-    /// queue, newest first, keeping their resume data; they continue as the
-    /// others finish. Then starts whatever the limit allows.
-    func applyTransferLimit() {
-        let limit = DownloadSettings.shared.simultaneousDownloads
+    /// A previous build may have handed several transfers to the background
+    /// session. Keep the oldest and requeue the others with their resume data.
+    private func applyTransferLimit() {
+        let limit = Self.transferLimit
         let transferring = file.records.values
             .filter { $0.localStatus == .downloading && $0.taskIdentifier != nil }
             .sorted { $0.registeredAt < $1.registeredAt }
@@ -1996,7 +1981,7 @@ final class DownloadManager {
             pauseDownload(id: record.id)
         }
         // A running pipeline starts a transfer when it finishes, so it
-        // counts against the limit too (`queueSlots`).
+        // counts against the limit too.
         let preparing = file.records.values
             .filter { $0.localStatus == .fetchingAssets && restartOwners.hasPipeline($0.id) }
             .sorted { $0.registeredAt < $1.registeredAt }
@@ -2011,9 +1996,7 @@ final class DownloadManager {
     /// paused transfer) so completed byte ranges aren't refetched; missing
     /// or unreadable data, or data for a retired file URL, falls back to the
     /// full pipeline restart.
-    /// Returns whether the record took a pipeline slot; a resume from
-    /// captured data goes straight to the session.
-    private func startQueuedRecord(_ record: DownloadRecord) -> Bool {
+    private func startQueuedRecord(_ record: DownloadRecord) {
         var record = record
         // Whatever was working on this record before is superseded.
         abandonPipeline(recordId: record.id)
@@ -2038,7 +2021,7 @@ final class DownloadManager {
                 record.localStatus = .downloading
                 file.records[record.id] = record
                 persist()
-                return false
+                return
             }
             record.bytesDownloaded = 0
             file.records[record.id] = record
@@ -2046,7 +2029,6 @@ final class DownloadManager {
         setLocalStatus(.fetchingAssets, id: record.id)
         let token = claimPipeline(recordId: record.id)
         Task { await self.startMediaPipeline(recordId: record.id, token: token) }
-        return true
     }
 
     /// Fetches the manifest and starts the file transfer, under the scope
