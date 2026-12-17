@@ -9,8 +9,9 @@ struct StreamRequest {
     /// access-token rotations. Never recapture a new owner during playback.
     let capturedAuth: CapturedOrdinaryRequestAuth?
     /// The local route `url` was moved to, if any (`LocalRoute`). `serverUrl`
-    /// stays the saved address: it owns the credentials and every subtitle
-    /// and font route.
+    /// stays the saved address: it owns the credentials, and the subtitle and
+    /// font routes too unless the device is set to Direct only
+    /// (``subtitleSource(directOnly:)``).
     var localRoute: LocalRoute? = nil
     /// `url` is the Direct gateway's loopback URL for an opened plan
     /// (``PlaybackGatewayURL``). The gateway sends the media authorization,
@@ -40,6 +41,44 @@ struct StreamRequest {
               LocalRoute.origin(of: serverUrl) == route.savedOrigin,
               let local = route.localURL(for: url) else { return self }
         return StreamRequest(url: local, headers: headers, serverUrl: serverUrl, capturedAuth: capturedAuth, localRoute: route)
+    }
+
+    /// Where a plan's subtitle files and font bundles are fetched from. They
+    /// are API routes of the saved address, and stay there when the stream
+    /// moves to a proxy or to the Local route. A Direct-only device is the
+    /// exception: it fetches nothing of a regular plan from the saved address
+    /// (`docs/direct-connections-api.md` in silo-server, client rules 4 and
+    /// 5), so its subtitle and font requests follow the stream onto the Local
+    /// route.
+    struct SubtitleSource: Sendable, Equatable {
+        /// The saved address, which owns the credentials.
+        let serverURL: String
+        /// The Local route the requests take, if any.
+        let route: LocalRoute?
+
+        /// The address the requests go to. Their credentials are scoped to
+        /// it, as the stream's are to the address the stream is on.
+        var origin: String { route?.localOrigin ?? serverURL }
+
+        /// A subtitle or font route the plan names, as it is fetched. Nil
+        /// for anything but an API route of the saved address, which is all
+        /// the stream's own resolver accepts.
+        func resolve(_ raw: String) -> URL? {
+            StreamRequest.resolve(
+                rawURL: raw, serverURL: serverURL, additionalHeaders: [:], accessToken: nil,
+                requiresHeaderAuthenticatedMedia: true
+            ).map { routed($0.url) }
+        }
+
+        /// `url`, a subtitle file or font bundle of the saved address, as it
+        /// is fetched.
+        func routed(_ url: URL) -> URL {
+            route?.localURL(for: url) ?? url
+        }
+    }
+
+    func subtitleSource(directOnly: Bool) -> SubtitleSource {
+        SubtitleSource(serverURL: serverUrl, route: directOnly ? localRoute : nil)
     }
 
     /// Resolve the server's engine-neutral transport without allowing the

@@ -177,17 +177,32 @@ enum PlaybackMediaAuthorization {
     }
 
     #if canImport(AetherEngine)
+    /// `transportServerURL` is the Local route's origin when the subtitle and
+    /// font requests take it (``StreamRequest/SubtitleSource``): the
+    /// credentials still belong to `serverURL`, and the scope admits only the
+    /// address the requests are on.
     static func makeSubtitleAuthorization(
-        serverURL: String, sessionID: String,
+        serverURL: String, transportServerURL: String? = nil, sessionID: String,
         expectedAuth: CapturedOrdinaryRequestAuth,
         baseHeaders: [String: String], http: HTTPClient
     ) throws -> HTTPRequestAuthorization {
+        HTTPRequestAuthorization(resolver: try makeSubtitleResolver(
+            serverURL: serverURL, transportServerURL: transportServerURL, sessionID: sessionID,
+            expectedAuth: expectedAuth, baseHeaders: baseHeaders, http: http))
+    }
+
+    /// The closure behind ``makeSubtitleAuthorization``.
+    static func makeSubtitleResolver(
+        serverURL: String, transportServerURL: String? = nil, sessionID: String,
+        expectedAuth: CapturedOrdinaryRequestAuth,
+        baseHeaders: [String: String], http: HTTPClient
+    ) throws -> HTTPRequestAuthorization.Resolver {
         guard ServerRegistry.normalize(url: expectedAuth.account.serverURL)
                 == ServerRegistry.normalize(url: serverURL) else {
             throw ValidationError.credentialOwnerMismatch
         }
-        let scope = try SubtitleScope(serverURL: serverURL, sessionID: sessionID)
-        return HTTPRequestAuthorization { url, rejectedHeaders in
+        let scope = try SubtitleScope(serverURL: transportServerURL ?? serverURL, sessionID: sessionID)
+        return { url, rejectedHeaders in
             guard scope.allows(url) else { throw ValidationError.outsideSessionScope }
             return try await http.mediaRequestHeaders(
                 expectedAuth: expectedAuth, baseHeaders: baseHeaders, rejectedHeaders: rejectedHeaders

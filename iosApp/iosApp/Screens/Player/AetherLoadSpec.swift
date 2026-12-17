@@ -160,6 +160,10 @@ struct AetherLoadSpec {
     /// and font downloads without changing registered track identities.
     let subtitleRequestAuthorization: HTTPRequestAuthorization?
     private let subtitleAuthorizationOrigin: URL?
+    /// Where this load's subtitle files and font bundles are fetched from,
+    /// when that is not where the server names them
+    /// (``subtitleResourceURL(_:)``).
+    private let subtitleSource: StreamRequest.SubtitleSource?
     /// Current headers for a direct-play source with video, from the resolver
     /// behind `options.httpRequestAuthorization`. Aether asks that object only
     /// for HLS and reads direct media with the headers it holds, so the
@@ -299,6 +303,7 @@ struct AetherLoadSpec {
         subtitleRequestAuthorization = nil
         requestHeaderResolver = nil
         subtitleAuthorizationOrigin = nil
+        subtitleSource = nil
         sessionID = "offline"
         delivery = PlaybackProtocolV3.PlanDelivery.originalHTTP
         sourceURL = offlineURL
@@ -381,6 +386,7 @@ struct AetherLoadSpec {
         subtitleRequestAuthorization = nil
         requestHeaderResolver = nil
         subtitleAuthorizationOrigin = nil
+        subtitleSource = nil
         sessionID = "legacy-direct"
         delivery = PlaybackProtocolV3.PlanDelivery.originalHTTP
         sourceURL = directURL
@@ -437,6 +443,7 @@ struct AetherLoadSpec {
         subtitleRequestAuthorization: HTTPRequestAuthorization? = nil,
         resolveURL: ((String) -> URL?)? = nil,
         apiOriginURL: URL? = nil,
+        subtitleSource: StreamRequest.SubtitleSource? = nil,
         audioSourceStreamIndex: Int32? = nil,
         preferredAudioLanguages: [String] = [],
         forwardBufferSegments: Int? = nil,
@@ -538,6 +545,7 @@ struct AetherLoadSpec {
         self.planID = plan.planId
         self.subtitleRequestAuthorization = subtitleRequestAuthorization
         subtitleAuthorizationOrigin = apiOriginURL ?? sourceURL
+        self.subtitleSource = subtitleSource
         self.sessionID = sessionID
         self.delivery = plan.delivery
         self.sourceURL = sourceURL
@@ -650,6 +658,14 @@ struct AetherLoadSpec {
                 .standardizedFileURL
         }
         return URL(string: value, relativeTo: mediaURL)?.absoluteURL
+    }
+
+    /// A subtitle file or font bundle the server names on the saved address,
+    /// on the address this load fetches it from. A subtitle picked after the
+    /// load is resolved against the saved address and moved here, so what the
+    /// player keeps of it never names a Local route's address.
+    func subtitleResourceURL(_ url: URL) -> URL {
+        subtitleSource?.routed(url) ?? url
     }
 
     /// Choose per resource: an unrelated sidecar or font server keeps its
