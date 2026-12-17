@@ -353,16 +353,18 @@ final class DirectConnectionsCoordinator {
 
     /// The engine's search for a direct path, as its status shows it.
     struct PathSearch {
-        /// When the search the engine is on began: it runs, and may yet
-        /// find its path (``mayFindThePath(_:)``). Nil while it is off, has
-        /// the direct path, or advises the regular one for a reason no
-        /// search changes. It runs on through a change of the Connection
-        /// path: an engine on Direct only looks as one on Automatic does.
-        /// The clock stands still while the app is suspended, as the engine
-        /// does.
+        /// When the search the engine is on began: it runs, and all it
+        /// lacks is the path (``lacksOnlyThePath(_:)``, or the advice of a
+        /// Direct-only client without one). Nil while it is off, has the
+        /// direct path, or advises the regular one for a reason no search
+        /// changes. It runs on through a change of the Connection path: an
+        /// engine on Direct only looks as one on Automatic does. The clock
+        /// stands still while the app is suspended, as the engine does.
         private var began: SuspendingClock.Instant?
         /// The engine, as last seen on this search, was enrolled and had
-        /// only its path left to confirm.
+        /// only its path left to confirm. A Direct-only client's status
+        /// does not say whether it is enrolled, and it is taken to be: a
+        /// refusal shows as its own reason.
         private var couldLook = false
         /// The search found no path: a start waited its time out, the
         /// engine stopped after looking that long with nothing else left to
@@ -394,14 +396,18 @@ final class DirectConnectionsCoordinator {
             if status.facts.contains(.udpBlocked) { foundNothing = true }
             let isRunning = status.engine == .starting || status.engine == .active
             // A Direct-only client is advised the direct path whether or not
-            // it has one, so the advice alone is no path found.
-            if status.advice == .direct, status.path == .direct {
+            // it has one: the advice alone is no path found, and without
+            // the path its engine is looking for it.
+            let hasPath = status.advice == .direct && status.path == .direct
+            let lacksOnlyPath = status.advice == .direct
+                || DirectConnectionsCoordinator.lacksOnlyThePath(status.adviceReason)
+            if hasPath {
                 began = nil
                 couldLook = false
                 foundNothing = false
-            } else if isRunning, DirectConnectionsCoordinator.mayFindThePath(status) {
+            } else if isRunning, lacksOnlyPath {
                 if began == nil { began = now }
-                couldLook = status.adviceReason == .pathUnconfirmed
+                couldLook = status.adviceReason != .notEnrolled
             } else {
                 // The engine stopped, or advises the regular path for a
                 // reason that is not the search's to change. Only an engine
@@ -432,23 +438,20 @@ final class DirectConnectionsCoordinator {
         reason == .pathUnconfirmed || reason == .notEnrolled
     }
 
-    /// Whether the engine may yet find its path, as far as `status` says.
-    /// Its advice lacks only the path (``lacksOnlyThePath(_:)``), or is the
-    /// direct path without one: a Direct-only client is advised the direct
-    /// path whether or not it has it. And the bundle holds no finding that
-    /// rules the path out for now. Its advice names such a finding only
-    /// while the device is enrolled, and a change of the Connection path
-    /// makes the device enroll again.
-    fileprivate nonisolated static func mayFindThePath(_ status: SiloDirect.Status) -> Bool {
-        guard status.advice == .direct || lacksOnlyThePath(status.adviceReason) else { return false }
-        return !status.facts.contains { $0 == .udpBlocked || $0 == .udpSlow || $0 == .directUnavailable }
+    /// Whether the bundle holds a finding that rules the direct path out
+    /// for now. The advice of an Automatic device names such a finding as
+    /// its reason once the device is enrolled. While it enrolls again, as
+    /// a change of the Connection path makes it do, the reason is the
+    /// missing enrollment and only the status's facts name the finding.
+    fileprivate nonisolated static func rulesOutThePath(_ facts: [SiloDirect.Fact]) -> Bool {
+        facts.contains { $0 == .udpBlocked || $0 == .udpSlow || $0 == .directUnavailable }
     }
 
     /// Waits for the direct path a start lacks, and says whether the engine
     /// now advises it. The wait ends ``startPathWait`` after the engine
-    /// began to look, and at once when the engine can no longer find the
-    /// path (``mayFindThePath(_:)``). Cancelling the caller's task ends it
-    /// with that error.
+    /// began to look, and at once when the advice turns regular for another
+    /// reason or the bundle finds the path unfit (``rulesOutThePath(_:)``).
+    /// Cancelling the caller's task ends it with that error.
     ///
     /// Nothing is waited for with the app in the background, where the
     /// bundle runs no engine for a plan that is not playing over it: a start
@@ -471,7 +474,8 @@ final class DirectConnectionsCoordinator {
                     "automatic: the start waited \((self.now() - asked).wholeMilliseconds, privacy: .public) ms for the direct path")
                 return true
             }
-            guard Self.mayFindThePath(current), !appIsInBackground() else { return false }
+            guard Self.lacksOnlyThePath(current.adviceReason), !Self.rulesOutThePath(current.facts),
+                  !appIsInBackground() else { return false }
             guard now() - asked < left else {
                 pathSearch.ranOut()
                 Self.logger.notice(

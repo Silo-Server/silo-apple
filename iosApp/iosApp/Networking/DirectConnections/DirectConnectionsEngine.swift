@@ -78,7 +78,8 @@ struct LiveDirectConnectionsServer: DirectConnectionsServer {
     /// `-debugDirectNoPath`, for measuring: the document with a key no host
     /// has in place of each host's. The device enrolls and its engine runs
     /// as on any network, and finds no path, which is what a network
-    /// without a direct one looks like to the app.
+    /// without a direct one looks like to the app. A document without
+    /// hosts is passed on as it is.
     private static func namingNoHost(in document: Data) -> Data {
         guard var body = (try? JSONSerialization.jsonObject(with: document)) as? [String: Any],
               let hosts = body["hosts"] as? [[String: Any]] else { return document }
