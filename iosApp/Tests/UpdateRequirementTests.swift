@@ -76,7 +76,17 @@ final class UpdateRequirementTests: XCTestCase {
             XCTFail("expected the 404 to surface")
         } catch APIv2Error.httpStatus(404) {}
 
-        XCTAssertEqual(stub.requestedPaths, Array(repeating: "/api/v2/system/setup", count: 3), "no fallback")
+        XCTAssertEqual(
+            stub.requestedPaths,
+            [
+                "/api/v2/system/setup",
+                APIv2Probe.brandingConfigurationPath,
+                "/api/v2/system/setup",
+                "/api/v2/system/setup",
+                APIv2Probe.brandingConfigurationPath,
+            ],
+            "no v1 fallback; 404s only check Jellyfin compat branding"
+        )
     }
 
     /// The `HTTPClient` layer explains an upgrade 410 in either body shape
@@ -157,22 +167,43 @@ final class UpdateRequirementTests: XCTestCase {
     // MARK: Server add
 
     private enum CandidateReply {
-        case legacyNotFound, upgradeProblem, htmlNotFound, unreachable
+        case legacyNotFound, upgradeProblem, htmlNotFound, jellyfinCompatProblem, legacyJellyfinCompat, proxiedJellyfinCompat, unreachable
     }
+
+    private static let jellyfinCompatProblem = """
+    {"type":"https://siloserver.org/docs/api/v2/problems/jellyfin_compat_endpoint","title":"Jellyfin compatibility address","status":404,"detail":"This address is for Jellyfin-compatible apps. Use your main Silo server address instead."}
+    """
+
+    private static let siloJellyfinBranding = """
+    {"LoginDisclaimer":"Silo provides Jellyfin-compatible app support. Silo is not affiliated with or endorsed by the Jellyfin project.","SplashscreenEnabled":false}
+    """
 
     /// Runs the add-server flow against one stubbed reply per candidate
     /// scheme. The check goes through the real v2 setup read.
     @MainActor
-    private func connect(replies: [String: CandidateReply]) async -> String? {
+    private func connect(replies: [String: CandidateReply], confirmInsecure: Bool = true) async -> (message: String?, offeredInsecure: Bool) {
         let handler = StubURLProtocol.Handler()
         handler.route(StubURLProtocol.any) { request in
             let key = "\(request.url?.scheme ?? ""):\(request.url?.port ?? 0)"
+            let path = request.url?.path ?? ""
             switch replies[key] ?? .unreachable {
             case .legacyNotFound:
                 return .text(Self.legacyNotFound, status: 404, contentType: "text/plain; charset=utf-8")
             case .upgradeProblem:
                 return .json(Self.upgradeProblem, status: 410, headers: ["Content-Type": "application/problem+json"])
             case .htmlNotFound:
+                return .text("<h1>Not Found</h1>", status: 404, contentType: "text/html")
+            case .jellyfinCompatProblem:
+                return .json(Self.jellyfinCompatProblem, status: 404, headers: ["Content-Type": "application/problem+json"])
+            case .legacyJellyfinCompat:
+                if path == APIv2Probe.brandingConfigurationPath {
+                    return .json(Self.siloJellyfinBranding, status: 200)
+                }
+                return .text(Self.legacyNotFound, status: 404, contentType: "text/plain; charset=utf-8")
+            case .proxiedJellyfinCompat:
+                if path == APIv2Probe.brandingConfigurationPath {
+                    return .json(Self.siloJellyfinBranding, status: 200)
+                }
                 return .text("<h1>Not Found</h1>", status: 404, contentType: "text/html")
             case .unreachable:
                 throw URLError(.cannotConnectToHost)
@@ -185,28 +216,37 @@ final class UpdateRequirementTests: XCTestCase {
         viewModel.host = "silo.example"
         let router = AppRouter()
         await viewModel.connect(router: router)
+        let offeredInsecure = viewModel.insecurePrompt != nil
         // Auto mode asks before falling back to plain HTTP; agree, as a
         // person would when the server only answers there.
-        if viewModel.insecurePrompt != nil {
+        if confirmInsecure, viewModel.insecurePrompt != nil {
             await viewModel.confirmInsecure(router: router)
         }
-        return viewModel.error?.message
+        return (viewModel.error?.message, offeredInsecure)
     }
 
     @MainActor
     func testServerAddExplainsVersionMismatchInsteadOfUnreachable() async {
         let unreachable = "Could not reach a Silo server at that address."
+        let jellyfinCompat = "This address is for Jellyfin-compatible apps. Use your main Silo server address instead."
         let cases: [(String, [String: CandidateReply], String)] = [
             ("v1-only server", ["https:0": .legacyNotFound, "http:0": .legacyNotFound, "http:8090": .legacyNotFound],
              UpdateRequirement.serverMessage),
             ("v1-only behind one scheme", ["http:0": .legacyNotFound], UpdateRequirement.serverMessage),
             ("app too old", ["https:0": .upgradeProblem], UpdateRequirement.appMessage),
+            ("jellyfin compat problem on https", ["https:0": .jellyfinCompatProblem], jellyfinCompat),
+            ("older jellyfin compat listener on http", ["http:0": .legacyJellyfinCompat], jellyfinCompat),
+            ("proxied jellyfin compat listener on https", ["https:0": .proxiedJellyfinCompat], jellyfinCompat),
             ("proxy 404", ["https:0": .htmlNotFound], unreachable),
             ("nothing answers", [:], unreachable),
         ]
         for (name, replies, expected) in cases {
-            let message = await connect(replies: replies)
-            XCTAssertEqual(message, expected, name)
+            let outcome = await connect(replies: replies)
+            XCTAssertEqual(outcome.message, expected, name)
         }
+
+        let httpsCompat = await connect(replies: ["https:0": .jellyfinCompatProblem], confirmInsecure: false)
+        XCTAssertFalse(httpsCompat.offeredInsecure, "HTTPS Jellyfin compat response must not prompt to downgrade to plain HTTP")
+        XCTAssertEqual(httpsCompat.message, jellyfinCompat)
     }
 }

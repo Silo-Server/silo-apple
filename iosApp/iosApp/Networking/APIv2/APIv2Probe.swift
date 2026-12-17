@@ -7,6 +7,10 @@ enum APIv2ProbeResult: Sendable, Equatable {
     /// A v1-only alpha server: the legacy listener answered `/api/v2/*` with
     /// its plain 404. The client must be pointed at an updated server.
     case updateServer
+    /// Silo's Jellyfin compatibility listener answered instead of the main Silo
+    /// server API (either via the explicit `jellyfin_compat_endpoint` problem
+    /// or via `/Branding/Configuration` on servers that predate it).
+    case jellyfinCompatEndpoint
     /// Any other outcome. None of these mean "old server", and none of them
     /// enable a v1 path.
     case failure(APIv2ProbeFailure)
@@ -35,6 +39,15 @@ enum APIv2ProbeFailure: Sendable, Equatable {
 struct APIv2Probe: Sendable {
     static let path = "/api/v2/system/info"
 
+    /// Unauthenticated Jellyfin branding endpoint served by Silo's compatibility listener.
+    static let brandingConfigurationPath = "/Branding/Configuration"
+
+    /// Problem identifier returned by Silo's Jellyfin compatibility listener for native v2 paths.
+    static let jellyfinCompatEndpointProblem = "jellyfin_compat_endpoint"
+
+    /// Fixed disclaimer emitted by Silo's Jellyfin compatibility listener.
+    static let jellyfinCompatDisclaimer = "Silo provides Jellyfin-compatible app support"
+
     /// The exact body Go's `http.NotFound` writes, which is what a v1-only
     /// alpha server's legacy listener returns for any `/api/v2/*` path.
     static let legacyNotFoundBody = "404 page not found"
@@ -57,8 +70,16 @@ struct APIv2Probe: Sendable {
             }
             return .v2(info)
         } catch HTTPError.http(let statusCode, let body) {
-            if statusCode == 404, Self.isLegacyNotFound(body: body) {
-                return .updateServer
+            if statusCode == 404 {
+                if Self.isJellyfinCompatProblem(body: body) {
+                    return .jellyfinCompatEndpoint
+                }
+                if await isSiloJellyfinCompat(serverURL: serverURL) {
+                    return .jellyfinCompatEndpoint
+                }
+                if Self.isLegacyNotFound(body: body) {
+                    return .updateServer
+                }
             }
             return .failure(.httpStatus(statusCode))
         } catch HTTPError.decodingFailed {
@@ -69,6 +90,39 @@ struct APIv2Probe: Sendable {
             return .failure(Self.classify(underlying))
         } catch {
             return .failure(.transport)
+        }
+    }
+
+    /// Checks unauthenticated `GET /Branding/Configuration` so Silo servers
+    /// that predate the explicit `jellyfin_compat_endpoint` problem (or sit
+    /// behind a proxy rewriting 404 pages) are still recognized as Silo's
+    /// Jellyfin compatibility listener rather than a v1-only Silo server.
+    func isSiloJellyfinCompat(serverURL: String) async -> Bool {
+        do {
+            let branding: JellyfinBrandingConfiguration = try await httpClient.getUnauthenticated(
+                serverURL: serverURL,
+                path: Self.brandingConfigurationPath,
+                quietStatuses: [404]
+            )
+            return branding.loginDisclaimer?.contains(Self.jellyfinCompatDisclaimer) == true
+        } catch {
+            return false
+        }
+    }
+
+    static func isJellyfinCompatProblem(body: String?) -> Bool {
+        guard let body, let data = body.data(using: .utf8),
+              let problem = try? HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: data) else {
+            return false
+        }
+        return problem.identifier == jellyfinCompatEndpointProblem
+    }
+
+    private struct JellyfinBrandingConfiguration: Decodable {
+        let loginDisclaimer: String?
+
+        enum CodingKeys: String, CodingKey {
+            case loginDisclaimer = "LoginDisclaimer"
         }
     }
 

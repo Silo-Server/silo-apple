@@ -17,6 +17,9 @@ enum APIv2Error: LocalizedError, Sendable {
     /// refused the call before it left the device, or a v2 route answered with
     /// the legacy listener's plain 404. Never routed to a v1 path instead.
     case serverUpdateRequired
+    /// The address belongs to Silo's Jellyfin compatibility listener rather
+    /// than the main Silo server API.
+    case jellyfinCompatEndpoint
     case invalidSubtitleResponse
     case invalidNotificationContinuation
     case incompleteAuthResponse
@@ -69,6 +72,8 @@ enum APIv2Error: LocalizedError, Sendable {
             return AppLanguage.string(.errorsAppleV2IncompleteRequestList)
         case .serverUpdateRequired:
             return UpdateRequirement.serverMessage
+        case .jellyfinCompatEndpoint:
+            return AppLanguage.string(.setupErrorJellyfinCompat)
         case .problem(let problem):
             if UpdateRequirement.isClientUpgradeRequired(problem) { return UpdateRequirement.appMessage }
             return problem.localized(problem.detail.isEmpty ? problem.title : problem.detail)
@@ -123,8 +128,24 @@ struct APIv2Client: Sendable {
     /// runs first and which throws on `.updateServer`, is the gate for
     /// explicit-URL operations.
     func setupStatus(serverURL: String) async throws -> APIv2SetupStatus {
-        try await mapErrors {
-            try await http.getUnauthenticated(serverURL: serverURL, path: "/api/v2/system/setup")
+        do {
+            return try await mapErrors {
+                try await http.getUnauthenticated(serverURL: serverURL, path: "/api/v2/system/setup")
+            }
+        } catch let error where Self.isUnclassifiedSetupNotFound(error) {
+            if await APIv2Probe(httpClient: http).isSiloJellyfinCompat(serverURL: serverURL) {
+                throw APIv2Error.jellyfinCompatEndpoint
+            }
+            throw error
+        }
+    }
+
+    private static func isUnclassifiedSetupNotFound(_ error: Error) -> Bool {
+        switch error {
+        case APIv2Error.serverUpdateRequired, APIv2Error.httpStatus(404):
+            return true
+        default:
+            return false
         }
     }
 
@@ -1544,6 +1565,9 @@ struct APIv2Client: Sendable {
         } catch HTTPError.http(let statusCode, let body) {
             if let body, let data = body.data(using: .utf8),
                let problem = try? HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: data) {
+                if problem.identifier == APIv2Probe.jellyfinCompatEndpointProblem {
+                    throw APIv2Error.jellyfinCompatEndpoint
+                }
                 throw APIv2Error.problem(problem)
             }
             // Every path here is `/api/v2`, so Go's plain 404 can only come

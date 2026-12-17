@@ -236,6 +236,7 @@ class ServerSetupViewModel {
         var attempted = previous
         var lastError: Error?
         var updateRequirement: UpdateRequirement?
+        var jellyfinCompatDetected = false
         var lookedUpBareName = false
         var index = 0
         while index < candidates.count {
@@ -244,8 +245,13 @@ class ServerSetupViewModel {
             guard !Task.isCancelled else { return }
             let candidate = candidates[index]
             if !allowInsecure, candidate.lowercased().hasPrefix("http://") {
-                // A secure address already proved a version mismatch; asking to
-                // drop encryption would not change the answer.
+                // A secure address already proved this is Silo's Jellyfin
+                // compatibility listener or a version mismatch; asking to drop
+                // encryption would not change the answer.
+                if jellyfinCompatDetected {
+                    fail(FormError(AppLanguage.string(.setupErrorJellyfinCompat)), source: source)
+                    return
+                }
                 if let updateRequirement {
                     fail(FormError(updateRequirement.message), source: source)
                     return
@@ -296,6 +302,9 @@ class ServerSetupViewModel {
                 return
             } catch let connectError {
                 lastError = connectError
+                if Self.isJellyfinCompatError(connectError) {
+                    jellyfinCompatDetected = true
+                }
                 // One candidate proving a version mismatch explains the whole
                 // attempt, even when a later scheme or port is unreachable.
                 updateRequirement = updateRequirement ?? UpdateRequirement(connectError)
@@ -306,7 +315,21 @@ class ServerSetupViewModel {
         Self.logger.error(
             "Server autodiscovery failed candidates=\(attempted.joined(separator: ", "), privacy: .public) lastError=\(String(describing: lastError), privacy: .public)"
         )
-        fail(FormError(updateRequirement?.message ?? AppLanguage.string(.setupErrorUnreachable)), source: source)
+        let message = jellyfinCompatDetected
+            ? AppLanguage.string(.setupErrorJellyfinCompat)
+            : (updateRequirement?.message ?? AppLanguage.string(.setupErrorUnreachable))
+        fail(FormError(message), source: source)
+    }
+
+    private static func isJellyfinCompatError(_ error: Error) -> Bool {
+        switch error {
+        case APIv2Error.jellyfinCompatEndpoint:
+            return true
+        case APIv2Error.problem(let problem):
+            return problem.identifier == APIv2Probe.jellyfinCompatEndpointProblem
+        default:
+            return false
+        }
     }
 
     private func fail(_ failure: FormError, source: Source) {

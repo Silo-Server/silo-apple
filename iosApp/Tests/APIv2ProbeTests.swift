@@ -18,12 +18,28 @@ final class APIv2ProbeTests: XCTestCase {
         APIv2Probe(httpClient: HTTPClient(session: stub.makeSession()))
     }
 
-    private func run(_ reply: APIv2TestStub.Reply) async -> APIv2ProbeResult {
+    private func run(
+        _ reply: APIv2TestStub.Reply,
+        brandingReply: APIv2TestStub.Reply = .text(404, "404 page not found\n", contentType: "text/plain; charset=utf-8"),
+        expectBrandingCheck: Bool = false
+    ) async -> APIv2ProbeResult {
         stub.reply(reply)
+        stub.sequence(path: APIv2Probe.brandingConfigurationPath, [brandingReply])
         let result = await probe().probe(serverURL: serverURL)
-        XCTAssertEqual(stub.requestedPaths, [APIv2Probe.path], "the probe is a single request")
+        let expectedPaths = expectBrandingCheck
+            ? [APIv2Probe.path, APIv2Probe.brandingConfigurationPath]
+            : [APIv2Probe.path]
+        XCTAssertEqual(stub.requestedPaths, expectedPaths)
         return result
     }
+
+    private static let jellyfinCompatProblem = """
+    {"type":"https://siloserver.org/docs/api/v2/problems/jellyfin_compat_endpoint","title":"Jellyfin compatibility address","status":404,"detail":"This address is for Jellyfin-compatible apps. Use your main Silo server address instead."}
+    """
+
+    private static let siloJellyfinBranding = """
+    {"LoginDisclaimer":"Silo provides Jellyfin-compatible app support. Silo is not affiliated with or endorsed by the Jellyfin project.","SplashscreenEnabled":false}
+    """
 
     private static let validInfo = """
     {"server_version":"abc123","api_major":2,"contract_digest":"d",
@@ -47,14 +63,52 @@ final class APIv2ProbeTests: XCTestCase {
         guard case .v2 = result else { return XCTFail("\(result)") }
     }
 
+    func testJellyfinCompatProblem404IsDetectedInOneRequest() async {
+        let result = await run(.json(404, Self.jellyfinCompatProblem))
+        XCTAssertEqual(result, .jellyfinCompatEndpoint)
+    }
+
+    func testLegacy404WithSiloJellyfinBrandingIsJellyfinCompatEndpoint() async {
+        let result = await run(
+            .text(404, "404 page not found\n", contentType: "text/plain; charset=utf-8"),
+            brandingReply: .json(200, Self.siloJellyfinBranding),
+            expectBrandingCheck: true
+        )
+        XCTAssertEqual(result, .jellyfinCompatEndpoint)
+    }
+
+    func testProxyHTML404WithSiloJellyfinBrandingIsJellyfinCompatEndpoint() async {
+        let result = await run(
+            .text(404, "<html><body>Not Found</body></html>", contentType: "text/html"),
+            brandingReply: .json(200, Self.siloJellyfinBranding),
+            expectBrandingCheck: true
+        )
+        XCTAssertEqual(result, .jellyfinCompatEndpoint)
+    }
+
+    func testStockJellyfinBrandingWithoutSiloDisclaimerIsNotJellyfinCompatEndpoint() async {
+        let result = await run(
+            .text(404, "", contentType: "text/plain"),
+            brandingReply: .json(200, #"{"LoginDisclaimer":"","SplashscreenEnabled":false}"#),
+            expectBrandingCheck: true
+        )
+        XCTAssertEqual(result, .failure(.httpStatus(404)))
+    }
+
     func testLegacyPlain404IsUpdateServer() async {
-        let result = await run(.text(404, "404 page not found\n", contentType: "text/plain; charset=utf-8"))
+        let result = await run(
+            .text(404, "404 page not found\n", contentType: "text/plain; charset=utf-8"),
+            expectBrandingCheck: true
+        )
         XCTAssertEqual(result, .updateServer)
     }
 
     func testHTML404IsNotUpdateServer() async {
         // A proxy's 404 page proves nothing about which Silo answered.
-        let result = await run(.text(404, "<html><body>Not Found</body></html>", contentType: "text/html"))
+        let result = await run(
+            .text(404, "<html><body>Not Found</body></html>", contentType: "text/html"),
+            expectBrandingCheck: true
+        )
         XCTAssertEqual(result, .failure(.httpStatus(404)))
     }
 
@@ -64,7 +118,7 @@ final class APIv2ProbeTests: XCTestCase {
             encoding: .utf8
         )
         // A v2 server's own problem 404 means the path is wrong, not the server old.
-        let result = await run(.json(404, body))
+        let result = await run(.json(404, body), expectBrandingCheck: true)
         XCTAssertEqual(result, .failure(.httpStatus(404)))
     }
 

@@ -1244,9 +1244,12 @@ actor HTTPClient {
     // MARK: - Request building
 
     /// Whether `path` is a Silo server route this client may request: a
-    /// `/api/v2` operation, or the retained unauthenticated health probe
-    /// (``ConnectionMonitor/healthPath``). `path` is the route relative to the
-    /// server URL, so a server mounted under a base path still passes.
+    /// `/api/v2` operation, the retained unauthenticated health probe
+    /// (``ConnectionMonitor/healthPath``), or the unauthenticated Jellyfin
+    /// branding check (``APIv2Probe/brandingConfigurationPath``) used after a
+    /// 404 to tell Silo's Jellyfin compatibility listener from a v1-only
+    /// server. `path` is the route relative to the server URL, so a server
+    /// mounted under a base path still passes.
     ///
     /// The DEBUG assertion in ``buildRequest(serverUrl:method:path:query:)``
     /// covers only requests built here. Code that joins routes onto the server
@@ -1255,6 +1258,7 @@ actor HTTPClient {
         let normalizedPath = path.hasPrefix("/") ? path : "/" + path
         return normalizedPath == "/api/v2" || normalizedPath.hasPrefix("/api/v2/")
             || normalizedPath == ConnectionMonitor.healthPath
+            || normalizedPath == APIv2Probe.brandingConfigurationPath
     }
 
     /// Builds every request this client sends to the active or a candidate
