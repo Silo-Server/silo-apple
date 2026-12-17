@@ -77,6 +77,7 @@ final class RequestsHubViewModel {
         error = nil
         defer { if generation == listGeneration { isLoading = false } }
         async let discover = api.requestsDiscover()
+        let mineStartedAt = ContinuousClock.now
         async let mine = api.myRequests()
         var succeeded = false
         do {
@@ -86,7 +87,7 @@ final class RequestsHubViewModel {
             let requests = answer.filter { !removedRequestIds.contains($0.id) }
             carousels = RequestCarouselMerge.carousels(from: layout)
             myRequests = MyRequestsBucket.bucket(requests).flatMap(\.requests)
-            RequestDetailCache.shared.storeOwnRecords(requests)
+            RequestDetailCache.shared.storeOwnRecords(requests, startedAt: mineStartedAt)
             RequestDetailCache.shared.prefetch(myRequests, api: api)
             succeeded = true
         } catch {

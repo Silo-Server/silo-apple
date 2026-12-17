@@ -134,6 +134,7 @@ private struct ItemDetailSheet: View {
         .modifier(PlayerPresentationModifier(router: router, detailPresentationID: presentation.id))
         .modifier(AudioPlayerPresentationModifier(router: router, detailPresentationID: presentation.id))
         .modifier(ItemDetailRemotePlaybackPresentation(router: router))
+        .modifier(MetadataCurationHost(router: router, inDetail: true))
     }
 
     /// The page's frame: the sheet's container, down through the home

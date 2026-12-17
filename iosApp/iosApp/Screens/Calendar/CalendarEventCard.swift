@@ -4,7 +4,7 @@ func calendarEventAccessibilityLabel(_ event: CalendarEvent, locale: Locale) -> 
     var components = [event.title]
     components.append(contentsOf: [
         event.episodeSubtitle(locale: locale),
-        event.episodeTitle,
+        event.displayEpisodeTitle,
     ].compactMap { value in
         guard let value, !value.isEmpty else { return nil }
         return value
@@ -204,7 +204,7 @@ private struct CalendarCardCaption: View {
         if let episodeSubtitle = event.episodeSubtitle(locale: locale) {
             parts.append(episodeSubtitle)
         }
-        if event.type == "episode", let episodeTitle = event.episodeTitle, !episodeTitle.isEmpty {
+        if let episodeTitle = event.displayEpisodeTitle, !episodeTitle.isEmpty {
             parts.append(episodeTitle)
         }
         if event.type == "movie" {

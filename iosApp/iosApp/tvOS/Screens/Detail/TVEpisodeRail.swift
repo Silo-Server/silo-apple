@@ -50,12 +50,23 @@ struct TVEpisodeRail: View {
     var isSelectingSeason = false
     var onRequestPrevious: (() -> Void)? = nil
     var onRequestNext: (() -> Void)? = nil
+    /// Upcoming and missing episodes merged into `episodes`, by id.
+    var gapEntries: [String: EpisodeGapEntry] = [:]
+    var gaps: EpisodeGapsStore? = nil
 
     private struct SeasonScrollUpdate: Equatable {
         let request: Int
         let episodeIds: [String]
     }
     @State private var appliedScrollRequest = 0
+    /// Moves focus back to a folded run's stack (see `pendingFoldTarget`).
+    /// Ends once the stack holds focus, the viewer moves focus elsewhere,
+    /// or the rail goes away.
+    @State private var foldFocusTask: Task<Void, Never>?
+    @State private var foldFocusTarget: String?
+    /// The checks in a row of the fold focus retry that found focus on its
+    /// target since the last write there (see `EpisodeGapFoldFocus`).
+    @State private var foldFocusChecks = 0
     @State private var scrollViewport = ScrollViewport()
     @State private var focusTrace = TVEpisodeRailFocusTrace()
 
@@ -253,7 +264,38 @@ struct TVEpisodeRail: View {
         }
     }
 
-    private func episodeCard(_ episode: EpisodeListItem) -> TVEpisodeCard {
+    @ViewBuilder
+    private func episodeCard(_ episode: EpisodeListItem) -> some View {
+        if let gaps, let entry = gapEntries[episode.contentId] {
+            switch entry {
+            case .gap(let gap):
+                TVEpisodeGapCard(
+                    gap: gap,
+                    store: gaps,
+                    episodeLabels: episodeLabels,
+                    baseCardWidth: baseCardWidth,
+                    posterSize: uiCustomization.cardPresentation.posterSize,
+                    cardHeightRatio: cardHeightRatio
+                )
+            // One branch for both, so the stack and the Fold card that
+            // replaces it are the same view and keep focus.
+            case .stack(let stack), .fold(let stack):
+                TVEpisodeGapRunCard(
+                    stack: stack,
+                    cardId: episode.contentId,
+                    isUnfolded: entry.isFold,
+                    store: gaps,
+                    baseCardWidth: baseCardWidth,
+                    posterSize: uiCustomization.cardPresentation.posterSize,
+                    cardHeightRatio: cardHeightRatio
+                )
+            }
+        } else {
+            regularEpisodeCard(episode)
+        }
+    }
+
+    private func regularEpisodeCard(_ episode: EpisodeListItem) -> TVEpisodeCard {
         TVEpisodeCard(
             episode: episode,
             isCurrent: currentContentId == episode.contentId,
@@ -334,7 +376,46 @@ struct TVEpisodeRail: View {
                         )
                     }
                 }
+                .onChange(of: gaps?.pendingFoldTarget) { _, target in
+                    // A run folded from its end card loses that card; focus
+                    // moves back to the run's stack.
+                    guard let target, let gaps else { return }
+                    gaps.clearPendingFoldTarget()
+                    guard let index = episodes.firstIndex(where: { $0.contentId == target }) else { return }
+                    anchoredContentId = target
+                    moveAnchoredScroll(to: index, viewportWidth: geometry.size.width, timing: nil)
+                    // The focus engine drops a write to a card lazy layout
+                    // has not mounted yet, sometimes after reporting it, so
+                    // re-assert for a moment, until focus holds on the stack
+                    // from one check to the next.
+                    foldFocusTask?.cancel()
+                    foldFocusTarget = target
+                    foldFocusChecks = 0
+                    foldFocusTask = Task { @MainActor in
+                        for _ in 0..<10 {
+                            await Task.yield()
+                            guard !Task.isCancelled else { return }
+                            if focusedCardId == target {
+                                foldFocusChecks += 1
+                                if EpisodeGapFoldFocus.isHeld(checksOnTarget: foldFocusChecks) { break }
+                            } else {
+                                foldFocusChecks = 0
+                                focusedCardId = target
+                            }
+                            try? await Task.sleep(for: .milliseconds(60))
+                        }
+                        guard !Task.isCancelled else { return }
+                        foldFocusTarget = nil
+                    }
+                }
                 .onChange(of: focusedCardId) { oldId, contentId in
+                    if let foldFocusTarget,
+                       EpisodeGapFoldFocus.ends(
+                           from: oldId, to: contentId, target: foldFocusTarget, checksOnTarget: foldFocusChecks,
+                           isInRail: { id in episodes.contains(where: { $0.contentId == id }) }
+                       ) {
+                        stopFoldFocus()
+                    }
                     focusTrace.railFocusChanged(contentId != nil)
                     if let contentId,
                        let index = episodes.firstIndex(where: { $0.contentId == contentId }) {
@@ -349,17 +430,35 @@ struct TVEpisodeRail: View {
                 }
         }
         .frame(height: anchoredRailHeight)
+        .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { notification in
+            guard foldFocusTarget != nil, let rail = scrollViewport.scrollView,
+                  let context = notification.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey]
+                    as? UIFocusUpdateContext else { return }
+            if EpisodeGapFoldFocus.viewerMoved(
+                hasHeading: !context.focusHeading.isEmpty,
+                fromRail: context.previouslyFocusedView?.isDescendant(of: rail) == true,
+                toRail: context.nextFocusedView?.isDescendant(of: rail) == true
+            ) {
+                stopFoldFocus()
+            }
+        }
         .onChange(of: isSelectingSeason) { _, ownsFocus in
             if !ownsFocus {
                 scrollViewport.finishScroll()
             }
         }
         .onDisappear {
+            stopFoldFocus()
             scrollViewport.stopScroll()
             scrollViewport.scrollView = nil
             focusTrace.stop()
             onFocusedEpisodeChange?(nil)
         }
+    }
+
+    private func stopFoldFocus() {
+        foldFocusTask?.cancel()
+        foldFocusTarget = nil
     }
 
     /// The pinned card sits at the leading slot, so its predecessor is off
@@ -599,6 +698,7 @@ struct TVEpisodeCard: View {
         .accessibilityLabel(accessibilityDescription)
 
         let hasContextMenu = onSetWatched != nil || onSetFavorite != nil || onSetWatchlist != nil
+            || EpisodeSpoilerPreferences.shared.awaitingAnswer
         Group {
             if hasContextMenu {
                 button.contextMenu { contextActions }
@@ -648,6 +748,11 @@ struct TVEpisodeCard: View {
 
     @ViewBuilder
     private var contextActions: some View {
+        if EpisodeSpoilerPreferences.shared.awaitingAnswer {
+            Button(.commonRetry, systemImage: "arrow.clockwise") {
+                Task { await EpisodeSpoilerPreferences.shared.refresh() }
+            }
+        }
         // Section 1: Watch state (consistent with the detail More menu).
         if let onSetWatched {
             Section {

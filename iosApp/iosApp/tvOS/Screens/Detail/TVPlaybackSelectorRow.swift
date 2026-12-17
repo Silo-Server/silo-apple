@@ -23,6 +23,9 @@ struct TVPlaybackActionSelectors: View {
     /// The action row's focus, so the row can return to the selector the
     /// viewer left.
     let focus: TVDetailActionFocus
+    /// Every selector off, and reported so: the row's entry falls back to
+    /// a control that can take focus.
+    var isDisabled = false
 
     @Environment(\.locale) private var locale
 
@@ -39,6 +42,7 @@ struct TVPlaybackActionSelectors: View {
             subtitleMenu
                 .tvDetailActionFocus(.subtitles, focus)
         }
+        .disabled(isDisabled)
         .preference(key: TVDisabledDetailActionsKey.self, value: disabledActions)
         // The parent observes the store, so hydration repaints it.
         .task { await ProfilePrefsStore.shared.hydrateIfNeeded() }
@@ -79,6 +83,7 @@ struct TVPlaybackActionSelectors: View {
     /// Includes Edition while it is unmounted, so the row never returns
     /// focus to a button that is gone.
     private var disabledActions: Set<TVDetailAction> {
+        if isDisabled { return [.edition, .version, .audio, .subtitles] }
         var actions: Set<TVDetailAction> = []
         if isEditionDisabled { actions.insert(.edition) }
         if isVersionDisabled { actions.insert(.version) }

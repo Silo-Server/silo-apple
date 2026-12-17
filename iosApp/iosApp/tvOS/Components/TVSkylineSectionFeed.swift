@@ -260,6 +260,9 @@ struct TVSkylineSectionFeed: View {
                 }
             )
         )
+        .transformEnvironment(\.watchPartyCardRemoval) { action in
+            if section.sectionType != "watch_party_together", !section.isContinueWatchingSection { action = nil }
+        }
         .modifier(TVSkylineArtworkVisibility(onVisible: { warmRows(after: index) }))
         // Play and the card menus open in the row's library too.
         .environment(\.browseLibraryId, rowLibraryId)

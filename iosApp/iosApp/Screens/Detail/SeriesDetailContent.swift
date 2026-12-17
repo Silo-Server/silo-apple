@@ -9,6 +9,8 @@ import SwiftUI
 /// next-up Play action, same horizontal episode rail — sized for touch.
 struct SeriesDetailContent<BelowOverview: View>: View {
     let detail: ItemDetail
+    /// The library the page shows the series in, if it was opened from one.
+    var libraryId: Int? = nil
     let isFavorite: Bool
     let inWatchlist: Bool
     let isWatched: Bool
@@ -90,6 +92,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// site (which owns the view model) and rendered under the overview.
     @ViewBuilder let belowOverview: () -> BelowOverview
 
+    #if os(iOS)
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
     @Environment(AppRouter.self) private var router
     #if os(iOS)
@@ -129,27 +134,35 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     @State private var pendingEpisodePlayRequest: PendingEpisodePlayRequest?
     /// The viewer opened the Media Info section.
     @State private var showsMediaInfo = false
+    /// Upcoming and missing episodes for the seasons visited.
+    @State private var episodeGaps = EpisodeGapsStore()
 
     var body: some View {
-        PhoneDetailPage(
-            backdropURL: detail.backdropUrl,
-            backdropThumbhash: detail.backdropThumbhash,
-            enablesArtworkGlass: true,
-            fallbackBackdropURL: seedArtwork?.backdrop,
-            scrollState: scrollState
-        ) { pane in
-            hero(pane: pane)
-        } sidebarExtras: {
-            playbackSelectors
-        } belowOverview: {
-            belowOverview()
-        } belowFold: {
-            belowFold
+        ScrollViewReader { page in
+            PhoneDetailPage(
+                backdropURL: detail.backdropUrl,
+                backdropThumbhash: detail.backdropThumbhash,
+                enablesArtworkGlass: true,
+                fallbackBackdropURL: seedArtwork?.backdrop,
+                scrollState: scrollState
+            ) { pane in
+                hero(pane: pane)
+            } sidebarExtras: {
+                playbackSelectors
+            } belowOverview: {
+                belowOverview()
+            } belowFold: {
+                belowFold
+            }
+            .environment(\.scrollToEpisodeStack) { id in page.scrollTo(id, anchor: .center) }
         }
         #if os(iOS)
+        .environment(\.metadataSeries, detail)
+        #endif
         .environment(\.watchPartyEpisodePreview) { [detail, seasons] episode in
             WatchPartySelectedItem(previewing: episode, series: detail, seasons: seasons)
         }
+        #if os(iOS)
         .toolbar {
             if usesDuoLandscapeCanvas {
                 duoToolbarRail
@@ -344,14 +357,14 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             toggles: actionToggles,
             isProvisional: isProvisional
         ) {
-            if DownloadManager.shared.downloadsEnabled {
+            if DownloadManager.shared.selectedAccess == .usable {
                 Button(action: showSeriesDownload) {
                     Label(
                         .audiobookDetailDownload,
                         systemImage: isSeriesMonitored ? "arrow.down.circle.fill" : "arrow.down.to.line"
                     )
                 }
-            } else if DownloadManager.shared.downloadsRestricted {
+            } else if DownloadManager.shared.selectedAccess == .restricted {
                 Button { showsDownloadRestrictedReason = true } label: {
                     Label(.audiobookDetailDownload, systemImage: "arrow.down.to.line")
                 }
@@ -463,10 +476,12 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                 .disabled(!canPlay)
 
             PhoneLabeledActionRow(toggles: actionToggles) {
-                if DownloadManager.shared.downloadsEnabled {
+                if DownloadManager.shared.selectedAccess == .usable {
                     SeriesDownloadButton(isMonitored: isSeriesMonitored, action: showSeriesDownload)
-                } else if DownloadManager.shared.downloadsRestricted {
+                } else if DownloadManager.shared.selectedAccess == .restricted {
                     DownloadUnavailableButton()
+                } else if DownloadManager.shared.showsDownloads {
+                    DownloadUnavailableButton().disabled(true)
                 }
                 PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
                     overflowMenuItems
@@ -568,12 +583,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         if canShuffleSeries || shuffleSeason != nil {
             Divider()
         }
-        #if os(iOS)
         if let episode = nextUpEpisode {
             WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload title and type (D44)
                 fileId: watchPartyFileId(for: episode), episode: episode)
         }
-        #endif
         if let selectedSeason {
             Button {
                 setSeasonWatched(selectedSeason, !(selectedSeason.userData?.played ?? false))
@@ -611,6 +624,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         }
         .disabled(isFindingTrailers)
         NotInterestedMenuButton(isNotInterested: isNotInterested, action: onToggleNotInterested)
+        #if os(iOS)
+        MetadataManageMenu(target: .from(detail: detail, libraryId: metadataLibrary),
+                           season: selectedSeason, episode: nextUpEpisode, detail: detail)
+        #endif
     }
 
     private var canShuffleSeries: Bool {
@@ -661,7 +678,11 @@ struct SeriesDetailContent<BelowOverview: View>: View {
 
     private func handleSeasonSelection(_ season: Season) {
         pendingEpisodePlayRequest = nil
+        // A season picked explicitly, even the one on screen, starts folded.
+        episodeGaps.resetUnfoldedRuns()
         onSelectSeason(season)
+        // A tap on the season on screen retries a request-state read that failed.
+        Task { await episodeGaps.retryRequestState(for: season.contentId) }
     }
 
     private func setSeasonWatched(_ season: Season, _ played: Bool) {
@@ -935,8 +956,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, SiloTheme.safePadding)
                     } else if hierarchyError == nil || !episodes.isEmpty {
+                        let gapMerge = episodeGaps.merged(episodes, spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings)
                         PhoneEpisodeCarousel(
-                            episodes: episodes,
+                            episodes: gapMerge.items,
                             isLoading: isLoadingEpisodes,
                             onSelect: handleEpisodeSelection,
                             onPlay: { contentId in
@@ -953,8 +975,23 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             favoriteStates: episodeFavoriteStates,
                             watchlistStates: episodeWatchlistStates,
                             onSetFavorite: onSetEpisodeFavorite,
-                            onSetWatchlist: onSetEpisodeWatchlist
+                            onSetWatchlist: onSetEpisodeWatchlist,
+                            gapEntries: gapMerge.entries,
+                            gaps: episodeGaps
                         )
+                        .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }) {
+                            guard let selectedSeason else { return }
+                            await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail, libraryId: libraryId))
+                        }
+                        .episodeGapRequestErrorAlert(episodeGaps)
+                        .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
+                        .onChange(of: selectedSeason?.contentId) { _, _ in
+                            // The rail shows one season: a new one starts folded.
+                            episodeGaps.resetUnfoldedRuns()
+                        }
+                        .onChange(of: episodes, initial: true) { _, episodes in
+                            episodeGaps.listEpisodes(episodes)
+                        }
                     }
                 }
             }

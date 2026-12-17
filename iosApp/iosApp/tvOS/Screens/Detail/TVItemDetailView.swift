@@ -272,6 +272,7 @@ struct TVItemDetailView: View {
         } else if detail.type == "series" {
             TVSeriesDetailView(
                 detail: detail,
+                libraryId: libraryId,
                 isFavorite: viewModel.isFavorite,
                 inWatchlist: viewModel.inWatchlist,
                 isSeriesWatched: viewModel.isWatched,
@@ -321,6 +322,7 @@ struct TVItemDetailView: View {
                     }
                     activeSeriesEpisodeContentId = id
                 },
+                onSelectLoadedSeason: { viewModel.selectLoadedSeason($0) },
                 onPlayEpisode: { id, fileId, startFromBeginning in
                     let episode = viewModel.seriesEpisodeWindow.episodes.first(where: { $0.contentId == id })
                     // Version and track picks are read at the press, not

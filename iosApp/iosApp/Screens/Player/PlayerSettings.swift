@@ -841,6 +841,16 @@ final class PlayerSettings {
         return SettingKey.playbackSubtitleBrightness.isServed(atRevision: knownManifestRevision)
     }
 
+    @MainActor
+    func invalidateRemoteSettings() {
+        lastRefreshedAt = nil
+        refreshGeneration &+= 1
+        // Until the coalesced reread starts, the only handle here belongs
+        // to the obsolete reader. It must never await itself.
+        latestRefresh = nil
+        latestRefreshRunning = false
+    }
+
     /// Reuses recently fetched settings for the active scope when no local
     /// writes or one-time migrations are owed; otherwise performs a full
     /// server refresh.
@@ -937,6 +947,10 @@ final class PlayerSettings {
 
         do {
             let response = try await flusher.effectiveValues(keys: SettingKey.playerReadSettings)
+            guard generation == refreshGeneration else {
+                guard let latestRefresh, latestRefresh.scopeID == refreshScopeID else { return .unavailable }
+                return await latestRefresh.task.value
+            }
             knownManifestRevision = flusher.knownManifestRevision
             // The read goes to whichever scope is active when it is sent. If the
             // scope changed while this refresh awaited, the revision belongs to
@@ -967,7 +981,8 @@ final class PlayerSettings {
             guard (scopeIdentifier() ?? "") == refreshScopeID else { return .unavailable }
             // A newer refresh started while this one awaited; its reads are the
             // ones to apply, so this caller gets its answer.
-            if generation != refreshGeneration, let latestRefresh {
+            if generation != refreshGeneration {
+                guard let latestRefresh, latestRefresh.scopeID == refreshScopeID else { return .unavailable }
                 return await latestRefresh.task.value
             }
             effectiveByKey.merge(gated) { _, value in value }

@@ -32,6 +32,10 @@ struct RequestDetailView: View {
     }
 
     var body: some View {
+        RequestsAccessGate { authorizedContent }
+    }
+
+    private var authorizedContent: some View {
         Group {
             if let detail = viewModel.detail {
                 loadedContent(detail)
@@ -55,11 +59,10 @@ struct RequestDetailView: View {
         .sensoryFeedback(.success, trigger: viewModel.submittedCount)
         .sensoryFeedback(.success, trigger: viewModel.followToggledCount)
         .sensoryFeedback(trigger: viewModel.actionErrorMessage) { _, message in
-            guard let message else { return nil }
+            guard message != nil else { return nil }
             // An unconfirmed create or cancel may still have landed, so it
             // warns.
-            let unconfirmed = viewModel.isSubmissionUnconfirmed
-                || message == RequestErrorCopy.unconfirmedCancelMessage
+            let unconfirmed = viewModel.isSubmissionUnconfirmed || viewModel.isCancelUnconfirmed
             return unconfirmed ? .warning : .error
         }
         .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
@@ -67,10 +70,11 @@ struct RequestDetailView: View {
                 viewModel.applyRequestUpdate(update)
             }
         }
-        .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
-            if let update {
-                viewModel.applyTitleStateUpdate(update)
-            }
+        .onReceive(RequestsEventBus.shared.titleRefresh) { key in
+            viewModel.refreshTitle(key)
+        }
+        .onReceive(RequestsEventBus.shared.titleChanges) { update in
+            viewModel.applyTitleStateUpdate(update)
         }
         #if os(iOS)
         // Same card chrome as a library title: controls float over the
@@ -236,7 +240,7 @@ struct RequestDetailView: View {
             }
             .buttonStyle(.plain)
             .disabled(viewModel.isTogglingFollow)
-            .accessibilityValue(viewModel.isFollowing ? LocalizedStringResource.requestsFollowOn : .requestsFollowOff)
+            .accessibilityValue(viewModel.needsFollowRetry ? "" : AppLanguage.string(viewModel.isFollowing ? .requestsFollowOn : .requestsFollowOff))
 
             if let notice = viewModel.followNotice {
                 Text(notice)
@@ -249,11 +253,13 @@ struct RequestDetailView: View {
     #endif
 
     private var followTitle: String {
-        viewModel.isFollowing ? AppLanguage.string(.requestsActionStopNotify) : AppLanguage.string(.requestsActionNotify)
+        if viewModel.needsFollowRetry { return AppLanguage.string(.commonRetry) }
+        return viewModel.isFollowing ? AppLanguage.string(.requestsActionStopNotify) : AppLanguage.string(.requestsActionNotify)
     }
 
     private var followIcon: String {
-        viewModel.isFollowing ? "bell.slash" : "bell"
+        if viewModel.needsFollowRetry { return "arrow.clockwise" }
+        return viewModel.isFollowing ? "bell.slash" : "bell"
     }
 
     // MARK: - tvOS
@@ -398,6 +404,8 @@ struct RequestDetailView: View {
             switch action {
             case .request:
                 Task { await viewModel.submitRequest() }
+            case .retry:
+                Task { await viewModel.load() }
             case .openInLibrary(let contentId):
                 router.navigate(to: .itemDetail(contentId: contentId))
             case .loading, .submitting, .status:
@@ -471,6 +479,8 @@ struct RequestDetailView: View {
         switch action {
         case .request:
             Image(systemName: "plus")
+        case .retry:
+            Image(systemName: "arrow.clockwise")
         case .submitting:
             ProgressView()
                 .controlSize(.small)
@@ -489,6 +499,7 @@ struct RequestDetailView: View {
     private func buttonTitle(for action: RequestPrimaryAction) -> String {
         switch action {
         case .loading: ""
+        case .retry: AppLanguage.string(.commonRetry)
         case .request: viewModel.endedRequest == nil ? AppLanguage.string(.requestsActionRequest) : AppLanguage.string(.requestsActionRequestAgain)
         case .submitting: AppLanguage.string(.requestsActionRequesting)
         case .openInLibrary: AppLanguage.string(.requestsActionOpenInLibrary)

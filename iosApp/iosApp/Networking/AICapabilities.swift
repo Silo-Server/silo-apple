@@ -45,6 +45,9 @@ final class AICapabilities {
     /// Whether the metadata-language setting row + on-view affordance may
     /// appear at all.
     var metadataEnabled: Bool { metadataStatus?.enabled ?? false }
+    var showsMetadataSettings: Bool {
+        metadataStatus?.enabled ?? (self === Self.shared && SessionConfiguration.shared.layout.metadataSettings == true)
+    }
 
     /// How the item-detail translate affordance behaves. Defaults to
     /// `.off` when the probe hasn't landed or the feature is disabled.
@@ -75,7 +78,11 @@ final class AICapabilities {
         // probes were in flight — otherwise we'd repopulate the next
         // account's capabilities with the previous one's results.
         guard gen == generation else { return }
-        metadataStatus = meta
+        guard !Task.isCancelled else { return }
+        if let meta {
+            metadataStatus = meta
+            if self === Self.shared { SessionConfiguration.shared.record { $0.metadataSettings = meta.enabled } }
+        }
         if let subs { subtitleStatus = subs }
     }
 

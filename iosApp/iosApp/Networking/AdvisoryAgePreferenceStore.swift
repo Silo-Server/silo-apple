@@ -18,7 +18,9 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     /// A failed refresh keeps the last confirmed value visible for this profile.
     private enum Access { case hidden, readOnly, editable }
     @Published private var access: Access = .hidden
-    var isSupported: Bool { access != .hidden }
+    var isSupported: Bool {
+        access != .hidden || (self === Self.shared && SessionConfiguration.shared.layout.advisorySettings == true)
+    }
     var canEdit: Bool { access == .editable && !isSaving && owner == requestIdentity() }
     @Published private(set) var isSaving = false
     @Published private(set) var writeError: String?
@@ -59,6 +61,13 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
         hasHydrated = false
     }
 
+    private var remoteRevision: UInt = 0
+
+    func invalidateRead() {
+        remoteRevision &+= 1
+        markStale()
+    }
+
     func refresh() async {
         let identity = requestIdentity()
         if owner != nil && owner != identity { clear() }
@@ -77,6 +86,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
 
         let mutationRevision = localMutationRevision
         let staleMark = staleMarks
+        let revision = remoteRevision
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
@@ -86,7 +96,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
             }
 
             let capabilities = await self.transport.contractCapabilities(requestIdentity: identity)
-            guard self.canApply(generation: currentGeneration, identity: identity) else { return }
+            guard self.remoteRevision == revision, self.canApply(generation: currentGeneration, identity: identity) else { return }
 
             let value: Bool?
             switch capabilities {
@@ -97,6 +107,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
                 value = response?.value(for: .catalogShowAdvisoryAge)?.value.boolValue
             case .available, .serverUpgradeRequired:
                 guard self.localMutationRevision == mutationRevision else { return }
+                if self === Self.shared { SessionConfiguration.shared.record { $0.advisorySettings = false } }
                 self.access = .hidden
                 self.showsAdvisoryAge = false
                 self.confirmedValue = false
@@ -107,13 +118,14 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
             }
 
             // A write that succeeded while this read ran is newer than its answer.
-            guard self.canApply(generation: currentGeneration, identity: identity),
+            guard self.remoteRevision == revision, self.canApply(generation: currentGeneration, identity: identity),
                   self.localMutationRevision == mutationRevision else { return }
             guard let value else {
                 if self.isSupported { self.access = .readOnly }
                 self.hasHydrated = false
                 return
             }
+            if self === Self.shared { SessionConfiguration.shared.record { $0.advisorySettings = true } }
             self.confirmedValue = value
             self.access = .editable
             self.hasHydrated = self.staleMarks == staleMark

@@ -31,9 +31,10 @@ enum DetailDateFormatting {
     }
 
     /// Accepts `YYYY-M(M)-D(D)` and rejects dates that do not exist, such as
-    /// `2024-02-30`. The server value is Gregorian; the display formatter
-    /// converts the resulting instant into the device calendar.
-    private static func calendarDate(_ raw: String, in timeZone: TimeZone) -> Date? {
+    /// `2024-02-30`, as noon of that day in `timeZone`. The server value is
+    /// Gregorian; the display formatter converts the resulting instant into
+    /// the device calendar.
+    static func calendarDate(_ raw: String, in timeZone: TimeZone) -> Date? {
         let parts = raw.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 3,
               parts[0].count == 4,

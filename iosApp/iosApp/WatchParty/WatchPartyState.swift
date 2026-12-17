@@ -12,6 +12,11 @@ struct WatchPartyRoomState {
         if let room {
             guard room.roomId == incoming.roomId, incoming.generation >= room.generation,
                   incoming.selectionRevision >= room.selectionRevision else { return false }
+            // A reconnect reads a compatibility lobby until party_features arrives.
+            // Keep the prepared player for this revision. A fresh join still needs
+            // the initial room identity to open its socket.
+            if incoming.preparationPending, incoming.phase == .lobby, room.isPlaying,
+               incoming.selectionRevision == room.selectionRevision { return false }
             if let requestReceipt, incoming.generation == room.generation, receipt > requestReceipt { return false }
         }
         room = incoming
@@ -21,6 +26,31 @@ struct WatchPartyRoomState {
     }
 
     mutating func end() { terminal = true }
+}
+
+/// There is no application acknowledgement for party_started. Suppress duplicate
+/// frame reports on one socket, but retry on the replacement socket after attach.
+struct WatchPartyStartNotice {
+    struct Attempt: Equatable {
+        let session: String
+        let connection: UUID
+    }
+
+    private var pending: Attempt?
+    private var sent: Attempt?
+
+    mutating func begin(session: String, connection: UUID) -> Attempt? {
+        let attempt = Attempt(session: session, connection: connection)
+        guard attempt != pending, attempt != sent else { return nil }
+        pending = attempt
+        return attempt
+    }
+
+    mutating func finish(_ attempt: Attempt, delivered: Bool) {
+        guard pending == attempt else { return }
+        pending = nil
+        if delivered { sent = attempt }
+    }
 }
 
 struct WatchPartyCommandState {

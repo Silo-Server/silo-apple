@@ -55,8 +55,8 @@ enum RequestOptionLabel: Equatable {
     }
 }
 
-struct RequestIntent: Encodable {
-    let version = 1
+struct RequestIntent: Codable, Equatable {
+    private(set) var version = 1
     let selection: String
     let offer: String
 }

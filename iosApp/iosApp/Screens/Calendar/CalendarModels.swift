@@ -93,6 +93,9 @@ struct CalendarEvent: Codable, Identifiable {
 
     var isWatched: Bool { watched == true }
 
+    /// The API puts a season's title in episode_title for premiere placeholders.
+    var displayEpisodeTitle: String? { type == "episode" ? episodeTitle : nil }
+
     /// "S5 · E14" for episodes, "Season 2" for season premieres.
     func episodeSubtitle(locale: Locale) -> String? {
         switch type {

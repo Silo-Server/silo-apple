@@ -1,6 +1,41 @@
 #if !os(tvOS)
 import SwiftUI
 
+/// Prevent an incoming tab or Settings pane from rendering the departing
+/// account's files while the selected store is still being read.
+struct DownloadStoreGate<Content: View>: View {
+    var onBack: (() -> Void)? = nil
+    @ViewBuilder let content: () -> Content
+    private let manager = DownloadManager.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var retry = false
+
+    var body: some View {
+        if manager.selectedAccess == .usable {
+            content()
+                .id(AccountScope.current)
+                .task(id: AccountScope.current) { await manager.ensureCapability() }
+        } else {
+            VStack {
+                if manager.showsDownloads {
+                    if retry {
+                        Button(.commonRetry) { retry = false }
+                    } else {
+                        ProgressView()
+                            .task {
+                                await manager.ensureCapability()
+                                if !Task.isCancelled { retry = true }
+                            }
+                    }
+                }
+                Button(.commonBack) {
+                    if let onBack { onBack() } else { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 /// The Downloads tab — a storage-forward "Manager": a storage hero, a
 /// one-tap "reclaim watched" suggestion, in-progress transfers, and a
 /// size-sortable list where each series collapses to one expandable card.

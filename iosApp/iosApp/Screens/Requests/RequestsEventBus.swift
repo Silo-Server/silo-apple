@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Broadcast of the most recent request mutation (create/cancel result, or
@@ -11,10 +12,27 @@ import Foundation
 final class RequestsEventBus {
     static let shared = RequestsEventBus()
 
+    // A rail needs every record change, including two titles updated
+    // before SwiftUI renders the next frame.
+    let recordChanges = PassthroughSubject<(record: MediaRequest, removed: Bool), Never>()
     private(set) var lastUpdate: MediaRequest?
     /// The most recent follow toggle. Kept apart from `lastUpdate`: no
     /// record of the user's own changed, only their state on the title.
     private(set) var lastTitleState: RequestTitleStateUpdate?
+    /// A loaded rail needs every change, even when two titles publish in one render.
+    let titleChanges = PassthroughSubject<RequestTitleStateUpdate, Never>()
+    /// A season confirmed a toggle without identifying its request. Deliver
+    /// each refresh to mounted pages without coalescing different titles.
+    let titleRefresh = PassthroughSubject<RequestDetailCache.Key, Never>()
+    struct TitleLookup: Hashable {
+        private let id = UUID()
+        let isMutation: Bool
+        let startedAt = ContinuousClock.now
+    }
+
+    // Track only lookups in flight. SwiftUI can coalesce two publications
+    // for different titles before a waiting page sees the first one.
+    @ObservationIgnored private var titleLookups: [TitleLookup: RequestDetailCache.Key] = [:]
     /// The most recent request the user removed. Kept apart from
     /// `lastUpdate`: the record no longer exists, so lists drop it.
     private(set) var lastRemoval: MediaRequest?
@@ -22,6 +40,7 @@ final class RequestsEventBus {
     func publish(_ request: MediaRequest) {
         RequestDetailCache.shared.storeOwnRecord(request)
         lastUpdate = request
+        recordChanges.send((request, false))
     }
 
     /// Lists drop the row, and the record no longer seeds the title's page.
@@ -30,16 +49,50 @@ final class RequestsEventBus {
     func publishRemoval(_ request: MediaRequest) {
         RequestDetailCache.shared.forgetOwnRecord(request)
         lastRemoval = request
+        recordChanges.send((request, true))
+    }
+
+    func beginTitleLookup(_ key: RequestDetailCache.Key) -> TitleLookup {
+        let token = TitleLookup(isMutation: false)
+        titleLookups[token] = key
+        return token
+    }
+
+    /// A recovery GET can supersede other reads, but a write that finishes
+    /// after the GET still needs to publish its receipt.
+    func beginTitleMutation(_ key: RequestDetailCache.Key) -> TitleLookup {
+        let token = TitleLookup(isMutation: true)
+        titleLookups[token] = key
+        return token
+    }
+
+    /// False if a newer toggle or a profile change superseded the lookup.
+    func isTitleLookupCurrent(_ token: TitleLookup) -> Bool {
+        titleLookups[token] != nil
+    }
+
+    func finishTitleLookup(_ token: TitleLookup) {
+        titleLookups[token] = nil
+    }
+
+    func requestTitleRefresh(_ key: RequestDetailCache.Key) {
+        titleLookups = titleLookups.filter { $0.value != key }
+        RequestDetailCache.shared.invalidateRequestState(key)
+        titleRefresh.send(key)
     }
 
     func publishTitleState(_ update: RequestTitleStateUpdate) {
+        let key = RequestDetailCache.Key(mediaType: update.mediaType, tmdbId: update.tmdbId)
+        titleLookups = titleLookups.filter { $0.value != key || (update.followingOnly && $0.key.isMutation) }
         RequestDetailCache.shared.applyTitleState(update)
         lastTitleState = update
+        titleChanges.send(update)
     }
 
     /// Sign-out / profile switch: don't leak one account's last mutation
     /// into the next session's `.onChange` observers.
     func reset() {
+        titleLookups.removeAll()
         lastUpdate = nil
         lastTitleState = nil
         lastRemoval = nil

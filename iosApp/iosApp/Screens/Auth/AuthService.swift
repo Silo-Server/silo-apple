@@ -499,26 +499,7 @@ final class AuthService: @unchecked Sendable {
             rememberSelection: rememberSelection,
             expectedAccount: expectedAccount
         )
-        refreshProfileCapabilities()
-    }
-
-    /// Re-probe capabilities for the newly-opened profile. Fire and forget so
-    /// profile navigation is never held behind an optional feature probe.
-    /// Artwork-bearing API methods await the coalesced image probe at their
-    /// own request boundary before dispatching.
-    private func refreshProfileCapabilities() {
-        Task { @MainActor in
-            await AICapabilities.shared.refresh()
-            await ImageSizeCapability.shared.refresh()
-            await RequestsFeatureStore.shared.refresh()
-            await ShuffleFeatureStore.shared.refresh()
-            await RatingSourcesStore.shared.refresh()
-            await CurrentProfileStore.shared.refresh(force: true)
-            // Unlike the two above, this one gates *enablement* of an entry
-            // point that stays visible either way, and it defaults to
-            // available — so a slow or failing probe never hides anything.
-            await SubtitleProvidersStore.shared.refresh()
-        }
+        await MainActor.run { SessionConfiguration.shared.seed() }
     }
 
     /// Checks the open profile's PIN and replaces its stored proof with the
@@ -714,7 +695,7 @@ final class AuthService: @unchecked Sendable {
             // A profile chosen meanwhile wins over a late Back.
             requiringNoOpenProfile: true
         )
-        refreshProfileCapabilities()
+        await MainActor.run { SessionConfiguration.shared.seed() }
     }
     #endif
 
@@ -966,7 +947,7 @@ final class AuthService: @unchecked Sendable {
         CardDescriptionTranslation.shared.reset()
         ImageSizeCapability.shared.reset()
         WatchPartySession.shared.leave(forgetRecent: forgetWatchPartyRecent)
-        RequestsFeatureStore.shared.reset()
+        SessionConfiguration.shared.invalidate()
         ShuffleFeatureStore.shared.reset()
         RatingSourcesStore.shared.reset()
         // Theme music and its capability belong to the outgoing profile.

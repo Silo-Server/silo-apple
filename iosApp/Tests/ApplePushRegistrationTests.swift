@@ -549,7 +549,8 @@ final class ApplePushRegistrationTests: XCTestCase {
         XCTAssertNotNil(DeviceApprovalLink(url: approval))
         XCTAssertNotNil(WatchPartyInvitation(url: party))
 
-        for link in [approval, party] {
+        let downloads = try pushLink("silo://downloads")
+        for link in [approval, party, downloads] {
             XCTAssertEqual(admission(link, profileInUse: false), .wait)
             XCTAssertEqual(admission(link, profileInUse: true), .open)
             XCTAssertEqual(admission(link, profileInUse: true, profileID: "profile-b"), .drop)

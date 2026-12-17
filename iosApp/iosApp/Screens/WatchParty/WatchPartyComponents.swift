@@ -1,4 +1,3 @@
-#if os(iOS) || os(tvOS)
 import SwiftUI
 
 extension WatchPartySession {
@@ -134,7 +133,7 @@ struct WatchPartyCodePill: View {
                 .font(.system(size: WatchPartyMetrics.code * 0.8, weight: .medium))
                 .foregroundStyle(isFocused ? Color.black.opacity(0.6) : Color.siloSecondaryText)
         }
-        #if os(iOS)
+        #if !os(tvOS)
         .foregroundStyle(isFocused ? Color.black : Color.siloOnSurface)
         .padding(.horizontal, WatchPartyMetrics.code * 0.75)
         .padding(.vertical, WatchPartyMetrics.code * 0.4)
@@ -401,7 +400,7 @@ struct WatchPartyButtonStyle: ButtonStyle {
     }
 }
 
-#if os(iOS)
+#if !os(tvOS)
 private struct WatchPartyButtonBody: View {
     let configuration: ButtonStyle.Configuration
     let kind: WatchPartyButtonKind
@@ -525,4 +524,3 @@ struct WatchPartyPoster: View {
         .accessibilityHidden(true)
     }
 }
-#endif

@@ -12,6 +12,14 @@ import Foundation
 ///
 /// Coding lives in `APIv2Client+Settings.swift`; setting values decode through
 /// ``SettingsWireCoding`` so their object keys survive verbatim.
+struct SettingsContractRead {
+    let id: UUID
+    let owner: CredentialOwnerSnapshot
+    let context: HTTPRequestIdentity?
+    let task: Task<Void, Never>
+    var callers: [UUID: CheckedContinuation<SettingsCapabilitiesResult, Never>]
+}
+
 extension SiloAPI {
 
     // MARK: Contract
@@ -33,6 +41,43 @@ extension SiloAPI {
     func getContractCapabilities(
         requestIdentity: HTTPRequestIdentity? = nil
     ) async -> SettingsCapabilitiesResult {
+        guard !Task.isCancelled else { return .unavailable }
+        let owner = ownerSnapshot
+        let caller = UUID()
+        let result = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if let i = contractFlights.firstIndex(where: { $0.owner == owner && $0.context == requestIdentity }) {
+                    SessionConfiguration.trace("settings contract joined")
+                    contractFlights[i].callers[caller] = continuation
+                    return
+                }
+                let id = UUID()
+                let task = Task {
+                    SessionConfiguration.trace("settings contract started")
+                    let response = await readContractCapabilities(requestIdentity: requestIdentity)
+                    guard let index = contractFlights.firstIndex(where: { $0.id == id }) else { return }
+                    let completed = contractFlights.remove(at: index)
+                    for waiter in completed.callers.values { waiter.resume(returning: response) }
+                }
+                contractFlights.append(SettingsContractRead(id: id, owner: owner, context: requestIdentity,
+                                                           task: task, callers: [caller: continuation]))
+            }
+        } onCancel: {
+            Task { await self.cancelContractRead(caller) }
+        }
+        return !Task.isCancelled && ownerSnapshot == owner ? result : .unavailable
+    }
+
+    private func cancelContractRead(_ caller: UUID) {
+        guard let index = contractFlights.firstIndex(where: { $0.callers[caller] != nil }) else { return }
+        let waiter = contractFlights[index].callers.removeValue(forKey: caller)
+        if contractFlights[index].callers.isEmpty {
+            contractFlights.remove(at: index).task.cancel()
+        }
+        waiter?.resume(returning: .unavailable)
+    }
+
+    private func readContractCapabilities(requestIdentity: HTTPRequestIdentity?) async -> SettingsCapabilitiesResult {
         do {
             let capabilities = try await apiV2Client.settingsContractCapabilities(
                 expectedIdentity: requestIdentity
@@ -55,8 +100,8 @@ extension SiloAPI {
     /// The server-wide card overlay config: the overlay on/off default and the
     /// optional baseline document for profiles that have not customized.
     /// Needs no profile; the server caches it for 60s.
-    func overlayConfig() async throws -> APIv2OverlayConfig {
-        try await apiV2Client.overlayConfig()
+    func overlayConfig(requestIdentity: HTTPRequestIdentity? = nil) async throws -> APIv2OverlayConfig {
+        try await apiV2Client.overlayConfig(expectedIdentity: requestIdentity)
     }
 
     /// Resolve settings the way the server does, including the scope each

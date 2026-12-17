@@ -147,8 +147,17 @@ struct APIv2Client: Sendable {
     }
 
     /// Account discovery is valid before selecting a household profile.
-    func userLibraries() async throws -> [APIv2UserLibrary] {
-        let collection: APIv2CatalogReadCollection<APIv2UserLibrary> = try await requestGet("/api/v2/user/libraries")
+    func userLibraries(expectedIdentity: HTTPRequestIdentity? = nil) async throws -> [APIv2UserLibrary] {
+        let collection: APIv2CatalogReadCollection<APIv2UserLibrary>
+        if let expectedIdentity {
+            let raw = try await settingsResponse("/api/v2/user/libraries", expectedIdentity: expectedIdentity,
+                                                 profileRequired: true)
+            collection = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(
+                APIv2CatalogReadCollection<APIv2UserLibrary>.self, from: raw.data
+            )
+        } else {
+            collection = try await requestGet("/api/v2/user/libraries")
+        }
         return try collection.completeItems()
     }
 
@@ -252,7 +261,7 @@ struct APIv2Client: Sendable {
     /// longer the captured one. The captured account URL is normalized; a
     /// caller's identity may carry the registry spelling, which HTTPClient
     /// normalizes the same way.
-    private static func requireSettingsIdentity(_ expected: HTTPRequestIdentity?,
+    static func requireSettingsIdentity(_ expected: HTTPRequestIdentity?,
                                                 matches identity: HTTPRequestIdentity?) throws {
         guard let expected else { return }
         let normalizedExpected = HTTPRequestIdentity(
@@ -384,6 +393,11 @@ struct APIv2Client: Sendable {
                     expectedAccount: auth.account, expectedAuth: auth)
             }
         }
+    }
+
+    func profileAvatarCatalog(locale: String) async throws -> ProfileAvatarCatalog {
+        try await householdRequest("GET", path: "/api/v2/profiles/avatar-catalog",
+            query: ["locale": locale], status: 200, namesProfile: false)
     }
 
     func householdProfiles() async throws -> [UserProfile] {
@@ -867,6 +881,35 @@ struct APIv2Client: Sendable {
         return try response.completeItems()
     }
 
+    /// `GET /api/v2/capabilities/unavailable-episodes` reports `available`:
+    /// the server can list a season's fileless episodes. A missing route
+    /// (older servers) throws, which callers read as unavailable.
+    func unavailableEpisodesAvailable() async throws -> Bool {
+        let data = try await settingsRead("/api/v2/capabilities/unavailable-episodes", profileRequired: true)
+        let capability = try HTTPClient.makeJSONDecoder().decode(APIv2UnavailableEpisodesCapability.self, from: data)
+        return capability.state == "available" && capability.allowed != false
+    }
+
+    /// Every listed, dated episode of the season that has no file, aired or
+    /// not, in the season episode list's shape.
+    func catalogUnavailableEpisodes(seasonId: String, libraryId: String? = nil,
+                                    artwork: [String: String] = [:]) async throws -> [APIv2CatalogRead.Episode] {
+        let response: APIv2CatalogReadCollection<APIv2CatalogRead.Episode> = try await catalogRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/unavailable-episodes",
+            query: catalogReadScope(libraryId: libraryId, artwork: artwork))
+        return try response.completeItems()
+    }
+
+    /// What a missing card offers for the season (`requestable` with the
+    /// createRequest body, `requested`, or `none`), and the owner it was
+    /// read for: a Request the card shows goes out for that owner only.
+    func catalogRequestState(seasonId: String, libraryId: String? = nil) async throws -> EpisodeGapSeasonRead {
+        let read: (value: EpisodeGapSeasonRequest, owner: CapturedOrdinaryRequestAuth) = try await catalogOwnedRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/request-state",
+            query: catalogReadScope(libraryId: libraryId, artwork: [:]))
+        return EpisodeGapSeasonRead(answer: read.value, owner: read.owner)
+    }
+
     func catalogEpisodes(seriesId: String, seasonNumber: Int, libraryId: String? = nil,
                          artwork: [String: String] = [:]) async throws -> [APIv2CatalogRead.Episode] {
         guard seasonNumber >= 0 else { throw APIv2Error.invalidCatalogQuery }
@@ -960,6 +1003,13 @@ struct APIv2Client: Sendable {
     }
 
     private func catalogRead<Value: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> Value {
+        try await catalogOwnedRead(path, query: query).value
+    }
+
+    /// A catalog read and the owner it was captured for.
+    private func catalogOwnedRead<Value: Decodable>(
+        _ path: String, query: [String: String] = [:]
+    ) async throws -> (value: Value, owner: CapturedOrdinaryRequestAuth) {
         try await gate()
         guard let auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
             throw HTTPError.requestIdentityChanged
@@ -972,7 +1022,8 @@ struct APIv2Client: Sendable {
             }
         }
         guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
-        return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(Value.self, from: response.data)
+        let value = try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(Value.self, from: response.data)
+        return (value, auth)
     }
 
     // MARK: Active account/device authentication
@@ -1368,7 +1419,8 @@ struct APIv2Client: Sendable {
     /// dispatch gate and owner checks), and `HTTPError.requestIdentityChanged`
     /// or `.authorityChanged` when the request was sent and its outcome
     /// discarded.
-    func ownedRequest(method: String, path: String, body: Data? = nil, contentType: String = "application/json",
+    func ownedRequest(method: String, path: String, query: [String: String] = [:], body: Data? = nil,
+                      contentType: String = "application/json",
                       timeout: HTTPTimeout = .standard,
                       auth: CapturedOrdinaryRequestAuth) async throws -> HTTPRawResponse {
         try await gate()
@@ -1378,7 +1430,7 @@ struct APIv2Client: Sendable {
             let identity = auth.profileId.map { Self.requestIdentity(auth, profile: $0) }
             return try await tokenStore.withOwnerFence(auth) {
                 try await mapErrors {
-                    try await http.requestData(method: method, path: path, body: body, contentType: contentType,
+                    try await http.requestData(method: method, path: path, query: query, body: body, contentType: contentType,
                         headers: auth.profileId == nil ? ["X-Profile-Id": ""] : [:], timeout: timeout,
                         requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth,
                         dispatchRecord: dispatch)
@@ -1488,4 +1540,10 @@ struct APIv2Client: Sendable {
             throw APIv2Error.httpStatus(statusCode)
         }
     }
+}
+
+/// `GET /api/v2/capabilities/unavailable-episodes`.
+private struct APIv2UnavailableEpisodesCapability: Decodable {
+    let state: String
+    let allowed: Bool?
 }

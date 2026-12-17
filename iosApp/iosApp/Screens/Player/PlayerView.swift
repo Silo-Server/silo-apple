@@ -58,7 +58,6 @@ struct PlayerView: View {
     private let controlReceiver = TVControlReceiver.shared
     @State private var remoteIdentityNotice: RemotePlaybackIdentityManager.ActiveIdentity?
     @State private var isTimelinePreviewVisible = false
-    @State private var timelineSelectionRequest: UUID?
     @State private var timelinePreviewHideTask: Task<Void, Never>?
     /// The buffering pill's buttons. Owned here because the pill is drawn at
     /// the notice position; `TVPlayerControls` applies its focus rules.
@@ -70,9 +69,6 @@ struct PlayerView: View {
     /// `TVPlayerControls`' explicit timeline scrub, which takes the buffering
     /// pill out of the focus graph.
     @State private var isTimelineScrubbing = false
-    /// The player menu's last-used tab. Kept here, not in `TVPlayerControls`,
-    /// because a hold seek unmounts the controls and would reset it.
-    @State private var activeHUDTab: TVPlayerInfoHUD.Tab = .info
     #endif
 
     init(
@@ -149,7 +145,9 @@ struct PlayerView: View {
         }
         .overlay(alignment: .top) {
             ZStack(alignment: .top) {
-                if let error = viewModel.error {
+                if let countdown = partyCountdown, viewModel.error == nil {
+                    WatchPartyCountdownView(session: .shared, transition: countdown)
+                } else if let error = viewModel.error {
                     errorView(error)
                         #if os(iOS)
                         // Centred in the player rather than pinned to the top
@@ -171,9 +169,8 @@ struct PlayerView: View {
                         //
                         // Two modes:
                         //   • Not in seek mode: Tap Left/Right = quick skip,
-                        //     Tap Down = open the player menu, Tap Up = reveal the
-                        //     full transport HUD, Tap Select = pause and
-                        //     enter the focused timeline,
+                        //     Tap Down = show Info, Up or Select = reveal
+                        //     the transport controls without pausing,
                         //     Hold Left/Right = enter seek mode.
                         //   • In seek mode: Tap Left/Right = adjust rate along
                         //     the signed ladder, Tap Select = commit + exit,
@@ -189,8 +186,7 @@ struct PlayerView: View {
                         // of skipping.
                         // Never while the HUD is presented: the sink and the HUD's
                         // focus graph would be two owners for the same presses
-                        // (docs/tvos-focus.md), and the sink's Down handler
-                        // force-switches the HUD tab underneath the user.
+                        // (docs/tvos-focus.md).
                         if !viewModel.isStartingPlayback && !viewModel.isHUDPresented &&
                             (!viewModel.showControls || viewModel.isHoldSeeking) {
                             TVPressCaptureView(
@@ -205,7 +201,7 @@ struct PlayerView: View {
                                         switch direction {
                                         case .left:  viewModel.skipBackward()
                                         case .right: viewModel.skipForward()
-                                        case .down:  viewModel.openInfoHUD()
+                                        case .down:  viewModel.openHUD(.info)
                                         case .up:    viewModel.revealControls()
                                         }
                                     }
@@ -230,25 +226,7 @@ struct PlayerView: View {
                                     scheduleTimelinePreviewHide()
                                 },
                                 onSelect: {
-                                    if viewModel.isHoldSeeking {
-                                        viewModel.commitHoldSeek()
-                                    } else if viewModel.showBufferingPill {
-                                        // Never up together with the intro
-                                        // pill: the controller holds one back.
-                                        selectBufferingTarget()
-                                    } else if viewModel.showIntroSkip {
-                                        viewModel.selectIntroSkipPrompt()
-                                    } else if viewModel.showSegmentSkip {
-                                        // After the intro pill, which the
-                                        // recap/credits pill waits for.
-                                        viewModel.skipCurrentSegment()
-                                    } else if viewModel.isPlaying {
-                                        hideTimelinePreview(immediately: true)
-                                        viewModel.pauseForTimelineSelection()
-                                        timelineSelectionRequest = UUID()
-                                    } else {
-                                        viewModel.revealControls()
-                                    }
+                                    viewModel.handleTVSelect(selectBufferingTarget: selectBufferingTarget)
                                 }
                             )
                             .ignoresSafeArea()
@@ -279,10 +257,8 @@ struct PlayerView: View {
                             TVPlayerControls(
                                 viewModel: viewModel,
                                 showsTimelinePreview: isTimelinePreviewVisible,
-                                timelineSelectionRequest: timelineSelectionRequest,
                                 bufferingPillFocus: $focusedBufferingAction,
                                 showsCornerCapsule: showsWatchPartySyncCapsule,
-                                activeHUDTab: $activeHUDTab,
                                 onTimelineScrubbingChange: { isTimelineScrubbing = $0 },
                                 onDismiss: { dismissPlayer() }
                             )
@@ -345,9 +321,8 @@ struct PlayerView: View {
                     remotePlaybackTransitionOverlay
                     #endif
                     #if os(tvOS)
-                    // Below the player menu's panel while it is open, so the
-                    // pill never covers its tabs.
-                    PlayerNoticeStack(pillMinY: viewModel.isHUDPresented ? Self.playerMenuPanelBottom : SiloTheme.safePadding) {
+                    // Keep the pill below Info while it is open.
+                    PlayerNoticeStack(pillMinY: showsInfoPanel ? Self.playerMenuPanelBottom : SiloTheme.safePadding) {
                         if let identity = remoteIdentityNotice {
                             RemotePlaybackIdentityNotice(identity: identity)
                                 .transition(.opacity)
@@ -356,6 +331,7 @@ struct PlayerView: View {
                         }
                         tvBufferingPill
                     }
+                    .padding(.trailing, trailingMenuClearance)
                     // Slides in, and out when its timer runs out; an answer
                     // takes it down at once (see `selectBufferingPrimary`).
                     .animation(.easeOut(duration: 0.2), value: viewModel.showBufferingPill)
@@ -387,6 +363,9 @@ struct PlayerView: View {
                     #endif
 
                     loadingSpinner
+                    if watchPartyContext != nil, let activity = WatchPartySession.shared.activity {
+                        WatchPartyActivityView(activity: activity)
+                    }
 
                     // A party wait names its reason in the corner. The buffering
                     // pill, which already says playback is buffering, takes its
@@ -436,7 +415,9 @@ struct PlayerView: View {
         // Physical Play/Pause on the Siri remote always toggles playback
         // and brings the transport bar back.
         .onPlayPauseCommand {
-            if viewModel.showNextUpScreen {
+            if let countdown = partyCountdown {
+                WatchPartySession.shared.advance(countdown, playNow: true)
+            } else if viewModel.showNextUpScreen {
                 viewModel.playNextEpisodeNow()
             } else {
                 viewModel.togglePlayPause()
@@ -449,7 +430,12 @@ struct PlayerView: View {
         // `onExitCommand` handles the common case where focus is inside
         // it; this fallback keeps the user from getting stuck.
         .onExitCommand {
-            if viewModel.showNextUpScreen {
+            if let countdown = partyCountdown, WatchPartySession.shared.room?.selfCanManageRoom == true,
+               WatchPartySession.shared.room?.upNext != nil {
+                WatchPartySession.shared.advance(countdown, playNow: false)
+            } else if partyCountdown != nil {
+                dismissPlayer()
+            } else if viewModel.showNextUpScreen {
                 if !viewModel.keepWatchingCurrentEpisode() {
                     dismissPlayer()
                 }
@@ -658,6 +644,11 @@ struct PlayerView: View {
         .preferredColorScheme(.dark)
     }
 
+    private var partyCountdown: WatchPartyUpNext? {
+        guard let watchPartyContext, watchPartyContext == WatchPartySession.shared.playbackContext else { return nil }
+        return WatchPartySession.shared.countdown
+    }
+
     private func dismissPlayer() {
         if watchPartyContext != nil, WatchPartySession.shared.isEngaged, viewModel.remoteDismissToken == nil {
             showsPartyPanel = true
@@ -850,7 +841,8 @@ struct PlayerView: View {
             #else
             if showsLoadingSpinner {
                 PlayerLoadingSpinner()
-                    .padding(.top, viewModel.isHUDPresented ? Self.playerMenuPanelBottom : 0)
+                    .padding(.top, showsInfoPanel ? Self.playerMenuPanelBottom : 0)
+                    .padding(.trailing, trailingMenuClearance)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .ignoresSafeArea()
                     .transition(.opacity)
@@ -903,8 +895,7 @@ struct PlayerView: View {
     /// the transport up it is ordinary buttons in the native focus graph, and
     /// Down moves on to the scrubber while its timer runs. It also leaves the
     /// graph during a timeline scrub, so a drag that drifts upward cannot land
-    /// here and cancel the scrub, and while the player menu, whose focus graph
-    /// owns the top of the screen, is open.
+    /// here and cancel the scrub, and while a player menu owns focus.
     private var bufferingPillTakesFocus: Bool {
         viewModel.showControls && !viewModel.isStartingPlayback && !viewModel.isHUDPresented &&
             !viewModel.isHoldSeeking && !isTimelineScrubbing
@@ -976,8 +967,13 @@ struct PlayerView: View {
     #endif
 
     #if os(tvOS)
-    /// Where the open player menu's panel ends. The buffering pill and the
-    /// subtitle-sync card sit below it so they never cover its tabs.
+    private var showsInfoPanel: Bool { viewModel.showsTVInfo }
+
+    private var trailingMenuClearance: CGFloat {
+        viewModel.isHUDPresented && viewModel.tvPlaybackDetail == nil ? viewModel.tvMenu.trailingClearance : 0
+    }
+
+    /// Only Info occupies the top of the screen.
     private static let playerMenuPanelBottom: CGFloat = 560
     #else
     /// Where the top bar ends while it shows: two rows in portrait, one in
@@ -996,11 +992,10 @@ struct PlayerView: View {
     private var subtitleSyncIndicator: some View {
         if let notice = viewModel.subtitleSync.notice {
             #if os(tvOS)
-            // Below the player menu's panel while it is open, so the card
-            // never covers its Options column.
+            // Keep sync progress clear of Info.
             SubtitleSyncIndicator(notice: notice)
-                .padding(.top, viewModel.isHUDPresented ? Self.playerMenuPanelBottom : 60)
-                .padding(.trailing, 80)
+                .padding(.top, showsInfoPanel ? Self.playerMenuPanelBottom : 60)
+                .padding(.trailing, 80 + trailingMenuClearance)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .transition(.opacity)
             #else

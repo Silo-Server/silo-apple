@@ -6,6 +6,16 @@ import XCTest
 
 @MainActor
 final class PhoneEpisodeRailLayoutTests: XCTestCase {
+    func testSwitchingSeasonsDuringAFoldSelectsTheNewCurrentEpisode() {
+        let stack = "gap-run:s2e1"
+        XCTAssertEqual(PhoneEpisodeRailLayout.replacement(
+            in: ["s3e1", "s3e2"], visible: stack, current: "s3e2", foldingTo: stack
+        ), .replace("s3e2"))
+        XCTAssertEqual(PhoneEpisodeRailLayout.replacement(
+            in: ["s3e1", "s3e2"], visible: stack, current: "s2e5", foldingTo: stack
+        ), .replace("s3e1"))
+    }
+
     func testTrailingMarginLetsLastCardReachLeadingEdge() {
         // 390pt iPhone rail, 16pt leading margin, 240pt cards.
         XCTAssertEqual(
