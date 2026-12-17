@@ -2,15 +2,24 @@ import Foundation
 
 /// One connection serves the foreground session. A mounted Home consumes
 /// watch-state invalidations without owning the lifetime of the socket.
+/// Settings' Not interested list observes the same invalidations, narrowed
+/// to the `not_interested` change.
 @MainActor
 enum HomeWatchStateRealtime {
     private nonisolated static let wireProtocol = "silo.events.v2"
     private static let changed = Notification.Name("silo.watchStateInvalidated")
+    /// The event's `Frame.Change`; absent when a new subscription starts.
+    private static let changeKey = "change"
 
-    static func observe(onChange: () -> Void) async {
-        for await _ in NotificationCenter.default.notifications(named: changed) {
+    /// `changes` narrows the events to those `user_state.changed` kinds
+    /// (`data.change`); nil passes every one. `onChange` gets the event's
+    /// data, or nil when a new subscription starts and may have missed some.
+    static func observe(changes: Set<String>? = nil, onChange: (Frame.Change?) -> Void) async {
+        for await note in NotificationCenter.default.notifications(named: changed) {
             guard !Task.isCancelled else { break }
-            onChange()
+            let change = note.userInfo?[changeKey] as? Frame.Change
+            if let change, !change.matches(changes) { continue }
+            onChange(change)
         }
     }
 
@@ -19,7 +28,21 @@ enum HomeWatchStateRealtime {
             let profileID: String?
             let key: String?
             let scope: String?
-            enum CodingKeys: String, CodingKey { case profileID = "profile_id", key, scope }
+            let change: String?
+            let contentID: String?
+            /// Present with change `not_interested`: the title's new state.
+            let notInterested: Bool?
+            enum CodingKeys: String, CodingKey {
+                case profileID = "profile_id", key, scope, change
+                case contentID = "content_id"
+                case notInterested = "not_interested"
+            }
+
+            /// Whether this is one of `changes`; nil matches every change.
+            func matches(_ changes: Set<String>?) -> Bool {
+                guard let changes else { return true }
+                return change.map(changes.contains) == true
+            }
         }
         let type: String
         let requiredAction: String?
@@ -34,9 +57,10 @@ enum HomeWatchStateRealtime {
             case requiredAction = "required_action"
         }
 
-        func isWatchStateChange(profileID: String) -> Bool {
-            type == "event" && channel == "user_state" && event == "user_state.changed"
-                && data?.profileID == profileID
+        func isWatchStateChange(profileID: String, changes: Set<String>? = nil) -> Bool {
+            guard type == "event", channel == "user_state", event == "user_state.changed",
+                  let data, data.profileID == profileID else { return false }
+            return data.matches(changes)
         }
 
         func setting(profileID: String) -> SettingKey? {
@@ -156,7 +180,7 @@ enum HomeWatchStateRealtime {
                     if recent.count > 256 { recent.removeFirst() }
                 }
                 if frame.isWatchStateChange(profileID: profile) {
-                    NotificationCenter.default.post(name: changed, object: nil)
+                    NotificationCenter.default.post(name: changed, object: nil, userInfo: frame.data.map { [changeKey: $0] })
                 } else if let key = frame.setting(profileID: profile) {
                     configuration.invalidateSettings(keys: [key])
                 }

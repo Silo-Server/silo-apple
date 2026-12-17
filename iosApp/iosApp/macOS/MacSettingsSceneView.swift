@@ -21,6 +21,7 @@ struct MacSettingsSceneView: View {
     @State private var viewModel = SettingsViewModel()
     @State private var accountSignIn = AccountSignInModel.live()
     @State private var downloadManager = DownloadManager.shared
+    @State private var notInterestedSession: SessionKey?
 
     private struct SessionKey: Equatable, Hashable {
         let isAuthenticated: Bool
@@ -34,6 +35,7 @@ struct MacSettingsSceneView: View {
     private enum Pane: Hashable {
         case general
         case interface
+        case notInterested
         case playback
         case subtitles
         case downloads
@@ -43,7 +45,7 @@ struct MacSettingsSceneView: View {
         var requiresSession: Bool {
             switch self {
             case .general, .about: false
-            case .interface, .playback, .subtitles, .downloads, .accounts: true
+            case .interface, .notInterested, .playback, .subtitles, .downloads, .accounts: true
             }
         }
     }
@@ -87,6 +89,17 @@ struct MacSettingsSceneView: View {
                     .id(sessionKey)
                 } label: {
                     Label(.settingsInterfaceTitle, systemImage: "rectangle.3.group")
+                }
+
+                if notInterestedSession == sessionKey {
+                    Tab(value: Pane.notInterested) {
+                        NavigationStack {
+                            NotInterestedSettingsView()
+                        }
+                        .id(sessionKey)
+                    } label: {
+                        Label(.settingsNotInterestedTitle, systemImage: "hand.thumbsdown")
+                    }
                 }
 
                 Tab(value: Pane.playback) {
@@ -172,6 +185,19 @@ struct MacSettingsSceneView: View {
             if router.authState == .needsProfile {
                 bringMainWindowForward()
             }
+        }
+        .task(id: sessionKey) { [key = sessionKey] in
+            if key != notInterestedSession { notInterestedSession = nil }
+            // A read sent while dispatch is held would go unanswered, and
+            // nothing asks again until the session changes.
+            guard key.isAuthenticated, !key.switching,
+                  await HTTPClient.shared.waitForRequestDispatchOpen(),
+                  let supported = await SiloAPI.shared.notInterestedListSupported(),
+                  !Task.isCancelled, key == sessionKey else { return }
+            notInterestedSession = supported ? key : nil
+        }
+        .onChange(of: notInterestedSession == sessionKey) { _, visible in
+            if !visible, selectedPane == .notInterested { selectedPane = .general }
         }
         .task(id: sessionKey) {
             let freshSettings = SettingsViewModel()
