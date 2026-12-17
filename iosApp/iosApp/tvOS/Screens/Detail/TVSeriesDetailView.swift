@@ -1054,6 +1054,7 @@ struct TVSeriesDetailView: View {
     }
 
     private enum MoreAction: String {
+        case requestOptions
         case episodeWatched, watched, seriesWatched, watchParty, shuffleSeason, shuffleSeries,
             favorite, translate, notInterested
     }
@@ -1211,6 +1212,13 @@ struct TVSeriesDetailView: View {
                     systemImage: isFavorite ? "heart.fill" : "heart",
                     startsSection: true
                 ))
+                if detail.requestOptionsRoute != nil {
+                    items.append(TVActionPopoverItem(
+                        id: MoreAction.requestOptions.rawValue,
+                        title: AppLanguage.string(RequestOptionsView.title, locale: locale),
+                        systemImage: "slider.horizontal.3"
+                    ))
+                }
                 items.append(TVAddToCollectionMenu.item(model: collectionsModel, locale: locale))
                 if onTranslateDescription != nil, heroGap == nil {
                     items.append(TVActionPopoverItem(
@@ -1244,6 +1252,8 @@ struct TVSeriesDetailView: View {
                     if let selectedSeason { setSeasonWatched(selectedSeason) }
                 case .seriesWatched:
                     toggleSeriesWatched()
+                case .requestOptions:
+                    if let route = detail.requestOptionsRoute { partyRouter.navigate(to: route) }
                 case .watchParty:
                     if let episode = menuEpisode {
                         WatchPartyEntry.open(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload (D44)

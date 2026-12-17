@@ -108,6 +108,10 @@ struct RequestsFeatureStatus: Decodable {
     /// viewer can ask to hear when someone else's request lands. Absent on
     /// older servers, which reads as unsupported.
     var followSupported: Bool? = nil
+    var requestOptionsSupported: Bool? = nil
+    var requestVersionsSupported: Bool? = nil
+    var requestSelectionsSupported: Bool? = nil
+    var seasonRequestsSupported: Bool? = nil
     /// The server offers `DELETE /api/v2/requests/{id}`, so a viewer can
     /// remove their own failed request. Absent on older servers, which
     /// reads as unsupported.
@@ -233,6 +237,7 @@ struct RequestMediaDetail: Codable {
     let contentRating: String?
     let numberOfSeasons: Int?
     let numberOfEpisodes: Int?
+    var seasons: [RequestSeason]? = nil
     let networks: [String]?
     let director: String?
     let creators: [String]?
@@ -241,6 +246,11 @@ struct RequestMediaDetail: Codable {
     let libraryContentId: String?
     /// Mutable so a follow toggle can patch the viewer's state in place.
     var request: RequestState
+
+    var requestableSeasons: [RequestSeason] {
+        guard mediaType == .series, request.requestable else { return [] }
+        return (seasons ?? []).filter { !$0.requested && $0.availability != "available" }
+    }
 }
 
 // MARK: - Request records
@@ -249,6 +259,8 @@ struct RequestMediaDetail: Codable {
 /// quality; a request fans out to one target per resolved quality.
 struct RequestTarget: Codable, Hashable {
     let quality: String?
+    var variant: String? = nil
+    var closed: Bool? = nil
     let status: RequestStatus
     let lastError: String?
 }
@@ -282,6 +294,29 @@ struct MediaRequest: Codable, Identifiable, Hashable {
     var requestedByUserId: String? = nil
     var requestedByProfileId: String? = nil
 
+    var canWithdrawPrepared: Bool? = nil
+    var requestedVersion: String? = nil
+    var includedVersions: [String]? = nil
+    var options: [SavedRequestOption]? = nil
+    var seasons: [Int]? = nil
+    var outcomeReason: String? = nil
+
+    var wasClosed: Bool {
+        outcome == .cancelled && targets?.contains { $0.closed == true } == true
+    }
+
+    var hasRequestingProfile: Bool { requestedByProfileId?.isEmpty == false }
+
+    func canWithdraw(profileId: String?) -> Bool {
+        guard outcome == .active, !hasRequestingProfile || requestedByProfileId == profileId else { return false }
+        switch status {
+        case .pending: return true
+        case .queued: return canWithdrawPrepared == true
+        // Only a fresh selection can report whether dispatch holds an approved request.
+        default: return false
+        }
+    }
+
     /// Mirrors the server's rule for removing a failed request: it failed
     /// and delivered nothing. One that delivered a quality before failing
     /// stays as the record of that copy.
@@ -308,6 +343,16 @@ struct CreateRequestInput: Codable, Equatable {
     var seasons: [Int]? = nil
     /// Only season cards carry a catalog target for the server to recheck.
     var catalogSeasonId: String? = nil
+    var intent: RequestIntent?
+    var optionsOffer: String?
+    var options: [String: String]?
+
+    mutating func apply(_ settings: RequestSettings, seasons: [Int]) {
+        self.seasons = seasons.isEmpty ? nil : seasons
+        intent = settings.intent
+        optionsOffer = settings.optionsOffer
+        options = settings.options
+    }
 }
 
 extension CreateRequestInput {

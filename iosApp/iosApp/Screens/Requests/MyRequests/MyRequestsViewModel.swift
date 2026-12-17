@@ -84,7 +84,7 @@ final class MyRequestsViewModel {
     /// Whether the row may offer cancel: the request can still be withdrawn,
     /// and `canAct` holds.
     func canCancel(_ request: MediaRequest) -> Bool {
-        RequestDisplayState(record: request).isCancelable && canAct(request)
+        request.canWithdraw(profileId: AuthService.shared.profileId) && canAct(request)
     }
 
     /// Whether the row may offer remove: the server supports it, the request
@@ -109,10 +109,12 @@ final class MyRequestsViewModel {
     /// whether the read succeeded. The bus patches that list on success, so
     /// it runs only to settle an uncertain cancel.
     func cancel(_ request: MediaRequest, refresh: (() async -> Bool)? = nil) async {
-        guard let token = begin(request) else { return }
+        guard canCancel(request), let token = begin(request) else { return }
         defer { release(token) }
         do {
-            let updated = try await api.cancelRequest(id: request.id)
+            // Profileless requests belong to the account, so only the request endpoint accepts them.
+            let selection = request.hasRequestingProfile && RequestsFeatureStore.shared.selectionsSupported
+            let updated = try await api.cancelRequest(id: request.id, selection: selection)
             RequestsEventBus.shared.publish(updated)
             if refresh == nil { await load() }
         } catch where RequestMutationFailure.isUncertain(error) {

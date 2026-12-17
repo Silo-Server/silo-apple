@@ -201,7 +201,198 @@ final class RequestsV2Tests: XCTestCase {
         }
     }
 
+    func testScopedVersionUsesMatchingOfferForIntentAndSettings() async throws {
+        let (api, _) = try await client()
+        stub.reply(200, #"""
+        {"offer":"","options":[],"upgrade":true,"versions":[{"version":"both","requires_approval":true,
+         "offer":"series-2-4","options":[{"key":"profile","label":"Quality","default":"high","choices":[{"value":"high","label":"HD"}]}]}]}
+        """#)
+        let offer = try await api.requestOptions(mediaType: .series, tmdbId: 949, seasons: [2, 4])
+        XCTAssertEqual(stub.requests.first?.query["seasons"], "2,4")
+        XCTAssertEqual(stub.requests.first?.path, "/api/v2/requests/options/series/949")
+        let settings = try XCTUnwrap(offer.settings(version: "both"))
+        var input = heatInput(.series)
+        input.apply(settings, seasons: [2, 4])
+        stub.reply(201, Self.record)
+        _ = try await api.createRequest(input)
+        let data = try XCTUnwrap(stub.requests.last?.body)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(body["seasons"] as? [Int], [2, 4])
+        XCTAssertEqual(body["options_offer"] as? String, "series-2-4")
+        XCTAssertEqual(body["options"] as? [String: String], ["profile": "high"])
+        let intent = try XCTUnwrap(body["intent"] as? [String: Any])
+        XCTAssertEqual(intent["selection"] as? String, "both")
+        XCTAssertEqual(intent["offer"] as? String, "series-2-4")
+        XCTAssertEqual(intent["version"] as? Int, 1)
+    }
+
     // MARK: Mutations
+
+    @MainActor
+    func testPlayableSeriesKeepsPlaybackAndOffersMissingSeasonsWithoutAVersionGrant() async throws {
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let features = RequestsFeatureStore(api: api)
+        stub.reply(200, #"""
+        {"requests_enabled":true,"state":"available","allowed":true,
+         "season_requests_supported":true,"request_selections_supported":true}
+        """#)
+        await features.refresh()
+        let model = RequestDetailViewModel(mediaType: .series, tmdbId: 8, api: api,
+                                           cache: RequestDetailCache(), features: features)
+        stub.sequence([
+            .json(200, #"""
+            {"media_type":"series","tmdb_id":8,"title":"Test","availability":"available","library_content_id":"series-8",
+             "request":{"requestable":true},"seasons":[
+               {"season_number":1,"availability":"available","requested":false},
+               {"season_number":2,"availability":"missing","requested":false}]}
+            """#),
+            .json(200, #"{"offer":"","options":[]}"#),
+            .json(200, #"{"items":[]}"#),
+        ])
+        await model.load()
+        XCTAssertEqual(model.primaryAction, .openInLibrary(contentId: "series-8"))
+        XCTAssertTrue(model.canShowOptions)
+        XCTAssertTrue(model.canRequestFromOptions)
+    }
+
+    @MainActor
+    func testUpcomingSeasonCanLoadSettingsAfterTitleOfferConflicts() async throws {
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let features = RequestsFeatureStore(api: api)
+        stub.reply(200, #"""
+        {"requests_enabled":true,"state":"available","allowed":true,
+         "season_requests_supported":true,"request_options_supported":true,"request_selections_supported":true}
+        """#)
+        await features.refresh()
+        let model = RequestDetailViewModel(mediaType: .series, tmdbId: 8, api: api,
+                                           cache: RequestDetailCache(), features: features)
+        stub.sequence([
+            .json(200, #"""
+            {"media_type":"series","tmdb_id":8,"title":"Test","availability":"available","library_content_id":"series-8",
+             "request":{"requestable":true},"seasons":[
+               {"season_number":1,"availability":"available","requested":false},
+               {"season_number":2,"availability":"missing","requested":false}]}
+            """#),
+            .json(409, Self.problem("conflict", 409, "Already available")),
+            .json(200, #"{"items":[]}"#),
+            .json(200, #"{"offer":"upcoming","options":[]}"#),
+        ])
+        await model.load()
+        XCTAssertFalse(model.offerFailed)
+        XCTAssertEqual(model.primaryAction, .openInLibrary(contentId: "series-8"))
+        XCTAssertTrue(model.canShowOptions)
+        XCTAssertEqual(model.detail?.requestableSeasons.map(\.seasonNumber), [2])
+        var draft = try XCTUnwrap(model.initialDraft)
+        XCTAssertNil(draft.settings)
+        draft.selectSeasons([2])
+        XCTAssertNil(draft.settings)
+        let scoped = try await model.readOptions(seasons: draft.seasons, editing: nil)
+        draft.install(scoped, for: [2])
+        XCTAssertEqual(draft.settings?.optionsOffer, "upcoming")
+        XCTAssertEqual(stub.requests.last?.query, ["seasons": "2"])
+        XCTAssertTrue(stub.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @MainActor
+    func testLostPendingEditWaitsForItsOwnRecordBeforeClearingWarning() async throws {
+        let defaults = SharedDefaults.shared
+        let savedProfile = defaults.string(forKey: SharedStorage.profileIdKey)
+        defaults.set("profile-one", forKey: SharedStorage.profileIdKey)
+        defer { defaults.set(savedProfile, forKey: SharedStorage.profileIdKey) }
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let features = RequestsFeatureStore(api: api)
+        stub.reply(200, #"{"requests_enabled":true,"state":"available","allowed":true,"request_options_supported":true}"#)
+        await features.refresh()
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+            cache: RequestDetailCache(), features: features)
+        let mine = Self.record.replacingOccurrences(of: #""targets":[]"#, with: #""requested_by_profile_id":"profile-one","targets":[]"#)
+        let list = #"{"items":[\#(mine)]}"#
+        let offer = #"{"offer":"first","options":[]}"#
+        stub.sequence([
+            .json(200, Self.detail), .json(200, offer), .json(200, list),
+            .failure(URLError(.networkConnectionLost)),
+            .json(200, Self.detail), .json(200, offer), .failure(URLError(.notConnectedToInternet)),
+            .json(200, Self.detail), .json(200, offer), .json(200, #"{"items":[]}"#),
+            .json(200, Self.detail), .json(200, offer), .json(200, list),
+        ])
+        await model.load()
+        let pending = try XCTUnwrap(model.titleRecords.first)
+        XCTAssertTrue(model.canEdit(pending))
+        let settings = RequestSettings(optionsOffer: "changed", options: ["folder": "home"], intent: nil)
+        await model.submit(settings: settings, seasons: [], editing: pending.id)
+        XCTAssertTrue(model.isSubmissionUnconfirmed)
+        XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedSubmitMessage)
+        await model.load()
+        XCTAssertTrue(model.isSubmissionUnconfirmed)
+        await model.load()
+        XCTAssertFalse(model.isSubmissionUnconfirmed)
+        XCTAssertNil(model.actionErrorMessage)
+        XCTAssertEqual(stub.requests.filter { $0.method == "POST" }.count, 1)
+    }
+
+    @MainActor
+    func testOneTapUsesDefaultsOnceAndExpiredChoicesRequireConfirmation() async throws {
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let features = RequestsFeatureStore(api: api)
+        stub.reply(200, #"{"requests_enabled":true,"state":"available","allowed":true,"request_options_supported":true}"#)
+        await features.refresh()
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+            cache: RequestDetailCache(), features: features)
+        let original = #"{"offer":"first","options":[{"key":"folder","label":"Location","default":"home","choices":[{"value":"home","label":"Home"}]}]}"#
+        stub.sequence([
+            .json(200, Self.detail), .json(200, original), .json(200, #"{"items":[]}"#),
+            .json(422, Self.problem("validation_failed", 422, "Expired")),
+            .json(200, Self.detail), .json(200, #"{"offer":"new","options":[]}"#), .json(200, #"{"items":[]}"#),
+        ])
+        await model.load()
+        await model.submitRequest()
+        XCTAssertTrue(model.showsOptions)
+        XCTAssertEqual(model.offer?.offer, "new")
+        await model.submitRequest()
+        let writes = stub.requests.filter { $0.method == "POST" }
+        XCTAssertEqual(writes.count, 1)
+        let data = try XCTUnwrap(writes.first?.body)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(body["options_offer"] as? String, "first")
+        XCTAssertEqual(body["options"] as? [String: String], ["folder": "home"])
+        XCTAssertNil(body["intent"])
+    }
+
+    @MainActor
+    func testAccountResetInvalidatesAnOpenRequestForm() async throws {
+        let (model, features) = try await followModel(detail: Self.detail)
+        features.reset()
+        await model.submitRequest()
+        XCTAssertTrue(stub.requests.isEmpty)
+    }
+
+    @MainActor
+    func testProfilelessCancellationUsesAccountEndpoint() async throws {
+        addTeardownBlock { @MainActor in RequestsEventBus.shared.reset() }
+        let model = try await myRequestsModel()
+        let record = try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(Self.record.utf8))
+        stub.sequence([.json(200, Self.record), .json(200, #"{"items":[]}"#)])
+        await model.cancel(record)
+        XCTAssertEqual(stub.requests.first?.path, "/api/v2/requests/request-one/cancel")
+    }
+
+    func testSelectionMutationsAddressOnlyTheChosenRequest() async throws {
+        let (api, _) = try await client()
+        stub.sequence([Self.noContent, Self.noContent, .json(200, Self.record)])
+        try await api.followRequestSelection(id: "one", following: true)
+        try await api.followRequestSelection(id: "one", following: false)
+        _ = try await api.cancelRequest(id: "two", reason: nil, selection: true)
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "DELETE", "POST"])
+        XCTAssertEqual(stub.requestedPaths, [
+            "/api/v2/requests/selections/one/follow",
+            "/api/v2/requests/selections/one/follow",
+            "/api/v2/requests/selections/two/cancel",
+        ])
+    }
 
     func testSeasonCardMutationsPreserveTheCatalogSeason() async throws {
         let (api, _) = try await client()
@@ -471,7 +662,8 @@ final class RequestsV2Tests: XCTestCase {
     func testUncertainCreateHoldsTheActionUntilAFreshRead() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: RequestDetailCache())
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+                                           cache: RequestDetailCache(), features: RequestsFeatureStore(api: api))
         stub.sequence([
             .json(200, Self.detail),
             .json(200, #"{"items":[]}"#),
@@ -499,7 +691,8 @@ final class RequestsV2Tests: XCTestCase {
     func testDetailOpensTheLibraryOnlyWithoutAnActiveRequest() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let model = RequestDetailViewModel(mediaType: .series, tmdbId: 1399, api: api, cache: RequestDetailCache())
+        let model = RequestDetailViewModel(mediaType: .series, tmdbId: 1399, api: api,
+                                           cache: RequestDetailCache(), features: RequestsFeatureStore(api: api))
         // A title in the library, with the given request state.
         func inLibrary(_ request: String) -> String {
             Self.detail
@@ -531,7 +724,8 @@ final class RequestsV2Tests: XCTestCase {
     func testFinishedDownloadTheTitleAnnotationMissedIsNotRequestableAgain() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: RequestDetailCache())
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+                                           cache: RequestDetailCache(), features: RequestsFeatureStore(api: api))
         // The title reads as requestable, but the user's own request has
         // finished downloading and waits on the library.
         let downloaded = Self.record
@@ -550,7 +744,8 @@ final class RequestsV2Tests: XCTestCase {
     func testAFailedRequestIsTheStatusAndTheActionReadsRequestAgain() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: RequestDetailCache())
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+                                           cache: RequestDetailCache(), features: RequestsFeatureStore(api: api))
         // The server calls the title requestable again: the user's request
         // failed, so it no longer blocks a new one.
         let failed = Self.record
@@ -569,7 +764,8 @@ final class RequestsV2Tests: XCTestCase {
     func testUncertainCancelOnTheDetailPageIsNeverResent() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: RequestDetailCache())
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+                                           cache: RequestDetailCache(), features: RequestsFeatureStore(api: api))
         let pendingDetail = Self.detail.replacingOccurrences(of: #""request":{"requestable":true}"#,
             with: #""request":{"requestable":false,"status":"pending","reason":"already_requested","request_id":"request-one"}"#)
         stub.sequence([
@@ -941,7 +1137,8 @@ final class RequestsV2Tests: XCTestCase {
     func testCreateInterruptedByAnOwnerChangeHoldsWithoutReReading() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: RequestDetailCache())
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+                                           cache: RequestDetailCache(), features: RequestsFeatureStore(api: api))
         stub.reply(200, Self.detail)
         await model.load()
         XCTAssertEqual(model.primaryAction, .request)
@@ -977,7 +1174,8 @@ final class RequestsV2Tests: XCTestCase {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
         let cache = RequestDetailCache()
-        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+                                           cache: cache, features: RequestsFeatureStore(api: api))
         // Declined, requested again, then that second request cancelled.
         let declined = Self.record("declined", outcome: "declined", createdAt: "2026-01-02T03:04:05.000Z")
         let cancelled = Self.record("cancelled", outcome: "cancelled", createdAt: "2026-02-02T03:04:05.000Z")
@@ -996,7 +1194,8 @@ final class RequestsV2Tests: XCTestCase {
     func testAnOldFailureDoesNotOverrideATitleNowInTheLibrary() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: RequestDetailCache())
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+                                           cache: RequestDetailCache(), features: RequestsFeatureStore(api: api))
         let inLibrary = Self.detail
             .replacingOccurrences(of: #""availability":"missing""#,
                 with: #""availability":"available","library_content_id":"movie-1""#)
@@ -1032,7 +1231,8 @@ final class RequestsV2Tests: XCTestCase {
             with: #""request":{"requestable":false,"status":"pending","reason":"already_requested"}"#)
         stub.reply(path: "/api/v2/requests/detail/movie/949", 200, requestedBySomeoneElse)
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[],"page":{"has_more":false}}"#)
-        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: RequestDetailCache())
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+                                           cache: RequestDetailCache(), features: store)
         await model.load()
         XCTAssertEqual(model.primaryAction, .status(.pending))
         XCTAssertFalse(model.canCancel, "someone else's request offers no action")

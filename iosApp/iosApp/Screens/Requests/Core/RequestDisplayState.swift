@@ -59,14 +59,6 @@ enum RequestDisplayState: Equatable {
         }
     }
 
-    /// Whether this state represents an in-flight request the owner may
-    /// still cancel (the server only allows cancel pre-submission, but
-    /// offering it on any pending request and surfacing the server's
-    /// answer is simpler than mirroring that rule client-side).
-    var isCancelable: Bool {
-        self == .pending
-    }
-
     /// The request detail page's status line, which has room to say more
     /// than the chip.
     var detailTitle: String {

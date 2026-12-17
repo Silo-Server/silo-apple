@@ -88,6 +88,16 @@ final class RequestProgressTests: XCTestCase {
         XCTAssertNil(RequestProgress(availability: .missing, request: request))
     }
 
+    func testRequestSeasonSummaryUsesTheViewLocaleAndOmitsUnspecifiedSeasons() {
+        let english = Locale(identifier: "en")
+        let german = Locale(identifier: "de")
+        XCTAssertNil(RequestSeasonSummary.text(for: nil, locale: english))
+        XCTAssertNil(RequestSeasonSummary.text(for: [], locale: english))
+        XCTAssertEqual(RequestSeasonSummary.text(for: [1], locale: english), "Season 1")
+        XCTAssertEqual(RequestSeasonSummary.text(for: [2], locale: german), "Staffel 2")
+        XCTAssertEqual(RequestSeasonSummary.text(for: [1, 3], locale: german), "Staffeln 1 und 3")
+    }
+
     func testTargetSummaryOnlyForMultipleQualities() {
         XCTAssertNil(RequestTargetSummary.text(for: [RequestTarget(quality: "1080p", status: .downloading, lastError: nil)]))
         XCTAssertEqual(

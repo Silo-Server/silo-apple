@@ -1,0 +1,205 @@
+import Foundation
+
+struct RequestOption: Decodable, Identifiable {
+    struct Choice: Decodable {
+        let value: String
+        let label: String
+    }
+
+    let key: String
+    let label: String
+    let destination: String?
+    let version: String?
+    let `default`: String?
+    let choices: [Choice]
+    let singleProfile: Bool?
+    var id: String { key }
+
+    static func heading(version: String?, displayVersion: String?, destination: String?, label: String) -> String {
+        var parts = [displayVersion].compactMap { $0 }
+        if let destination, !destination.isEmpty,
+           ![version, displayVersion].contains(where: { $0?.caseInsensitiveCompare(destination) == .orderedSame }) {
+            parts.append(destination)
+        }
+        parts.append(label)
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Request plugins send display text alongside opaque submission values.
+/// Only the built-in captions and one-based numbered labels are predictable.
+enum RequestOptionLabel: Equatable {
+    case qualityProfile
+    case libraryFolder
+    case folder(Int)
+    case destination(Int)
+    case verbatim(String)
+
+    init(field: String, value: String? = nil) {
+        switch (field, value) {
+        case ("Quality profile", nil): self = .qualityProfile
+        case ("Library folder", nil): self = .libraryFolder
+        case ("Library folder", let value?):
+            self = Self.index(in: value, prefix: "Folder ").map(Self.folder) ?? .verbatim(value)
+        default: self = .verbatim(value ?? field)
+        }
+    }
+
+    init(destination: String) {
+        self = Self.index(in: destination, prefix: "Destination ").map(Self.destination) ?? .verbatim(destination)
+    }
+
+    private static func index(in text: String, prefix: String) -> Int? {
+        guard let index = Int(text.dropFirst(prefix.count)), index > 0, text == prefix + String(index) else { return nil }
+        return index
+    }
+}
+
+struct RequestIntent: Codable, Equatable {
+    private(set) var version = 1
+    let selection: String
+    let offer: String
+}
+
+struct RequestSettings: Encodable {
+    let optionsOffer: String?
+    let options: [String: String]?
+    let intent: RequestIntent?
+}
+
+struct RequestCopyProfile: Decodable {
+    let version: String
+    let editable: Bool
+    let label: String?
+}
+
+struct RequestVersionOffer: Decodable {
+    let version: String
+    let offer: String
+    let options: [RequestOption]
+    let requiresApproval: Bool
+    let includes: [String]?
+    let availableSeasons: [Int]?
+    let profiles: [RequestCopyProfile]?
+}
+
+struct RequestSelection: Decodable, Identifiable {
+    let id: String
+    let version: String
+    let status: RequestStatus
+    let seasons: [Int]?
+    let requestedByViewer: Bool
+    let following: Bool
+    let canCancel: Bool
+}
+
+struct RequestSeason: Codable, Identifiable {
+    let seasonNumber: Int
+    let name: String?
+    let availability: String
+    let requested: Bool
+    var id: Int { seasonNumber }
+}
+
+struct SavedRequestOption: Codable, Hashable {
+    let version: String?
+    let destination: String?
+    let label: String
+    let valueLabel: String
+}
+
+struct RequestOffer: Decodable {
+    let selections: [RequestSelection]?
+    let upgrade: Bool?
+    let automaticUnavailable: Bool?
+    let versions: [RequestVersionOffer]?
+    let profiles: [RequestCopyProfile]?
+    let requestedVersion: String?
+    let includedVersions: [String]?
+
+    let offer: String
+    let options: [RequestOption]
+
+    static let legacy = RequestOffer(selections: nil, upgrade: nil, automaticUnavailable: nil, versions: nil,
+        profiles: nil, requestedVersion: nil, includedVersions: nil, offer: "", options: [])
+
+    var requiresVersion: Bool { upgrade == true || automaticUnavailable == true }
+
+    var availableVersions: [RequestVersionOffer] {
+        (versions ?? []).filter { ["standard", "uhd", "both"].contains($0.version) && !$0.offer.isEmpty }
+    }
+
+    func settings(version: String? = nil, picks: [String: String] = [:]) -> RequestSettings? {
+        let selection = availableVersions.first { $0.version == version }
+        guard selection != nil || (version == nil && !requiresVersion) else { return nil }
+        let options = selection?.options ?? self.options
+        let offer = selection?.offer ?? self.offer
+        guard picks.keys.allSatisfy({ key in options.contains { $0.key == key } }) else { return nil }
+        var values: [String: String] = [:]
+        for field in options {
+            guard let value = picks[field.key] ?? field.default, !value.isEmpty,
+                  field.choices.contains(where: { $0.value == value }) else { return nil }
+            values[field.key] = value
+        }
+        if offer.isEmpty {
+            guard options.isEmpty else { return nil }
+            return RequestSettings(optionsOffer: nil, options: nil, intent: nil)
+        }
+        return RequestSettings(optionsOffer: offer, options: values,
+            intent: selection.map { RequestIntent(selection: $0.version, offer: $0.offer) })
+    }
+}
+
+/// Only a response for the current season set may supply a submission token.
+/// The title-wide offer remains the source of eligible upgrade seasons.
+struct RequestPlanDraft {
+    let title: RequestOffer
+    let isSeries: Bool
+    let requireVersion: Bool
+    let requireSeason: Bool
+    private(set) var version: String?
+    private(set) var seasons: [Int] = []
+    private var scoped: RequestOffer?
+    var picks: [String: String] = [:]
+
+    init(title: RequestOffer, isSeries: Bool, requireVersion: Bool = false, requireSeason: Bool = false) {
+        self.requireSeason = requireSeason
+        self.requireVersion = requireVersion || title.requiresVersion
+        self.title = title
+        self.isSeries = isSeries
+    }
+
+    var upgradeSeasons: [Int]? {
+        guard isSeries, title.upgrade == true else { return nil }
+        return title.availableVersions.first { $0.version == version }?.availableSeasons ?? []
+    }
+
+    var current: RequestOffer? {
+        if requireSeason && seasons.isEmpty { return nil }
+        if let upgradeSeasons, seasons.isEmpty || !Set(seasons).isSubset(of: upgradeSeasons) { return nil }
+        return seasons.isEmpty ? title : scoped
+    }
+
+    var settings: RequestSettings? {
+        guard version != nil || !requireVersion else { return nil }
+        return current?.settings(version: version, picks: picks)
+    }
+
+    mutating func chooseVersion(_ choice: String?) {
+        version = choice
+        picks = [:]
+        if title.upgrade == true { selectSeasons([]) }
+    }
+
+    mutating func selectSeasons(_ selection: [Int]) {
+        seasons = selection.sorted()
+        scoped = nil
+        picks = [:]
+    }
+
+    mutating func install(_ offer: RequestOffer, for scope: [Int]) {
+        guard scope == seasons else { return }
+        scoped = offer
+        picks = [:]
+    }
+}

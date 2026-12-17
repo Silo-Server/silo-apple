@@ -70,8 +70,8 @@ struct MovieDetailContent<BelowOverview: View>: View {
     @Environment(\.browseLibraryId) private var metadataLibrary
     #endif
     @Environment(\.locale) private var locale
-    #if os(iOS)
     @Environment(AppRouter.self) private var router
+    #if os(iOS)
     @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
     #endif
     /// The position the resume prompt offers; non-nil while it is shown.
@@ -413,6 +413,13 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// Menu contents for the action row's named "More" entry.
     @ViewBuilder
     private var overflowMenuItems: some View {
+        if let route = detail.requestOptionsRoute {
+            Button {
+                router.navigate(to: route)
+            } label: {
+                Label(RequestOptionsView.title, systemImage: "slider.horizontal.3")
+            }
+        }
         WatchPartyMenuButton(contentId: detail.contentId, title: detail.title, type: detail.type,
             fileId: watchPartyFileId, preview: WatchPartySelectedItem(previewing: detail))
         Button {

@@ -57,6 +57,27 @@ extension APIv2Client {
         return try await requestsCall("GET", path: "/api/v2/requests/detail/\(type)/\(tmdbId)", status: 200)
     }
 
+    func requestOptions(mediaType: RequestMediaType, tmdbId: Int, seasons: [Int]) async throws -> RequestOffer {
+        let type = try Self.requestableMediaType(mediaType)
+        let query = seasons.isEmpty ? [:] : ["seasons": seasons.map(String.init).joined(separator: ",")]
+        return try await requestsCall("GET", path: "/api/v2/requests/options/\(type)/\(tmdbId)", query: query, status: 200)
+    }
+
+    func pendingRequestOptions(id: String) async throws -> RequestOffer {
+        let path = "/api/v2/requests/\(try catalogPathSegment(id))/options"
+        return try await requestsCall("GET", path: path, status: 200)
+    }
+
+    func updateRequestOptions(id: String, settings: RequestSettings) async throws -> MediaRequest {
+        let path = "/api/v2/requests/\(try catalogPathSegment(id))/options"
+        return try await requestsCall("POST", path: path, body: try Self.sortedSnakeCaseEncoder.encode(settings), status: 200)
+    }
+
+    func followRequestSelection(id: String, following: Bool) async throws {
+        let path = "/api/v2/requests/selections/\(try catalogPathSegment(id))/follow"
+        _ = try await requestsSend(following ? "PUT" : "DELETE", path: path, status: 204)
+    }
+
     // MARK: createRequest (non_retryable)
 
     func createRequest(_ input: CreateRequestInput) async throws -> MediaRequest {
@@ -81,8 +102,9 @@ extension APIv2Client {
 
     // MARK: cancelRequest (non_retryable)
 
-    func cancelRequest(id: String, reason: String?) async throws -> MediaRequest {
-        let path = "/api/v2/requests/\(try catalogPathSegment(id))/cancel"
+    func cancelRequest(id: String, reason: String?, selection: Bool = false) async throws -> MediaRequest {
+        let base = selection ? "/api/v2/requests/selections" : "/api/v2/requests"
+        let path = "\(base)/\(try catalogPathSegment(id))/cancel"
         return try await requestsCall("POST", path: path, body: try Self.sortedSnakeCaseEncoder.encode(CancelRequestBody(reason: reason)), status: 200)
     }
 
