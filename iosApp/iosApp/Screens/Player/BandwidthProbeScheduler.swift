@@ -128,8 +128,9 @@ protocol BandwidthProbeServer: Sendable {
     /// connection in use now.
     func storedReadings() async throws -> BandwidthStoredReadings
     func measure(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult
-    /// POSTs `measurement`.
-    func report(_ measurement: BandwidthMeasurement, to target: BandwidthProbeTarget) async -> BandwidthReportResult
+    /// POSTs `measurement` with the `receipt` its download came with.
+    func report(_ measurement: BandwidthMeasurement, receipt: String?,
+                to target: BandwidthProbeTarget) async -> BandwidthReportResult
 }
 
 /// What became of a reported measurement.
@@ -212,7 +213,8 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
         return try await download.measure(request)
     }
 
-    func report(_ measurement: BandwidthMeasurement, to target: BandwidthProbeTarget) async -> BandwidthReportResult {
+    func report(_ measurement: BandwidthMeasurement, receipt: String?,
+                to target: BandwidthProbeTarget) async -> BandwidthReportResult {
         do {
             try await SiloAPI.shared.apiV2Client.reportPlaybackBandwidthProbe(
                 APIv2PlaybackBandwidthProbeResult(
@@ -221,7 +223,8 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
                     durationMs: measurement.durationMs,
                     transport: measurement.transport,
                     lowerBound: measurement.lowerBound,
-                    manual: measurement.manual
+                    manual: measurement.manual,
+                    connectionReceipt: receipt
                 ),
                 auth: target.auth
             )
@@ -932,8 +935,13 @@ final class BandwidthProbeScheduler {
         }
         if let reason = run.cancelledFor { return reason }
         let rate: BandwidthProbeMeter.Measurement
+        // Travels beside the measurement, never in it: a receipt is the
+        // server's token and has no place in a reading or a log.
+        let receipt: String?
         switch result {
-        case .measured(let measured): rate = measured
+        case .measured(let measured, let received):
+            rate = measured
+            receipt = received
         case .rateLimited(let seconds):
             Self.logger.notice("speed test rate limited: retry after \(seconds, privacy: .public) s")
             // Any test's 429 holds automatic tests against that server.
@@ -969,7 +977,7 @@ final class BandwidthProbeScheduler {
         // A playback start must not cut the report short: the result is
         // already measured.
         let server = server
-        let report = await Task { await server.report(measurement, to: target) }.value
+        let report = await Task { await server.report(measurement, receipt: receipt, to: target) }.value
         Self.logger.notice(
             "speed test: \(measurement.kbps, privacy: .public) kbps\(measurement.lowerBound ? " or faster" : "", privacy: .public) over \(measurement.durationMs, privacy: .public) ms on \(measurement.transport, privacy: .public), \(String(describing: report), privacy: .public)"
         )

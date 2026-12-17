@@ -48,8 +48,10 @@ enum BandwidthProbe {
 /// One test download, timed: a rate, or why there is none.
 enum BandwidthProbeResult: Equatable {
     /// The rate, from the windows it came from or the whole transfer. A
-    /// `lowerBound` says the link is at least this fast.
-    case measured(BandwidthProbeMeter.Measurement)
+    /// `lowerBound` says the link is at least this fast. `receipt` is the
+    /// `Silo-Connection-Receipt` the host that served the bytes sent with
+    /// them, which names the connection it measured; nil when it sent none.
+    case measured(BandwidthProbeMeter.Measurement, receipt: String? = nil)
     /// HTTP 429: the server allows another test after `retryAfterSeconds`.
     case rateLimited(retryAfterSeconds: Int)
     /// The server refused the download with `status`, for example a
@@ -241,6 +243,11 @@ struct BandwidthProbeMeter {
 final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     /// Headers a redirect drops.
     static let credentialHeaders: Set<String> = ["authorization", "x-profile-id", "x-profile-token"]
+    /// The response header that carries the probe receipt
+    /// (`docs/direct-connections-api.md` in silo-server, "Probe Receipt").
+    static let receiptHeader = "Silo-Connection-Receipt"
+    /// The longest receipt the result report takes.
+    static let maxReceiptLength = 2_048
 
     private let configuration: URLSessionConfiguration
     /// Milliseconds on a monotonic clock.
@@ -249,6 +256,9 @@ final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked
     private let queue = DispatchQueue(label: "org.siloserver.silo.bandwidth-probe") // i18n-ignore: queue label
     private var meter: BandwidthProbeMeter
     private var firstByteAt: Int?
+    /// The receipt of the response that is being measured. A redirect's
+    /// answer is never measured, so this is the final host's.
+    private var receipt: String?
     private var tick: DispatchSourceTimer?
     private var session: URLSession?
     private var continuation: CheckedContinuation<BandwidthProbeResult?, Never>?
@@ -319,7 +329,7 @@ final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked
 
     /// The test stopped: its measurement, or why there is none.
     private func finishMeasured() {
-        finish(meter.result.map(BandwidthProbeResult.measured) ?? .tooLittleData)
+        finish(meter.result.map { .measured($0, receipt: receipt) } ?? .tooLittleData)
     }
 
     /// Resumes the caller once, with `result` or nil for a cancellation, and
@@ -344,6 +354,7 @@ final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         switch status {
         case 200:
+            receipt = Self.receipt(in: response)
             completionHandler(.allow)
         case 429:
             let retryAfter = (response as? HTTPURLResponse)?
@@ -419,6 +430,15 @@ final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         LocalRouteTrust.handle(challenge, completionHandler: completionHandler)
+    }
+
+    /// The response's probe receipt, or nil when it has none the report can
+    /// carry. The server sends one to a request that names its device.
+    static func receipt(in response: URLResponse) -> String? {
+        guard let value = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: receiptHeader)?
+            .trimmingCharacters(in: .whitespaces),
+              !value.isEmpty, value.count <= maxReceiptLength else { return nil }
+        return value
     }
 
     static func withoutCredentials(_ request: URLRequest) -> URLRequest {

@@ -1051,6 +1051,20 @@ final class AuthService: @unchecked Sendable {
         // sign-out keeps the server signed in, so its pushes are turned back
         // on.
         if let serverID { await unregisterPush(serverID) }
+        // Direct connections end in the order their contract sets: the
+        // enrollment is withdrawn with the login session and the client is
+        // closed before the credentials go. No client is made for the
+        // account until this sign-out has finished or been refused; a
+        // refused one gets its client back then.
+        let directAccountID = account?.localAccountId
+        if let serverID {
+            await DirectConnections.shared.signOut(registryServerID: serverID, localAccountID: directAccountID)
+        }
+        defer {
+            if let serverID {
+                DirectConnections.signOutEnded(registryServerID: serverID, localAccountID: directAccountID)
+            }
+        }
         guard let lease = await httpClient.beginIdentityTransition() else {
             if let serverID { await restorePush(serverID) }
             return refused

@@ -329,14 +329,22 @@ struct APIv2PlaybackBandwidthProbeResult: Encodable, Equatable, Sendable {
     /// automatic quick test. A manual result above the stored learned limit
     /// clears it. Sent only when true, like `lower_bound`.
     let manual: Bool?
+    /// The `Silo-Connection-Receipt` the probe's bytes came with, so the
+    /// server files the result under the connection that carried them. A
+    /// device that holds a Direct connections enrollment must return it.
+    /// Sent only when the probe gave one: a server that sends none may not
+    /// know the member.
+    let connectionReceipt: String?
 
-    init(kbps: Int, bytes: Int, durationMs: Int, transport: String, lowerBound: Bool, manual: Bool = false) {
+    init(kbps: Int, bytes: Int, durationMs: Int, transport: String, lowerBound: Bool, manual: Bool = false,
+         connectionReceipt: String? = nil) {
         self.kbps = kbps
         self.bytes = bytes
         self.durationMs = durationMs
         self.transport = transport
         self.lowerBound = lowerBound ? true : nil
         self.manual = manual ? true : nil
+        self.connectionReceipt = connectionReceipt
     }
 }
 
