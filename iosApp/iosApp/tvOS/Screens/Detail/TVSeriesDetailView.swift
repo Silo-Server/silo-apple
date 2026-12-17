@@ -1758,8 +1758,6 @@ private struct TVSeriesSeasonRow: View {
                 hasPositioned = true
             }
             .onChange(of: selectedId) { _, newId in
-                // A new selection, from this row or the rail, is where the row returns.
-                lastFocusedId = nil
                 // A click activates immediately, before the focus-paint dwell
                 // finishes. Promote that one focused tab without allowing an
                 // independently cached highlight to survive on the old tab.
@@ -1770,6 +1768,10 @@ private struct TVSeriesSeasonRow: View {
                 }
             }
             .onChange(of: scrollSelection) { old, new in
+                // A new season, picked in this row or reached in the rail,
+                // is where the row returns. Unfolding the run that holds the
+                // selected season changes its entry, not the season.
+                if old.seasonId != new.seasonId { lastFocusedId = nil }
                 guard new.seasonId != nil else { return }
                 // Late entries can move the selection offscreen. Let the
                 // viewer keep browsing if focus has moved to another tab.

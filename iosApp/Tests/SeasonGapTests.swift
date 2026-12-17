@@ -252,7 +252,12 @@ final class SeasonGapTests: XCTestCase {
         ))
         await store.refreshDay(at: Self.today)
         let first = Task { await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today) }
-        while await gate.waiterCount == 0 { await Task.yield() }
+        let held = ContinuousClock.now + .seconds(5)
+        while await gate.waiterCount == 0, ContinuousClock.now < held { await Task.yield() }
+        guard await gate.waiterCount == 1 else {
+            await gate.open()
+            return XCTFail("The day before's read never reached the server")
+        }
 
         var newDayRead = false
         let newDay = Task {
@@ -476,8 +481,9 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertTrue(calls.calls.isEmpty, "A different library must not restart the old picker")
         await store.retryRequestState(for: "missing-2")
         XCTAssertEqual(store.gapRead("missing-2"), .loaded)
-        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "missing-2", "upcoming-3"])
+        // The retried picker read runs on its own; the page's next load joins it.
         await store.loadUnavailableSeasons(seriesId: "series", libraryId: 7, today: Self.today)
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "missing-2", "upcoming-3"])
         XCTAssertEqual(calls.calls, ["series 7 2026-12-10"])
     }
 
@@ -932,7 +938,8 @@ final class SeasonGapTests: XCTestCase {
     }
 
     /// After an offline capability probe, a season whose gaps load reads its
-    /// request state without waiting for the picker's retried list.
+    /// request state, and its load finishes, without waiting for the
+    /// picker's retried list.
     func testAPickerRetryDoesNotHoldTheSeasonsRequestState() async {
         let stateReads = ListCalls()
         let listGate = SeasonReadGate()
@@ -967,13 +974,19 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertTrue(store.unavailableSeasons.isEmpty)
 
         online = true
-        let loading = Task { await load(store, Self.missing(2, aired: 2)) }
+        var loaded = false
+        let loading = Task {
+            await load(store, Self.missing(2, aired: 2))
+            loaded = true
+        }
         let deadline = ContinuousClock.now + .seconds(5)
-        while !listStarted || stateReads.calls.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        while !listStarted || !loaded, ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertTrue(loaded, "The season's load waited for the picker's list")
         XCTAssertEqual(stateReads.calls, ["missing-2"])
         XCTAssertTrue(store.unavailableSeasons.isEmpty, "The picker's list is still held")
         await listGate.open()
         await loading.value
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
         XCTAssertEqual(store.unavailableSeasons.map(\.contentId), ["missing-2"])
     }
 

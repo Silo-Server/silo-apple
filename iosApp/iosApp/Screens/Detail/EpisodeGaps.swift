@@ -738,7 +738,6 @@ final class EpisodeGapsStore {
     /// the season without gap cards; the real episodes are never affected.
     func load(_ season: EpisodeGapsSeason) async {
         guard !Task.isCancelled else { return }
-        var pickerRetry: Task<Void, Never>?
         seriesTmdbId = season.seriesTmdbId
         interruptedProbes[season.contentId] = nil
         if let loaded = seasons[season.contentId] {
@@ -756,16 +755,14 @@ final class EpisodeGapsStore {
             }
             if support != nil, let date = interruptedPickerDate, let scope, scope == pickerScope,
                scope.libraryId == season.libraryId, scope.owner == requestIdentity() {
-                // The picker's list is a separate read: the season's
-                // request state does not wait for it.
-                pickerRetry = startUnavailableSeasonsRead(seriesId: scope.seriesId, libraryId: scope.libraryId, today: date)
+                // The picker's list is a separate read: neither this
+                // season's request state nor the next season's load waits.
+                _ = startUnavailableSeasonsRead(seriesId: scope.seriesId, libraryId: scope.libraryId, today: date)
             }
         }
         // A caller that left keeps the shared read's answer but asks no more.
-        if !Task.isCancelled, support?.episodes == true, seasons[season.contentId] != nil {
-            await retryRequestState(for: season.contentId)
-        }
-        await pickerRetry?.value
+        guard !Task.isCancelled, support?.episodes == true, seasons[season.contentId] != nil else { return }
+        await retryRequestState(for: season.contentId)
     }
 
     /// Reads `season`'s gaps, or waits for the read of it under way: a
@@ -805,15 +802,16 @@ final class EpisodeGapsStore {
     /// An episode airing today becomes missing on the next local day.
     /// Its season may never have needed a request read before.
     func refreshDay(at date: Date = Date()) async {
+        // An upcoming season in the picker can be missing on the new day.
+        // Checked by its wire date, which a time-zone change can move while
+        // local midnight stays put; the same date shares its read. The read
+        // runs on its own: request reads and foreground recovery go on.
+        if let scope = pickerScope, scope.owner == requestIdentity(), interruptedPickerDate == nil {
+            _ = startUnavailableSeasonsRead(seriesId: scope.seriesId, libraryId: scope.libraryId, today: date)
+        }
         let day = Calendar.current.startOfDay(for: date)
         guard day != currentDay else { return }
         currentDay = day
-        // An upcoming season in the picker can be missing on the new day.
-        // Its read runs on its own: request reads and foreground recovery
-        // do not wait for it.
-        if let scope = pickerScope, scope.owner == requestIdentity() {
-            _ = startUnavailableSeasonsRead(seriesId: scope.seriesId, libraryId: scope.libraryId, today: date)
-        }
         await readRequestStates(only: Set(seasons.keys))
     }
 
