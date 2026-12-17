@@ -15,7 +15,12 @@ import SiloDirect
 /// server, so none is made until the app knows both. A migrated session
 /// learns its account ID from its first verified account read, and a saved
 /// server its `server_id` from the identity read; a refresh asks for whichever
-/// is missing once, and playback stays on the regular path until then.
+/// is missing once, and until then an Automatic account plays on the regular
+/// path.
+///
+/// The account's Connection path is kept apart from its client. An account
+/// set to Direct only is held to that whether or not it has a client: the
+/// choice the viewer made decides, not what the server last served.
 @MainActor
 @Observable
 final class DirectConnections {
@@ -54,14 +59,20 @@ final class DirectConnections {
         var makeEngine: @Sendable (_ baseURL: URL, _ deviceID: String, _ storageKey: String) async throws
             -> any DirectConnectionsEngine
         var deviceID: @MainActor () -> String
-        /// The account's Connection path on this device, and where a new
+        /// The saved account in use, read without a wait. Nil while none is
+        /// selected on the active server.
+        var accountInUse: @MainActor () -> AccountSelection?
+        /// A saved account's Connection path on this device, and where a new
         /// choice is kept.
-        var connectionPath: @MainActor (DirectConnectionsCoordinator.Pair) -> DirectConnectionPath
-        var saveConnectionPath: @MainActor (DirectConnectionPath, DirectConnectionsCoordinator.Pair) -> Void
+        var connectionPath: @MainActor (AccountSelection) -> DirectConnectionPath
+        var saveConnectionPath: @MainActor (DirectConnectionPath, AccountSelection) -> Void
         /// Whether the Local route to the server `ServerEntry.id` names is in
         /// use now.
         var localRouteActive: @MainActor (_ registryServerID: String) -> Bool
         var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        /// How long a request on a Direct-only device waits for its
+        /// account's client (``DirectConnections/clientWait``).
+        var clientWait: Duration = DirectConnections.clientWait
     }
 
     /// An account whose sign-out is under way, as the rest of the app names
@@ -86,7 +97,22 @@ final class DirectConnections {
     /// and its credentials are about to go.
     private var signOuts: [SignOut] = []
 
+    /// Rises when the Connection path the screens show may have changed: a
+    /// new choice was kept, or another account came into use. The choice
+    /// lives in the defaults, which nothing observes.
+    private var pathRevision = 0
+    /// The account in use at the last capability read.
+    private var lastAccountInUse: AccountSelection?
+    /// The requests that wait for a client (``waitForClient(serving:)``).
+    /// One capability read serves them all.
+    private var clientWaiters: [AsyncStream<Void>.Continuation] = []
+
     static let retryReason = "capability_retry"
+    static let clientWaitReason = "direct_only_request"
+    /// How long a request on a Direct-only device waits for its account's
+    /// client when there is none: one capability read and the making of the
+    /// client. The client then waits for a path by its own budget.
+    nonisolated static let clientWait: Duration = .seconds(5)
     /// The server's `Retry-After` for a store or settings read that is not
     /// ready (`docs/direct-connections-api.md`, "Problem Codes").
     static let unavailableRetryDelay: Duration = .seconds(5)
@@ -109,6 +135,13 @@ final class DirectConnections {
     }
 
     private func performRefresh(reason: String) async {
+        // A sign-in or a switch ends in a read. The screens that show the
+        // account's Connection path are drawn again for the new account.
+        let account = environment.accountInUse()
+        if account != lastAccountInUse {
+            lastAccountInUse = account
+            pathRevision += 1
+        }
         var resolution = await environment.resolve()
         if case .unidentified(_, _, let missing) = resolution {
             await environment.learn(missing)
@@ -142,7 +175,7 @@ final class DirectConnections {
             // request runs.
             guard case .identified(pair, _) = await environment.resolve(),
                   let coordinator = await coordinator(for: pair) else { return }
-            await coordinator.setConnectionPath(environment.connectionPath(pair))
+            await coordinator.setConnectionPath(environment.connectionPath(pair.account))
             await coordinator.setLocalRoute(environment.localRouteActive(pair.registryServerID))
             await coordinator.setCapability(document)
         }
@@ -190,6 +223,7 @@ final class DirectConnections {
         let resolve = environment.resolve
         let made = DirectConnectionsCoordinator(
             pair: pair, engine: engine, server: environment.server,
+            connectionPath: environment.connectionPath(pair.account),
             currentAuth: {
                 guard case .identified(pair, let auth) = await resolve() else { return nil }
                 return auth
@@ -234,12 +268,15 @@ final class DirectConnections {
     /// server offers Direct to the account in use, or the account is set to
     /// Direct only on this device, so it can always be set back.
     var offersConnectionPath: Bool {
-        guard let coordinator else { return false }
-        return coordinator.isOffered || coordinator.connectionPath == .directOnly
+        coordinator?.isOffered == true || connectionPath == .directOnly
     }
 
-    /// The Connection path of the account in use on this device.
-    var connectionPath: DirectConnectionPath { coordinator?.connectionPath ?? .automatic }
+    /// The Connection path of the account in use on this device: the choice
+    /// kept for it, whether or not it has a client.
+    var connectionPath: DirectConnectionPath {
+        _ = pathRevision
+        return environment.accountInUse().map(environment.connectionPath) ?? .automatic
+    }
 
     /// The server refused to enroll this device because the account holds
     /// the most devices it may.
@@ -249,16 +286,18 @@ final class DirectConnections {
     /// which enrolls the device again with it. Returns once the server holds
     /// that enrollment (or a short wait has passed), so a start that follows
     /// is advised and planned for the new choice.
+    ///
+    /// An account with no client keeps the choice too, and its client is
+    /// made with it: the switch back to Automatic must work exactly where
+    /// Direct is unavailable.
     func setConnectionPath(_ path: DirectConnectionPath) async {
-        guard let coordinator else {
-            // No client to tell: the choice is still kept for the account.
-            if case .identified(let pair, _) = await environment.resolve() {
-                environment.saveConnectionPath(path, pair)
-            }
-            return
+        guard let account = environment.accountInUse() else { return }
+        if environment.connectionPath(account) != path {
+            environment.saveConnectionPath(path, account)
+            pathRevision += 1
         }
-        guard coordinator.connectionPath != path else { return }
-        environment.saveConnectionPath(path, coordinator.pair)
+        guard let coordinator, coordinator.pair.account == account,
+              coordinator.connectionPath != path else { return }
         await coordinator.setConnectionPath(path)
         await coordinator.waitUntilEnrolled(with: path)
     }
@@ -267,8 +306,22 @@ final class DirectConnections {
     /// a device plays over the direct path or the Local route and nothing
     /// else; the player checks each load, since the client raises no action
     /// for a regular plan (contract v1, step 7.5).
+    ///
+    /// The answer is the choice kept for the account, with or without a
+    /// client. A temporary playback identity belongs to another device and
+    /// is no saved account of this one, so it is held to none.
     func isDirectOnly(for owner: CapturedOrdinaryRequestAuth) -> Bool {
-        coordinator(serving: owner)?.connectionPath == .directOnly
+        guard owner.credentialOwner != .temporary,
+              let localAccountID = owner.account.localAccountId else { return false }
+        let account = AccountSelection(serverId: owner.account.serverId, localAccountId: localAccountID)
+        return environment.connectionPath(account) == .directOnly
+    }
+
+    /// Whether `owner`'s account may play nothing but the direct path now:
+    /// it is set to Direct only and the Local route to its server is not in
+    /// use.
+    private func playsOnlyDirect(_ owner: CapturedOrdinaryRequestAuth) -> Bool {
+        isDirectOnly(for: owner) && !environment.localRouteActive(owner.account.serverId)
     }
 
     // MARK: - Speed test
@@ -313,10 +366,72 @@ final class DirectConnections {
     ///
     /// With no Direct client for the account the answer is `.unspecified`:
     /// the request names no transport, which is all an older server takes.
+    /// An account that may play only the direct path is the exception. A
+    /// request without a transport is planned as regular, which it may not
+    /// play, so it waits for its client (``clientWait``) and is told to stop
+    /// when none comes.
     func transportAdvice(for owner: CapturedOrdinaryRequestAuth,
                          choice: PlaybackTransportChoice) async -> PlaybackTransportAdvice {
-        guard let coordinator = coordinator(serving: owner) else { return .unspecified }
-        return await coordinator.transportAdvice(choice)
+        if let coordinator = coordinator(serving: owner) {
+            return await advice(of: coordinator, for: owner, choice: choice)
+        }
+        // Playback that never takes the direct path asks nothing of a
+        // client. On a Direct-only device its load is refused.
+        guard !choice.isFixed, playsOnlyDirect(owner) else { return .unspecified }
+        Self.logger.info("direct only: the request waits for the account's client")
+        await waitForClient(serving: owner)
+        // The caller checks for cancellation and sends nothing.
+        guard !Task.isCancelled else { return .unspecified }
+        guard let coordinator = coordinator(serving: owner) else {
+            // The Local route may have come into use during the wait.
+            let stops = playsOnlyDirect(owner)
+            Self.logger.notice("direct only: no client came, the request \(stops ? "stops" : "takes the local route", privacy: .public)")
+            return stops ? .stop : .unspecified
+        }
+        return await advice(of: coordinator, for: owner, choice: choice)
+    }
+
+    /// `coordinator`'s advice for a request of `owner`'s. A Direct-only
+    /// account's turns on whether its Local route is in use, and the client
+    /// hears of that on a queued turn, behind any capability read
+    /// (``localRouteChanged()``). It is told again here first, so it does
+    /// not advise by a route that came or went since.
+    private func advice(of coordinator: DirectConnectionsCoordinator, for owner: CapturedOrdinaryRequestAuth,
+                        choice: PlaybackTransportChoice) async -> PlaybackTransportAdvice {
+        guard !choice.isFixed, isDirectOnly(for: owner) else { return await coordinator.transportAdvice(choice) }
+        let localRoute = environment.localRouteActive(owner.account.serverId)
+        Self.logger.info("direct only: the request is advised with local_route=\(localRoute, privacy: .public)")
+        await coordinator.setLocalRoute(localRoute)
+        return await coordinator.transportAdvice(choice, onlyDirect: !localRoute)
+    }
+
+    /// Waits until `owner`'s account has a client, for at most
+    /// ``Environment/clientWait``: behind the capability read in flight, as
+    /// at app start, and through one more when that left none, as after a
+    /// read that failed. Requests that wait together share that read.
+    /// Cancelling the caller ends its wait. The read goes on either way, so
+    /// a slow one still makes the client for the next request.
+    private func waitForClient(serving owner: CapturedOrdinaryRequestAuth) async {
+        let (finished, finish) = AsyncStream.makeStream(of: Void.self)
+        clientWaiters.append(finish)
+        if clientWaiters.count == 1 {
+            Task {
+                await self.enqueue {
+                    guard self.coordinator(serving: owner) == nil else { return }
+                    await self.performRefresh(reason: Self.clientWaitReason)
+                }
+                let waiters = self.clientWaiters
+                self.clientWaiters = []
+                for waiter in waiters { waiter.finish() }
+            }
+        }
+        let (sleep, limit) = (environment.sleep, environment.clientWait)
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { for await _ in finished {} }
+            group.addTask { try? await sleep(limit) }
+            _ = await group.next()
+            group.cancelAll()
+        }
     }
 
     /// Opens the `playback_plan` of a start or replan response, exactly as
@@ -389,6 +504,7 @@ final class DirectConnections {
     /// while the login session can still withdraw. This is what is left for
     /// a session the server ended, whose enrollment the server withdrew.
     func accountChanged() {
+        pathRevision += 1
         Task {
             await enqueue {
                 guard let pair = self.coordinator?.pair else { return }
@@ -489,6 +605,9 @@ extension DirectConnections.Environment {
             try await SiloDirectClient(baseURL: baseURL, deviceID: deviceID, storageKey: storageKey)
         },
         deviceID: { AppleDeviceIdentity.current.id },
+        accountInUse: {
+            AccountScope.current.map { AccountSelection(serverId: $0.serverId, localAccountId: $0.localAccountId) }
+        },
         connectionPath: { DirectConnectionPathStore().path(for: $0) },
         saveConnectionPath: { DirectConnectionPathStore().set($0, for: $1) },
         localRouteActive: { LocalRoute.active?.serverID == $0 }

@@ -112,6 +112,12 @@ struct DirectOnlyUnavailable: LocalizedError, Equatable {
 }
 
 extension PlaybackTransportChoice {
+    /// Playback that never takes the direct path. Its transport does not
+    /// turn on what the Direct connections client advises.
+    var isFixed: Bool {
+        if case .fixed = self { true } else { false }
+    }
+
     /// The transport a start, or a replan the viewer asked for, may take. A
     /// Watch Party's media stays on the regular path. So does media that an
     /// AirPlay receiver may take over: the receiver fetches it itself and
@@ -119,6 +125,17 @@ extension PlaybackTransportChoice {
     /// give the receiver, so it keeps the advice and plays on the device.
     static func forStart(watchParty: Bool, airPlayRoute: Bool, directOnly: Bool) -> Self {
         watchParty || (airPlayRoute && !directOnly) ? .fixed(.regular) : .advised
+    }
+
+    /// The transport of a replan. One the viewer asked for (a track, a
+    /// quality, an output) reads it afresh, as the `start` does. One the app
+    /// starts itself gets nil and keeps the transport of the plan it
+    /// replaces (``recovery(planID:current:)``). A Watch Party's names the
+    /// regular path outright: a recovery on a Direct-only device asks for
+    /// the direct path, and a party's media never takes it.
+    static func forReplan(viewerAsked: Bool, watchParty: Bool, start: Self) -> Self? {
+        if viewerAsked { return start }
+        return watchParty ? .fixed(.regular) : nil
     }
 }
 

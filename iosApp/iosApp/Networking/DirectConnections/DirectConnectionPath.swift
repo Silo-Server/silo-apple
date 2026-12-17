@@ -32,25 +32,26 @@ enum DirectConnectionPath: String, CaseIterable, Sendable {
 struct DirectConnectionPathStore {
     var defaults: SharedDefaults = .shared
 
-    func path(for pair: DirectConnectionsCoordinator.Pair) -> DirectConnectionPath {
-        defaults.string(forKey: Self.key(for: pair)).flatMap(DirectConnectionPath.init(rawValue:)) ?? .automatic
+    func path(for account: AccountSelection) -> DirectConnectionPath {
+        defaults.string(forKey: Self.key(for: account)).flatMap(DirectConnectionPath.init(rawValue:)) ?? .automatic
     }
 
     /// Automatic is the absence of a choice, so it stores nothing.
-    func set(_ path: DirectConnectionPath, for pair: DirectConnectionsCoordinator.Pair) {
+    func set(_ path: DirectConnectionPath, for account: AccountSelection) {
         if path == .automatic {
-            defaults.removeObject(forKey: Self.key(for: pair))
+            defaults.removeObject(forKey: Self.key(for: account))
         } else {
-            defaults.set(path.rawValue, forKey: Self.key(for: pair))
+            defaults.set(path.rawValue, forKey: Self.key(for: account))
         }
     }
 
     /// The account's key for the setting. It names no profile: every
-    /// profile of the account shares the choice.
-    static func key(for pair: DirectConnectionsCoordinator.Pair) -> String {
+    /// profile of the account shares the choice. It names no client either,
+    /// so the choice is read for an account that has none.
+    static func key(for account: AccountSelection) -> String {
         AccountScopedKeyAdoption.key(
-            "silo.directConnections.connectionPath", serverId: pair.registryServerID,
-            localAccountId: pair.localAccountID, profileId: allProfiles)
+            "silo.directConnections.connectionPath", serverId: account.serverId,
+            localAccountId: account.localAccountId, profileId: allProfiles)
     }
 
     private static let allProfiles = "account"
