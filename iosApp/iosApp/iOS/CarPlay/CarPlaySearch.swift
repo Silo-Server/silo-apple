@@ -2,7 +2,7 @@
 import CarPlay
 
 /// Search for audio apps, which CarPlay allows from iOS 27. It searches the
-/// current audiobook library as the phone's search does and plays the book
+/// current audiobook library as the phone's search does and previews the book
 /// chosen. Cars can turn the keyboard off while driving, so it is an extra
 /// way in beside the Library lists, never the only one.
 @MainActor
@@ -69,7 +69,7 @@ final class CarPlaySearch: NSObject {
         }
     }
 
-    /// A result row. Its book travels with the row, so a tap plays it even
+    /// A result row. Its book travels with the row, so a tap previews it even
     /// when a newer search has replaced the results since.
     private func resultItem(_ row: CarPlayBookRow) -> CPListItem {
         let item = CPListItem(text: row.title, detailText: row.detail)
@@ -189,9 +189,8 @@ extension CarPlaySearch: CPSearchTemplateDelegate {
     ) {
         MainActor.assumeIsolated {
             guard let row = item.userInfo as? CarPlayBookRow, let controller else { return completionHandler() }
-            controller.play(
+            controller.showBook(
                 row,
-                selection: .list(item),
                 expectedScope: expectedScope,
                 expectedGeneration: expectedGeneration,
                 completion: completionHandler

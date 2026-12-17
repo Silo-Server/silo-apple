@@ -4,7 +4,7 @@ import Nuke
 
 /// The Home tab: the current audiobook library's own rows from the server
 /// (Continue Listening, Next in Your Series, Recently Added, ...), each a
-/// strip of covers from iOS 26 and a short list before. A cover plays its
+/// strip of covers from iOS 26 and a short list before. A cover previews its
 /// book; the row's title opens the whole row. When the server lists nothing
 /// in progress, the book started last comes first under Resume.
 @MainActor
@@ -193,14 +193,13 @@ final class CarPlayHomeTab {
             CPListImageRowItemRowElement(image: placeholder, title: book.title, subtitle: shelf.isListening ? book.detail : nil)
         }
         let item = CPListImageRowItem(text: shelf.title, elements: elements, allowsMultipleLines: false)
-        item.listImageRowHandler = { [weak self] item, index, completion in
+        item.listImageRowHandler = { [weak self] _, index, completion in
             MainActor.assumeIsolated {
                 guard let self, let controller = self.controller, shelf.books.indices.contains(index) else {
                     return completion()
                 }
-                controller.play(
+                controller.showBook(
                     shelf.books[index],
-                    selection: .cover(item, index),
                     expectedScope: expectedScope,
                     expectedGeneration: expectedGeneration,
                     completion: completion
