@@ -3688,6 +3688,7 @@ class PlayerViewModel {
                     self.adoptBufferingPlan(
                         prepared,
                         requestedEstimateKbps: requestedEstimateKbps,
+                        estimateSource: bandwidthEstimateSource,
                         controllerInitiated: issuedByBufferingQuality
                     )
                     adoptedBufferingPlan = true
@@ -3750,6 +3751,7 @@ class PlayerViewModel {
                 self.adoptBufferingPlan(
                     prepared,
                     requestedEstimateKbps: requestedEstimateKbps,
+                    estimateSource: bandwidthEstimateSource,
                     controllerInitiated: issuedByBufferingQuality
                 )
                 adoptedBufferingPlan = true
@@ -12853,20 +12855,25 @@ extension PlayerViewModel {
     /// A plan became the playing plan: the initial start's commit, or a
     /// replan's. Each adoption gets its own id, so a replan that returns the
     /// same server `plan_id` still reads as a new plan.
-    /// `requestedEstimateKbps` is the estimate the request carried, for the
-    /// plan's summary, and `controllerInitiated` says whether it answers the
-    /// buffering controller's own replan.
+    /// `requestedEstimateKbps` is the estimate the player had for the
+    /// request, from `estimateSource`, and `controllerInitiated` says whether
+    /// the plan answers the buffering controller's own replan. The plan's
+    /// summary names the estimate only where the request carried it, which a
+    /// request that named `direct` did for the session's own measurement
+    /// alone.
     private func adoptBufferingPlan(
         _ prepared: PreparedPlayback,
         requestedEstimateKbps: Int?,
+        estimateSource: String? = nil,
         controllerInitiated: Bool
     ) {
         guard let v3 = prepared.protocolV3 else { return }
+        let carried = PlaybackMediaTransport.carriesEstimate(on: v3.requestedTransport, source: estimateSource)
         adoptBufferingPlan(
             v3,
             sessionId: prepared.session.sessionId,
             activeQualityId: prepared.activeQualityId,
-            requestedEstimateKbps: requestedEstimateKbps,
+            requestedEstimateKbps: carried ? requestedEstimateKbps : nil,
             controllerInitiated: controllerInitiated
         )
     }

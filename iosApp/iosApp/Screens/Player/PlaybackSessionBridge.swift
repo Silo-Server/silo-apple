@@ -579,6 +579,8 @@ actor PlaybackSessionBridge {
         let plan: PlaybackV3Plan
         let route: PlaybackPlanRoute?
         let rawPlan: Data?
+        /// The transport the start named.
+        let requestedTransport: PlaybackMediaTransport?
         let sessionId: String
         let selectedVersion: FileVersion
         let session: PlaybackSessionResponse
@@ -1622,6 +1624,7 @@ actor PlaybackSessionBridge {
                 plan: plan,
                 route: route,
                 rawPlan: response.rawPlaybackPlan,
+                requestedTransport: started.request.mediaTransport.flatMap(PlaybackMediaTransport.init(rawValue:)),
                 sessionId: resolvedSessionId,
                 selectedVersion: effectiveVersion,
                 session: session,
@@ -1670,7 +1673,8 @@ actor PlaybackSessionBridge {
             serverFeatures: staged.serverFeatures,
             negotiatedAuthorizedMediaOrigins: staged.negotiatedAuthorizedMediaOrigins,
             plan: staged.plan,
-            route: staged.route
+            route: staged.route,
+            requestedTransport: staged.requestedTransport
         )
         logger.info(
             "Protocol V3 plan selected id=\(staged.plan.planId, privacy: .public) delivery=\(staged.plan.delivery, privacy: .public)"
@@ -1984,10 +1988,8 @@ actor PlaybackSessionBridge {
         guard isCurrentProtocolV3Attempt(expectedAttempt, sessionId: currentSessionId) else {
             throw CancellationError()
         }
-        // An estimate that is not this session's own measurement is the
-        // regular path's stored reading, which a Direct replan never carries.
-        let carriesEstimate = transport.mediaTransport != .direct
-            || bandwidthEstimateSource == PlaybackProtocolV3.BandwidthEstimateSource.observedRebuffer
+        let carriesEstimate = PlaybackMediaTransport.carriesEstimate(
+            on: transport.mediaTransport, source: bandwidthEstimateSource)
 
         // A replan that lists client features replaces the session's stored
         // list, so it repeats the start's. The buffering feature follows the
@@ -2234,7 +2236,8 @@ actor PlaybackSessionBridge {
                 negotiatedAuthorizedMediaOrigins: active.negotiatedAuthorizedMediaOrigins,
                 plan: nextPlan,
                 route: active.route,
-                directPlanNotRunnable: directPlanNotRunnable
+                directPlanNotRunnable: directPlanNotRunnable,
+                requestedTransport: transport.mediaTransport
             )
             return PreparedPlayback(
                 watchDetail: watchDetail,

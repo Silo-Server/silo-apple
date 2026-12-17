@@ -8,6 +8,16 @@ enum PlaybackMediaTransport: String, Codable, Sendable, Equatable {
     case direct
 }
 
+extension PlaybackMediaTransport {
+    /// Whether a start or replan on `transport` carries a bandwidth estimate
+    /// from `source`. An estimate that is not the session's own measurement
+    /// is the regular path's stored reading, which says nothing about the
+    /// direct path (contract v1, step 6).
+    static func carriesEstimate(on transport: PlaybackMediaTransport?, source: String?) -> Bool {
+        transport != .direct || source == PlaybackProtocolV3.BandwidthEstimateSource.observedRebuffer
+    }
+}
+
 /// What a start or replan says about its transport, decided when its body is
 /// encoded.
 enum PlaybackTransportAdvice: Equatable, Sendable {
