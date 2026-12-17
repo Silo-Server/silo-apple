@@ -5298,7 +5298,7 @@ class PlayerViewModel {
             // A Direct-only device plays a regular plan only over its Local
             // route (contract v1, step 7.5). This is the load that would
             // fetch it from the saved address instead.
-            let directOnly = streamRequest.capturedAuth.map(DirectConnections.shared.isDirectOnly(for:)) ?? false
+            let directOnly = streamRequest.capturedAuth.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
             if !streamRequest.isGateway, streamRequest.localRoute == nil, directOnly {
                 throw DirectOnlyUnavailable()
             }
@@ -5372,8 +5372,7 @@ class PlayerViewModel {
                 requestHeaderResolver = resolver
                 requestAuthorization = HTTPRequestAuthorization(resolver: resolver)
                 subtitleRequestAuthorization = try PlaybackMediaAuthorization.makeSubtitleAuthorization(
-                    serverURL: streamRequest.serverUrl,
-                    transportServerURL: subtitles.route?.localOrigin,
+                    source: subtitles,
                     sessionID: prepared.session.sessionId,
                     expectedAuth: owner,
                     baseHeaders: streamRequest.headers,
@@ -5397,11 +5396,20 @@ class PlayerViewModel {
                 // relative API-origin routes even when the media itself moved
                 // to a proxy, so this resolver never accepts absolute URLs. A
                 // plan on the Direct gateway names them on the gateway too,
-                // and nothing else is accepted for it.
+                // and nothing else is accepted for it. The subtitle source
+                // below applies the same rule to the subtitle files and
+                // fonts, on the address they are fetched from.
                 resolveURL: { raw in
-                    streamRequest.isGateway ? PlaybackGatewayURL.admit(raw) : subtitles.resolve(raw)
+                    if streamRequest.isGateway { return PlaybackGatewayURL.admit(raw) }
+                    return StreamRequest.resolve(
+                        rawURL: raw,
+                        serverURL: streamRequest.serverUrl,
+                        additionalHeaders: [:],
+                        accessToken: nil,
+                        requiresHeaderAuthenticatedMedia: true
+                    )?.url
                 },
-                apiOriginURL: URL(string: subtitles.origin),
+                apiOriginURL: URL(string: streamRequest.serverUrl),
                 subtitleSource: subtitles,
                 audioSourceStreamIndex: audioSourceStreamIndex,
                 preferredAudioLanguages: preferredAudio,
@@ -11375,8 +11383,8 @@ class PlayerViewModel {
     }
 
     /// Sidecar track for Aether, scoped to Silo's subtitle request headers and
-    /// the active timeline offset.
-    private func makeExternalSubtitleTrack(
+    /// the active timeline offset. Internal for tests.
+    func makeExternalSubtitleTrack(
         url: URL,
         name: String?,
         language: String?,
@@ -11400,7 +11408,8 @@ class PlayerViewModel {
         )
     }
 
-    private func makeSubtitleFontRequest(_ url: URL) -> URLRequest {
+    /// Internal for tests.
+    func makeSubtitleFontRequest(_ url: URL) -> URLRequest {
         let url = fetchedSubtitleResourceURL(url)
         var request = URLRequest(url: url)
         request.allHTTPHeaderFields = aetherSubtitleRequestHeaders(for: url)

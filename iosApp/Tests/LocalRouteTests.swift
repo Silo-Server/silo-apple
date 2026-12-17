@@ -321,7 +321,6 @@ final class LocalRouteTests: XCTestCase {
         XCTAssertNil(directOnly.resolve("https://subtitles.example/movie.srt"))
 
         // A stream that stayed on the saved address has no route to follow.
-        // The load refuses that plan on a Direct-only device before this.
         let unrouted = request.subtitleSource(directOnly: true)
         XCTAssertEqual(unrouted.origin, savedOrigin)
         XCTAssertEqual(unrouted.resolve(subtitle)?.absoluteString, savedOrigin + subtitle)
@@ -359,48 +358,6 @@ final class LocalRouteTests: XCTestCase {
             sourceURL: media, serverURL: savedOrigin, transportServerURL: localOrigin, sessionID: "session-one",
             expectedAuth: owner(serverURL: "https://elsewhere.example"), baseHeaders: [:],
             http: HTTPClient(session: URLSession(configuration: .ephemeral)))) { error in
-            XCTAssertEqual(error as? PlaybackMediaAuthorization.ValidationError, .credentialOwnerMismatch)
-        }
-    }
-
-    /// A Direct-only device's subtitle and font requests take the route
-    /// with the stream. Their credentials are then scoped to the route's
-    /// address, and still owned by the saved one.
-    func testSubtitleCredentialsOnTheRouteAreScopedToItButOwnedByTheSavedAddress() async throws {
-        // No account is signed in here, so a request the scope admits ends
-        // at the credential lookup. One it refuses never gets that far.
-        let http = HTTPClient(session: URLSession(configuration: .ephemeral))
-        let path = "/api/v2/stream/session-one/subtitles/3/fonts"
-        let onRoute = try XCTUnwrap(URL(string: localOrigin + path))
-        let onSavedAddress = try XCTUnwrap(URL(string: savedOrigin + path))
-        func isRefusedByScope(_ url: URL, _ resolver: HTTPRequestAuthorization.Resolver) async -> Bool {
-            do {
-                _ = try await resolver(url, nil)
-                return false
-            } catch {
-                return error as? PlaybackMediaAuthorization.ValidationError == .outsideSessionScope
-            }
-        }
-
-        let routed = try PlaybackMediaAuthorization.makeSubtitleResolver(
-            serverURL: savedOrigin, transportServerURL: localOrigin, sessionID: "session-one",
-            expectedAuth: owner(), baseHeaders: [:], http: http)
-        var routeRefused = await isRefusedByScope(onRoute, routed)
-        var savedAddressRefused = await isRefusedByScope(onSavedAddress, routed)
-        XCTAssertFalse(routeRefused, "the route's address is in scope")
-        XCTAssertTrue(savedAddressRefused, "the saved address gets none of these credentials")
-
-        let unrouted = try PlaybackMediaAuthorization.makeSubtitleResolver(
-            serverURL: savedOrigin, sessionID: "session-one",
-            expectedAuth: owner(), baseHeaders: [:], http: http)
-        routeRefused = await isRefusedByScope(onRoute, unrouted)
-        savedAddressRefused = await isRefusedByScope(onSavedAddress, unrouted)
-        XCTAssertTrue(routeRefused, "without the route, its address is outside the session's scope")
-        XCTAssertFalse(savedAddressRefused)
-
-        XCTAssertThrowsError(try PlaybackMediaAuthorization.makeSubtitleResolver(
-            serverURL: savedOrigin, transportServerURL: localOrigin, sessionID: "session-one",
-            expectedAuth: owner(serverURL: "https://elsewhere.example"), baseHeaders: [:], http: http)) { error in
             XCTAssertEqual(error as? PlaybackMediaAuthorization.ValidationError, .credentialOwnerMismatch)
         }
     }

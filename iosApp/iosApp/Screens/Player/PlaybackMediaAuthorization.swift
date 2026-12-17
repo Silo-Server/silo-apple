@@ -177,31 +177,39 @@ enum PlaybackMediaAuthorization {
     }
 
     #if canImport(AetherEngine)
-    /// `transportServerURL` is the Local route's origin when the subtitle and
-    /// font requests take it (``StreamRequest/SubtitleSource``): the
-    /// credentials still belong to `serverURL`, and the scope admits only the
-    /// address the requests are on.
+    /// The authorization of the subtitle and font requests of `source`. Its
+    /// credentials belong to the saved address, and its scope admits only the
+    /// address the requests are on: the Local route's when they take it
+    /// (``StreamRequest/SubtitleSource``).
     static func makeSubtitleAuthorization(
-        serverURL: String, transportServerURL: String? = nil, sessionID: String,
+        source: StreamRequest.SubtitleSource, sessionID: String,
         expectedAuth: CapturedOrdinaryRequestAuth,
         baseHeaders: [String: String], http: HTTPClient
     ) throws -> HTTPRequestAuthorization {
         HTTPRequestAuthorization(resolver: try makeSubtitleResolver(
-            serverURL: serverURL, transportServerURL: transportServerURL, sessionID: sessionID,
+            source: source, sessionID: sessionID,
             expectedAuth: expectedAuth, baseHeaders: baseHeaders, http: http))
     }
 
     /// The closure behind ``makeSubtitleAuthorization``.
     static func makeSubtitleResolver(
-        serverURL: String, transportServerURL: String? = nil, sessionID: String,
+        source: StreamRequest.SubtitleSource, sessionID: String,
         expectedAuth: CapturedOrdinaryRequestAuth,
         baseHeaders: [String: String], http: HTTPClient
     ) throws -> HTTPRequestAuthorization.Resolver {
         guard ServerRegistry.normalize(url: expectedAuth.account.serverURL)
-                == ServerRegistry.normalize(url: serverURL) else {
+                == ServerRegistry.normalize(url: source.serverURL) else {
             throw ValidationError.credentialOwnerMismatch
         }
-        let scope = try SubtitleScope(serverURL: transportServerURL ?? serverURL, sessionID: sessionID)
+        // The scope below admits the route's address. It must be the route of
+        // the owner's own server and saved address, whoever made the source.
+        if let route = source.route {
+            guard route.serverID == expectedAuth.account.serverId,
+                  LocalRoute.origin(of: source.serverURL) == route.savedOrigin else {
+                throw ValidationError.credentialOwnerMismatch
+            }
+        }
+        let scope = try SubtitleScope(serverURL: source.origin, sessionID: sessionID)
         return { url, rejectedHeaders in
             guard scope.allows(url) else { throw ValidationError.outsideSessionScope }
             return try await http.mediaRequestHeaders(

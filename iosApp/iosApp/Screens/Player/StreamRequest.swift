@@ -49,22 +49,27 @@ struct StreamRequest {
     /// exception: it fetches nothing of a regular plan from the saved address
     /// (`docs/direct-connections-api.md` in silo-server, client rules 4 and
     /// 5), so its subtitle and font requests follow the stream onto the Local
-    /// route.
+    /// route. A plan on the Direct gateway names them on the gateway.
     struct SubtitleSource: Sendable, Equatable {
         /// The saved address, which owns the credentials.
         let serverURL: String
         /// The Local route the requests take, if any.
         let route: LocalRoute?
+        /// The plan plays through the Direct gateway, which serves its
+        /// subtitle files and font bundles too and takes no credentials.
+        var usesGateway = false
 
-        /// The address the requests go to. Their credentials are scoped to
-        /// it, as the stream's are to the address the stream is on.
+        /// The address the requests' credentials are scoped to, as the
+        /// stream's are to the address the stream is on.
         var origin: String { route?.localOrigin ?? serverURL }
 
-        /// A subtitle or font route the plan names, as it is fetched. Nil
-        /// for anything but an API route of the saved address, which is all
-        /// the stream's own resolver accepts.
+        /// A subtitle or font route the plan names, as it is fetched. For a
+        /// plan on the gateway, nothing but a gateway URL. For any other,
+        /// nothing but an API route of the saved address, which is all the
+        /// stream's own resolver accepts.
         func resolve(_ raw: String) -> URL? {
-            StreamRequest.resolve(
+            if usesGateway { return PlaybackGatewayURL.admit(raw) }
+            return StreamRequest.resolve(
                 rawURL: raw, serverURL: serverURL, additionalHeaders: [:], accessToken: nil,
                 requiresHeaderAuthenticatedMedia: true
             ).map { routed($0.url) }
@@ -78,7 +83,7 @@ struct StreamRequest {
     }
 
     func subtitleSource(directOnly: Bool) -> SubtitleSource {
-        SubtitleSource(serverURL: serverUrl, route: directOnly ? localRoute : nil)
+        SubtitleSource(serverURL: serverUrl, route: directOnly ? localRoute : nil, usesGateway: isGateway)
     }
 
     /// Resolve the server's engine-neutral transport without allowing the
