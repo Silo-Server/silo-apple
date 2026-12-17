@@ -211,14 +211,18 @@ final class NotInterestedListModel {
         isReloading || !items.contains { $0.contentId == contentId }
     }
 
-    /// A clear another client made, from the realtime socket. The row leaves
-    /// before this returns, so a mark of the same title that arrives next
-    /// finds it gone and reads the list again.
+    /// A clear from the realtime socket. The row leaves before this returns,
+    /// so a mark of the same title that arrives next finds it gone and reads
+    /// the list again. The server also reports this list's own Show in
+    /// Recommendations here, usually before it answers; that answer settles
+    /// the row, so only another client's clear needs a reconciling read.
     func clearedElsewhere(contentId: String) {
-        if restoring.contains(contentId) { clearReportedDuringRestore.insert(contentId) }
-        let affectsSnapshot = isReloading || isLoadingMore || items.contains { $0.contentId == contentId }
+        let ownRestore = restoring.contains(contentId)
+        if ownRestore { clearReportedDuringRestore.insert(contentId) }
+        let needsReconcile = !ownRestore
+            && (isReloading || isLoadingMore || items.contains { $0.contentId == contentId })
         cleared(contentId: contentId)
-        if affectsSnapshot { scheduleRefresh() }
+        if needsReconcile { scheduleRefresh() }
         Task { await continueIfEmptied() }
     }
 
@@ -324,7 +328,17 @@ final class NotInterestedListModel {
     }
 
     private static func isCancellation(_ error: Error) -> Bool {
-        error is CancellationError || (error as? URLError)?.code == .cancelled
+        switch error {
+        case is CancellationError:
+            return true
+        case let urlError as URLError:
+            return urlError.code == .cancelled
+        // The client wraps a cancelled transfer.
+        case HTTPError.network(let underlying as URLError, _):
+            return underlying.code == .cancelled
+        default:
+            return false
+        }
     }
 }
 

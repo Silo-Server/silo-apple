@@ -458,6 +458,44 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["b"], "a re-mark right behind the clear must find the title gone")
     }
 
+    func testTheEchoOfThisListsRestoreNeedsNoRead() async throws {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+        server.parkClear = true
+        let a = try XCTUnwrap(model.items.first)
+        let restore = Task { await model.restore(a) }
+        try await server.waitUntilClearParked()
+        // The server applied the clear and reports it to every socket
+        // before it answers.
+        server.pages[""] = .success(.init(items: [item("b")], nextCursor: nil))
+        model.clearedElsewhere(contentId: "a")
+        server.releaseClear()
+        await restore.value
+        // Past the refresh debounce.
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(ids(model), ["b"])
+        XCTAssertEqual(server.reads.count, 1, "the list's own clear must not re-read the pages shown")
+    }
+
+    func testACancelledTransferIsNotAFailure() async {
+        let cancelled = HTTPError.network(underlying: URLError(.cancelled))
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: "more"))
+        server.pages["more"] = .failure(cancelled)
+        let model = model(server)
+        await model.loadIfNeeded()
+        await model.loadMore()
+        XCTAssertFalse(model.loadMoreFailed, "a page read cancelled with its pane must not leave Retry behind")
+
+        let firstServer = Server()
+        firstServer.pages[""] = .failure(cancelled)
+        let first = self.model(firstServer)
+        await first.loadIfNeeded()
+        XCTAssertEqual(first.phase, .loading, "a first read cancelled with its pane is not a failed load")
+    }
+
     func testRefreshAfterRejectedCursorKeepsRetryAtTheSameRow() async {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a")], nextCursor: "expired"))
