@@ -79,6 +79,7 @@ final class RequestDetailViewModel {
     /// `non_retryable`, so the CTA stays held until a fresh detail read
     /// shows whether the request exists.
     private(set) var isSubmissionUnconfirmed = false
+    private var unconfirmedEditID: String?
 
     private(set) var titleRecords: [MediaRequest] = []
     private(set) var offerRevision = 0
@@ -87,6 +88,16 @@ final class RequestDetailViewModel {
     }
     var usesOffers: Bool { features.offersSupported }
     private(set) var offerFailed = false
+    private var needsSeasonScope = false
+
+    var initialDraft: RequestPlanDraft? {
+        if needsSeasonScope {
+            return RequestPlanDraft(title: .legacy, isSeries: true, requireVersion: requireVersion, requireSeason: true)
+        }
+        let source = usesOffers ? offer : .legacy
+        return source.map { RequestPlanDraft(title: $0, isSeries: canChooseSeasons, requireVersion: requireVersion) }
+    }
+
     var showsOptions = false
     private(set) var staleOptions = false
     private(set) var requireVersion = false
@@ -178,7 +189,7 @@ final class RequestDetailViewModel {
         // the user's own record still knows it's on the way.
         if let recordState = activeRecordState { return .status(recordState) }
         if needsOwnRecordRefresh { return .retry }
-        if usesOffers && offer == nil && !offerFailed { return .loading }
+        if usesOffers && offer == nil && !offerFailed && !needsSeasonScope { return .loading }
         return .request
     }
 
@@ -461,11 +472,23 @@ final class RequestDetailViewModel {
             // The user's records follow the title; a failed read keeps the
             // previous value, so a slow list never blocks the page.
             if features.offersSupported && (fresh.request.requestable || managesSelections) {
-                let latest = try? await api.requestOptions(mediaType: mediaType, tmdbId: tmdbId)
+                var latest: RequestOffer?
+                var namedSeasonsOnly = false
+                do {
+                    latest = try await api.requestOptions(mediaType: mediaType, tmdbId: tmdbId)
+                } catch {
+                    // Automatic seasons can be complete while a named future season is missing.
+                    if case APIv2Error.problem(let problem) = error, problem.status == 409,
+                       canChooseSeasons, fresh.availability == .available, !fresh.requestableSeasons.isEmpty {
+                        namedSeasonsOnly = true
+                    }
+                }
                 guard generation == loadGeneration, ownerIsCurrent else { return }
-                offerFailed = latest == nil
+                needsSeasonScope = namedSeasonsOnly
+                offerFailed = latest == nil && !needsSeasonScope
                 offer = latest
             } else {
+                needsSeasonScope = false
                 offerFailed = false
                 offer = nil
             }
@@ -480,8 +503,8 @@ final class RequestDetailViewModel {
                     titleRefreshError = RequestErrorCopy.message(for: error)
                 }
             }
-            // The server's answer now decides the CTA; release the hold.
-            if isSubmissionUnconfirmed {
+            // A title read can settle a create. Only the edited record shows its saved choices.
+            if isSubmissionUnconfirmed && unconfirmedEditID == nil {
                 isSubmissionUnconfirmed = false
                 mutationError = nil
             }
@@ -491,6 +514,7 @@ final class RequestDetailViewModel {
                 self.error = ErrorState(error)
             } else {
                 if usesOffers {
+                    needsSeasonScope = false
                     offerFailed = true
                     offer = nil
                 }
@@ -525,6 +549,9 @@ final class RequestDetailViewModel {
         let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
         guard cache.hasCurrentOwnRecords(for: key) else { return }
         titleRecords = mine.filter { $0.mediaType == mediaType && $0.tmdbId == tmdbId }
+        if let unconfirmedEditID, titleRecords.contains(where: { $0.id == unconfirmedEditID }) {
+            self.unconfirmedEditID = nil
+        }
         needsOwnRecordRefresh = false
         // The list now shows what the held cancel did.
         unconfirmedCancelText = nil
@@ -551,7 +578,6 @@ final class RequestDetailViewModel {
         isCancelling = false
     }
 
-    /// One tap, no confirmation dialog — the button is the confirmation.
     func canEdit(_ request: MediaRequest) -> Bool {
         features.optionsSupported && request.status == .pending && request.outcome == .active
             && (request.targets ?? []).isEmpty && request.hasRequestingProfile
@@ -637,6 +663,7 @@ final class RequestDetailViewModel {
             // the server created the request.
             showsOptions = false
             offer = nil
+            unconfirmedEditID = editing
             isSubmissionUnconfirmed = true
             isSubmitting = false
             // A read under a replaced owner says nothing about this create.

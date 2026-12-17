@@ -257,6 +257,83 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testUpcomingSeasonCanLoadSettingsAfterTitleOfferConflicts() async throws {
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let features = RequestsFeatureStore(api: api)
+        stub.reply(200, #"""
+        {"requests_enabled":true,"state":"available","allowed":true,
+         "season_requests_supported":true,"request_options_supported":true,"request_selections_supported":true}
+        """#)
+        await features.refresh()
+        let model = RequestDetailViewModel(mediaType: .series, tmdbId: 8, api: api,
+                                           cache: RequestDetailCache(), features: features)
+        stub.sequence([
+            .json(200, #"""
+            {"media_type":"series","tmdb_id":8,"title":"Test","availability":"available","library_content_id":"series-8",
+             "request":{"requestable":true},"seasons":[
+               {"season_number":1,"availability":"available","requested":false},
+               {"season_number":2,"availability":"missing","requested":false}]}
+            """#),
+            .json(409, Self.problem("conflict", 409, "Already available")),
+            .json(200, #"{"items":[]}"#),
+            .json(200, #"{"offer":"upcoming","options":[]}"#),
+        ])
+        await model.load()
+        XCTAssertFalse(model.offerFailed)
+        XCTAssertEqual(model.primaryAction, .openInLibrary(contentId: "series-8"))
+        XCTAssertTrue(model.canShowOptions)
+        XCTAssertEqual(model.detail?.requestableSeasons.map(\.seasonNumber), [2])
+        var draft = try XCTUnwrap(model.initialDraft)
+        XCTAssertNil(draft.settings)
+        draft.selectSeasons([2])
+        XCTAssertNil(draft.settings)
+        let scoped = try await model.readOptions(seasons: draft.seasons, editing: nil)
+        draft.install(scoped, for: [2])
+        XCTAssertEqual(draft.settings?.optionsOffer, "upcoming")
+        XCTAssertEqual(stub.requests.last?.query, ["seasons": "2"])
+        XCTAssertTrue(stub.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @MainActor
+    func testLostPendingEditWaitsForItsOwnRecordBeforeClearingWarning() async throws {
+        let defaults = SharedDefaults.shared
+        let savedProfile = defaults.string(forKey: SharedStorage.profileIdKey)
+        defaults.set("profile-one", forKey: SharedStorage.profileIdKey)
+        defer { defaults.set(savedProfile, forKey: SharedStorage.profileIdKey) }
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let features = RequestsFeatureStore(api: api)
+        stub.reply(200, #"{"requests_enabled":true,"state":"available","allowed":true,"request_options_supported":true}"#)
+        await features.refresh()
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+            cache: RequestDetailCache(), features: features)
+        let mine = Self.record.replacingOccurrences(of: #""targets":[]"#, with: #""requested_by_profile_id":"profile-one","targets":[]"#)
+        let list = #"{"items":[\#(mine)]}"#
+        let offer = #"{"offer":"first","options":[]}"#
+        stub.sequence([
+            .json(200, Self.detail), .json(200, offer), .json(200, list),
+            .failure(URLError(.networkConnectionLost)),
+            .json(200, Self.detail), .json(200, offer), .failure(URLError(.notConnectedToInternet)),
+            .json(200, Self.detail), .json(200, offer), .json(200, #"{"items":[]}"#),
+            .json(200, Self.detail), .json(200, offer), .json(200, list),
+        ])
+        await model.load()
+        let pending = try XCTUnwrap(model.titleRecords.first)
+        XCTAssertTrue(model.canEdit(pending))
+        let settings = RequestSettings(optionsOffer: "changed", options: ["folder": "home"], intent: nil)
+        await model.submit(settings: settings, seasons: [], editing: pending.id)
+        XCTAssertTrue(model.isSubmissionUnconfirmed)
+        XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedSubmitMessage)
+        await model.load()
+        XCTAssertTrue(model.isSubmissionUnconfirmed)
+        await model.load()
+        XCTAssertFalse(model.isSubmissionUnconfirmed)
+        XCTAssertNil(model.actionErrorMessage)
+        XCTAssertEqual(stub.requests.filter { $0.method == "POST" }.count, 1)
+    }
+
+    @MainActor
     func testOneTapUsesDefaultsOnceAndExpiredChoicesRequireConfirmation() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)

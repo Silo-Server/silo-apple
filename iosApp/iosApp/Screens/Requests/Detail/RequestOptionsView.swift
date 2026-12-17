@@ -95,8 +95,7 @@ struct RequestOptionsView: View {
     private func reset() {
         failure = model.offerFailed ? AppLanguage.string(.requestsErrorNetwork) : nil
         loading = false
-        let source = model.usesOffers ? model.offer : .legacy
-        draft = source.map { RequestPlanDraft(title: $0, isSeries: model.canChooseSeasons, requireVersion: model.requireVersion) }
+        draft = model.initialDraft
     }
 
     private func load(scope: [Int], editing: String?) async {
@@ -278,7 +277,7 @@ struct RequestOptionsView: View {
         } ?? model.detail?.requestableSeasons ?? []
         if !seasons.isEmpty {
             Text(.requestsDetailSeasons(seasons.count)).font(.headline)
-            if plan.upgradeSeasons == nil {
+            if plan.upgradeSeasons == nil && !plan.requireSeason {
                 choice(AppLanguage.string(.requestsPlanAutomaticSeasons), selected: plan.seasons.isEmpty) { selectSeasons([]) }
             }
             ForEach(seasons) { season in

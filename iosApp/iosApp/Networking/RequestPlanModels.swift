@@ -156,12 +156,14 @@ struct RequestPlanDraft {
     let title: RequestOffer
     let isSeries: Bool
     let requireVersion: Bool
+    let requireSeason: Bool
     private(set) var version: String?
     private(set) var seasons: [Int] = []
     private var scoped: RequestOffer?
     var picks: [String: String] = [:]
 
-    init(title: RequestOffer, isSeries: Bool, requireVersion: Bool = false) {
+    init(title: RequestOffer, isSeries: Bool, requireVersion: Bool = false, requireSeason: Bool = false) {
+        self.requireSeason = requireSeason
         self.requireVersion = requireVersion || title.requiresVersion
         self.title = title
         self.isSeries = isSeries
@@ -173,6 +175,7 @@ struct RequestPlanDraft {
     }
 
     var current: RequestOffer? {
+        if requireSeason && seasons.isEmpty { return nil }
         if let upgradeSeasons, seasons.isEmpty || !Set(seasons).isSubset(of: upgradeSeasons) { return nil }
         return seasons.isEmpty ? title : scoped
     }
