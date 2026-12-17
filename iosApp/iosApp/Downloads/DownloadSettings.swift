@@ -30,6 +30,16 @@ final class DownloadSettings {
         didSet { defaults.set(defaultMaxStorageGB, forKey: Keys.defaultMaxStorageGB) }
     }
 
+    /// Unlimited (zero) stays pinned above the scrolling choices.
+    static func storageLimitsGB(including saved: Int) -> [Int] {
+        var limits = Array(stride(from: 5, through: 1000, by: 5))
+        if saved > 0 && !limits.contains(saved) {
+            limits.append(saved)
+            limits.sort()
+        }
+        return limits
+    }
+
     /// Last-chosen ordering for the Downloads Manager list.
     var sortOption: DownloadSortOption {
         didSet { defaults.set(sortOption.rawValue, forKey: Keys.sortOption) }

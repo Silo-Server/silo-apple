@@ -11,15 +11,20 @@ final class ClientLocalSettingsTests: XCTestCase {
         XCTAssertEqual(settings.preferredFormat, DownloadFormat.original.rawValue)
         XCTAssertTrue(settings.wifiOnly)
         XCTAssertFalse(settings.keepWatchedDownloads)
+        XCTAssertEqual(settings.defaultMaxStorageGB, 0)
 
         settings.preferredFormat = DownloadFormat.fiveMbps.rawValue
         settings.wifiOnly = false
         settings.keepWatchedDownloads = true
+        settings.defaultMaxStorageGB = 375
 
         let restored = DownloadSettings(defaults: defaults)
         XCTAssertEqual(restored.preferredFormat, DownloadFormat.fiveMbps.rawValue)
         XCTAssertFalse(restored.wifiOnly)
         XCTAssertTrue(restored.keepWatchedDownloads)
+        XCTAssertEqual(restored.defaultMaxStorageGB, 375)
+        restored.defaultMaxStorageGB = 0
+        XCTAssertEqual(DownloadSettings(defaults: defaults).defaultMaxStorageGB, 0)
         XCTAssertEqual(
             restored.resolvedFormat(allowedFormats: [DownloadFormat.fiveMbps.rawValue]),
             DownloadFormat.fiveMbps.rawValue
@@ -29,6 +34,13 @@ final class ClientLocalSettingsTests: XCTestCase {
             DownloadFormat.original.rawValue,
             "an unavailable saved quality must fall back to a request the server offers"
         )
+    }
+
+    func testStorageLimitChoicesPreserveExistingLimitsWithoutDuplicatingUnlimited() {
+        let limits = DownloadSettings.storageLimitsGB(including: 0)
+        XCTAssertEqual(limits, Array(stride(from: 5, through: 1000, by: 5)))
+        XCTAssertEqual(DownloadSettings.storageLimitsGB(including: 1000), limits)
+        XCTAssertEqual(DownloadSettings.storageLimitsGB(including: 17).prefix(5), [5, 10, 15, 17, 20])
     }
 
     func testShowAudiobooksPersistsAtItsInjectedProfileScope() throws {
