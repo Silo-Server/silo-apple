@@ -2145,13 +2145,22 @@ final class DirectConnectionsPlanTests: XCTestCase {
 
 // MARK: - Direct by default
 
-/// A clock a test moves: the coordinator's polls for the path advance it.
+/// The two clocks a test moves: the coordinator's polls for the path advance
+/// both, and time the app sleeps through moves only the wall's.
 private final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var instant = SuspendingClock().now
+    private var wallInstant = ContinuousClock().now
 
     var now: SuspendingClock.Instant { lock.withLock { instant } }
-    func advance(_ duration: Duration) { lock.withLock { instant += duration } }
+    var wall: ContinuousClock.Instant { lock.withLock { wallInstant } }
+    func advance(_ duration: Duration) {
+        lock.withLock {
+            instant += duration
+            wallInstant += duration
+        }
+    }
+    func sleepThrough(_ duration: Duration) { lock.withLock { wallInstant += duration } }
 }
 
 /// Automatic means the direct path whenever there is one: a start waits for
@@ -2204,6 +2213,7 @@ final class DirectConnectionsStartTests: XCTestCase {
             currentAuth: { [unowned self] in self.session },
             sleep: { [unowned self] delay in try await self.sleep(delay) },
             now: { clock.now },
+            wallNow: { clock.wall },
             startPathWait: Self.wait,
             engineRenewal: keepsWarm ? DirectEngineLifetime.renewal : nil,
             appIsActive: { [unowned self] in self.appIsActive },
@@ -2501,6 +2511,54 @@ final class DirectConnectionsStartTests: XCTestCase {
         XCTAssertEqual(naps, 0)
     }
 
+    // MARK: How long a finding stands
+
+    /// The viewer leaves the app, which stops the engine, and returns after
+    /// `time`, when it starts again. Takes two generations.
+    private func leaveTheApp(for time: Duration, _ generation: Int) async {
+        engine.publish(status(generation, reason: "path_unconfirmed", engine: "off"))
+        await settled({ self.coordinator.status?.generation == Int64(generation) }, "the status is read")
+        clock.sleepThrough(time)
+        engine.publish(status(generation + 1, reason: "path_unconfirmed"))
+        await settled({ self.coordinator.status?.generation == Int64(generation + 1) }, "the status is read")
+    }
+
+    /// A search that found nothing is taken at its word for ten minutes by
+    /// the wall's clock, asleep or awake. After that a start gives the
+    /// engine its time again.
+    func testAFindingIsForgottenAfterTenMinutes() async {
+        await lookForThePath()
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(naps, 80)
+
+        await leaveTheApp(for: .seconds(540), 3)
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(naps, 80, "nine minutes on the finding stands")
+
+        await leaveTheApp(for: .seconds(61), 5)
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(naps, 160, "after ten minutes the engine has its time again")
+    }
+
+    /// Another network while a start waits gives the engine its time
+    /// again, and the start waits no longer than it was going to. That it
+    /// ran out says nothing of the new search: the next start waits for
+    /// what that has left.
+    func testANetworkChangeDuringAWaitLeavesTheNewSearchItsTime() async {
+        await lookForThePath()
+        onNap = { [unowned self] in
+            if self.naps == 20 { self.coordinator.networkChanged() }
+        }
+        let began = clock.now
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(clock.now - began, Self.wait, "the start waits out its own time and no more")
+
+        onNap = nil
+        let again = clock.now
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(clock.now - again, .seconds(2), "the engine had six of its eight seconds on the new network")
+    }
+
     // MARK: Leaving Direct only
 
     /// The device takes the Automatic path. It enrolls again with it, and
@@ -2520,9 +2578,14 @@ final class DirectConnectionsStartTests: XCTestCase {
     }
 
     /// A Direct-only device whose engine starts and finds no path: the
-    /// search begins on Direct only. Takes two generations.
-    private func searchOnDirectOnly(_ generation: Int) async {
-        await directOnly(directOnlyStatus(generation, path: "regular", engine: "off"))
+    /// search begins on Direct only. The device enrolls with that path
+    /// first, unless `enrolls` is false. Takes two generations.
+    private func searchOnDirectOnly(_ generation: Int, enrolls: Bool = true) async {
+        let asks = enrolls ? [enrollAction(id: "a-2", enrollID: "e-2", path: "direct_only")] : []
+        await directOnly(directOnlyStatus(generation, path: "regular", engine: "off", actions: asks))
+        if enrolls {
+            await settled({ self.coordinator.enrolledPath == .directOnly }, "the device enrolls as Direct only")
+        }
         await directOnly(directOnlyStatus(generation + 1, path: "regular"))
     }
 
@@ -2617,6 +2680,53 @@ final class DirectConnectionsStartTests: XCTestCase {
         let advice = await coordinator.transportAdvice(.advised)
         XCTAssertEqual(advice, .transport(.regular))
         XCTAssertEqual(naps, 0, "the start goes out at once")
+    }
+
+    /// A Direct-only client's status does not say whether it is enrolled.
+    /// One that holds no ticket, as while its enrollment keeps failing,
+    /// cannot look: when its engine stops it has found nothing out, and the
+    /// start after the switch gives the engine its time.
+    func testASearchOnDirectOnlyWithoutATicketLeavesNoFinding() async {
+        await lookForThePath()
+        await searchOnDirectOnly(3, enrolls: false)
+        clock.advance(.seconds(10))
+        await directOnly(directOnlyStatus(5, path: "regular", engine: "off"))
+        clock.advance(.seconds(20))
+
+        await leaveDirectOnly(6, engine: "off")
+        onNap = { [unowned self] in
+            guard self.naps == 3 else { return }
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(7))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(naps, 3)
+    }
+
+    /// The engine asks for another ticket and the server gives none. From
+    /// the asking on the client holds none, so the search that follows
+    /// leaves no finding.
+    func testASearchOnDirectOnlyAfterAnEnrollmentThatBroughtNoTicketLeavesNoFinding() async {
+        await lookForThePath()
+        await searchOnDirectOnly(3)
+        server.enrollment = .failure(URLError(.timedOut))
+        await directOnly(directOnlyStatus(5, path: "regular", engine: "off",
+                                          actions: [enrollAction(id: "a-3", enrollID: "e-3", path: "direct_only")]))
+        await settled({ self.engine.calls.contains { $0.hasPrefix("failed e-3") } }, "the enrollment fails")
+        await directOnly(directOnlyStatus(6, path: "regular"))
+        clock.advance(.seconds(10))
+        await directOnly(directOnlyStatus(7, path: "regular", engine: "off"))
+
+        await leaveDirectOnly(8, engine: "off")
+        onNap = { [unowned self] in
+            guard self.naps == 3 else { return }
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(9))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(naps, 3)
     }
 
     /// A status the engine raised before it heard of the change still reads

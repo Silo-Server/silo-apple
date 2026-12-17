@@ -60,6 +60,11 @@ final class DirectConnectionsCoordinator {
     /// On simulators against a remote server the path came up 3.0 to 4.8 s
     /// after the engine started, and on Android emulators in up to 6 s.
     static let startPathWait: Duration = .seconds(8)
+    /// How long a search that found no path is taken at its word. The
+    /// bundle's own findings last one to ten minutes, and a network can come
+    /// to carry a direct path without the device seeing it change: after
+    /// this long a start gives the engine its time again.
+    static let findingLifetime: Duration = .seconds(600)
     /// Reads media on the app's own stack: ``DirectConnectionsSample/take``.
     typealias Sample = @Sendable (URLRequest, _ maxBytes: Int64, _ maxMilliseconds: Int64) async
         -> DirectConnectionsSample.Result?
@@ -82,6 +87,11 @@ final class DirectConnectionsCoordinator {
     /// The Connection path of the device's last enrollment in this launch:
     /// what the server plans by. Nil until one succeeds.
     private(set) var enrolledPath: DirectConnectionPath?
+    /// The Connection path of the ticket the engine holds, as far as this
+    /// client knows: the one it last took, and nil from the moment the
+    /// engine asks for another until it takes one. The status of a
+    /// Direct-only client does not say whether it is enrolled.
+    private var ticketPath: DirectConnectionPath?
 
     /// The server's capability document says Direct is usable here.
     var isOffered: Bool {
@@ -96,6 +106,7 @@ final class DirectConnectionsCoordinator {
     private let sleep: @Sendable (Duration) async throws -> Void
     private let sample: Sample
     private let now: @Sendable () -> SuspendingClock.Instant
+    private let wallNow: @Sendable () -> ContinuousClock.Instant
     private let startPathWait: Duration
     private let appIsActive: @MainActor () -> Bool
     private let appIsInBackground: @MainActor () -> Bool
@@ -157,6 +168,7 @@ final class DirectConnectionsCoordinator {
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         sample: @escaping Sample = { await DirectConnectionsSample.take($0, maxBytes: $1, maxMilliseconds: $2) },
         now: @escaping @Sendable () -> SuspendingClock.Instant = { SuspendingClock().now },
+        wallNow: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock().now },
         startPathWait: Duration = DirectConnectionsCoordinator.startPathWait,
         engineRenewal: Duration? = nil,
         appIsActive: @escaping @MainActor () -> Bool = { true },
@@ -170,6 +182,7 @@ final class DirectConnectionsCoordinator {
         self.sleep = sleep
         self.sample = sample
         self.now = now
+        self.wallNow = wallNow
         self.startPathWait = startPathWait
         self.appIsActive = appIsActive
         self.appIsInBackground = appIsInBackground
@@ -362,71 +375,80 @@ final class DirectConnectionsCoordinator {
         /// stands still while the app is suspended, as the engine does.
         private var began: SuspendingClock.Instant?
         /// The engine, as last seen on this search, was enrolled and had
-        /// only its path left to confirm. A Direct-only client's status
-        /// does not say whether it is enrolled. It is taken to be, which is
-        /// wrong only while an enrollment keeps failing: a refusal shows as
-        /// its own reason.
+        /// only its path left to confirm. The advice of an Automatic device
+        /// says whether it is enrolled. A Direct-only client's does not,
+        /// and the client says whether it holds a ticket.
         private var couldLook = false
-        /// The search found no path: a start waited its time out, the
+        /// When the search found no path: a start waited its time out, the
         /// engine stopped after looking that long with nothing else left to
         /// do, or the bundle found that the network blocks UDP. That stands
-        /// until the engine has the direct path, the network changes,
-        /// the server comes to offer Direct to the account, or another
-        /// profile comes into use. Another account has another client, and
-        /// so another search. A capability document that changes nothing
-        /// leaves it standing: one is read at every return to the
-        /// foreground, and a network without a direct path would hold a
-        /// start after each.
-        private var foundNothing = false
+        /// for ``findingLifetime``, or until the engine has the direct
+        /// path, the network changes, the server comes to offer Direct to
+        /// the account, or another profile comes into use. Another account
+        /// has another client, and so another search. A capability document
+        /// that changes nothing leaves it standing: one is read at every
+        /// return to the foreground, and a network without a direct path
+        /// would hold a start after each. It is kept by the wall's clock:
+        /// a device that slept through the lifetime wakes without it.
+        private var foundNothingAt: ContinuousClock.Instant?
+        /// Counts the times the engine was given its time again
+        /// (``startOver(at:)``).
+        private(set) var round = 0
         /// Whether the server offered Direct to the account at the last
         /// status.
         private var offered: Bool?
 
         /// How much of `limit` the engine still has at `now` to find a path,
         /// or nil when it has had its time.
-        func timeLeft(at now: SuspendingClock.Instant, of limit: Duration) -> Duration? {
-            guard !foundNothing else { return nil }
+        func timeLeft(at now: SuspendingClock.Instant, wall: ContinuousClock.Instant, of limit: Duration) -> Duration? {
+            if let foundNothingAt, wall - foundNothingAt < DirectConnectionsCoordinator.findingLifetime { return nil }
             let left = limit - (began.map { now - $0 } ?? .zero)
             return left > .zero ? left : nil
         }
 
-        mutating func follow(_ status: SiloDirect.Status, at now: SuspendingClock.Instant, limit: Duration) {
+        /// - Parameter holdsTicket: Whether the client knows its engine to
+        ///   hold a ticket. Read only for a Direct-only client's status.
+        mutating func follow(_ status: SiloDirect.Status, holdsTicket: Bool, at now: SuspendingClock.Instant,
+                             wall: ContinuousClock.Instant, limit: Duration) {
             let isOffered = status.adviceReason != .capabilityUnavailable
             if offered == false, isOffered { startOver(at: now) }
             offered = isOffered
-            if status.facts.contains(.udpBlocked) { foundNothing = true }
+            if status.facts.contains(.udpBlocked) { foundNothingAt = wall }
             let isRunning = status.engine == .starting || status.engine == .active
             // A Direct-only client is advised the direct path whether or not
-            // it has one: the advice alone is no path found, and without
-            // the path its engine is taken to be looking for it.
+            // it has one, and whether or not it is enrolled: the advice
+            // alone is no path found, and without the path its engine lacks
+            // the path or the ticket, as an Automatic device's can.
             let hasPath = status.advice == .direct && status.path == .direct
-            let lacksOnlyPath = status.advice == .direct
+            let isDirectOnlyWithoutPath = status.advice == .direct && !hasPath
+            let lacksOnlyPath = isDirectOnlyWithoutPath
                 || DirectConnectionsCoordinator.lacksOnlyThePath(status.adviceReason)
             if hasPath {
                 began = nil
                 couldLook = false
-                foundNothing = false
+                foundNothingAt = nil
             } else if isRunning, lacksOnlyPath {
                 if began == nil { began = now }
-                couldLook = status.adviceReason != .notEnrolled
+                couldLook = isDirectOnlyWithoutPath ? holdsTicket : status.adviceReason == .pathUnconfirmed
             } else {
                 // The engine stopped, or advises the regular path for a
                 // reason that is not the search's to change. Only an engine
                 // that could look, and did for its whole time, found nothing.
-                if !isRunning, couldLook, let began, now - began >= limit { foundNothing = true }
+                if !isRunning, couldLook, let began, now - began >= limit { foundNothingAt = wall }
                 began = nil
                 couldLook = false
             }
         }
 
         /// A start waited out the engine's time.
-        mutating func ranOut() { foundNothing = true }
+        mutating func ranOut(at wall: ContinuousClock.Instant) { foundNothingAt = wall }
 
         /// The engine gets its time again from `now`: what it found, or how
         /// long it has looked, says nothing of the search from here on.
         mutating func startOver(at now: SuspendingClock.Instant) {
-            foundNothing = false
+            foundNothingAt = nil
             if began != nil { began = now }
+            round += 1
         }
     }
 
@@ -460,7 +482,9 @@ final class DirectConnectionsCoordinator {
     /// once, and a wait the app leaves ends without a finding.
     private func waitForStartPath() async throws -> Bool {
         let asked = now()
-        guard !appIsInBackground(), let left = pathSearch.timeLeft(at: asked, of: startPathWait) else { return false }
+        guard !appIsInBackground(),
+              let left = pathSearch.timeLeft(at: asked, wall: wallNow(), of: startPathWait) else { return false }
+        let round = pathSearch.round
         // A start is a committed play, which the bundle is told of (contract
         // v1, step 5). It is told here as well: not every start follows a
         // press the player reports, and a parked engine looks for no path
@@ -478,7 +502,10 @@ final class DirectConnectionsCoordinator {
             guard Self.lacksOnlyThePath(current.adviceReason), !Self.rulesOutThePath(current.facts),
                   !appIsInBackground() else { return false }
             guard now() - asked < left else {
-                pathSearch.ranOut()
+                // Another network or profile during the wait gave the
+                // engine its time again. This start waits no longer than it
+                // was going to, and that search is not over.
+                if pathSearch.round == round { pathSearch.ranOut(at: wallNow()) }
                 Self.logger.notice(
                     "automatic: no direct path after \((self.now() - asked).wholeMilliseconds, privacy: .public) ms, the start takes the regular path")
                 return false
@@ -653,7 +680,8 @@ final class DirectConnectionsCoordinator {
         }
         let hadUse = hasUseForEngine
         self.status = status
-        pathSearch.follow(status, at: now(), limit: startPathWait)
+        pathSearch.follow(status, holdsTicket: ticketPath == connectionPath,
+                          at: now(), wall: wallNow(), limit: startPathWait)
         if !hadUse, hasUseForEngine { Task { await self.bringEngineUp() } }
         let current = Set(status.actions.map(\.id))
         startedActions.formIntersection(current)
@@ -751,6 +779,7 @@ final class DirectConnectionsCoordinator {
         guard !isEnding else { return }
         // The reason is for this log only; it never goes to the server.
         Self.logger.info("enroll asked: \(action.reason, privacy: .public)")
+        ticketPath = nil
         guard let auth = await currentAuth() else {
             // No session of this account can call now. The bundle asks again
             // after its own back-off.
@@ -783,6 +812,7 @@ final class DirectConnectionsCoordinator {
                 expiresAtUnixMs: Int64((enrollment.expiresAt.timeIntervalSince1970 * 1000).rounded(.down)))
             hasTicket = true
             enrolledPath = DirectConnectionPath(rawValue: action.connectionPath.rawValue)
+            ticketPath = enrolledPath
             Self.logger.info("enrolled")
         } catch let error as SiloDirectError where error.code == .stale || error.code == .closed {
             // A newer enroll action replaced this one, or the client closed:
