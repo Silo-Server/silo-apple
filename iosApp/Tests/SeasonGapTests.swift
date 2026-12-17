@@ -219,6 +219,8 @@ final class SeasonGapTests: XCTestCase {
 
         list = [Self.missing(2, aired: 15), Self.missing(3, aired: 1)]
         await store.refreshDay(at: Self.day(11))
+        // The refresh runs on its own; the same day's load joins it.
+        await store.loadUnavailableSeasons(seriesId: "series-pitt", libraryId: 7, today: Self.day(11))
         XCTAssertEqual(calls.calls, ["series-pitt 7 2026-12-10", "series-pitt 7 2026-12-11"])
         XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "run:2,3"])
 
@@ -228,6 +230,83 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(calls.calls.count, 3)
         XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "run:2,3"])
         XCTAssertTrue(store.unavailableSeasonsSettled)
+    }
+
+    /// A new day that arrives while the day before's read is under way reads
+    /// the list for the new day; the older answer does not land.
+    func testANewDayDuringTheDayBeforesReadReadsTheNewDay() async {
+        let calls = ListCalls()
+        let gate = SeasonReadGate()
+        let store = EpisodeGapsStore(service: EpisodeGapsService(
+            support: { .all },
+            unavailableEpisodes: { _, _ in [] },
+            requestState: { _, _ in throw CancellationError() },
+            createRequest: { _, _ in throw CancellationError() },
+            isCurrentOwner: { _ in true },
+            unavailableSeasons: { _, _, today in
+                calls.calls.append(today)
+                guard today == "2026-12-10" else { return [Self.missing(2, aired: 15), Self.missing(3, aired: 1)] }
+                await gate.wait()
+                return Self.pittUnavailable
+            }
+        ))
+        await store.refreshDay(at: Self.today)
+        let first = Task { await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today) }
+        while await gate.waiterCount == 0 { await Task.yield() }
+
+        var newDayRead = false
+        let newDay = Task {
+            await store.refreshDay(at: Self.day(11))
+            await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.day(11))
+            newDayRead = true
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !newDayRead, ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertTrue(newDayRead, "The new day waited for the day before's read")
+        XCTAssertEqual(calls.calls, ["2026-12-10", "2026-12-11"])
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "run:2,3"])
+        await gate.open()
+        await newDay.value
+        await first.value
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "run:2,3"])
+    }
+
+    /// A new day's picker read runs on its own: the day change, and the
+    /// foreground recovery after it, do not wait for the list.
+    func testANewDaysPickerReadDoesNotHoldTheDayChange() async {
+        let calls = ListCalls()
+        let gate = SeasonReadGate()
+        let store = EpisodeGapsStore(service: EpisodeGapsService(
+            support: { .all },
+            unavailableEpisodes: { _, _ in [] },
+            requestState: { _, _ in throw CancellationError() },
+            createRequest: { _, _ in throw CancellationError() },
+            isCurrentOwner: { _ in true },
+            unavailableSeasons: { _, _, today in
+                calls.calls.append(today)
+                guard today == "2026-12-11" else { return Self.pittUnavailable }
+                await gate.wait()
+                return [Self.missing(2, aired: 15), Self.missing(3, aired: 1)]
+            }
+        ))
+        await store.refreshDay(at: Self.today)
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+
+        var dayChanged = false
+        let dayChange = Task {
+            await store.refreshDay(at: Self.day(11))
+            dayChanged = true
+        }
+        // The new day's read starts on its own; wait until it is held.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await gate.waiterCount == 0 || !dayChanged, ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertTrue(dayChanged, "The day change waited for the picker's list")
+        XCTAssertEqual(calls.calls, ["2026-12-10", "2026-12-11"])
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "missing-2", "upcoming-3"])
+        await gate.open()
+        await dayChange.value
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.day(11))
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "run:2,3"])
     }
 
     /// A server without the seasons list, or a list that fails, leaves the

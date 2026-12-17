@@ -746,7 +746,9 @@ struct TVSeriesDetailView: View {
             }
         }
         // Here rather than on the rail, which a loading, failed or empty
-        // season replaces: the hero never keeps the previous season's card.
+        // season replaces: day changes and returns to the app still reach
+        // the store, and the hero never keeps the previous season's card.
+        .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
         .onChange(of: gapMerge.entries, initial: true) { _, entries in
             gapEntries = entries
         }
@@ -1121,7 +1123,6 @@ struct TVSeriesDetailView: View {
                 )
             }
             .episodeGapRequestErrorAlert(episodeGaps)
-            .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
             .onChange(of: seasons.map(\.contentId)) { _, _ in
                 episodeGaps.resetUnfoldedRuns()
             }

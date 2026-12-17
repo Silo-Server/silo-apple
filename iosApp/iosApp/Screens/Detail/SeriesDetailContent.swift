@@ -1041,7 +1041,6 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             gaps: episodeGaps
                         )
                         .episodeGapRequestErrorAlert(episodeGaps)
-                        .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
                         .onChange(of: selectedSeason?.contentId) { _, _ in
                             // The rail shows one season: a new one starts folded.
                             episodeGaps.resetUnfoldedRuns()
@@ -1054,6 +1053,8 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                 // On the rail's container, which stays while a failed read
                 // replaces the rail: coming back to a season whose read
                 // failed reads it again, and Retry's read is the only one.
+                // Day changes and returns to the app reach the store here too.
+                .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
                 .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }) {
                     guard let selectedSeason else { return }
                     await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail, libraryId: libraryId))

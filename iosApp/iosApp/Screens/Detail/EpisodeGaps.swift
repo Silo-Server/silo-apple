@@ -809,12 +809,12 @@ final class EpisodeGapsStore {
         guard day != currentDay else { return }
         currentDay = day
         // An upcoming season in the picker can be missing on the new day.
-        var pickerRefresh: Task<Void, Never>?
+        // Its read runs on its own: request reads and foreground recovery
+        // do not wait for it.
         if let scope = pickerScope, scope.owner == requestIdentity() {
-            pickerRefresh = startUnavailableSeasonsRead(seriesId: scope.seriesId, libraryId: scope.libraryId, today: date)
+            _ = startUnavailableSeasonsRead(seriesId: scope.seriesId, libraryId: scope.libraryId, today: date)
         }
         await readRequestStates(only: Set(seasons.keys))
-        await pickerRefresh?.value
     }
 
     func resume(including seasonId: String?) async {
@@ -892,15 +892,16 @@ final class EpisodeGapsStore {
     }
 
     /// Starts the picker's read and returns it, or returns the read under
-    /// way (nil when the list already answers for this day). Another series,
-    /// profile or library, or an interrupted read, starts over. A new local
-    /// day reads again and keeps the current entries until the new list
-    /// arrives, or for the rest of the day if that read fails.
+    /// way for this day (nil when the list already answers for it). Another
+    /// series, profile or library, or an interrupted read, starts over. A new
+    /// local day reads again, replacing a read for the day before, and keeps
+    /// the current entries until the new list arrives, or for the rest of the
+    /// day if that read fails.
     private func startUnavailableSeasonsRead(seriesId: String, libraryId: Int?, today: Date) -> Task<Void, Never>? {
         let scope = PickerScope(seriesId: seriesId, libraryId: libraryId, owner: requestIdentity())
         let date = Self.calendarDate(today)
         let startsOver = pickerScope != scope || interruptedPickerDate != nil
-        guard startsOver || (unavailableSeasonsRead == nil && pickerDate != date) else { return unavailableSeasonsRead }
+        guard startsOver || pickerDate != date else { return unavailableSeasonsRead }
         unavailableSeasonsRead?.cancel()
         interruptedPickerDate = nil
         if startsOver {
