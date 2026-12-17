@@ -401,6 +401,148 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertFalse(preferences.cardPresentationUsesDeviceOverride)
     }
 
+    func testFailedFamilyPosterWriteKeepsLegacyDeviceOverrideIntactAndReplaysPutBeforeDelete() async throws {
+        let suiteName = "redesign-cards-order-suite-\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        let identity = HTTPRequestIdentity(
+            serverId: "server",
+            serverURL: "http://settings-test.invalid",
+            profileId: "profile",
+            clientFamily: "mobile",
+            localAccountId: "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+        )
+        let cacheKey = identity.accountScopedKey("silo.uiCustomization", suffix: identity.clientFamily)
+        let transport = FakeUICustomizationTransport(
+            rows: [
+                try .init(.uiCardPresentation, .profileDevice, encoding: CardPresentationPreference(posterSize: .compact)),
+            ]
+        )
+
+        // Part 1: Definitive server refusal of profile_client PUT must never delete profile_device.
+        await transport.fail(
+            .puts,
+            with: .api(.server(status: 403, code: "forbidden", message: "denied"))
+        )
+        let preferences = UICustomizationPreferences(
+            defaults: defaults,
+            transport: transport,
+            cacheKey: { cacheKey },
+            requestIdentity: { identity },
+            initialCapabilityState: .supported
+        )
+        await preferences.refresh()
+        XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
+
+        preferences.setPosterSize(.large)
+        await preferences.waitForPendingSaves()
+
+        let deletesAfterRefusal = await transport.calls(.delete)
+        XCTAssertTrue(deletesAfterRefusal.isEmpty, "a refused family write must leave the legacy device override intact")
+        let intactDevice = await transport.stored(.uiCardPresentation, at: .profileDevice, as: CardPresentationPreference.self)
+        XCTAssertEqual(intactDevice?.posterSize, .compact)
+        XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
+
+        // Part 2: Transient offline failure + restart replay must execute PUT (.profileClient)
+        // strictly BEFORE DELETE (.profileDevice).
+        await transport.stopFailing()
+        await transport.fail(.puts, with: .offline)
+        let offline = UICustomizationPreferences(
+            defaults: defaults,
+            transport: transport,
+            cacheKey: { cacheKey },
+            requestIdentity: { identity },
+            initialCapabilityState: .supported,
+            writeRetryPolicy: .init(maximumAutomaticRetries: 0)
+        )
+        await offline.refresh()
+        offline.setPosterSize(.large)
+        await offline.waitForPendingSaves()
+
+        let deletesWhileOffline = await transport.calls(.delete)
+        XCTAssertTrue(deletesWhileOffline.isEmpty, "device delete must not run while family write is failing")
+
+        await transport.stopFailing()
+        let mark = await transport.steps().count
+        let restarted = UICustomizationPreferences(
+            defaults: defaults,
+            transport: transport,
+            cacheKey: { cacheKey },
+            requestIdentity: { identity },
+            initialCapabilityState: .supported
+        )
+        restarted.retryHeldChanges()
+        await restarted.waitForPendingSaves()
+
+        let replaySteps = Array(await transport.steps().dropFirst(mark))
+        let putIndex = try XCTUnwrap(replaySteps.firstIndex(of: .put(.uiCardPresentation, .succeeded)))
+        let deleteIndex = try XCTUnwrap(replaySteps.firstIndex(of: .delete(.uiCardPresentation, .profileDevice, .succeeded)))
+        XCTAssertLessThan(putIndex, deleteIndex, "replacement family write must succeed before device delete runs")
+        XCTAssertEqual(restarted.cardPresentation.posterSize, .large)
+        XCTAssertFalse(restarted.cardPresentationUsesDeviceOverride)
+    }
+
+    func testNewerPosterEditDuringAcceptedDeviceDeleteReadBackIsNotOverwrittenByStaleRead() async throws {
+        let suiteName = "redesign-cards-stale-read-suite-\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        let identity = HTTPRequestIdentity(
+            serverId: "server",
+            serverURL: "http://settings-test.invalid",
+            profileId: "profile",
+            clientFamily: "tv",
+            localAccountId: "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+        )
+        let cacheKey = identity.accountScopedKey("silo.uiCustomization", suffix: identity.clientFamily)
+        let transport = FakeUICustomizationTransport(
+            rows: [
+                try .init(.uiCardPresentation, .profileDevice, encoding: CardPresentationPreference(posterSize: .compact)),
+                try .init(.uiCardPresentation, .profileClient, encoding: CardPresentationPreference(posterSize: .standard)),
+            ]
+        )
+        let preferences = UICustomizationPreferences(
+            defaults: defaults,
+            transport: transport,
+            cacheKey: { cacheKey },
+            requestIdentity: { identity },
+            initialCapabilityState: .supported
+        )
+        await preferences.refresh()
+        XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
+        XCTAssertEqual(preferences.cardPresentation.posterSize, .compact)
+
+        // Park the read-back that finishAcceptedDelete starts after DELETE succeeds.
+        await transport.hold(.reads)
+        preferences.useFamilySettings()
+        await transport.waitForStarted(.read, count: 2)
+
+        // While the stale read-back (which will return `.standard`) is parked,
+        // the user explicitly selects `.large`.
+        preferences.setPosterSize(.large)
+        await transport.release(.reads)
+        await preferences.waitForPendingSaves()
+
+        XCTAssertEqual(
+            preferences.cardPresentation.posterSize,
+            .large,
+            "stale read-back from an accepted delete must not overwrite a newer local poster-size edit"
+        )
+        XCTAssertFalse(preferences.cardPresentationUsesDeviceOverride)
+
+        let restarted = UICustomizationPreferences(
+            defaults: defaults,
+            transport: transport,
+            cacheKey: { cacheKey },
+            requestIdentity: { identity },
+            initialCapabilityState: .supported
+        )
+        XCTAssertEqual(restarted.cardPresentation.posterSize, .large)
+    }
+
     func testSubtitleTrackProfileWriteClearsStaleDeviceOverride() async throws {
         let transport = FakeProfileSettingsTransport()
         transport.effective = [

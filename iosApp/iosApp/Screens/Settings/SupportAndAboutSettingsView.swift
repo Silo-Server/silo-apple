@@ -12,8 +12,8 @@ struct SupportAndAboutSettingsView: View {
     @Environment(\.locale) private var locale
     #if os(iOS)
     @State private var pendingModeChange: Task<Void, Never>?
-    @State private var showAlwaysConfirmation = false
-    @State private var showNeverConfirmation = false
+    @State private var pendingAlwaysDestination: DiagnosticsDestinationChoice?
+    @State private var pendingNeverDestination: DiagnosticsDestinationChoice?
     #endif
 
     var body: some View {
@@ -144,27 +144,52 @@ struct SupportAndAboutSettingsView: View {
             .disabled(!diagnosticsModel.canChangeConsent)
             .confirmationDialog(
                 Text(.diagnosticsAlwaysSendConfirmTitle),
-                isPresented: $showAlwaysConfirmation,
-                titleVisibility: .visible
-            ) {
+                isPresented: Binding(
+                    get: { pendingAlwaysDestination != nil },
+                    set: { if !$0 { pendingAlwaysDestination = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingAlwaysDestination
+            ) { expectedDestination in
                 Button(.diagnosticsAlwaysSendConfirm) {
+                    pendingAlwaysDestination = nil
+                    guard diagnosticsModel.selectedDestination == expectedDestination else { return }
                     applyMode(.always)
                 }
-                Button(.commonCancel, role: .cancel) {}
-            } message: {
+                Button(.commonCancel, role: .cancel) {
+                    pendingAlwaysDestination = nil
+                }
+            } message: { _ in
                 Text(.diagnosticsAlwaysSendSettingsMessage)
             }
-            .alert(Text(.diagnosticsTurnOffTitle), isPresented: $showNeverConfirmation) {
+            .alert(
+                Text(.diagnosticsTurnOffTitle),
+                isPresented: Binding(
+                    get: { pendingNeverDestination != nil },
+                    set: { if !$0 { pendingNeverDestination = nil } }
+                ),
+                presenting: pendingNeverDestination
+            ) { expectedDestination in
                 Button(.diagnosticsTurnOffConfirm, role: .destructive) {
+                    pendingNeverDestination = nil
+                    guard diagnosticsModel.selectedDestination == expectedDestination else { return }
                     applyMode(.never)
                 }
-                Button(.commonCancel, role: .cancel) {}
-            } message: {
-                if diagnosticsModel.selectedDestination == .hosted {
+                Button(.commonCancel, role: .cancel) {
+                    pendingNeverDestination = nil
+                }
+            } message: { expectedDestination in
+                if expectedDestination == .hosted {
                     Text(.diagnosticsTurnOffHostedMessage)
                 } else {
                     Text(.diagnosticsTurnOffSelfHostedMessage)
                 }
+            }
+            .onChange(of: diagnosticsModel.selectedDestination) { _, _ in
+                // Dismiss any open destination-specific confirmation if the
+                // destination changed before the user confirmed.
+                pendingAlwaysDestination = nil
+                pendingNeverDestination = nil
             }
         }
     }
@@ -290,9 +315,9 @@ struct SupportAndAboutSettingsView: View {
         case .ask:
             applyMode(.ask)
         case .always:
-            showAlwaysConfirmation = true
+            pendingAlwaysDestination = diagnosticsModel.selectedDestination
         case .never:
-            showNeverConfirmation = true
+            pendingNeverDestination = diagnosticsModel.selectedDestination
         }
     }
 

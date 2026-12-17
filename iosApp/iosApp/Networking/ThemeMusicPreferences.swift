@@ -140,20 +140,30 @@ final class ThemeMusicPreferences {
         await read(identity: identity, sequence: sequence)
     }
 
-    private func read(identity: HTTPRequestIdentity, sequence: Int) async {
+    private func read(
+        identity: HTTPRequestIdentity,
+        sequence: Int,
+        preservingError: Bool = false
+    ) async {
         guard pendingWrites[identity.profileKey, default: 0] == 0 else { return }
         guard let response = try? await transport.effectiveValues(keys: Self.keys, requestIdentity: identity) else { return }
         guard sequence == refreshSequence, requestIdentity() == identity,
               pendingWrites[identity.profileKey, default: 0] == 0 else { return }
-        adopt(ThemeMusicSetting(effective: response), for: identity)
+        adopt(ThemeMusicSetting(effective: response), for: identity, preservingError: preservingError)
     }
 
-    private func adopt(_ value: ThemeMusicSetting?, for identity: HTTPRequestIdentity?) {
+    private func adopt(
+        _ value: ThemeMusicSetting?,
+        for identity: HTTPRequestIdentity?,
+        preservingError: Bool = false
+    ) {
         loadedIdentity = identity
         setting = value
         if value != nil, self === Self.shared { SessionConfiguration.shared.record { $0.themeSettings = true } }
         confirmed = value
-        errorMessage = nil
+        if !preservingError {
+            errorMessage = nil
+        }
     }
 
     /// Forget every answer: sign-out, or an identity-scoped reset.
@@ -172,16 +182,22 @@ final class ThemeMusicPreferences {
         write(.uiThemeMusicLoop, isOn) { $0.loop = isOn }
     }
 
-    /// Writes both `ui.theme_music_enabled` and `ui.theme_music_loop` in order
-    /// at `profile_device` scope so a profile-level loop flag can never shadow
-    /// `Once` or linger after switching to `Off`.
+    /// Writes both `ui.theme_music_enabled` and `ui.theme_music_loop` as one
+    /// logical mode change at `profile_device` scope so a profile-level loop
+    /// flag can never shadow `Once` or linger after switching to `Off`, and a
+    /// partial failure always reconciles the effective server state without
+    /// silently clearing the error.
     func setMode(_ mode: ThemeMusicMode) {
         guard let current = currentSetting, let identity = loadedIdentity else { return }
         guard mode != self.mode || current.enabled != mode.enabled || current.loop != mode.loop else { return }
         setting = ThemeMusicSetting(enabled: mode.enabled, loop: mode.loop)
         errorMessage = nil
-        enqueueWrite(.uiThemeMusicEnabled, mode.enabled, identity: identity)
-        enqueueWrite(.uiThemeMusicLoop, mode.loop, identity: identity)
+        pendingWrites[identity.profileKey, default: 0] += 1
+        let prior = writeTail
+        writeTail = Task { [weak self] in
+            await prior?.value
+            await self?.performMode(mode, identity: identity)
+        }
     }
 
     /// Resolves once every queued write, and the read-back after them, has finished. For tests.
@@ -209,6 +225,62 @@ final class ThemeMusicPreferences {
         writeTail = Task { [weak self] in
             await prior?.value
             await self?.perform(key: key, value: value, identity: identity)
+        }
+    }
+
+    private func performMode(_ mode: ThemeMusicMode, identity: HTTPRequestIdentity) async {
+        var firstError: Error?
+
+        do {
+            try await transport.putValue(
+                key: .uiThemeMusicEnabled,
+                scope: .profileDevice,
+                value: .bool(mode.enabled),
+                requestIdentity: identity
+            )
+            if requestIdentity() == identity, loadedIdentity == identity {
+                confirmed?.enabled = mode.enabled
+            }
+        } catch {
+            firstError = error
+        }
+
+        if firstError == nil {
+            do {
+                try await transport.putValue(
+                    key: .uiThemeMusicLoop,
+                    scope: .profileDevice,
+                    value: .bool(mode.loop),
+                    requestIdentity: identity
+                )
+                if requestIdentity() == identity, loadedIdentity == identity {
+                    confirmed?.loop = mode.loop
+                }
+            } catch {
+                firstError = error
+            }
+        }
+
+        pendingWrites[identity.profileKey, default: 0] -= 1
+        guard requestIdentity() == identity, loadedIdentity == identity else { return }
+
+        let failureMessage = firstError.map { Self.writeFailureMessage(for: $0) }
+        if let failureMessage {
+            setting = confirmed
+            errorMessage = failureMessage
+        }
+
+        // Wait until the last queued operation finishes before reconciling
+        // against the server's effective values.
+        guard pendingWrites[identity.profileKey, default: 0] == 0 else { return }
+        refreshSequence += 1
+        await read(
+            identity: identity,
+            sequence: refreshSequence,
+            preservingError: failureMessage != nil
+        )
+        if let failureMessage, requestIdentity() == identity, loadedIdentity == identity {
+            errorMessage = failureMessage
         }
     }
 

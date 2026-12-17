@@ -124,6 +124,44 @@ extension ThemeMusicPreferencesTests {
         transport.heldPut?.resume()
         await store.waitForPendingWrites()
     }
+
+    func testSetModeFailingEnabledStepSkipsLoopReconcilesServerAndPreservesError() async {
+        let store = makeStore()
+        await store.refresh()
+        let readsBefore = transport.effectiveReads
+        transport.putErrorByKey[.uiThemeMusicEnabled] = SettingsAPIError.server(
+            status: 503, code: "unavailable", message: "busy"
+        )
+
+        store.setMode(.loop)
+        await store.waitForPendingWrites()
+
+        XCTAssertEqual(transport.writes.map(\.key), [.uiThemeMusicEnabled])
+        XCTAssertEqual(store.mode, .off)
+        XCTAssertFalse(store.playsThemeMusic)
+        XCTAssertFalse(store.loops)
+        XCTAssertGreaterThan(transport.effectiveReads, readsBefore, "reconciles effective state from server")
+        XCTAssertNotNil(store.errorMessage, "must not clear the write failure after reconciling")
+    }
+
+    func testSetModeFailingLoopStepReconcilesEffectiveServerStateAndPreservesError() async {
+        let store = makeStore()
+        await store.refresh()
+        let readsBefore = transport.effectiveReads
+        transport.putErrorByKey[.uiThemeMusicLoop] = SettingsAPIError.server(
+            status: 503, code: "unavailable", message: "busy"
+        )
+
+        store.setMode(.loop)
+        await store.waitForPendingWrites()
+
+        XCTAssertEqual(transport.writes.map(\.key), [.uiThemeMusicEnabled, .uiThemeMusicLoop])
+        XCTAssertEqual(store.mode, .once, "UI reflects the server's actual reconciled state (enabled=true, loop=false)")
+        XCTAssertTrue(store.playsThemeMusic)
+        XCTAssertFalse(store.loops)
+        XCTAssertGreaterThan(transport.effectiveReads, readsBefore, "reconciles effective state from server")
+        XCTAssertNotNil(store.errorMessage, "must preserve the failure error when the requested mode did not take effect")
+    }
 }
 
 @MainActor
@@ -137,6 +175,7 @@ final class FakeThemeMusicTransport: ScopedSettingTransport, @unchecked Sendable
     var manifestRevision = 18
     var stored: [SettingKey: (value: Bool, source: String)] = [:]
     var putError: Error?
+    var putErrorByKey: [SettingKey: Error] = [:]
     /// Holds the next write until opened, so a test can switch profiles meanwhile.
     var holdNextPut = false
     private(set) var heldPut: CheckedContinuation<Void, Never>?
@@ -179,7 +218,7 @@ final class FakeThemeMusicTransport: ScopedSettingTransport, @unchecked Sendable
         try await MainActor.run {
             guard case .bool(let flag) = value else { return XCTFail("unexpected value \(value)") }
             writes.append(Write(key: key, scope: scope.scope, value: flag))
-            if let putError { throw putError }
+            if let error = putErrorByKey[key] ?? putError { throw error }
             stored[key] = (flag, scope.scope == .profile ? "profile" : "profile_device")
         }
     }

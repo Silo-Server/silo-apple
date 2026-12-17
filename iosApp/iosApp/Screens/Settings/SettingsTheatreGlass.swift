@@ -5,19 +5,20 @@ import SwiftUI
 
 /// Custom `#30D158` green switch toggle style so macOS switches render in
 /// Silo's canonical green rather than falling back to macOS's monochrome
-/// accent tint.
+/// accent tint. Exposes the entire row (label + toggle state) as one unified
+/// accessible switch element for VoiceOver.
 struct SiloGreenSwitchToggleStyle: ToggleStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 12) {
-            configuration.label
-            Spacer(minLength: 8)
-            Button {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
-                    configuration.isOn.toggle()
-                }
-            } label: {
+        Button {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                configuration.isOn.toggle()
+            }
+        } label: {
+            HStack(spacing: 12) {
+                configuration.label
+                Spacer(minLength: 8)
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                     Capsule(style: .continuous)
                         .fill(configuration.isOn ? Color.siloSwitchOn : Color.siloSettingsSwitchOff)
@@ -36,12 +37,16 @@ struct SiloGreenSwitchToggleStyle: ToggleStyle {
                         .shadow(color: Color.black.opacity(0.4), radius: 2, y: 1)
                         .padding(2)
                 }
+                .opacity(isEnabled ? 1 : 0.45)
+                .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .opacity(isEnabled ? 1 : 0.45)
-            .accessibilityAddTraits(.isToggle)
-            .accessibilityValue(Text(configuration.isOn ? LocalizedStringResource.settingsOn : .settingsOff))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityRemoveTraits(.isButton)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(Text(configuration.isOn ? LocalizedStringResource.settingsOn : .settingsOff))
     }
 }
 
