@@ -94,7 +94,7 @@ enum CarPlayTemplates {
 
     static func bookDetail(
         _ book: CarPlayBookRow,
-        play: @escaping @MainActor (@escaping () -> Void) -> Void
+        play: @escaping @MainActor (CPListItem, @escaping () -> Void) -> Void
     ) -> CPListTemplate {
         let summary = CPListItem(text: book.title, detailText: book.detail, image: UIImage(systemName: "book.closed.fill"))
         summary.isEnabled = false
@@ -104,8 +104,9 @@ enum CarPlayTemplates {
             text: AppLanguage.string(resume ? .detailResume : .commonPlay),
             detailText: nil, image: UIImage(systemName: "play.fill")
         )
-        action.handler = { _, completion in
-            MainActor.assumeIsolated { play(completion) }
+        action.handler = { [weak action] _, completion in
+            guard let action else { return completion() }
+            MainActor.assumeIsolated { play(action, completion) }
         }
         return CPListTemplate(title: book.title, sections: [CPListSection(items: [summary, action])])
     }
