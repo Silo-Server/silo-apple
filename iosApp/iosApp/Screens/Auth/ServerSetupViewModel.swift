@@ -245,6 +245,19 @@ class ServerSetupViewModel {
             guard !Task.isCancelled else { return }
             let candidate = candidates[index]
             if !allowInsecure, candidate.lowercased().hasPrefix("http://") {
+                // Before offering plain HTTP or stopping on a candidate mismatch for
+                // a typed machine name, ask its overlay provider for the HTTPS origin.
+                // Save that origin, never the bare name, which answers reads only and
+                // would fail sign-in.
+                if case .typed(let bareName?) = source, !lookedUpBareName {
+                    lookedUpBareName = true
+                    if let origin = await resolveBareName(bareName), !attempted.contains(origin) {
+                        candidates.insert(origin, at: index)
+                    }
+                    // Back to the top either way, where a cancel during the
+                    // lookup is seen before this address is asked about.
+                    continue
+                }
                 // A secure address already proved this is Silo's Jellyfin
                 // compatibility listener or a version mismatch; asking to drop
                 // encryption would not change the answer.
@@ -255,18 +268,6 @@ class ServerSetupViewModel {
                 if let updateRequirement {
                     fail(FormError(updateRequirement.message), source: source)
                     return
-                }
-                // Before offering plain HTTP for a typed machine name, ask its
-                // overlay provider for the HTTPS origin. Save that origin, never
-                // the bare name, which answers reads only and would fail sign-in.
-                if case .typed(let bareName?) = source, !lookedUpBareName {
-                    lookedUpBareName = true
-                    if let origin = await resolveBareName(bareName), !attempted.contains(origin) {
-                        candidates.insert(origin, at: index)
-                    }
-                    // Back to the top either way, where a cancel during the
-                    // lookup is seen before this address is asked about.
-                    continue
                 }
                 insecurePrompt = InsecurePrompt(
                     address: ServerBranding.hostLabel(candidate),

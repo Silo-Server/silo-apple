@@ -103,6 +103,33 @@ final class APIv2ProbeTests: XCTestCase {
         XCTAssertEqual(result, .updateServer)
     }
 
+    func testLegacyPlain404WithHTML200BrandingIsUpdateServer() async {
+        let result = await run(
+            .text(404, "404 page not found\n", contentType: "text/plain; charset=utf-8"),
+            brandingReply: .text(200, "<html><body>Silo</body></html>", contentType: "text/html"),
+            expectBrandingCheck: true
+        )
+        XCTAssertEqual(result, .updateServer)
+    }
+
+    func testLegacyPlain404WithBranding503IsNotUpdateServer() async {
+        let result = await run(
+            .text(404, "404 page not found\n", contentType: "text/plain; charset=utf-8"),
+            brandingReply: .text(503, "Service Unavailable", contentType: "text/plain"),
+            expectBrandingCheck: true
+        )
+        XCTAssertEqual(result, .failure(.httpStatus(503)))
+    }
+
+    func testLegacyPlain404WithBrandingTimeoutIsNotUpdateServer() async {
+        let result = await run(
+            .text(404, "404 page not found\n", contentType: "text/plain; charset=utf-8"),
+            brandingReply: .failure(URLError(.timedOut)),
+            expectBrandingCheck: true
+        )
+        XCTAssertEqual(result, .failure(.timeout))
+    }
+
     func testHTML404IsNotUpdateServer() async {
         // A proxy's 404 page proves nothing about which Silo answered.
         let result = await run(

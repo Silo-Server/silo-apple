@@ -74,11 +74,18 @@ struct APIv2Probe: Sendable {
                 if Self.isJellyfinCompatProblem(body: body) {
                     return .jellyfinCompatEndpoint
                 }
-                if await isSiloJellyfinCompat(serverURL: serverURL) {
+                switch await checkSiloJellyfinCompat(serverURL: serverURL) {
+                case .matched:
                     return .jellyfinCompatEndpoint
-                }
-                if Self.isLegacyNotFound(body: body) {
-                    return .updateServer
+                case .inconclusive(let failure):
+                    if Self.isLegacyNotFound(body: body) {
+                        return .failure(failure)
+                    }
+                    return .failure(.httpStatus(statusCode))
+                case .notMatched:
+                    if Self.isLegacyNotFound(body: body) {
+                        return .updateServer
+                    }
                 }
             }
             return .failure(.httpStatus(statusCode))
@@ -93,11 +100,20 @@ struct APIv2Probe: Sendable {
         }
     }
 
+    enum BrandingCheckResult: Sendable, Equatable {
+        case matched
+        case notMatched
+        case inconclusive(APIv2ProbeFailure)
+    }
+
     /// Checks unauthenticated `GET /Branding/Configuration` so Silo servers
     /// that predate the explicit `jellyfin_compat_endpoint` problem (or sit
     /// behind a proxy rewriting 404 pages) are still recognized as Silo's
     /// Jellyfin compatibility listener rather than a v1-only Silo server.
-    func isSiloJellyfinCompat(serverURL: String) async -> Bool {
+    ///
+    /// Transient transport/server failures return `.inconclusive` so the probe
+    /// does not falsely classify the server as `.updateServer`.
+    func checkSiloJellyfinCompat(serverURL: String) async -> BrandingCheckResult {
         do {
             let branding: JellyfinBrandingConfiguration = try await httpClient.getUnauthenticated(
                 serverURL: serverURL,
@@ -105,9 +121,30 @@ struct APIv2Probe: Sendable {
                 quietStatuses: [404]
             )
             return branding.loginDisclaimer?.contains(Self.jellyfinCompatDisclaimer) == true
+                ? .matched
+                : .notMatched
+        } catch HTTPError.decodingFailed {
+            // A v1-only Silo server with an embedded web UI serves 200 HTML
+            // for unknown non-/api paths, which is definitively not Jellyfin
+            // branding JSON.
+            return .notMatched
+        } catch HTTPError.http(let statusCode, _) {
+            if statusCode == 408 {
+                return .inconclusive(.timeout)
+            }
+            if statusCode == 429 || (500...599).contains(statusCode) {
+                return .inconclusive(.httpStatus(statusCode))
+            }
+            return .notMatched
+        } catch HTTPError.network(let underlying, _) {
+            return .inconclusive(Self.classify(underlying))
         } catch {
-            return false
+            return .inconclusive(.transport)
         }
+    }
+
+    func isSiloJellyfinCompat(serverURL: String) async -> Bool {
+        await checkSiloJellyfinCompat(serverURL: serverURL) == .matched
     }
 
     static func isJellyfinCompatProblem(body: String?) -> Bool {
