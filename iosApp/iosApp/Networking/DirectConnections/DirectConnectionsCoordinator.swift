@@ -199,6 +199,7 @@ final class DirectConnectionsCoordinator {
     }
 
     func setConnectionPath(_ path: DirectConnectionPath) async {
+        if connectionPath == .directOnly, path == .automatic { pathSearch.leftDirectOnly(showing: status) }
         connectionPath = path
         await engine.setConnectionPath(path.engineValue)
     }
@@ -355,17 +356,19 @@ final class DirectConnectionsCoordinator {
     struct PathSearch {
         /// When the search the engine is on began: it runs, and all its
         /// advice lacks is the path (``lacksOnlyThePath(_:)``). Nil while
-        /// it is off, advises the direct path, or advises the regular one
-        /// for a reason no search changes. The clock stands still while the
-        /// app is suspended, as the engine does.
+        /// it is off, has the direct path, advises the regular one for a
+        /// reason no search changes, or is a Direct-only client's. The
+        /// clock stands still while the app is suspended, as the engine
+        /// does.
         private var began: SuspendingClock.Instant?
         /// The engine, as last seen on this search, was enrolled and had
         /// only its path left to confirm.
         private var couldLook = false
         /// The search found no path: a start waited its time out, the
         /// engine stopped after looking that long with nothing else left to
-        /// do, or the bundle found that the network blocks UDP. That stands
-        /// until the engine advises the direct path, the network changes,
+        /// do, the bundle found that the network blocks UDP, or the device
+        /// left Direct only while its engine ran without a path. That stands
+        /// until the engine has the direct path, the network changes,
         /// the server comes to offer Direct to the account, or another
         /// profile comes into use. Another account has another client, and
         /// so another search. A capability document that changes nothing
@@ -390,8 +393,10 @@ final class DirectConnectionsCoordinator {
             if offered == false, isOffered { startOver(at: now) }
             offered = isOffered
             if status.facts.contains(.udpBlocked) { foundNothing = true }
-            let isRunning = status.engine == .starting || status.engine == .active
-            if status.advice == .direct {
+            let isRunning = Self.isRunning(status)
+            // A Direct-only client is advised the direct path whether or not
+            // it has one, so the advice alone is no path found.
+            if status.advice == .direct, status.path == .direct {
                 began = nil
                 couldLook = false
                 foundNothing = false
@@ -399,9 +404,10 @@ final class DirectConnectionsCoordinator {
                 if began == nil { began = now }
                 couldLook = status.adviceReason == .pathUnconfirmed
             } else {
-                // The engine stopped, or advises the regular path for a
-                // reason that is not the search's to change. Only an engine
-                // that could look, and did for its whole time, found nothing.
+                // The engine stopped, advises the regular path for a reason
+                // that is not the search's to change, or is a Direct-only
+                // client's without its path. Only an engine that could look,
+                // and did for its whole time, found nothing.
                 if !isRunning, couldLook, let began, now - began >= limit { foundNothing = true }
                 began = nil
                 couldLook = false
@@ -410,6 +416,22 @@ final class DirectConnectionsCoordinator {
 
         /// A start waited out the engine's time.
         mutating func ranOut() { foundNothing = true }
+
+        /// The device left Direct only, as `status` showed it then: most
+        /// often from the stop the viewer was just shown, with the same
+        /// title starting again at once. A Direct-only client's search is
+        /// not followed, and the enrollment the new setting takes reads as
+        /// a search that has only begun. An engine that runs without a path
+        /// has not found one, so that start waits for none. One that is
+        /// off, or on the Local route, has not looked, and nothing is known.
+        mutating func leftDirectOnly(showing status: SiloDirect.Status?) {
+            guard let status, Self.isRunning(status), status.path == .regular else { return }
+            foundNothing = true
+        }
+
+        private static func isRunning(_ status: SiloDirect.Status) -> Bool {
+            status.engine == .starting || status.engine == .active
+        }
 
         /// The engine gets its time again from `now`: what it found, or how
         /// long it has looked, says nothing of the search from here on.

@@ -32,6 +32,18 @@ private func directStatus(_ generation: Int) -> SiloDirect.Status {
     return try! JSONDecoder().decode(SiloDirect.Status.self, from: Data(json.utf8))
 }
 
+/// A Direct-only device, as the bundle reports it: such a client is advised
+/// the direct path whatever path it has.
+private func directOnlyStatus(_ generation: Int, path: String, engine: String = "active", facts: [String] = [],
+                              actions: [String] = []) -> SiloDirect.Status {
+    let json = """
+    {"generation":\(generation),"engine":"\(engine)","path":"\(path)","advice":"direct",\
+    "advice_reason":"","facts":[\(facts.map { "\"\($0)\"" }.joined(separator: ","))],\
+    "low_power":false,"actions":[\(actions.joined(separator: ","))]}
+    """
+    return try! JSONDecoder().decode(SiloDirect.Status.self, from: Data(json.utf8))
+}
+
 private let nodeKey = "nodekey:" + String(repeating: "ab", count: 32)
 private let defaultStatus = status()
 
@@ -1324,6 +1336,25 @@ extension DirectConnectionsTests {
         XCTAssertEqual(waits(), 2)
     }
 
+    /// Settings and the player's Switch to Automatic both set the choice
+    /// here. A device that leaves Direct only with its engine up and no
+    /// path does not hold its next start for one.
+    func testAStartAfterTheChoiceLeavesDirectOnlyWithoutAPathDoesNotWait() async {
+        storedPath = .directOnly
+        environment.startPathWait = .milliseconds(150)
+        direct = DirectConnections(environment: environment)
+        await direct.refresh(reason: "session_hydrate")
+        engines[0].publish(directOnlyStatus(2, path: "regular"))
+        await settled({ self.direct.coordinator?.status?.generation == 2 }, "the status is read")
+
+        await direct.setConnectionPath(.automatic)
+        XCTAssertEqual(savedPaths, ["registry-1/local-1 automatic"])
+        engines[0].publish(status(3, reason: "path_unconfirmed", engine: "active"))
+        await settled({ self.direct.coordinator?.status?.generation == 3 }, "the status is read")
+        _ = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertFalse(engines[0].calls.contains("intent play"), "the start waited for no path")
+    }
+
     /// Only a start waits for a client. A replan the viewer asked for holds
     /// a playing stream for nothing.
     func testAReplanTheViewerAskedForWaitsForNoClient() async {
@@ -2465,6 +2496,131 @@ final class DirectConnectionsStartTests: XCTestCase {
         let advice = await coordinator.transportAdvice(.advised)
         XCTAssertEqual(advice, .transport(.regular))
         XCTAssertEqual(naps, 0)
+    }
+
+    // MARK: Leaving Direct only
+
+    /// The device takes the Automatic path. It enrolls again with it, and
+    /// until that lands its status reads as a device that never enrolled.
+    private func leaveDirectOnly(_ generation: Int, engine state: String = "active", facts: [String] = [],
+                                 path: String = "regular") async {
+        await coordinator.setConnectionPath(.automatic)
+        engine.advice = regularAdvice("not_enrolled")
+        engine.publish(status(generation, reason: "not_enrolled", engine: state, facts: facts, path: path))
+        await settled({ self.coordinator.status?.generation == Int64(generation) }, "the status is read")
+    }
+
+    private func directOnly(_ status: SiloDirect.Status) async {
+        if coordinator.connectionPath != .directOnly { await coordinator.setConnectionPath(.directOnly) }
+        engine.publish(status)
+        await settled({ self.coordinator.status?.generation == status.generation }, "the status is read")
+    }
+
+    /// A Direct-only start with no direct path is stopped, after the
+    /// bundle's own wait, and the Switch to Automatic it offers starts the
+    /// title again at once. That start does not wait for the path that was
+    /// just found missing.
+    func testSwitchToAutomaticAfterAStoppedStartDoesNotWait() async {
+        await lookForThePath()
+        await directOnly(directOnlyStatus(3, path: "regular"))
+        engine.advice = #"{"media_transport":"regular","reason":"path_unconfirmed","stop":true}"#
+        let stopped = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(stopped, .stop)
+
+        await leaveDirectOnly(4)
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(naps, 0, "the start goes out at once")
+
+        // The finding ends as any other does: with a path.
+        engine.publish(directStatus(5))
+        engine.publish(status(6, reason: "path_unconfirmed"))
+        await settled({ self.coordinator.status?.generation == 6 }, "the status is read")
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertGreaterThan(naps, 0)
+    }
+
+    /// The path is lost under a Direct-only play and the bundle stops the
+    /// plan. Switch to Automatic two seconds later starts again at once.
+    func testSwitchToAutomaticAfterAStopDuringAPlayDoesNotWait() async {
+        await lookForThePath()
+        await directOnly(directOnlyStatus(3, path: "direct"))
+        await directOnly(directOnlyStatus(4, path: "regular", facts: ["direct_unavailable"], actions: [stopAction()]))
+        clock.advance(.seconds(2))
+
+        await leaveDirectOnly(5, facts: ["direct_unavailable"])
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(naps, 0, "the start goes out at once")
+    }
+
+    /// A status the engine raised before it heard of the change still reads
+    /// as a Direct-only client's: advised the direct path without having
+    /// one. It takes nothing back.
+    func testAStatusFromBeforeTheChangeLeavesTheFindingStanding() async {
+        await lookForThePath()
+        await directOnly(directOnlyStatus(3, path: "regular"))
+        await coordinator.setConnectionPath(.automatic)
+        engine.publish(directOnlyStatus(4, path: "regular"))
+        await settled({ self.coordinator.status?.generation == 4 }, "the status is read")
+
+        await leaveDirectOnly(5)
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(naps, 0)
+    }
+
+    /// An engine that is off has not looked: in Low Power Mode nothing runs
+    /// ahead of a start. Leaving Direct only then says nothing of the path,
+    /// and the start waits for it as any other does.
+    func testLeavingDirectOnlyWithTheEngineOffLeavesAStartItsWait() async {
+        await lookForThePath()
+        await directOnly(directOnlyStatus(3, path: "regular", engine: "off"))
+
+        await leaveDirectOnly(4, engine: "off")
+        onNap = { [unowned self] in
+            guard self.naps == 3 else { return }
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(5))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(naps, 3)
+    }
+
+    /// On the Local route the engine looks for no path, so leaving Direct
+    /// only there says nothing of one either.
+    func testLeavingDirectOnlyOnTheLocalRouteLeavesAStartItsWait() async {
+        await lookForThePath()
+        await directOnly(status(3, reason: "local_route", engine: "active", path: "local"))
+
+        // The route is gone by the time the title starts.
+        await leaveDirectOnly(4)
+        onNap = { [unowned self] in
+            guard self.naps == 3 else { return }
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(5))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(naps, 3)
+    }
+
+    /// With its path up, a device that leaves Direct only waits only for
+    /// the enrollment its new setting takes, and plays over the path.
+    func testAStartAfterLeavingDirectOnlyWithItsPathUpWaitsForTheTicket() async {
+        await lookForThePath()
+        await directOnly(directOnlyStatus(3, path: "direct"))
+
+        await leaveDirectOnly(4, path: "direct")
+        onNap = { [unowned self] in
+            guard self.naps == 3 else { return }
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(5))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(naps, 3)
     }
 
     /// A viewer who leaves while the start waits ends the wait. The caller
