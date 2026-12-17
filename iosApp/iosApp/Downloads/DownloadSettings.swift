@@ -30,9 +30,9 @@ final class DownloadSettings {
         didSet { defaults.set(defaultMaxStorageGB, forKey: Keys.defaultMaxStorageGB) }
     }
 
-    /// Unlimited (zero) stays pinned above the scrolling choices.
+    /// Zero means unlimited. Include a previously saved nonstandard limit exactly once.
     static func storageLimitsGB(including saved: Int) -> [Int] {
-        var limits = Array(stride(from: 5, through: 1000, by: 5))
+        var limits = Array(stride(from: 0, through: 1000, by: 5))
         if saved > 0 && !limits.contains(saved) {
             limits.append(saved)
             limits.sort()

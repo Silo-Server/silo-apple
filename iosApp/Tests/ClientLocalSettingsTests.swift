@@ -38,9 +38,9 @@ final class ClientLocalSettingsTests: XCTestCase {
 
     func testStorageLimitChoicesPreserveExistingLimitsWithoutDuplicatingUnlimited() {
         let limits = DownloadSettings.storageLimitsGB(including: 0)
-        XCTAssertEqual(limits, Array(stride(from: 5, through: 1000, by: 5)))
+        XCTAssertEqual(limits, Array(stride(from: 0, through: 1000, by: 5)))
         XCTAssertEqual(DownloadSettings.storageLimitsGB(including: 1000), limits)
-        XCTAssertEqual(DownloadSettings.storageLimitsGB(including: 17).prefix(5), [5, 10, 15, 17, 20])
+        XCTAssertEqual(DownloadSettings.storageLimitsGB(including: 17).prefix(6), [0, 5, 10, 15, 17, 20])
     }
 
     func testShowAudiobooksPersistsAtItsInjectedProfileScope() throws {

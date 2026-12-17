@@ -7,7 +7,10 @@ struct DownloadsSettingsView: View {
     @Bindable private var settings = DownloadSettings.shared
     @Environment(\.locale) private var locale
     private var manager: DownloadManager { DownloadManager.shared }
+    #if os(iOS)
     @State private var showStorageLimits = false
+    @State private var pendingStorageLimit = 0
+    #endif
     @State private var showDeleteAllConfirm = false
     @State private var pendingOtherRemoval: DownloadStorageReclaim.OtherStorage?
 
@@ -159,7 +162,9 @@ struct DownloadsSettingsView: View {
     }
 
     private var storageLimitRow: some View {
+        #if os(iOS)
         Button {
+            pendingStorageLimit = settings.defaultMaxStorageGB
             showStorageLimits = true
         } label: {
             HStack(spacing: 12) {
@@ -167,7 +172,7 @@ struct DownloadsSettingsView: View {
                     .font(.system(size: 14, weight: .medium))
                 Spacer(minLength: 4)
                 HStack(spacing: 6) {
-                    StorageLimitCard.label(for: settings.defaultMaxStorageGB)
+                    storageLimitLabel(settings.defaultMaxStorageGB)
                         .monospacedDigit()
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 10, weight: .semibold))
@@ -186,15 +191,50 @@ struct DownloadsSettingsView: View {
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $showStorageLimits) {
-            StorageLimitCard(selection: $settings.defaultMaxStorageGB)
-                #if os(iOS)
-                .presentationDetents([.medium, .large])
-                .presentationContentInteraction(.scrolls)
-                .presentationDragIndicator(.visible)
-                #else
-                .frame(width: 440, height: 460)
-                #endif
+            NavigationStack {
+                storageLimitPicker(selection: $pendingStorageLimit)
+                    .pickerStyle(.wheel)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { SettingsBackdrop() }
+                    .navigationTitle(Text(.downloadsSeriesSheetStorageLimit))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(.commonCancel) { showStorageLimits = false }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(.commonDone) {
+                                settings.defaultMaxStorageGB = pendingStorageLimit
+                                showStorageLimits = false
+                            }
+                        }
+                    }
+            }
+            .presentationDetents([.height(300)])
+            .presentationDragIndicator(.visible)
         }
+        #else
+        storageLimitPicker(selection: $settings.defaultMaxStorageGB)
+            .pickerStyle(.menu)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 46)
+        #endif
+    }
+
+    private func storageLimitPicker(selection: Binding<Int>) -> some View {
+        Picker(selection: selection) {
+            ForEach(DownloadSettings.storageLimitsGB(including: settings.defaultMaxStorageGB), id: \.self) { limit in
+                storageLimitLabel(limit).tag(limit)
+            }
+        } label: {
+            Text(.downloadsSeriesSheetStorageLimit)
+        }
+    }
+
+    private func storageLimitLabel(_ gigabytes: Int) -> Text {
+        if gigabytes == 0 { return Text(.playerSettingsBufferAheadUnlimited) }
+        return Text(verbatim: AutoDownloadRules.limitText(Int64(gigabytes) * DownloadSettings.bytesPerGB))
     }
 
     // MARK: - Storage
@@ -277,85 +317,6 @@ struct DownloadsSettingsView: View {
                 manager.discardHeldProgress()
             }
         }
-    }
-}
-
-/// Scrolling only browses the limits. A tap sets the default for new series.
-private struct StorageLimitCard: View {
-    @Binding var selection: Int
-    @Environment(\.dismiss) private var dismiss
-    @ScaledMetric private var tileWidth: CGFloat = 92
-
-    static func label(for gigabytes: Int) -> Text {
-        if gigabytes == 0 { return Text(.playerSettingsBufferAheadUnlimited) }
-        return Text(verbatim: AutoDownloadRules.limitText(Int64(gigabytes) * DownloadSettings.bytesPerGB))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(.downloadsSeriesSheetStorageLimit)
-                    .font(.headline)
-                Spacer()
-                Button(.commonCancel) { dismiss() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.siloSettingsTextSecondary)
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(.top, 6)
-
-            option(0)
-
-            ScrollViewReader { reader in
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 8)], spacing: 8) {
-                        ForEach(DownloadSettings.storageLimitsGB(including: selection), id: \.self) { limit in
-                            option(limit)
-                        }
-                    }
-                    .padding(.bottom, 16)
-                }
-                .onAppear {
-                    if selection != 0 { reader.scrollTo(selection, anchor: .center) }
-                }
-            }
-        }
-        .foregroundStyle(Color.siloSettingsTextPrimary)
-        .padding(.horizontal, 18)
-        .padding(.top, 16)
-        .background { SettingsBackdrop() }
-    }
-
-    private func option(_ limit: Int) -> some View {
-        let selected = limit == selection
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        return Button {
-            selection = limit
-            dismiss()
-        } label: {
-            HStack(spacing: 5) {
-                if limit == 0 {
-                    Image(systemName: "infinity")
-                        .accessibilityHidden(true)
-                }
-                Self.label(for: limit)
-                    .monospacedDigit()
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.caption.bold())
-                        .accessibilityHidden(true)
-                }
-            }
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .foregroundStyle(selected ? Color.black : Color.siloSettingsTextPrimary)
-            .background(selected ? Color.white : Color.siloSettingsGlass, in: shape)
-            .overlay(shape.strokeBorder(Color.siloSettingsGlassBorder))
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 #endif
