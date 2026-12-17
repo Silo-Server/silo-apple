@@ -96,6 +96,9 @@ enum BandwidthProbeResult: Equatable {
 ///   quick test's average reaches it.
 /// - A compare leg that delivers every requested byte before its time is up
 ///   met a link faster than the leg could show: its rate is a lower bound.
+/// - A transfer cut off under the test (``transferCut(at:)``) reports the
+///   rate of its complete windows as a lower bound when there are at least
+///   ``cutFloorWindows`` of them, and nothing otherwise.
 struct BandwidthProbeMeter {
     enum Mode: Equatable {
         /// Automatic. `targetKbps` is the server's `bandwidth_probe_target_kbps`.
@@ -139,7 +142,8 @@ struct BandwidthProbeMeter {
     private var transferWasCut = false
     /// The fewest complete windows after the first that a cut transfer must
     /// have filled for its rate to be reported: the span the quick test
-    /// settles on, and so the shortest the spec takes a rate from.
+    /// settles on. One window alone is what a transfer happened to carry in
+    /// the half second before it was cut.
     static let cutFloorWindows = BandwidthProbe.quickSettleWindows
     /// Whether every requested byte arrived.
     var hasEveryRequestedByte: Bool { receivedBytes >= requestedBytes }
@@ -209,11 +213,11 @@ struct BandwidthProbeMeter {
         transferDidEnd = true
     }
 
-    /// The transfer was cut off at `t`, before its bytes or its time ran
-    /// out and not by the test. A window it cut short does not count. The
-    /// complete windows are reported as a lower bound, when there are at
-    /// least ``cutFloorWindows`` of them: the link carried that much, and
-    /// the test never saw it settle.
+    /// The transfer was cut off at `t`: its connection failed before its
+    /// bytes or its time ran out, and the test did not end it. A window it
+    /// cut short does not count. The complete windows are reported as a
+    /// lower bound, when there are at least ``cutFloorWindows`` of them: the
+    /// link carried that much, and the test never saw it settle.
     mutating func transferCut(at t: Int) {
         guard !advance(to: t) else { return }
         stoppedAt = t
@@ -332,10 +336,12 @@ final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked
     /// loopback URL with its token in its path and stops working ten
     /// seconds after the gateway hands it out.
     ///
-    /// - It uses no proxy. A configured HTTP proxy is sent every URL it
-    ///   carries, loopback ones too: the request would end there, and the
-    ///   proxy would hold the token. `base` is the configuration it would
-    ///   otherwise have, with whatever proxy the device has.
+    /// - It uses no proxy. A session with an HTTP proxy sends it every URL,
+    ///   loopback ones too: the request would end there, and the proxy
+    ///   would hold the token. Whether a device's own proxy settings exempt
+    ///   loopback is theirs to say, so the session takes none of them.
+    ///   `base` is the configuration the download would otherwise have, and
+    ///   is left as it was.
     /// - A transfer the gateway cuts keeps what it measured. A test whose
     ///   first byte came late is still reading when its URL ends, and what
     ///   it read by then is a rate the path carried.
@@ -343,8 +349,10 @@ final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked
         mode: BandwidthProbeMeter.Mode,
         base: URLSessionConfiguration = BandwidthProbeDownload.defaultConfiguration()
     ) -> BandwidthProbeDownload {
-        base.connectionProxyDictionary = [:]
-        return BandwidthProbeDownload(mode: mode, configuration: base, keepsCutMeasurement: true)
+        // A configuration is an object: the caller's keeps its proxy.
+        let configuration = (base.copy() as? URLSessionConfiguration) ?? base
+        configuration.connectionProxyDictionary = [:]
+        return BandwidthProbeDownload(mode: mode, configuration: configuration, keepsCutMeasurement: true)
     }
 
     /// The `size=` this test asks for.
@@ -504,9 +512,8 @@ final class BandwidthProbeDownload: NSObject, URLSessionDataDelegate, @unchecked
         guard !isFinished else { return }
         // The end of a transfer the test stopped itself.
         guard stopped == nil else { return finishStopped() }
-        if keepsCutMeasurement, firstByteAt != nil, error != nil || !meter.hasEveryRequestedByte {
-            // Cut off: by an error, or by an end that came before the bytes
-            // asked for.
+        if keepsCutMeasurement, firstByteAt != nil, error != nil, !meter.hasEveryRequestedByte {
+            // The connection failed under a transfer that had bytes to come.
             meter.transferCut(at: elapsed)
             if let measurement = meter.result {
                 return finish(.measured(measurement, receipt: receipt, networkProtocol: networkProtocol))

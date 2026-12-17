@@ -1634,12 +1634,21 @@ final class BandwidthProbeGatewayDownloadTests: XCTestCase {
         XCTAssertEqual(meter.result, settled)
     }
 
+    /// Cut after one complete window past the first: under the floor.
     func testAGatewayDownloadCutTooEarlyMeasuredNothing() async throws {
-        let gateway = try cuttingGateway(after: 0.7)
+        let gateway = try cuttingGateway(after: 1.15)
         let port = try await gateway.start()
         defer { gateway.stop() }
         let result = try await BandwidthProbeDownload.overGateway(mode: .compare).measure(gatewayRequest(port: port))
-        if case .measured = result { XCTFail("less than a complete window after the first is no rate, got \(result)") }
+        if case .measured = result { XCTFail("one complete window after the first is no rate, got \(result)") }
+    }
+
+    /// The caller's configuration keeps its proxy: the regular leg, which
+    /// may share it, still goes the device's way.
+    func testTheGatewaysDownloadLeavesTheCallersConfigurationAlone() {
+        let shared = configuration(withProxyOn: 8_080)
+        _ = BandwidthProbeDownload.overGateway(mode: .compare, base: shared)
+        XCTAssertEqual(shared.connectionProxyDictionary?["HTTPPort"] as? Int, 8_080)
     }
 
     /// On the regular path a connection that drops is a failed test, as

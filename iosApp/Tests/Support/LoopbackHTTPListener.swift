@@ -1,11 +1,12 @@
 import Foundation
 import Network
 
-/// A loopback listener that answers every request with one status and body,
-/// and keeps the request lines it was sent. A real listener, because where a
-/// request goes (to its host, or to a proxy) is decided below `URLProtocol`,
-/// and so is what a connection that closes in the middle of a body looks
-/// like to URLSession.
+/// A loopback listener that keeps the request lines it is sent and answers
+/// each request one of two ways: with a status and a whole body, or with a
+/// body it promises in full, sends for a while and then drops. A real
+/// listener, because where a request goes (to its host, or to a proxy) is
+/// decided below `URLProtocol`, and so is what a connection that closes in
+/// the middle of a body looks like to URLSession.
 final class LoopbackHTTPListener: @unchecked Sendable {
     private let queue = DispatchQueue(label: "SiloTests.LoopbackHTTPListener")
     private let listener: NWListener
@@ -53,7 +54,7 @@ final class LoopbackHTTPListener: @unchecked Sendable {
                     case .ready:
                         self.startContinuation?.resume(returning: Int(self.listener.port?.rawValue ?? 0))
                         self.startContinuation = nil
-                    case .failed(let error):
+                    case .failed(let error), .waiting(let error):
                         self.startContinuation?.resume(throwing: error)
                         self.startContinuation = nil
                     default:
