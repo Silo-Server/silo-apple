@@ -333,6 +333,9 @@ class PlayerViewModel {
     /// Both funnel through one epoch-scoped latch so a load can never take the
     /// milestone twice.
     private var startedAetherLoadEpoch: AetherPlaybackController.LoadEpoch?
+    /// When the fresh load now starting began, until its start is logged
+    /// (``logStartTime()``).
+    private var freshLoadBeganAt: ContinuousClock.Instant?
     /// A user track change that arrived while a replan was already in flight.
     /// Re-issued when the in-flight replan settles so the local selection the
     /// UI already shows is actually applied by the server. Position is
@@ -2566,6 +2569,17 @@ class PlayerViewModel {
         aetherPlaybackController.activeSpec?.options.audioOnly == true
     }
 
+    /// Logs how long a fresh load took, from its beginning to its first
+    /// frame, and the path its plan plays on: a start, and a remount or a
+    /// reconnect that begins a new session. A replan's reload logs nothing.
+    private func logStartTime() {
+        guard let began = freshLoadBeganAt else { return }
+        freshLoadBeganAt = nil
+        let milliseconds = (ContinuousClock.now - began).wholeMilliseconds
+        let transport = activePreparedProtocolV3?.route?.mediaTransport.rawValue ?? "none"
+        Self.logger.notice("start: first frame \(milliseconds, privacy: .public) ms after the load began, transport=\(transport, privacy: .public)")
+    }
+
     /// The single place a load's startup milestone is taken.
     ///
     /// Latched per epoch, because the milestone has two sources that must
@@ -2576,6 +2590,7 @@ class PlayerViewModel {
     private func handleAetherStartupMilestone(epoch: AetherPlaybackController.LoadEpoch) {
         guard startedAetherLoadEpoch != epoch else { return }
         startedAetherLoadEpoch = epoch
+        logStartTime()
         viewingHasPlayed = true
         pendingResumeAfterEndPosition = nil
         handleFileLoaded()
@@ -6880,6 +6895,7 @@ class PlayerViewModel {
         protocolV3ReplanTask = nil
         freshLoadGeneration &+= 1
         let currentFreshLoadGeneration = freshLoadGeneration
+        freshLoadBeganAt = .now
         streamLoadGeneration &+= 1
         let currentStreamLoadGeneration = streamLoadGeneration
         let snapshotPosition = progressPosition

@@ -1861,7 +1861,7 @@ actor PlaybackSessionBridge {
         observedThroughputKbps: Int? = nil,
         // Nil sends the transport of the plan being replaced: what a
         // recovery, a reconnect, a seek and the buffering control ask for. A
-        // replan the viewer asked for passes `.advised`.
+        // replan the viewer asked for passes `.advisedNow`.
         mediaTransport: PlaybackTransportChoice? = nil
     ) async throws -> PreparedPlayback? {
         guard var active = activeProtocolV3,

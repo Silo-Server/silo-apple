@@ -1,3 +1,8 @@
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 import Observation
 import OSLog
@@ -70,9 +75,22 @@ final class DirectConnections {
         /// use now.
         var localRouteActive: @MainActor (_ registryServerID: String) -> Bool
         var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-        /// How long a request on a Direct-only device waits for its
-        /// account's client (``DirectConnections/clientWait``).
+        /// How long a request waits for its account's client
+        /// (``DirectConnections/clientWait``).
         var clientWait: Duration = DirectConnections.clientWait
+        /// How long the engine gets to find a path before an Automatic
+        /// start takes the regular one
+        /// (``DirectConnectionsCoordinator/startPathWait``).
+        var startPathWait: Duration = DirectConnectionsCoordinator.startPathWait
+        /// How often the hold that keeps a client's engine up while the app
+        /// is in use is renewed (``DirectEngineLifetime``). Nil keeps none
+        /// up.
+        var engineRenewal: Duration? = DirectEngineLifetime.renewal
+        /// Whether the app is in use now, for holding the engine up.
+        var appIsActive: @MainActor () -> Bool = { true }
+        /// Whether the app is in the background, where the bundle runs no
+        /// engine for a start to wait on.
+        var appIsInBackground: @MainActor () -> Bool = { false }
     }
 
     /// An account whose sign-out is under way, as the rest of the app names
@@ -103,15 +121,20 @@ final class DirectConnections {
     private var pathRevision = 0
     /// The account in use at the last capability read.
     private var lastAccountInUse: AccountSelection?
+    /// The account whose capability read last ended, with or without a
+    /// client: a start of its own has no read left to wait for.
+    private var lastAccountRead: AccountSelection?
+    /// The profile the client's last capability document was read for.
+    private var lastProfileRead: String?
     /// The requests that wait for a client (``waitForClient(serving:)``).
     /// One capability read serves them all.
     private var clientWaiters: [AsyncStream<Void>.Continuation] = []
 
     static let retryReason = "capability_retry"
-    static let clientWaitReason = "direct_only_request"
-    /// How long a request on a Direct-only device waits for its account's
-    /// client when there is none: one capability read and the making of the
-    /// client. The client then waits for a path by its own budget.
+    static let clientWaitReason = "request_waits"
+    /// How long a request waits for its account's client when there is
+    /// none: one capability read and the making of the client. The client
+    /// then waits for a path by its own budget.
     nonisolated static let clientWait: Duration = .seconds(5)
     /// The server's `Retry-After` for a store or settings read that is not
     /// ready (`docs/direct-connections-api.md`, "Problem Codes").
@@ -150,6 +173,9 @@ final class DirectConnections {
         switch resolution {
         case .signedOut:
             await closeCoordinator()
+            // The account that signs in next, the same one included, has
+            // its first read to make.
+            lastAccountRead = nil
         case .temporary:
             return
         case .unidentified(let registryServerID, let localAccountID, let missing):
@@ -157,10 +183,14 @@ final class DirectConnections {
                pair.registryServerID != registryServerID || pair.localAccountID != localAccountID {
                 await closeCoordinator()
             }
+            lastAccountRead = account
             Self.logger.info("no client: \(String(describing: missing), privacy: .public) unknown")
         case .identified(let pair, let auth):
             if let current = coordinator, current.pair != pair { await closeCoordinator() }
+            // With no profile selected nothing is read: the read that
+            // follows the selection is the account's first.
             guard let auth, !isSigningOut(pair) else { return }
+            defer { lastAccountRead = account }
             let document: Data
             do {
                 document = try await environment.server.capabilityDocument(auth: auth)
@@ -175,9 +205,16 @@ final class DirectConnections {
             // request runs.
             guard case .identified(pair, _) = await environment.resolve(),
                   let coordinator = await coordinator(for: pair) else { return }
+            if auth.profileId != lastProfileRead {
+                lastProfileRead = auth.profileId
+                coordinator.profileChanged()
+            }
             await coordinator.setConnectionPath(environment.connectionPath(pair.account))
             await coordinator.setLocalRoute(environment.localRouteActive(pair.registryServerID))
             await coordinator.setCapability(document)
+            // A read is made when the app opens or returns: the engine comes
+            // up with it.
+            await coordinator.bringEngineUp()
         }
     }
 
@@ -228,7 +265,11 @@ final class DirectConnections {
                 guard case .identified(pair, let auth) = await resolve() else { return nil }
                 return auth
             },
-            sleep: environment.sleep)
+            sleep: environment.sleep,
+            startPathWait: environment.startPathWait,
+            engineRenewal: environment.engineRenewal,
+            appIsActive: environment.appIsActive,
+            appIsInBackground: environment.appIsInBackground)
         coordinator = made
         Self.logger.info("client created")
         return made
@@ -244,6 +285,11 @@ final class DirectConnections {
                 await coordinator.setLocalRoute(self.environment.localRouteActive(coordinator.pair.registryServerID))
             }
         }
+    }
+
+    /// The device moved to another network.
+    func networkChanged() {
+        coordinator?.networkChanged()
     }
 
     /// The detail page of a video that plays from the server opened.
@@ -366,10 +412,13 @@ final class DirectConnections {
     ///
     /// With no Direct client for the account the answer is `.unspecified`:
     /// the request names no transport, which is all an older server takes.
-    /// An account that may play only the direct path is the exception. A
-    /// request without a transport is planned as regular, which it may not
-    /// play, so it waits for its client (``clientWait``) and is told to stop
-    /// when none comes.
+    /// Two requests wait for the client first (``clientWait``). A start
+    /// made before the account's first capability read has ended waits for
+    /// that read, as one made while the app opens does, so it can take the
+    /// direct path. And an account that may play only the direct path waits
+    /// through one more read: a request without a transport is planned as
+    /// regular, which it may not play, so it is told to stop when no client
+    /// comes.
     func transportAdvice(for owner: CapturedOrdinaryRequestAuth,
                          choice: PlaybackTransportChoice) async -> PlaybackTransportAdvice {
         if let coordinator = coordinator(serving: owner) {
@@ -377,7 +426,15 @@ final class DirectConnections {
         }
         // Playback that never takes the direct path asks nothing of a
         // client. On a Direct-only device its load is refused.
-        guard !choice.isFixed, playsOnlyDirect(owner) else { return .unspecified }
+        guard !choice.isFixed else { return .unspecified }
+        guard playsOnlyDirect(owner) else {
+            // On the Local route nothing takes the direct path.
+            guard choice == .advised, !environment.localRouteActive(owner.account.serverId),
+                  awaitsFirstRead(owner) else { return .unspecified }
+            await waitForClient(serving: owner, readsAgain: false)
+            guard !Task.isCancelled, let coordinator = coordinator(serving: owner) else { return .unspecified }
+            return await advice(of: coordinator, for: owner, choice: choice)
+        }
         Self.logger.info("direct only: the request waits for the account's client")
         await waitForClient(serving: owner)
         // The caller checks for cancellation and sends nothing.
@@ -391,33 +448,58 @@ final class DirectConnections {
         return await advice(of: coordinator, for: owner, choice: choice)
     }
 
-    /// `coordinator`'s advice for a request of `owner`'s. A Direct-only
-    /// account's turns on whether its Local route is in use, and the client
-    /// hears of that on a queued turn, behind any capability read
-    /// (``localRouteChanged()``). It is told again here first, so it does
-    /// not advise by a route that came or went since.
+    /// `coordinator`'s advice for a request of `owner`'s. What a request may
+    /// take turns on whether the Local route is in use, and the client hears
+    /// of that on a queued turn, behind any capability read
+    /// (``localRouteChanged()``). So it is told here first.
     private func advice(of coordinator: DirectConnectionsCoordinator, for owner: CapturedOrdinaryRequestAuth,
                         choice: PlaybackTransportChoice) async -> PlaybackTransportAdvice {
-        guard !choice.isFixed, isDirectOnly(for: owner) else { return await coordinator.transportAdvice(choice) }
-        let localRoute = environment.localRouteActive(owner.account.serverId)
-        Self.logger.info("direct only: the request is advised with local_route=\(localRoute, privacy: .public)")
-        await coordinator.setLocalRoute(localRoute)
-        return await coordinator.transportAdvice(choice, onlyDirect: !localRoute)
+        let serverID = owner.account.serverId
+        // A Direct-only account's advice depends on the route either way,
+        // so the client is told whichever way it went.
+        if !choice.isFixed, isDirectOnly(for: owner) {
+            let localRoute = environment.localRouteActive(serverID)
+            Self.logger.info("direct only: the request is advised with local_route=\(localRoute, privacy: .public)")
+            await coordinator.setLocalRoute(localRoute)
+            return await coordinator.transportAdvice(choice, onlyDirect: !localRoute)
+        }
+        // Only a request that asks the client can be advised onto the
+        // direct path.
+        guard choice == .advised || choice == .advisedNow else { return await coordinator.transportAdvice(choice) }
+        // Nothing takes the direct path while the Local route is in use
+        // (Silo rule 4). A start can wait some seconds for its answer, so
+        // the route is looked at before the question and after the answer.
+        if environment.localRouteActive(serverID) { await coordinator.setLocalRoute(true) }
+        let advice = await coordinator.transportAdvice(choice)
+        guard advice == .transport(.direct), environment.localRouteActive(serverID) else { return advice }
+        await coordinator.setLocalRoute(true)
+        return await coordinator.transportAdvice(.advisedNow)
+    }
+
+    /// Whether no capability read has ended yet for `owner`'s saved account,
+    /// so the one in flight (or the first, still to come) may make its
+    /// client. A temporary playback identity is no saved account and has no
+    /// read.
+    private func awaitsFirstRead(_ owner: CapturedOrdinaryRequestAuth) -> Bool {
+        guard owner.credentialOwner != .temporary, let localAccountID = owner.account.localAccountId else { return false }
+        return lastAccountRead != AccountSelection(serverId: owner.account.serverId, localAccountId: localAccountID)
     }
 
     /// Waits until `owner`'s account has a client, for at most
     /// ``Environment/clientWait``: behind the capability read in flight, as
-    /// at app start, and through one more when that left none, as after a
-    /// read that failed. Requests that wait together share that read.
-    /// Cancelling the caller ends its wait. The read goes on either way, so
-    /// a slow one still makes the client for the next request.
-    private func waitForClient(serving owner: CapturedOrdinaryRequestAuth) async {
+    /// at app start, and, with `readsAgain`, through one more when that left
+    /// none, as after a read that failed. Without it a read is made only
+    /// when none has ended for the account. Requests that wait together
+    /// share that read. Cancelling the caller ends its wait. The read goes
+    /// on either way, so a slow one still makes the client for the next
+    /// request.
+    private func waitForClient(serving owner: CapturedOrdinaryRequestAuth, readsAgain: Bool = true) async {
         let (finished, finish) = AsyncStream.makeStream(of: Void.self)
         clientWaiters.append(finish)
         if clientWaiters.count == 1 {
             Task {
                 await self.enqueue {
-                    guard self.coordinator(serving: owner) == nil else { return }
+                    guard self.coordinator(serving: owner) == nil, readsAgain || self.awaitsFirstRead(owner) else { return }
                     await self.performRefresh(reason: Self.clientWaitReason)
                 }
                 let waiters = self.clientWaiters
@@ -540,7 +622,7 @@ final class DirectConnections {
         retry?.cancel()
         retry = nil
         guard let coordinator, signOut.covers(coordinator.pair) else { return }
-        self.coordinator = nil
+        forgetClient()
         await coordinator.signOut()
     }
 
@@ -568,8 +650,16 @@ final class DirectConnections {
 
     private func closeCoordinator() async {
         guard let coordinator else { return }
-        self.coordinator = nil
+        forgetClient()
         await coordinator.close()
+    }
+
+    /// Drops the client and what was read for it: the account that comes
+    /// into use next, the same one included, has its first read to make.
+    private func forgetClient() {
+        coordinator = nil
+        lastAccountRead = nil
+        lastProfileRead = nil
     }
 
     private func enqueue(_ work: @escaping @MainActor () async -> Void) async {
@@ -610,8 +700,57 @@ extension DirectConnections.Environment {
         },
         connectionPath: { DirectConnectionPathStore().path(for: $0) },
         saveConnectionPath: { DirectConnectionPathStore().set($0, for: $1) },
-        localRouteActive: { LocalRoute.active?.serverID == $0 }
+        localRouteActive: { LocalRoute.active?.serverID == $0 },
+        startPathWait: liveStartPathWait,
+        engineRenewal: liveEngineRenewal,
+        appIsActive: {
+            #if os(macOS)
+            // A Mac app stays open behind other windows, and the bundle
+            // counts it as in the foreground all the while.
+            NSApplication.shared.isActive
+            #else
+            // The bundle stops the engine itself when the app leaves the
+            // foreground, and starts it at the return without being asked
+            // twice.
+            true
+            #endif
+        },
+        appIsInBackground: {
+            #if os(macOS)
+            false
+            #else
+            UIApplication.shared.applicationState == .background
+            #endif
+        }
     )
+
+    /// ``startPathWait`` for the app. A debug build takes two launch
+    /// arguments, for measuring:
+    ///
+    /// - `-debugDirectStartWait <seconds>`: with 0 a start waits for no
+    ///   path, which is how a play that had to start on the regular path is
+    ///   made on a network that has a direct one.
+    /// - `-debugDirectOnDemand`: no wait, and nothing holds the engine up
+    ///   (``liveEngineRenewal``). The engine then runs only as the bundle
+    ///   starts it, which is what the app did before it held it up.
+    private static var liveStartPathWait: Duration {
+        #if DEBUG
+        let arguments = CommandLine.arguments
+        if arguments.contains("-debugDirectOnDemand") { return .zero }
+        if let index = arguments.firstIndex(of: "-debugDirectStartWait"), arguments.indices.contains(index + 1),
+           let seconds = Double(arguments[index + 1]), seconds >= 0 {
+            return .milliseconds(Int64(seconds * 1000))
+        }
+        #endif
+        return DirectConnectionsCoordinator.startPathWait
+    }
+
+    private static var liveEngineRenewal: Duration? {
+        #if DEBUG
+        if CommandLine.arguments.contains("-debugDirectOnDemand") { return nil }
+        #endif
+        return DirectEngineLifetime.renewal
+    }
 }
 
 extension DirectConnections {

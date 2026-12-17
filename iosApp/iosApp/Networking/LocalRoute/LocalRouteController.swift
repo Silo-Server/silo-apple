@@ -408,6 +408,7 @@ final class LocalRouteController {
     private func pathUpdated(allowsLocal: Bool, signature: String) {
         guard signature != pathSignature else { return }
         pathSignature = signature
+        DirectConnections.shared.networkChanged()
         pathChanged(allowsLocal: allowsLocal, settle: .milliseconds(500))
     }
 

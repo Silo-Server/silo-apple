@@ -51,6 +51,15 @@ final class DirectConnectionsCoordinator {
     /// failure. After the last, the next refetch the app makes satisfies the
     /// action.
     static let capabilityRetryDelays: [Duration] = [.seconds(5), .seconds(30)]
+    /// How long the engine gets to find a direct path before a start on an
+    /// Automatic device goes out on the regular path. It counts from when the
+    /// engine began to look (it started, or the path it had dropped), so a
+    /// start waits out only what is left of it, and one that comes later
+    /// waits for nothing.
+    ///
+    /// On simulators against a remote server the path came up 3.0 to 4.8 s
+    /// after the engine started, and on Android emulators in up to 6 s.
+    static let startPathWait: Duration = .seconds(8)
     /// Reads media on the app's own stack: ``DirectConnectionsSample/take``.
     typealias Sample = @Sendable (URLRequest, _ maxBytes: Int64, _ maxMilliseconds: Int64) async
         -> DirectConnectionsSample.Result?
@@ -61,6 +70,12 @@ final class DirectConnectionsCoordinator {
     /// The server refused the last enrollment because the account holds the
     /// most devices it may. Cleared by the next enrollment that succeeds.
     private(set) var deviceLimitReached = false
+    /// The server refused the last enrollment for a reason another try does
+    /// not change (``refusalCodes``). Cleared by the next enrollment that
+    /// succeeds. The bundle forgets a refusal at every capability document,
+    /// so a client that held its engine up would ask the server again each
+    /// time the app returns.
+    private var enrollmentRefused = false
     /// The account's Connection path on this device. The engine is handed
     /// it with every capability document and at each change.
     private(set) var connectionPath: DirectConnectionPath
@@ -80,7 +95,14 @@ final class DirectConnectionsCoordinator {
     private let currentAuth: @MainActor () async -> CapturedOrdinaryRequestAuth?
     private let sleep: @Sendable (Duration) async throws -> Void
     private let sample: Sample
+    private let now: @Sendable () -> SuspendingClock.Instant
+    private let startPathWait: Duration
+    private let appIsActive: @MainActor () -> Bool
+    private let appIsInBackground: @MainActor () -> Bool
     private var observer: Task<Void, Never>?
+    /// Keeps the engine up while the app is in use. Nil keeps none up.
+    private var lifetime: DirectEngineLifetime?
+    private var pathSearch = PathSearch()
     /// The last hand-over of the Local route's state to the engine
     /// (``setLocalRoute(_:)``).
     private var localRouteSend: Task<Void, Never>?
@@ -133,7 +155,12 @@ final class DirectConnectionsCoordinator {
         connectionPath: DirectConnectionPath = .automatic,
         currentAuth: @escaping @MainActor () async -> CapturedOrdinaryRequestAuth?,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        sample: @escaping Sample = { await DirectConnectionsSample.take($0, maxBytes: $1, maxMilliseconds: $2) }
+        sample: @escaping Sample = { await DirectConnectionsSample.take($0, maxBytes: $1, maxMilliseconds: $2) },
+        now: @escaping @Sendable () -> SuspendingClock.Instant = { SuspendingClock().now },
+        startPathWait: Duration = DirectConnectionsCoordinator.startPathWait,
+        engineRenewal: Duration? = nil,
+        appIsActive: @escaping @MainActor () -> Bool = { true },
+        appIsInBackground: @escaping @MainActor () -> Bool = { false }
     ) {
         self.pair = pair
         self.connectionPath = connectionPath
@@ -142,12 +169,20 @@ final class DirectConnectionsCoordinator {
         self.currentAuth = currentAuth
         self.sleep = sleep
         self.sample = sample
+        self.now = now
+        self.startPathWait = startPathWait
+        self.appIsActive = appIsActive
+        self.appIsInBackground = appIsInBackground
         let statuses = engine.statuses()
         observer = Task { [weak self] in
             for await status in statuses {
                 guard let self, !Task.isCancelled else { return }
                 self.apply(status)
             }
+        }
+        guard let engineRenewal else { return }
+        lifetime = DirectEngineLifetime(engine: engine, every: engineRenewal, sleep: sleep) { [weak self] in
+            await self?.wantsEngine() ?? false
         }
     }
 
@@ -203,6 +238,45 @@ final class DirectConnectionsCoordinator {
         await engine.noteIntent(intent)
     }
 
+    // MARK: - The engine's lifetime
+
+    /// Whether the engine has a use now, as far as the status says: the app
+    /// is in use, Direct is usable here, the server did not refuse the
+    /// device, the device is not on its Local route, and it is not in Low
+    /// Power Mode, where the bundle starts nothing ahead of need.
+    private var hasUseForEngine: Bool {
+        guard !isClosed, !isEnding, !enrollmentRefused, appIsActive(), let status, !status.lowPower else { return false }
+        switch status.adviceReason {
+        case .localRoute, .capabilityUnavailable, .deviceLimit, .sessionExpired: return false
+        default: return true
+        }
+    }
+
+    /// Whether the engine should be up now: it has a use, and a session of
+    /// the account can answer what it asks. A client that waits to be closed
+    /// after another account came into use stays idle.
+    private func wantsEngine() async -> Bool {
+        guard hasUseForEngine, await currentAuth() != nil else { return false }
+        return !isClosed && !isEnding
+    }
+
+    /// The app opened or came back, or Direct became usable: the engine
+    /// comes up now, not at the next renewal of its hold.
+    func bringEngineUp() async {
+        await lifetime?.renew()
+    }
+
+    /// The device moved to another network, where the engine looks for a
+    /// path afresh.
+    func networkChanged() {
+        pathSearch.startOver(at: now())
+    }
+
+    /// Another profile of the account came into use under this client.
+    func profileChanged() {
+        pathSearch.startOver(at: now())
+    }
+
     // MARK: - Plans
 
     /// What a start or replan names as its transport, read when its body is
@@ -237,16 +311,25 @@ final class DirectConnectionsCoordinator {
             guard onlyDirect, current == .regular else { return named(current) }
             return await advised()
         case .advised:
+            return await advised(waitsForPath: true)
+        case .advisedNow:
             return await advised()
         }
     }
 
-    /// The engine's advice for a request made now.
-    private func advised() async -> PlaybackTransportAdvice {
+    /// The engine's advice for a request made now. With `waitsForPath`, on
+    /// an Automatic device, advice that is regular only because the engine
+    /// has no path yet is asked for again once the path is up
+    /// (``waitForStartPath()``).
+    private func advised(waitsForPath: Bool = false) async -> PlaybackTransportAdvice {
         do {
             // On a Direct-only device this can wait for enrollment and a
             // path. Cancelling the caller's task ends the wait.
-            let advice = try await engine.mediaTransport()
+            var advice = try await engine.mediaTransport()
+            if waitsForPath, connectionPath == .automatic, !advice.stop, advice.mediaTransport != .direct,
+               Self.lacksOnlyThePath(advice.reason), try await waitForStartPath() {
+                advice = try await engine.mediaTransport()
+            }
             if advice.stop { return .stop }
             if advice.mediaTransport == .direct { return .transport(.direct) }
         } catch is CancellationError {
@@ -258,6 +341,129 @@ final class DirectConnectionsCoordinator {
             if connectionPath == .directOnly { return .stop }
         }
         return named(.regular)
+    }
+
+    // MARK: The engine's search for a path
+    //
+    // An Automatic device takes the direct path whenever the engine finds
+    // one, so a start that asks while it is still looking waits for it. What
+    // that wait knows of the search is in this section and nowhere else: a
+    // `mediaTransport()` that waited out the search itself would replace it,
+    // and no caller would change.
+
+    /// The engine's search for a direct path, as its status shows it.
+    struct PathSearch {
+        /// When the search the engine is on began: it runs, and all its
+        /// advice lacks is the path (``lacksOnlyThePath(_:)``). Nil while
+        /// it is off, advises the direct path, or advises the regular one
+        /// for a reason no search changes. The clock stands still while the
+        /// app is suspended, as the engine does.
+        private var began: SuspendingClock.Instant?
+        /// The engine, as last seen on this search, was enrolled and had
+        /// only its path left to confirm.
+        private var couldLook = false
+        /// The search found no path: a start waited its time out, the
+        /// engine stopped after looking that long with nothing else left to
+        /// do, or the bundle found that the network blocks UDP. That stands
+        /// until the engine advises the direct path, the network changes,
+        /// the server comes to offer Direct to the account, or another
+        /// profile comes into use. Another account has another client, and
+        /// so another search. A capability document that changes nothing
+        /// leaves it standing: one is read at every return to the
+        /// foreground, and a network without a direct path would hold a
+        /// start after each.
+        private var foundNothing = false
+        /// Whether the server offered Direct to the account at the last
+        /// status.
+        private var offered: Bool?
+
+        /// How much of `limit` the engine still has at `now` to find a path,
+        /// or nil when it has had its time.
+        func timeLeft(at now: SuspendingClock.Instant, of limit: Duration) -> Duration? {
+            guard !foundNothing else { return nil }
+            let left = limit - (began.map { now - $0 } ?? .zero)
+            return left > .zero ? left : nil
+        }
+
+        mutating func follow(_ status: SiloDirect.Status, at now: SuspendingClock.Instant, limit: Duration) {
+            let isOffered = status.adviceReason != .capabilityUnavailable
+            if offered == false, isOffered { startOver(at: now) }
+            offered = isOffered
+            if status.facts.contains(.udpBlocked) { foundNothing = true }
+            let isRunning = status.engine == .starting || status.engine == .active
+            if status.advice == .direct {
+                began = nil
+                couldLook = false
+                foundNothing = false
+            } else if isRunning, DirectConnectionsCoordinator.lacksOnlyThePath(status.adviceReason) {
+                if began == nil { began = now }
+                couldLook = status.adviceReason == .pathUnconfirmed
+            } else {
+                // The engine stopped, or advises the regular path for a
+                // reason that is not the search's to change. Only an engine
+                // that could look, and did for its whole time, found nothing.
+                if !isRunning, couldLook, let began, now - began >= limit { foundNothing = true }
+                began = nil
+                couldLook = false
+            }
+        }
+
+        /// A start waited out the engine's time.
+        mutating func ranOut() { foundNothing = true }
+
+        /// The engine gets its time again from `now`: what it found, or how
+        /// long it has looked, says nothing of the search from here on.
+        mutating func startOver(at now: SuspendingClock.Instant) {
+            foundNothing = false
+            if began != nil { began = now }
+        }
+    }
+
+    /// Whether advice with `reason` is regular only until the engine is
+    /// enrolled and has found its path. Any other reason is one the wait
+    /// would not change: the Local route, a refusal, or what the bundle
+    /// learned of this network (`udp_blocked`, `udp_slow`,
+    /// `direct_unavailable`).
+    fileprivate nonisolated static func lacksOnlyThePath(_ reason: SiloDirect.AdviceReason?) -> Bool {
+        reason == .pathUnconfirmed || reason == .notEnrolled
+    }
+
+    /// Waits for the direct path a start lacks, and says whether the engine
+    /// now advises it. The wait ends ``startPathWait`` after the engine
+    /// began to look, and at once when the advice turns regular for another
+    /// reason. Cancelling the caller's task ends it with that error.
+    ///
+    /// Nothing is waited for with the app in the background, where the
+    /// bundle runs no engine for a plan that is not playing over it: a start
+    /// made there, as an autoplay under Picture in Picture, goes out at
+    /// once, and a wait the app leaves ends without a finding.
+    private func waitForStartPath() async throws -> Bool {
+        let asked = now()
+        guard !appIsInBackground(), let left = pathSearch.timeLeft(at: asked, of: startPathWait) else { return false }
+        // A start is a committed play, which the bundle is told of (contract
+        // v1, step 5). It is told here as well: not every start follows a
+        // press the player reports, and a parked engine looks for no path
+        // until it hears of one.
+        await engine.noteIntent(.play)
+        while !isClosed, !isEnding {
+            // Read from the engine: the status the stream delivered can
+            // trail it by a turn.
+            guard let current = (try? await engine.status()) ?? status else { return false }
+            if current.advice == .direct {
+                Self.logger.notice(
+                    "automatic: the start waited \((self.now() - asked).wholeMilliseconds, privacy: .public) ms for the direct path")
+                return true
+            }
+            guard Self.lacksOnlyThePath(current.adviceReason), !appIsInBackground() else { return false }
+            guard now() - asked < left else {
+                pathSearch.ranOut()
+                Self.logger.notice(
+                    "automatic: no direct path after \((self.now() - asked).wholeMilliseconds, privacy: .public) ms, the start takes the regular path")
+                return false
+            }
+            try await sleep(.milliseconds(100))
+        }
+        return false
     }
 
     /// The member is named only to a server known to take it. One that does
@@ -299,6 +505,7 @@ final class DirectConnectionsCoordinator {
         Self.logger.info(
             "plan opened: executor=\(route.executor.rawValue, privacy: .public) transport=\(route.mediaTransport.rawValue, privacy: .public)")
         let usesGateway = route.executor == .gateway
+        if !usesGateway { await lifetime?.regularPlanOpened() }
         return OpenedPlaybackPlan(plan: route.plan, route: PlaybackPlanRoute(
             id: id, planID: route.planID, usesGateway: usesGateway,
             mediaTransport: route.mediaTransport == .direct ? .direct : .regular,
@@ -422,7 +629,10 @@ final class DirectConnectionsCoordinator {
         if Self.summary(of: status) != self.status.map(Self.summary) {
             Self.logger.info("status: \(Self.summary(of: status), privacy: .public)")
         }
+        let hadUse = hasUseForEngine
         self.status = status
+        pathSearch.follow(status, at: now(), limit: startPathWait)
+        if !hadUse, hasUseForEngine { Task { await self.bringEngineUp() } }
         let current = Set(status.actions.map(\.id))
         startedActions.formIntersection(current)
         toldPlans = toldPlans.filter { current.contains($0.key) }
@@ -538,11 +748,13 @@ final class DirectConnectionsCoordinator {
             let code = Self.problemCode(of: error)
             Self.logger.notice("enrollment refused: \(Self.describe(error), privacy: .public)")
             if code == Self.deviceLimitCode { deviceLimitReached = true }
+            if Self.refusalCodes.contains(code) { enrollmentRefused = true }
             await fail(action, code: code)
             return
         }
         guard !isEnding else { return }
         deviceLimitReached = false
+        enrollmentRefused = false
         do {
             try await engine.setTicket(
                 enrollID: action.enrollID, ticket: enrollment.ticket,
@@ -769,6 +981,8 @@ final class DirectConnectionsCoordinator {
         isClosed = true
         observer?.cancel()
         observer = nil
+        lifetime?.end()
+        lifetime = nil
         for answer in answers.values { answer.cancel() }
         answers.removeAll()
         openPlans.removeAll()
@@ -780,6 +994,10 @@ final class DirectConnectionsCoordinator {
     // MARK: - Helpers
 
     static let deviceLimitCode = "direct_device_limit"
+    /// The problem codes of an enrollment the bundle takes as refused, and
+    /// asks for no more until the next capability document (contract v1,
+    /// step 4).
+    static let refusalCodes: Set<String> = [deviceLimitCode, "capability_disabled", "permission_denied", "session_expired"]
 
     /// The problem code of a failed server call, or empty when the server
     /// gave none (no answer, or an answer that is not a problem document).
