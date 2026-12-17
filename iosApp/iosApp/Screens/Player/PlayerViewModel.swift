@@ -1486,6 +1486,11 @@ class PlayerViewModel {
     private var gatewayAuthorizationGeneration = 0
     /// The gateway route this player last claimed background media for.
     private var backgroundMediaRoute: PlaybackPlanRoute?
+    /// What the Direct connections client asked for the plan on the open
+    /// `route` while a replan, a reload or a start held the source. The
+    /// client tells a player once, so the action waits here for that work
+    /// (``answerDeferredDirectPlanAction()``). The latest one wins.
+    private var deferredDirectPlanAction: (route: UUID, action: PlaybackPlanAction)?
     private var activePlaybackSessionId: String?
     var watchPartyAdapter: WatchPartyPlaybackAdapter?
     private var watchPartyLocalPreparation = false
@@ -2874,6 +2879,9 @@ class PlayerViewModel {
                         ) {
                             self.finalizeTerminalPlaybackError(fallbackMessage)
                         }
+                    } else if self.answerDeferredDirectPlanAction() {
+                        // The plan this reload kept is replanned or reopened
+                        // as the client asked; that drains what is still queued.
                     } else if let queuedTrackChange = self.pendingProtocolV3TrackChange {
                         self.pendingProtocolV3TrackChange = nil
                         self.attemptProtocolV3Replan(
@@ -2931,7 +2939,10 @@ class PlayerViewModel {
                     ) else {
                         throw CancellationError()
                     }
+                    // The same request, on the plan's new open.
+                    let requestedTransport = protocolV3.requestedTransport
                     (session, protocolV3) = reopened
+                    protocolV3.requestedTransport = requestedTransport
                 } else {
                     guard let committed = await self.sessionBridge.committedProtocolV3Session(
                         planId: planId,
@@ -2942,6 +2953,12 @@ class PlayerViewModel {
                     session = committed
                 }
                 try self.requireCurrentStreamLoad(recoveryGeneration)
+                if reopensDirectPlan {
+                    // The player holds the plan's new open from here: the
+                    // client tells it of that open's actions, and its
+                    // background claim moves to it.
+                    self.activePreparedProtocolV3 = protocolV3
+                }
 
                 let prepared = PreparedPlayback(
                     watchDetail: watchDetail,
@@ -3506,6 +3523,9 @@ class PlayerViewModel {
                 let keptItemFailure = currentStreamLoadGeneration == self.streamLoadGeneration
                     ? self.protocolV3FailureDuringReport : nil
                 self.protocolV3FailureDuringReport = nil
+                // Opening the abandoned plan ended the open a deferred Direct
+                // action named, and the client retired the action with it.
+                if restoredDirectPlanEnded { self.deferredDirectPlanAction = nil }
                 if let recovery = chainedLoadFailureRecovery ?? heldRecovery ?? keptItemFailure {
                     self.attemptProtocolV3Replan(
                         position: recovery.position,
@@ -3521,6 +3541,11 @@ class PlayerViewModel {
                           ) {
                     // The plan that keeps playing gets live URLs again; that
                     // reload drains what is still queued.
+                } else if currentStreamLoadGeneration == self.streamLoadGeneration,
+                          self.answerDeferredDirectPlanAction() {
+                    // The plan this task left in place is replanned or
+                    // reopened as the client asked; that drains what is
+                    // still queued.
                 } else if let restore = self.deferredBufferingRestore {
                     self.deferredBufferingRestore = nil
                     self.issueBufferingReplan(restore)
@@ -6908,6 +6933,14 @@ class PlayerViewModel {
                     _ = self.reconnectCycle.finishHandoff()
                     self.freshLoadTask = nil
                     self.freshLoadOwnsFailureHandling = false
+                    // What the Direct connections client asked for while
+                    // this start held the source. A start that did not
+                    // commit its plan has recovered or ended by itself.
+                    if adoptedBufferingPlan {
+                        self.answerDeferredDirectPlanAction()
+                    } else if self.protocolV3ReplanTask == nil {
+                        self.deferredDirectPlanAction = nil
+                    }
                     // A Restore answered while this start was out, and not
                     // carried by it, goes out now that its plan plays. With
                     // no plan, the Restore's clear stays owed to the next
@@ -11054,34 +11087,73 @@ class PlayerViewModel {
     }
 
     /// Does what the Direct connections client asks for the playing plan
-    /// (contract v1, step 8).
-    private func handleDirectPlanAction(_ action: PlaybackPlanAction, planID: String) {
+    /// (contract v1, step 8). Internal for tests.
+    func handleDirectPlanAction(_ action: PlaybackPlanAction, planID: String) {
         guard !isDisposed, let protocolV3 = activePreparedProtocolV3,
-              protocolV3.plan.planId == planID, protocolV3.route?.usesGateway == true else { return }
+              protocolV3.plan.planId == planID, let route = protocolV3.route, route.usesGateway else { return }
         Self.logger.info("Direct connections asked the player to \(String(describing: action), privacy: .public)")
+        // A replan, a reload or a start holds the source. A second
+        // replacement beside it is refused, or races it, and the client
+        // tells a player once: a replan or a reopen waits for that work. A
+        // stop ends playback when it arrives.
+        if action != .stop, freshLoadTask != nil || protocolV3ReplanTask != nil {
+            Self.logger.info("Direct plan action waits for the replan or start in flight")
+            deferredDirectPlanAction = (route.id, action)
+            return
+        }
+        answerDirectPlanAction(action)
+    }
+
+    /// Replans, reopens or stops the playing plan as the client asked.
+    /// False when nothing started.
+    @discardableResult
+    private func answerDirectPlanAction(_ action: PlaybackPlanAction) -> Bool {
         switch action {
         case .replan:
             // The direct path no longer carries the plan. The request names
             // the transport the action gives (``PlaybackTransportChoice/recovery``).
-            recoverFailedProtocolV3Item(
+            return attemptProtocolV3Replan(
+                position: sourcePlayhead,
                 classification: "network_degraded",
                 message: "The direct path stopped carrying the plan." // i18n-ignore: English data: logged or sent to the server (D44)
             )
-        case .stop:
-            progressTask?.cancel()
-            finalizeTerminalPlaybackError(
-                Self.diagnosticMessage(for: DirectOnlyUnavailable()), offersAutomatic: true)
         case .reopen:
-            if !beginProtocolV3AuthenticationReload(
+            let reopens = beginProtocolV3AuthenticationReload(
                 fallbackClassification: "network_degraded",
                 fallbackMessage: "The direct path's gateway moved and the plan could not be reopened.", // i18n-ignore: English data: logged or sent to the server (D44)
                 reopensDirectPlan: true
-            ) {
-                // A replan or a load is in progress, and it ends on new URLs
-                // or fails on the old ones; either way the plan is replaced.
-                Self.logger.info("Direct plan reopen left to the transition in progress")
+            )
+            if !reopens {
+                Self.logger.info("Direct plan not reopened: the player holds no committed source for it")
             }
+            return reopens
+        case .stop:
+            deferredDirectPlanAction = nil
+            // Whatever is loading for the plan stops with it.
+            streamLoadGeneration &+= 1
+            progressTask?.cancel()
+            finalizeTerminalPlaybackError(
+                Self.diagnosticMessage(for: DirectOnlyUnavailable()), offersAutomatic: true)
+            return true
         }
+    }
+
+    /// Answers the action the Direct connections client raised while other
+    /// work held the source, once that work has ended. False when nothing
+    /// was owed, something still holds the source, nothing started, or the
+    /// open the client named no longer plays: a plan that replaced it, or a
+    /// reopen of it, ended that open, and the client retired the action
+    /// with it. A running reconnect replaces the plan itself, and its next
+    /// request asks the client for its transport.
+    @discardableResult
+    private func answerDeferredDirectPlanAction() -> Bool {
+        guard let deferred = deferredDirectPlanAction,
+              freshLoadTask == nil, protocolV3ReplanTask == nil else { return false }
+        deferredDirectPlanAction = nil
+        guard !isDisposed, !reconnectCycle.isActive,
+              let route = activePreparedProtocolV3?.route, route.id == deferred.route, route.usesGateway else { return false }
+        Self.logger.info("Direct plan action answered after the replan or start in flight")
+        return answerDirectPlanAction(deferred.action)
     }
 
     private func makeStreamRequest(

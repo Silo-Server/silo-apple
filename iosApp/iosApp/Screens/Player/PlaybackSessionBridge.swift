@@ -1337,6 +1337,13 @@ actor PlaybackSessionBridge {
         return attemptedKeys.contains(nextKey)
     }
 
+    /// Whether a recovery of a plan that played on `failed` and names
+    /// `requested` leaves the direct path. A request that names no transport
+    /// is planned as regular.
+    static func leavesDirectPath(failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?) -> Bool {
+        failed == .direct && requested != .direct
+    }
+
     /// The plan to play for a decision, and its route. The Direct
     /// connections client gets every plan exactly as the server sent it; a
     /// Direct plan comes back with its media URLs on the loopback gateway.
@@ -2123,8 +2130,8 @@ actor PlaybackSessionBridge {
             let nextKey = serverPlan.planAttemptKey
             guard isSeekReanchor || !Self.isReplanLoop(
                 nextKey, attemptedKeys: attemptedKeys, failedKey: active.planAttemptKey,
-                leavesDirectPath: !invalidatesIntent && active.plan.transport == .direct
-                    && transport.mediaTransport != .direct
+                leavesDirectPath: !invalidatesIntent && Self.leavesDirectPath(
+                    failed: active.plan.transport, requested: transport.mediaTransport)
             ) else {
                 throw await failReplan(
                     active: active,
