@@ -351,6 +351,19 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: true), .fixed(.regular))
     }
 
+    /// A replan the app starts itself keeps the transport of the plan it
+    /// replaces. On a Direct-only device that can mean asking for the
+    /// direct path, which a Watch Party's media never takes.
+    func testAWatchPartysOwnReplanNamesTheRegularPath() {
+        XCTAssertNil(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: false, start: .advised),
+                     "the plan's own transport")
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: true, start: .fixed(.regular)),
+                       .fixed(.regular))
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: .advised), .advised)
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: true, start: .fixed(.regular)),
+                       .fixed(.regular))
+    }
+
     /// The error screen says what happened and its button switches the
     /// Connection path to Automatic, whatever else the failure allows.
     @MainActor

@@ -85,6 +85,12 @@ private func pair(server: String = "server-1", account: String = "user-1", url: 
                                       registryServerID: registry, localAccountID: local)
 }
 
+/// Set when a request a test left running has its answer.
+@MainActor
+private final class Answered {
+    var isSet = false
+}
+
 /// One list both fakes write to, so a test can read the order of calls
 /// across the server and the engine.
 private final class CallLog: @unchecked Sendable {
@@ -130,7 +136,13 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
 
     func setCapability(_ document: String) async throws { log.add("\(name).capability \(document)") }
     func setConnectionPath(_ path: SiloDirect.ConnectionPath) async { log.add("\(name).path \(path.rawValue)") }
-    func setLocalRoute(_ active: Bool) async { log.add("\(name).local \(active)") }
+    /// Runs inside `setLocalRoute` before it lands.
+    var duringLocalRoute: (@Sendable (Bool) async -> Void)?
+
+    func setLocalRoute(_ active: Bool) async {
+        await lock.withLock { duringLocalRoute }?(active)
+        log.add("\(name).local \(active)")
+    }
 
     func setTicket(enrollID: String, ticket: String, expiresAtUnixMs: Int64) async throws {
         log.add("\(name).ticket \(enrollID) \(ticket) \(expiresAtUnixMs)")
@@ -553,8 +565,17 @@ final class DirectConnectionsTests: XCTestCase {
     private var refusesEngines = false
     private var signedOut = false
     private var waits: [Duration] = []
-    private var storedPath = DirectConnectionPath.automatic
+    /// The Connection path kept for each saved account, by "server/account".
+    private var storedPaths: [String: DirectConnectionPath] = [:]
+    /// The choice of the account the tests sign in.
+    private var storedPath: DirectConnectionPath {
+        get { storedPaths["registry-1/local-1"] ?? .automatic }
+        set { storedPaths["registry-1/local-1"] = newValue }
+    }
     private var savedPaths: [String] = []
+    private var accountInUse: AccountSelection? = AccountSelection(serverId: "registry-1", localAccountId: "local-1")
+    /// What the engines made from now on answer `mediaTransport()` with.
+    private var engineAdvice: String?
     private var environment: DirectConnections.Environment!
     private var direct: DirectConnections!
 
@@ -572,8 +593,10 @@ final class DirectConnectionsTests: XCTestCase {
         refusesEngines = false
         signedOut = false
         waits = []
-        storedPath = .automatic
+        storedPaths = [:]
         savedPaths = []
+        accountInUse = AccountSelection(serverId: "registry-1", localAccountId: "local-1")
+        engineAdvice = nil
         environment = DirectConnections.Environment(
             resolve: { [unowned self] in self.resolution },
             learn: { [unowned self] missing in
@@ -585,10 +608,14 @@ final class DirectConnectionsTests: XCTestCase {
                 try await self.makeEngine("\(baseURL.absoluteString) \(deviceID) \(storageKey)")
             },
             deviceID: { "device-1" },
-            connectionPath: { [unowned self] _ in self.storedPath },
-            saveConnectionPath: { [unowned self] path, pair in
-                self.storedPath = path
-                self.savedPaths.append("\(pair.registryServerID)/\(pair.localAccountID) \(path.rawValue)")
+            accountInUse: { [unowned self] in self.accountInUse },
+            connectionPath: { [unowned self] account in
+                self.storedPaths["\(account.serverId)/\(account.localAccountId)"] ?? .automatic
+            },
+            saveConnectionPath: { [unowned self] path, account in
+                let key = "\(account.serverId)/\(account.localAccountId)"
+                self.storedPaths[key] = path
+                self.savedPaths.append("\(key) \(path.rawValue)")
             },
             localRouteActive: { [unowned self] registryServerID in self.localRoute && registryServerID == "registry-1" }
         )
@@ -601,6 +628,7 @@ final class DirectConnectionsTests: XCTestCase {
         if refusesEngines { throw Refused() }
         made.append(description)
         let engine = FakeEngine(log: log, name: "engine\(engines.count + 1)")
+        if let engineAdvice { engine.advice = engineAdvice }
         engines.append(engine)
         return engine
     }
@@ -980,7 +1008,270 @@ extension DirectConnectionsTests {
         XCTAssertFalse(direct.isDirectOnly(for: auth()))
         await direct.setConnectionPath(.directOnly)
         XCTAssertTrue(direct.isDirectOnly(for: auth()))
-        XCTAssertFalse(direct.isDirectOnly(for: auth(account: "someone-else")), "another account has no client")
+        XCTAssertFalse(direct.isDirectOnly(for: auth(account: "someone-else")), "another account made no such choice")
+        // A temporary playback identity is another device's, and no saved
+        // account of this one.
+        let temporary = CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(serverId: "registry-1", serverURL: "https://silo.example",
+                                            credentialGenerationID: UUID()),
+            credentialOwner: .temporary, accessToken: "token", profileId: "p-1", profileToken: nil)
+        XCTAssertFalse(direct.isDirectOnly(for: temporary))
+        let unsaved = CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(serverId: "registry-1", serverURL: "https://silo.example",
+                                            credentialGenerationID: UUID()),
+            credentialOwner: .persistentServer(serverId: "registry-1"), accessToken: "token", profileId: "p-1",
+            profileToken: nil)
+        XCTAssertFalse(direct.isDirectOnly(for: unsaved), "a session with no saved account has no choice")
+    }
+
+    // MARK: Direct only without a client
+
+    /// The choice the viewer made decides, not whether the account has a
+    /// client: at app start before the first capability read returned, after
+    /// one that failed, and where the bundle refused the client.
+    func testAnAccountSetToDirectOnlyIsHeldToItWithoutAClient() async {
+        storedPath = .directOnly
+        XCTAssertNil(direct.coordinator)
+        XCTAssertTrue(direct.isDirectOnly(for: auth()))
+        XCTAssertEqual(direct.connectionPath, .directOnly)
+        XCTAssertTrue(direct.offersConnectionPath, "so it can be set back")
+
+        server.documents = [.failure(APIv2Error.serverUpdateRequired)]
+        await direct.refresh(reason: "session_hydrate")
+        XCTAssertNil(direct.coordinator)
+        XCTAssertTrue(direct.isDirectOnly(for: auth()))
+
+        refusesEngines = true
+        await direct.refresh(reason: "foreground_refresh")
+        XCTAssertNil(direct.coordinator)
+        XCTAssertTrue(direct.isDirectOnly(for: auth()))
+    }
+
+    /// The switch back to Automatic works exactly where Direct is
+    /// unavailable: with no client, and before the pair can be named.
+    func testTheChoiceIsSetBackWithoutAClientOrAVerifiedIdentity() async {
+        storedPath = .directOnly
+        resolution = .unidentified(registryServerID: "registry-1", localAccountID: "local-1", missing: .serverID)
+        await direct.setConnectionPath(.automatic)
+        XCTAssertEqual(savedPaths, ["registry-1/local-1 automatic"])
+        XCTAssertFalse(direct.isDirectOnly(for: auth()))
+        XCTAssertFalse(direct.offersConnectionPath)
+    }
+
+    /// A start without a transport is planned as regular. A Direct-only
+    /// device asked before its first capability read returned waits for the
+    /// client that read makes, and sends what the client advises.
+    func testARequestOnADirectOnlyDeviceWaitsForTheClientBeingMade() async {
+        storedPath = .directOnly
+        engineAdvice = #"{"media_transport":"direct","reason":"","stop":false}"#
+        server.holdsDocuments = true
+        let direct = direct!
+        let refresh = Task { await direct.refresh(reason: "session_hydrate") }
+        await settled({ self.server.calls == ["capability"] }, "the app's own read is in flight")
+
+        let answered = Answered()
+        let asked = Task {
+            let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+            answered.isSet = true
+            return advice
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(answered.isSet, "the request is not answered before the client exists")
+        server.release()
+        let advice = await asked.value
+        await refresh.value
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(server.calls, ["capability"], "the read in flight made the client: no second one")
+        XCTAssertEqual(Array(engines[0].calls.suffix(2)), ["local false", "transport"])
+    }
+
+    /// After a capability read that failed there is no client and no read
+    /// in flight: the request makes one more.
+    func testARequestOnADirectOnlyDeviceReadsTheCapabilityAgainForItsClient() async {
+        storedPath = .directOnly
+        engineAdvice = #"{"media_transport":"direct","reason":"","stop":false}"#
+        server.documents = [.failure(APIv2Error.serverUpdateRequired)]
+        await direct.refresh(reason: "session_hydrate")
+        XCTAssertNil(direct.coordinator)
+
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(server.calls, ["capability", "capability"])
+    }
+
+    func testARequestOnADirectOnlyDeviceThatGetsNoClientIsToldToStop() async {
+        storedPath = .directOnly
+        server.documents = [.failure(APIv2Error.serverUpdateRequired)]
+        let start = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(start, .stop, "no start is sent: it would be planned as regular")
+        XCTAssertEqual(server.calls, ["capability"])
+
+        // A recovery of a regular plan has no regular path to go to either.
+        refusesEngines = true
+        let recovery = await direct.transportAdvice(
+            for: auth(), choice: .recovery(planID: "plan-1", current: .regular))
+        XCTAssertEqual(recovery, .stop)
+        XCTAssertEqual(made, [])
+    }
+
+    /// The wait has an end: a server that does not answer the capability
+    /// read does not hold the request for as long as the read may take.
+    func testAClientThatDoesNotComeInTimeIsNotWaitedFor() async {
+        storedPath = .directOnly
+        environment.clientWait = .milliseconds(200)
+        direct = DirectConnections(environment: environment)
+        server.holdsDocuments = true
+        let clock = ContinuousClock()
+        let began = clock.now
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .stop)
+        XCTAssertLessThan(clock.now - began, .seconds(3))
+        // The read goes on, and makes the client for the next request.
+        server.release()
+        await settled({ self.direct.coordinator != nil }, "the read that was slow still makes the client")
+    }
+
+    func testARequestWhoseCallerWalkedAwayDuringTheWaitNamesNothing() async {
+        storedPath = .directOnly
+        server.holdsDocuments = true
+        let direct = direct!
+        let asked = Task { await direct.transportAdvice(for: auth(), choice: .advised) }
+        await settled({ self.server.calls == ["capability"] }, "the read is in flight")
+        let clock = ContinuousClock()
+        let cancelled = clock.now
+        asked.cancel()
+        let advice = await asked.value
+        XCTAssertEqual(advice, .unspecified, "the caller checks for cancellation and sends nothing")
+        XCTAssertLessThan(clock.now - cancelled, DirectConnections.clientWait - .seconds(3),
+                          "the wait ended with its caller, not with its limit")
+        server.release()
+        await settled({ self.direct.coordinator != nil }, "the read goes on without its caller")
+    }
+
+    /// On its Local route a Direct-only device plays a regular plan, so it
+    /// neither waits for a client nor stops.
+    func testADirectOnlyDeviceOnItsLocalRouteAsksNoClient() async {
+        storedPath = .directOnly
+        localRoute = true
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .unspecified)
+        XCTAssertEqual(server.calls, [])
+    }
+
+    func testAnAutomaticAccountWithoutAClientNamesNoTransportAndWaitsForNone() async {
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .unspecified)
+        XCTAssertEqual(server.calls, [])
+    }
+
+    /// Playback that never takes the direct path asks nothing of a client.
+    /// Its load is what a Direct-only device refuses.
+    func testPlaybackThatNeverTakesTheDirectPathWaitsForNoClient() async {
+        storedPath = .directOnly
+        let advice = await direct.transportAdvice(for: auth(), choice: .fixed(.regular))
+        XCTAssertEqual(advice, .unspecified)
+        XCTAssertEqual(server.calls, [])
+    }
+
+    /// Requests that wait together share one capability read: a server
+    /// that cannot be reached is not asked once for each of them.
+    func testRequestsThatWaitTogetherShareOneCapabilityRead() async {
+        storedPath = .directOnly
+        server.holdsDocuments = true
+        server.documents = [.failure(APIv2Error.serverUpdateRequired)]
+        let direct = direct!
+        let first = Task { await direct.transportAdvice(for: auth(), choice: .advised) }
+        let second = Task { await direct.transportAdvice(for: auth(), choice: .advised) }
+        await settled({ self.server.calls == ["capability"] }, "one read is in flight")
+        try? await Task.sleep(for: .milliseconds(100))
+        server.release()
+        let (one, two) = (await first.value, await second.value)
+        XCTAssertEqual([one, two], [.stop, .stop])
+        XCTAssertEqual(server.calls, ["capability"])
+    }
+
+    /// The wait ends without a client, and the Local route came into use
+    /// meanwhile: the regular plan may play over it.
+    func testALocalRouteThatCameUpDuringTheWaitLetsTheRequestGo() async {
+        storedPath = .directOnly
+        environment.clientWait = .milliseconds(600)
+        direct = DirectConnections(environment: environment)
+        server.holdsDocuments = true
+        let direct = direct!
+        let asked = Task { await direct.transportAdvice(for: auth(), choice: .advised) }
+        await settled({ self.server.calls == ["capability"] }, "the read is in flight")
+        localRoute = true
+        let advice = await asked.value
+        XCTAssertEqual(advice, .unspecified)
+        server.release()
+        await settled({ self.direct.coordinator != nil }, "the read ends")
+    }
+
+    func testAChoiceIsKeptForTheAccountInUseAndToldOnlyToItsOwnClient() async {
+        await direct.refresh(reason: "session_hydrate")
+        // Another account came into use; the first one's client still waits
+        // to be closed.
+        accountInUse = AccountSelection(serverId: "registry-1", localAccountId: "local-2")
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertEqual(savedPaths, ["registry-1/local-2 direct_only"])
+        XCTAssertFalse(engines[0].calls.contains("path direct_only"), "the choice is not the first account's")
+        XCTAssertFalse(direct.isDirectOnly(for: auth()))
+        XCTAssertTrue(direct.isDirectOnly(for: auth(account: "local-2")))
+
+        // With no account selected there is nobody to keep a choice for.
+        accountInUse = nil
+        await direct.setConnectionPath(.automatic)
+        XCTAssertEqual(savedPaths.count, 1)
+        XCTAssertEqual(direct.connectionPath, .automatic)
+    }
+
+    // MARK: Direct only when the Local route goes
+
+    /// The client hears of the Local route on a queued turn, behind any
+    /// capability read. A Direct-only request tells it first, whichever way
+    /// the route went, so a route that came up is not advised around.
+    func testADirectOnlyRequestTellsTheClientOfTheLocalRouteFirst() async {
+        storedPath = .directOnly
+        await direct.refresh(reason: "session_hydrate")
+        localRoute = true
+        _ = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(Array(engines[0].calls.suffix(2)), ["local true", "transport"])
+
+        // An Automatic account's advice does not turn on the route.
+        storedPath = .automatic
+        localRoute = false
+        _ = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(Array(engines[0].calls.suffix(2)), ["transport", "transport"])
+    }
+
+    /// A regular plan played over the Local route, and the route went. The
+    /// plan's own transport is a path this device may not use, so its
+    /// recovery asks the client as a start does.
+    func testARecoveryOfARegularPlanWhoseLocalRouteWentAsksForTheDirectPath() async {
+        storedPath = .directOnly
+        localRoute = true
+        engineAdvice = #"{"media_transport":"direct","reason":"","stop":false}"#
+        await direct.refresh(reason: "session_hydrate")
+        let recovery = PlaybackTransportChoice.recovery(planID: "plan-1", current: .regular)
+
+        let onLocalRoute = await direct.transportAdvice(for: auth(), choice: recovery)
+        XCTAssertEqual(onLocalRoute, .unspecified, "on the Local route the plan keeps its own transport")
+        XCTAssertFalse(engines[0].calls.contains("transport"))
+
+        localRoute = false
+        let afterItWent = await direct.transportAdvice(for: auth(), choice: recovery)
+        XCTAssertEqual(afterItWent, .transport(.direct))
+        // The engine is told first: it hears of the route on a queued turn.
+        XCTAssertEqual(Array(engines[0].calls.suffix(2)), ["local false", "transport"])
+    }
+
+    func testAnAutomaticDevicesRecoveryKeepsThePlansOwnTransport() async {
+        engineAdvice = #"{"media_transport":"direct","reason":"","stop":false}"#
+        await direct.refresh(reason: "session_hydrate")
+        let advice = await direct.transportAdvice(
+            for: auth(), choice: .recovery(planID: "plan-1", current: .regular))
+        XCTAssertEqual(advice, .unspecified)
+        XCTAssertFalse(engines[0].calls.contains("transport"))
     }
 
     func testThePathStoreKeepsOneChoicePerSavedAccount() throws {
@@ -988,14 +1279,14 @@ extension DirectConnectionsTests {
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         let store = DirectConnectionPathStore(defaults: SharedDefaults(suite: suite, standard: suite))
-        let first = pair(), second = pair(local: "local-2")
+        let first = pair().account, second = pair(local: "local-2").account
         XCTAssertEqual(store.path(for: first), .automatic)
 
         store.set(.directOnly, for: first)
         XCTAssertEqual(store.path(for: first), .directOnly)
         XCTAssertEqual(store.path(for: second), .automatic)
         // Another address of the same saved server is the same account.
-        XCTAssertEqual(store.path(for: pair(url: "https://other.example")), .directOnly)
+        XCTAssertEqual(store.path(for: pair(url: "https://other.example").account), .directOnly)
 
         // The key is one of the account's own, so removing the account
         // removes the choice, and no other account's removal does.
@@ -1149,6 +1440,51 @@ final class DirectConnectionsPlanTests: XCTestCase {
         engine.raise(status(2, actions: [stopAction(plan: "plan-1")]))
         let asked = await coordinator.transportAdvice(.recovery(planID: "plan-1", current: .direct))
         XCTAssertEqual(asked, .stop)
+    }
+
+    /// Where only the direct path may play (a Direct-only device off its
+    /// Local route), a regular plan has no regular path to be replaced on.
+    func testARecoveryOfARegularPlanAsksAfreshWhereOnlyTheDirectPathMayPlay() async {
+        await enroll()
+        engine.advice = #"{"media_transport":"direct","reason":"","stop":false}"#
+        let regular = PlaybackTransportChoice.recovery(planID: "plan-1", current: .regular)
+
+        let elsewhere = await coordinator.transportAdvice(regular)
+        XCTAssertEqual(elsewhere, .transport(.regular), "the plan's own transport")
+        XCTAssertFalse(engine.calls.contains("transport"))
+
+        let moved = await coordinator.transportAdvice(regular, onlyDirect: true)
+        XCTAssertEqual(moved, .transport(.direct))
+
+        engine.advice = #"{"media_transport":"regular","reason":"direct_unavailable","stop":true}"#
+        let stopped = await coordinator.transportAdvice(regular, onlyDirect: true)
+        XCTAssertEqual(stopped, .stop)
+
+        // A Direct plan keeps its transport, and an action still decides.
+        let asked = engine.calls.filter { $0 == "transport" }.count
+        let direct = await coordinator.transportAdvice(.recovery(planID: "plan-2", current: .direct), onlyDirect: true)
+        XCTAssertEqual(direct, .transport(.direct))
+        engine.raise(status(2, actions: [replanAction(plan: "plan-1", transport: "regular")]))
+        let actioned = await coordinator.transportAdvice(regular, onlyDirect: true)
+        XCTAssertEqual(actioned, .transport(.regular))
+        XCTAssertEqual(engine.calls.filter { $0 == "transport" }.count, asked)
+    }
+
+    /// Two tasks tell the engine of the Local route, and the first one's
+    /// call is slow. The engine still ends with the state named last.
+    func testTheEngineHearsOfTheLocalRouteInTheOrderItWasTold() async {
+        let log = log!
+        engine.duringLocalRoute = { active in
+            guard active else { return }
+            log.add("engine.slow")
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let coordinator = coordinator!
+        let up = Task { await coordinator.setLocalRoute(true) }
+        await settled({ self.engine.calls.contains("slow") }, "the first call is in the engine")
+        await coordinator.setLocalRoute(false)
+        await up.value
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("local") }, ["local true", "local false"])
     }
 
     // MARK: Direct only

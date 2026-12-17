@@ -3599,11 +3599,10 @@ class PlayerViewModel {
                     bandwidthEstimateSource: bandwidthEstimateSource,
                     learnedLimit: learnedLimit,
                     observedThroughputKbps: observedThroughputKbps,
-                    // A change the viewer asked for (a track, a quality, an
-                    // output) reads the transport afresh. What the app starts
-                    // itself keeps the transport of the plan it replaces.
-                    mediaTransport: trackTarget != nil || subtitlePick != nil || viewerQualityChange
-                        || classification == "output_route_changed" ? self.mediaTransportChoice : nil
+                    mediaTransport: PlaybackTransportChoice.forReplan(
+                        viewerAsked: trackTarget != nil || subtitlePick != nil || viewerQualityChange
+                            || classification == "output_route_changed",
+                        watchParty: self.isWatchPartyPlayback, start: self.mediaTransportChoice)
                 ) else {
                     if self.reconnectCycle.isActive {
                         // No session left to replan: start a new one.

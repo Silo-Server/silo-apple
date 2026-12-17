@@ -29,6 +29,11 @@ final class DirectConnectionsCoordinator {
         let registryServerID: String
         let localAccountID: String
 
+        /// The saved account, as this device's stores name it.
+        var account: AccountSelection {
+            AccountSelection(serverId: registryServerID, localAccountId: localAccountID)
+        }
+
         /// Names the pair to the bundle, which stores the device's node key
         /// under it. Each value is written after its length, so no two pairs
         /// spell the same key, and every verified address of one server
@@ -56,9 +61,9 @@ final class DirectConnectionsCoordinator {
     /// The server refused the last enrollment because the account holds the
     /// most devices it may. Cleared by the next enrollment that succeeds.
     private(set) var deviceLimitReached = false
-    /// The account's Connection path on this device, as last handed to the
-    /// engine.
-    private(set) var connectionPath = DirectConnectionPath.automatic
+    /// The account's Connection path on this device. The engine is handed
+    /// it with every capability document and at each change.
+    private(set) var connectionPath: DirectConnectionPath
     /// The Connection path of the device's last enrollment in this launch:
     /// what the server plans by. Nil until one succeeds.
     private(set) var enrolledPath: DirectConnectionPath?
@@ -76,6 +81,9 @@ final class DirectConnectionsCoordinator {
     private let sleep: @Sendable (Duration) async throws -> Void
     private let sample: Sample
     private var observer: Task<Void, Never>?
+    /// The last hand-over of the Local route's state to the engine
+    /// (``setLocalRoute(_:)``).
+    private var localRouteSend: Task<Void, Never>?
     /// The actions already started, so a status change does not start one
     /// twice. An ID leaves when its action leaves the status.
     private var startedActions: Set<String> = []
@@ -122,11 +130,13 @@ final class DirectConnectionsCoordinator {
         pair: Pair,
         engine: any DirectConnectionsEngine,
         server: any DirectConnectionsServer,
+        connectionPath: DirectConnectionPath = .automatic,
         currentAuth: @escaping @MainActor () async -> CapturedOrdinaryRequestAuth?,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         sample: @escaping Sample = { await DirectConnectionsSample.take($0, maxBytes: $1, maxMilliseconds: $2) }
     ) {
         self.pair = pair
+        self.connectionPath = connectionPath
         self.engine = engine
         self.server = server
         self.currentAuth = currentAuth
@@ -158,8 +168,17 @@ final class DirectConnectionsCoordinator {
         await engine.setConnectionPath(path.engineValue)
     }
 
+    /// Tells the engine whether the Local route is in use. The calls reach
+    /// it in the order they were made here, so it ends with the state named
+    /// last, whichever task named it.
     func setLocalRoute(_ active: Bool) async {
-        await engine.setLocalRoute(active)
+        let (earlier, engine) = (localRouteSend, engine)
+        let send = Task {
+            await earlier?.value
+            await engine.setLocalRoute(active)
+        }
+        localRouteSend = send
+        await send.value
     }
 
     /// How long ``waitUntilEnrolled(with:)`` waits.
@@ -188,7 +207,12 @@ final class DirectConnectionsCoordinator {
 
     /// What a start or replan names as its transport, read when its body is
     /// encoded.
-    func transportAdvice(_ choice: PlaybackTransportChoice) async -> PlaybackTransportAdvice {
+    ///
+    /// `onlyDirect` says the device may play nothing but the direct path
+    /// now: its account is set to Direct only, and its Local route is not in
+    /// use (contract v1, step 7.5).
+    func transportAdvice(_ choice: PlaybackTransportChoice,
+                         onlyDirect: Bool = false) async -> PlaybackTransportAdvice {
         guard !isClosed, !isEnding else { return .unspecified }
         switch choice {
         case .fixed(let transport):
@@ -206,24 +230,34 @@ final class DirectConnectionsCoordinator {
                     continue
                 }
             }
-            return named(current)
+            // The plan's own transport. A regular plan on a device that may
+            // play only the direct path lost the Local route it played on,
+            // and has no regular path to be replaced on: its recovery asks as
+            // a start does, for the direct path or to stop.
+            guard onlyDirect, current == .regular else { return named(current) }
+            return await advised()
         case .advised:
-            do {
-                // On a Direct-only device this can wait for enrollment and a
-                // path. Cancelling the caller's task ends the wait.
-                let advice = try await engine.mediaTransport()
-                if advice.stop { return .stop }
-                if advice.mediaTransport == .direct { return .transport(.direct) }
-            } catch is CancellationError {
-                // The caller checks for cancellation and sends nothing.
-                return .unspecified
-            } catch {
-                Self.logger.notice("no transport advice: \(Self.describe(error), privacy: .public)")
-                // Without advice a Direct-only device has no path it may use.
-                if connectionPath == .directOnly { return .stop }
-            }
-            return named(.regular)
+            return await advised()
         }
+    }
+
+    /// The engine's advice for a request made now.
+    private func advised() async -> PlaybackTransportAdvice {
+        do {
+            // On a Direct-only device this can wait for enrollment and a
+            // path. Cancelling the caller's task ends the wait.
+            let advice = try await engine.mediaTransport()
+            if advice.stop { return .stop }
+            if advice.mediaTransport == .direct { return .transport(.direct) }
+        } catch is CancellationError {
+            // The caller checks for cancellation and sends nothing.
+            return .unspecified
+        } catch {
+            Self.logger.notice("no transport advice: \(Self.describe(error), privacy: .public)")
+            // Without advice a Direct-only device has no path it may use.
+            if connectionPath == .directOnly { return .stop }
+        }
+        return named(.regular)
     }
 
     /// The member is named only to a server known to take it. One that does
