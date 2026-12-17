@@ -200,6 +200,18 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertFalse(DirectOnlyUnavailable.isCause(of: PlaybackPlanNotRunnable(), onDirectOnlyDevice: true))
     }
 
+    /// The stored reading of the regular path says nothing about the direct
+    /// one. Only the session's own measurement rides on a Direct request.
+    func testADirectRequestCarriesOnlyTheSessionsOwnEstimate() {
+        let probe = PlaybackProtocolV3.BandwidthEstimateSource.probe
+        let observed = PlaybackProtocolV3.BandwidthEstimateSource.observedRebuffer
+        XCTAssertTrue(PlaybackMediaTransport.carriesEstimate(on: .regular, source: probe))
+        XCTAssertTrue(PlaybackMediaTransport.carriesEstimate(on: nil, source: nil), "no Direct client, no rule")
+        XCTAssertFalse(PlaybackMediaTransport.carriesEstimate(on: .direct, source: probe))
+        XCTAssertFalse(PlaybackMediaTransport.carriesEstimate(on: .direct, source: nil))
+        XCTAssertTrue(PlaybackMediaTransport.carriesEstimate(on: .direct, source: observed))
+    }
+
     func testAnAirPlayRouteKeepsAStartOnTheRegularPathUnlessTheDeviceIsDirectOnly() {
         XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: false, directOnly: false), .advised)
         XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: true, directOnly: false),

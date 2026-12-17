@@ -18,6 +18,10 @@ struct PreparedPlaybackV3: Equatable {
     /// carry it. The plan is the session's and must not be loaded: the
     /// player replans it onto the regular path.
     var directPlanNotRunnable = false
+    /// The transport the start or replan that got this plan named; nil when
+    /// it named none. The server may answer a request that named `direct`
+    /// with a regular plan, so this is not the plan's own transport.
+    var requestedTransport: PlaybackMediaTransport? = nil
 }
 
 extension PreparedPlaybackV3 {
