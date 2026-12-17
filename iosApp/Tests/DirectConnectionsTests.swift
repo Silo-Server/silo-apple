@@ -13,7 +13,17 @@ private func status(_ generation: Int = 1, reason: String = "not_enrolled", acti
     return try! JSONDecoder().decode(SiloDirect.Status.self, from: Data(json.utf8))
 }
 
+/// A status with the direct path up.
+private func directStatus(_ generation: Int) -> SiloDirect.Status {
+    let json = """
+    {"generation":\(generation),"engine":"active","path":"direct","advice":"direct",\
+    "advice_reason":"","facts":[],"low_power":false,"actions":[]}
+    """
+    return try! JSONDecoder().decode(SiloDirect.Status.self, from: Data(json.utf8))
+}
+
 private let nodeKey = "nodekey:" + String(repeating: "ab", count: 32)
+private let defaultStatus = status()
 
 private func enrollAction(id: String = "a-1", enrollID: String = "e-1", path: String = "automatic") -> String {
     """
@@ -26,18 +36,47 @@ private func refreshAction(id: String = "r-1") -> String {
     #"{"id":"\#(id)","type":"refresh_capability","generation":1,"operation":"netmap","status":409}"#
 }
 
+private func replanAction(id: String = "p-1", plan: String = "plan-1", transport: String = "regular") -> String {
+    """
+    {"id":"\(id)","type":"replan","generation":1,"plan_id":"\(plan)","media_transport":"\(transport)",\
+    "require_http11":false,"reason":"path_failed"}
+    """
+}
+
+private func stopAction(id: String = "s-1", plan: String = "plan-1") -> String {
+    #"{"id":"\#(id)","type":"stop_direct_only","generation":1,"plan_id":"\#(plan)","reason":"path_failed"}"#
+}
+
+private func reopenAction(id: String = "o-1", plans: [String]) -> String {
+    let ids = plans.map { "\"\($0)\"" }.joined(separator: ",")
+    return #"{"id":"\#(id)","type":"reopen_plans","generation":1,"plan_ids":[\#(ids)]}"#
+}
+
+private func sampleAction(id: String = "m-1", sample: String = "sample-1", plan: String = "plan-1") -> String {
+    """
+    {"id":"\(id)","type":"regular_sample","generation":1,"sample_id":"\(sample)","plan_id":"\(plan)",\
+    "max_bytes":8000000,"max_ms":4000,"require_http11":false}
+    """
+}
+
+/// A `playback_plan` as the server sends it, as far as the coordinator reads it.
+private func serverPlan(_ id: String = "plan-1") -> Data {
+    Data(#"{"plan_id":"\#(id)","stream":{"url":"/api/v2/stream/session-1","headers":{"X-Plan":"\#(id)"}}}"#.utf8)
+}
+
 private func problem(_ code: String, status: Int = 409) -> APIv2Error {
     let json = #"{"type":"https://siloserver.org/problems/\#(code)","title":"t","status":\#(status),"detail":"d"}"#
     return .problem(try! HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(json.utf8)))
 }
 
-private func auth(server: String = "registry-1", account: String = "local-1") -> CapturedOrdinaryRequestAuth {
+private func auth(server: String = "registry-1", account: String = "local-1",
+                  token: String = "token") -> CapturedOrdinaryRequestAuth {
     CapturedOrdinaryRequestAuth(
         account: RefreshAccountIdentity(serverId: server, serverURL: "https://silo.example",
                                         credentialGenerationID: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
                                         localAccountId: account),
         credentialOwner: .persistentServer(serverId: server),
-        accessToken: "token", profileId: "p-1", profileToken: nil)
+        accessToken: token, profileId: "p-1", profileToken: nil)
 }
 
 private func pair(server: String = "server-1", account: String = "user-1", url: String = "https://silo.example",
@@ -74,7 +113,14 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
 
     func failTickets(with error: Error) { lock.withLock { ticketError = error } }
 
-    func publish(_ status: SiloDirect.Status) { lock.withLock { continuation }?.yield(status) }
+    func publish(_ status: SiloDirect.Status) {
+        raise(status)
+        lock.withLock { continuation }?.yield(status)
+    }
+
+    /// Makes `status` the engine's own without delivering it: what a call
+    /// that raised an action leaves behind before the stream catches up.
+    func raise(_ status: SiloDirect.Status) { lock.withLock { latest = status } }
 
     func statuses() -> AsyncStream<SiloDirect.Status> {
         let (stream, continuation) = AsyncStream.makeStream(of: SiloDirect.Status.self)
@@ -93,6 +139,65 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
 
     func enrollFailed(enrollID: String, code: String) async throws { log.add("\(name).failed \(enrollID) [\(code)]") }
     func noteIntent(_ intent: SiloDirect.Intent) async { log.add("\(name).intent \(intent.rawValue)") }
+
+    private var latest: SiloDirect.Status?
+    /// What `mediaTransport()` answers, as the bundle's JSON.
+    var advice = #"{"media_transport":"regular","reason":"not_enrolled","stop":false}"#
+    /// The executor and transport of the route `openPlan` answers with.
+    var routes: (executor: SiloDirect.PlanRoute.Executor, transport: SiloDirect.MediaTransport) = (.app, .regular)
+    var openError: Error?
+    /// Runs inside `openPlan` before it answers.
+    var duringOpen: (@Sendable () async -> Void)?
+    private var opens = 0
+
+    func status() async throws -> SiloDirect.Status { lock.withLock { latest } ?? defaultStatus }
+
+    var adviceError: Error?
+
+    func mediaTransport() async throws -> SiloDirect.TransportAdvice {
+        log.add("\(name).transport")
+        if let error = lock.withLock({ adviceError }) { throw error }
+        return try JSONDecoder().decode(SiloDirect.TransportAdvice.self, from: Data(lock.withLock { advice }.utf8))
+    }
+
+    /// The loopback URL a gateway route of the `n`th open serves its media on.
+    static func gatewayURL(_ n: Int) -> String {
+        "http://127.0.0.1:5000/d/\(String(repeating: "0", count: 31))\(n)/api/v2/stream/session-1"
+    }
+
+    func openPlan(_ plan: Data, authorization: SiloDirect.MediaAuthorization) async throws -> SiloDirect.PlanRoute {
+        let planID = ((try? JSONSerialization.jsonObject(with: plan)) as? [String: Any])?["plan_id"] as? String ?? "plan-1"
+        log.add("\(name).open \(planID)")
+        await lock.withLock { duringOpen }?()
+        if let error = lock.withLock({ openError }) { throw error }
+        let (executor, transport, n) = lock.withLock { () -> (SiloDirect.PlanRoute.Executor, SiloDirect.MediaTransport, Int) in
+            opens += 1
+            return (routes.executor, routes.transport, opens)
+        }
+        let opened = executor == .gateway
+            ? Data(#"{"plan_id":"\#(planID)","stream":{"url":"\#(Self.gatewayURL(n))","headers":{}}}"#.utf8) : plan
+        return SiloDirect.PlanRoute(plan: opened, planID: planID, executor: executor, mediaTransport: transport,
+                                    requireHTTP11: false, handle: "handle-\(n)")
+    }
+
+    func closePlan(_ route: SiloDirect.PlanRoute) async { log.add("\(name).closePlan \(route.planID) \(route.handle)") }
+
+    func updateAuthorization(_ route: SiloDirect.PlanRoute, _ authorization: SiloDirect.MediaAuthorization) async throws {
+        log.add("\(name).authorization \(route.handle)")
+    }
+
+    func dismissAction(_ actionID: String, planID: String?) async throws {
+        log.add("\(name).dismiss \(actionID) \(planID ?? "-")")
+    }
+
+    func recordReading(_ reading: SiloDirect.Reading) async throws {
+        log.add("\(name).reading \(reading.transport.rawValue) \(reading.kbps)kbps \(reading.bytes)B \(reading.ms)ms"
+            + " lanes=\(reading.lanes) \(reading.source.rawValue) \(reading.httpProtocol.rawValue)"
+            + " lower=\(reading.lowerBound) \(reading.sampleID)")
+    }
+
+    func sampleFailed(sampleID: String) async throws { log.add("\(name).sampleFailed \(sampleID)") }
+    func setBackgroundMedia(_ playing: Bool) async { log.add("\(name).background \(playing)") }
 
     func close() async {
         log.add("\(name).close")
@@ -794,5 +899,446 @@ final class DirectConnectionsResolutionTests: XCTestCase {
     /// signed-in account's: Direct is not used under it.
     func testATemporaryIdentityIsNeitherSignedInNorSignedOut() {
         XCTAssertEqual(resolve(session(owner: .temporary)), .temporary)
+    }
+}
+
+// MARK: - Plans
+
+/// How the coordinator carries a playback plan: the transport a request
+/// names, the open, the actions the engine raises for an open plan, the
+/// regular sample, the background claim and the media authorization
+/// (silo-direct contract v1, steps 6 to 8).
+@MainActor
+final class DirectConnectionsPlanTests: XCTestCase {
+    private var log: CallLog!
+    private var engine: FakeEngine!
+    private var server: FakeServer!
+    private var session: CapturedOrdinaryRequestAuth?
+    private var sampled: [URLRequest] = []
+    private var sample: DirectConnectionsSample.Result?
+    /// What the player of a plan was told.
+    private var told: [PlaybackPlanAction] = []
+    private var naps = 0
+    private var onNap: (() -> Void)?
+    private var coordinator: DirectConnectionsCoordinator!
+
+    override func setUp() async throws {
+        log = CallLog()
+        engine = FakeEngine(log: log)
+        server = FakeServer(log: log)
+        session = auth()
+        sampled = []
+        sample = nil
+        told = []
+        naps = 0
+        onNap = nil
+        coordinator = DirectConnectionsCoordinator(
+            pair: pair(), engine: engine, server: server,
+            currentAuth: { [unowned self] in self.session },
+            sleep: { [unowned self] delay in try await self.nap(delay) },
+            sample: { [unowned self] request, maxBytes, maxMilliseconds in
+                await self.read(request, maxBytes: maxBytes, maxMilliseconds: maxMilliseconds)
+            })
+    }
+
+    /// A short wait (the reopen's poll) passes at once and is counted; a
+    /// long one never ends.
+    private func nap(_ delay: Duration) async throws {
+        guard delay < .seconds(1) else { return try await Task.sleep(for: .seconds(3_600)) }
+        naps += 1
+        onNap?()
+        await Task.yield()
+    }
+
+    private func read(_ request: URLRequest, maxBytes: Int64, maxMilliseconds: Int64) -> DirectConnectionsSample.Result? {
+        sampled.append(request)
+        log.add("sample \(maxBytes) \(maxMilliseconds)")
+        return sample
+    }
+
+    private func settled(_ condition: @escaping @MainActor () -> Bool, _ message: String,
+                         file: StaticString = #filePath, line: UInt = #line) async {
+        let met = await eventually { await condition() }
+        XCTAssertTrue(met, message, file: file, line: line)
+    }
+
+    /// The server enrolls the device, which is how the coordinator learns
+    /// that it takes `media_transport`.
+    private func enroll() async {
+        engine.publish(status(actions: [enrollAction()]))
+        await settled({ self.engine.calls.contains { $0.hasPrefix("ticket") } }, "the device enrolls")
+    }
+
+    private func open(_ id: String = "plan-1", gateway: Bool = true) async throws -> PlaybackPlanRoute {
+        engine.routes = gateway ? (.gateway, .direct) : (.app, .regular)
+        let opened = try await coordinator.openPlan(serverPlan(id))
+        return try XCTUnwrap(opened).route
+    }
+
+    // MARK: The transport a request names
+
+    func testNoTransportIsNamedUntilTheServerEnrolledTheDevice() async {
+        let before = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(before, .unspecified, "a server that may not know the member is sent none")
+        let fixedBefore = await coordinator.transportAdvice(.fixed(.regular))
+        XCTAssertEqual(fixedBefore, .unspecified)
+
+        await enroll()
+        let after = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(after, .transport(.regular))
+        let fixedAfter = await coordinator.transportAdvice(.fixed(.regular))
+        XCTAssertEqual(fixedAfter, .transport(.regular))
+    }
+
+    func testAnAdvisedStartNamesWhatTheEngineAdvises() async {
+        await enroll()
+        engine.advice = #"{"media_transport":"direct","reason":"","stop":false}"#
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        // A start that never takes the direct path does not ask.
+        let asked = engine.calls.filter { $0 == "transport" }.count
+        let fixed = await coordinator.transportAdvice(.fixed(.regular))
+        XCTAssertEqual(fixed, .transport(.regular))
+        XCTAssertEqual(engine.calls.filter { $0 == "transport" }.count, asked)
+    }
+
+    func testADirectOnlyDeviceWithNoPathIsToldToStop() async {
+        await enroll()
+        engine.advice = #"{"media_transport":"regular","reason":"direct_unavailable","stop":true}"#
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .stop)
+    }
+
+    /// A caller that walked away gets no transport to send: it checks for
+    /// cancellation itself and sends nothing.
+    func testACancelledWaitForAdviceNamesNothing() async {
+        await enroll()
+        engine.adviceError = CancellationError()
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .unspecified)
+    }
+
+    func testARecoveryNamesTheTransportAnActionAsksForItsPlan() async {
+        await enroll()
+        engine.publish(status(2, actions: [replanAction(plan: "plan-1", transport: "regular")]))
+        await settled({ self.coordinator.status?.generation == 2 }, "the status is read")
+
+        let asked = await coordinator.transportAdvice(.recovery(planID: "plan-1", current: .direct))
+        XCTAssertEqual(asked, .transport(.regular), "the action's transport, not the failed plan's")
+        let other = await coordinator.transportAdvice(.recovery(planID: "plan-2", current: .direct))
+        XCTAssertEqual(other, .transport(.direct), "no action names this plan: it keeps its own")
+    }
+
+    /// A call that fails raises its action in the engine at once; the status
+    /// stream delivers it a turn later.
+    func testARecoveryReadsTheEnginesStatusNotTheLastOneDelivered() async {
+        await enroll()
+        engine.raise(status(2, actions: [replanAction(plan: "plan-1", transport: "regular")]))
+        let asked = await coordinator.transportAdvice(.recovery(planID: "plan-1", current: .direct))
+        XCTAssertEqual(asked, .transport(.regular))
+    }
+
+    func testARecoveryOfAPlanThatIsToStopSendsNothing() async {
+        await enroll()
+        engine.raise(status(2, actions: [stopAction(plan: "plan-1")]))
+        let asked = await coordinator.transportAdvice(.recovery(planID: "plan-1", current: .direct))
+        XCTAssertEqual(asked, .stop)
+    }
+
+    // MARK: Opening and closing
+
+    func testAGatewayRouteCarriesItsTokenAndARegularRouteNone() async throws {
+        let direct = try await open("plan-1", gateway: true)
+        XCTAssertTrue(direct.usesGateway)
+        XCTAssertEqual(direct.mediaTransport, .direct)
+        XCTAssertEqual(direct.gatewayTokens, [String(repeating: "0", count: 31) + "1"])
+
+        let regular = try await open("plan-2", gateway: false)
+        XCTAssertFalse(regular.usesGateway)
+        XCTAssertEqual(regular.mediaTransport, .regular)
+        XCTAssertEqual(regular.gatewayTokens, [])
+        XCTAssertEqual(engine.calls, ["open plan-1", "open plan-2"])
+    }
+
+    func testWithNoSessionOfTheAccountNothingIsOpened() async throws {
+        session = nil
+        let opened = try await coordinator.openPlan(serverPlan())
+        XCTAssertNil(opened)
+        XCTAssertEqual(engine.calls, [])
+    }
+
+    /// The action a failed open raises belongs to no route, and the caller
+    /// does what it asks, so it is retired.
+    func testAPlanTheDirectPathCannotCarryIsRefusedAndItsActionRetired() async throws {
+        let held = try await open("plan-1")
+        engine.openError = SiloDirectError.native(#"{"code":"plan_not_runnable"}"#)
+        engine.duringOpen = { [engine] in
+            engine?.raise(status(2, actions: [
+                replanAction(id: "p-1", plan: "plan-1"), replanAction(id: "p-2", plan: "plan-2"),
+                replanAction(id: "p-3", plan: "plan-3"),
+            ]))
+        }
+        do {
+            _ = try await coordinator.openPlan(serverPlan("plan-2"))
+            XCTFail("expected the open to be refused")
+        } catch {
+            XCTAssertTrue(error is PlaybackPlanNotRunnable, "\(error)")
+        }
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("dismiss") }, ["dismiss p-2 -"],
+                       "only the action of the plan that did not open: an open plan's is for its player, "
+                           + "and another plan's for whoever opens it")
+        XCTAssertTrue(held.usesGateway)
+    }
+
+    /// The token can rotate between the read and the open; the route still
+    /// ends up with the current one.
+    func testATokenThatRotatesWhileAPlanOpensReachesItsRoute() async throws {
+        engine.duringOpen = { [unowned self] in
+            await MainActor.run { self.session = auth(token: "rotated") }
+        }
+        _ = try await open("plan-1")
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("authorization") }, ["authorization handle-1"])
+    }
+
+    func testAPlanThatCannotRunOnADirectOnlyDeviceStops() async throws {
+        engine.openError = SiloDirectError.native(#"{"code":"plan_not_runnable"}"#)
+        engine.duringOpen = { [engine] in engine?.raise(status(2, actions: [stopAction(id: "s-1", plan: "plan-1")])) }
+        do {
+            _ = try await coordinator.openPlan(serverPlan("plan-1"))
+            XCTFail("expected the open to be refused")
+        } catch {
+            XCTAssertTrue(error is DirectOnlyUnavailable, "\(error)")
+        }
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("dismiss") }, ["dismiss s-1 -"])
+    }
+
+    func testClosingAPlanEndsThatOpenOnce() async throws {
+        let first = try await open("plan-1")
+        let second = try await open("plan-1")
+        await coordinator.closePlan(first.id)
+        await coordinator.closePlan(first.id)
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("closePlan") }, ["closePlan plan-1 handle-1"])
+        await coordinator.closePlan(second.id)
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("closePlan") },
+                       ["closePlan plan-1 handle-1", "closePlan plan-1 handle-2"])
+    }
+
+    /// After the app returns to the foreground the engine starts again, and
+    /// its own wait for the path is short. A listed plan is opened once the
+    /// path is up.
+    func testAReopenWaitsForTheDirectPathBeforeItOpens() async throws {
+        naps = 0
+        onNap = { [unowned self] in
+            // The path comes up during the third wait.
+            if self.naps == 3 { self.engine.publish(directStatus(5)) }
+        }
+        engine.routes = (.gateway, .direct)
+        let clock = ContinuousClock()
+        let began = clock.now
+        let opened = try await coordinator.reopenPlan(serverPlan())
+        XCTAssertNotNil(opened)
+        XCTAssertGreaterThanOrEqual(naps, 3, "it waited for the path")
+        XCTAssertLessThan(clock.now - began, DirectConnectionsCoordinator.reopenPathWait - .seconds(1),
+                          "and opened as soon as the path was up")
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("open") }, ["open plan-1"])
+    }
+
+    func testAReopenWithThePathAlreadyUpOpensAtOnce() async throws {
+        engine.publish(directStatus(5))
+        await settled({ self.coordinator.status?.generation == 5 }, "the status is read")
+        naps = 0
+        engine.routes = (.gateway, .direct)
+        _ = try await coordinator.reopenPlan(serverPlan())
+        XCTAssertEqual(naps, 0)
+    }
+
+    func testNothingOpensOnceSignOutHasBegun() async throws {
+        await coordinator.signOut()
+        do {
+            _ = try await coordinator.openPlan(serverPlan())
+            XCTFail("expected the open to be refused")
+        } catch {
+            XCTAssertTrue(error is DirectConnectionsClosed, "\(error)")
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .unspecified)
+    }
+
+    // MARK: Actions for an open plan
+
+    func testThePlayerOfAPlanIsToldOfEachActionOnce() async throws {
+        let route = try await open("plan-1")
+        coordinator.setPlayer(of: route.id) { [unowned self] in self.told.append($0) }
+
+        engine.publish(status(2, actions: [replanAction(id: "p-1", plan: "plan-1")]))
+        engine.publish(status(3, actions: [replanAction(id: "p-1", plan: "plan-1")]))
+        await settled({ self.coordinator.status?.generation == 3 }, "both statuses are read")
+        XCTAssertEqual(told, [.replan])
+
+        engine.publish(status(4, actions: [stopAction(id: "s-1", plan: "plan-1")]))
+        await settled({ self.told.count == 2 }, "a new action is delivered")
+        XCTAssertEqual(told, [.replan, .stop])
+    }
+
+    func testAnActionForAnotherPlanIsNotDeliveredToThisPlayer() async throws {
+        let route = try await open("plan-1")
+        coordinator.setPlayer(of: route.id) { [unowned self] in self.told.append($0) }
+        engine.publish(status(2, actions: [replanAction(id: "p-2", plan: "plan-2")]))
+        await settled({ self.coordinator.status?.generation == 2 }, "the status is read")
+        XCTAssertEqual(told, [])
+    }
+
+    func testAnActionThatCameBeforeThePlayerIsDeliveredWhenThePlayerIsNamed() async throws {
+        let route = try await open("plan-1")
+        engine.publish(status(2, actions: [replanAction(id: "p-1", plan: "plan-1")]))
+        await settled({ self.coordinator.status?.generation == 2 }, "the status is read")
+
+        coordinator.setPlayer(of: route.id) { [unowned self] in self.told.append($0) }
+        XCTAssertEqual(told, [.replan])
+    }
+
+    /// After the app returns to the foreground: a plan a player still holds
+    /// is reopened by that player, and one nobody holds is declined.
+    func testAReopenGoesToThePlayersOfHeldPlansAndIsDeclinedForTheRest() async throws {
+        let route = try await open("plan-1")
+        coordinator.setPlayer(of: route.id) { [unowned self] in self.told.append($0) }
+
+        engine.publish(status(2, actions: [reopenAction(id: "o-1", plans: ["plan-1", "plan-9"])]))
+        await settled({ self.engine.calls.contains("dismiss o-1 plan-9") }, "the plan nobody holds is declined")
+        XCTAssertEqual(told, [.reopen])
+        engine.publish(status(3, actions: [reopenAction(id: "o-1", plans: ["plan-1", "plan-9"])]))
+        await settled({ self.coordinator.status?.generation == 3 }, "the status is read")
+        XCTAssertEqual(told, [.reopen], "once")
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("dismiss") }, ["dismiss o-1 plan-9"], "once")
+    }
+
+    /// A player that was told to reopen and then closed its plan instead:
+    /// the entry is declined, or it would stay in the action for good.
+    func testAReopenIsDeclinedWhenItsPlanClosesAfterThePlayerWasTold() async throws {
+        let route = try await open("plan-1")
+        coordinator.setPlayer(of: route.id) { [unowned self] in self.told.append($0) }
+        engine.publish(status(2, actions: [reopenAction(id: "o-1", plans: ["plan-1"])]))
+        await settled({ self.told == [.reopen] }, "the player is told")
+        XCTAssertFalse(engine.calls.contains { $0.hasPrefix("dismiss") })
+
+        await coordinator.closePlan(route.id)
+        await settled({ self.engine.calls.contains("dismiss o-1 plan-1") }, "the closed plan's entry is declined")
+    }
+
+    // MARK: The regular sample
+
+    func testARegularSampleReadsThePlansMediaOnTheSavedAddressAndReportsIt() async throws {
+        _ = try await open("plan-1")
+        sample = DirectConnectionsSample.Result(
+            bytes: 2_000_000, milliseconds: 500, startedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            networkProtocol: "h3", endedAtTimeLimit: true)
+        engine.publish(status(2, actions: [sampleAction(sample: "sample-1", plan: "plan-1")]))
+        await settled({ self.engine.calls.contains { $0.hasPrefix("reading") } }, "the reading is given")
+
+        XCTAssertEqual(engine.calls.last, "reading regular 32000kbps 2000000B 500ms lanes=1 sample h3 lower=true sample-1")
+        XCTAssertTrue(log.all.contains("sample 8000000 4000"), "within the action's limits")
+        let request = try XCTUnwrap(sampled.first)
+        // The server's own URL on the saved address, never the gateway's.
+        XCTAssertEqual(request.url?.absoluteString, "https://silo.example/api/v2/stream/session-1")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Plan"), "plan-1", "with the plan's stream headers")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Silo-Device-Id"), AppleDeviceIdentity.current.id)
+    }
+
+    func testASampleThatMeasuredNothingIsReportedAsFailedNeverAsANumber() async throws {
+        _ = try await open("plan-1")
+        sample = nil
+        engine.publish(status(2, actions: [sampleAction(sample: "sample-2", plan: "plan-1")]))
+        await settled({ self.engine.calls.contains("sampleFailed sample-2") }, "the failure is given")
+        XCTAssertFalse(engine.calls.contains { $0.hasPrefix("reading") })
+    }
+
+    func testASampleForAPlanThatIsNotOpenFailsWithoutARequest() async {
+        engine.publish(status(2, actions: [sampleAction(sample: "sample-3", plan: "plan-7")]))
+        await settled({ self.engine.calls.contains("sampleFailed sample-3") }, "the failure is given")
+        XCTAssertTrue(sampled.isEmpty)
+    }
+
+    func testTheProtocolOfAReadingIsTheOneTheConnectionNegotiated() {
+        XCTAssertEqual(DirectConnectionsCoordinator.httpProtocol("h3"), .h3)
+        XCTAssertEqual(DirectConnectionsCoordinator.httpProtocol("h3-29"), .h3)
+        XCTAssertEqual(DirectConnectionsCoordinator.httpProtocol("h2"), .h2)
+        XCTAssertEqual(DirectConnectionsCoordinator.httpProtocol("http/1.1"), .h1)
+        XCTAssertNil(DirectConnectionsCoordinator.httpProtocol(nil))
+        XCTAssertNil(DirectConnectionsCoordinator.httpProtocol("spdy/3"))
+    }
+
+    /// The engine acts on the protocol of a reading, so one that is unknown
+    /// is not reported as a guess.
+    func testASampleWhoseProtocolIsUnknownIsReportedAsFailed() async throws {
+        _ = try await open("plan-1")
+        sample = DirectConnectionsSample.Result(
+            bytes: 2_000_000, milliseconds: 500, startedAt: Date(), networkProtocol: nil, endedAtTimeLimit: false)
+        engine.publish(status(2, actions: [sampleAction(sample: "sample-4", plan: "plan-1")]))
+        await settled({ self.engine.calls.contains("sampleFailed sample-4") }, "the failure is given")
+        XCTAssertFalse(engine.calls.contains { $0.hasPrefix("reading") })
+    }
+
+    // MARK: The background claim
+
+    func testTheGatewayIsClaimedForTheBackgroundWhileAnyPlanPlaysThere() async throws {
+        let first = try await open("plan-1")
+        let second = try await open("plan-2")
+        func claims() -> [String] { engine.calls.filter { $0.hasPrefix("background") } }
+
+        await coordinator.moveBackgroundMedia(from: nil, to: first.id)
+        XCTAssertEqual(claims(), ["background true"])
+        // A replan in the background: the claim moves to the next plan and
+        // is never dropped in between, which would close the gateway.
+        await coordinator.moveBackgroundMedia(from: first.id, to: second.id)
+        XCTAssertEqual(claims(), ["background true"])
+        await coordinator.closePlan(first.id)
+        XCTAssertEqual(claims(), ["background true"], "the other plan still plays")
+        // Closing a plan gives up its claim.
+        await coordinator.closePlan(second.id)
+        XCTAssertEqual(claims(), ["background true", "background false"])
+    }
+
+    func testAPlanThatIsNotOpenClaimsNothing() async {
+        await coordinator.moveBackgroundMedia(from: nil, to: UUID())
+        XCTAssertEqual(engine.calls, [])
+    }
+
+    // MARK: The media authorization
+
+    /// A playback session keeps the token it started with; the plan it opens
+    /// later must not.
+    func testAPlanOpensWithTheAccountsTokenAsItIsNow() async throws {
+        session = auth(token: "rotated")
+        _ = try await open("plan-1")
+        // Told again of the token it already has, the gateway is not called.
+        await coordinator.updateAuthorization(bearer: "rotated")
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("authorization") }, [])
+        XCTAssertEqual(coordinator.authorizationGeneration, 0)
+    }
+
+    func testARefreshedTokenGoesToEveryGatewayRouteAndCountsOnce() async throws {
+        _ = try await open("plan-1")
+        _ = try await open("plan-2")
+        _ = try await open("plan-3", gateway: false)
+        await coordinator.updateAuthorization(bearer: "rotated")
+        XCTAssertEqual(Set(engine.calls.filter { $0.hasPrefix("authorization") }),
+                       ["authorization handle-1", "authorization handle-2"], "a regular route holds no credential")
+        XCTAssertEqual(coordinator.authorizationGeneration, 1)
+
+        await coordinator.updateAuthorization(bearer: "rotated")
+        XCTAssertEqual(coordinator.authorizationGeneration, 1, "the same token again changes nothing")
+    }
+
+    /// What a player does after a media request was refused: it retries only
+    /// when the number has risen since it loaded.
+    func testRefreshingTheAuthorizationHandsOverTheCurrentTokenAndSaysWhetherItChanged() async throws {
+        _ = try await open("plan-1")
+        let unchanged = await coordinator.refreshAuthorization()
+        XCTAssertEqual(unchanged, 0)
+        session = auth(token: "rotated")
+        let changed = await coordinator.refreshAuthorization()
+        XCTAssertEqual(changed, 1)
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("authorization") }, ["authorization handle-1"])
     }
 }

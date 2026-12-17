@@ -120,6 +120,178 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(plan.stream.url, "/api/v2/stream/11111111-1111-4111-8111-111111111111")
     }
 
+    // MARK: The media transport of a start
+
+    private func authority(_ h: Harness) -> PlaybackV2SessionAuthority {
+        PlaybackV2SessionAuthority(owner: h.auth, installationID: installation)
+    }
+
+    /// A server from before Direct connections refuses a body with a member
+    /// it does not know, so a start that names no transport sends none.
+    func testAStartWithNoAdviceNamesNoTransport() async throws {
+        let h = try await makeHarness()
+        h.stub.reply(201, try fixture("playback_start_opaque_ids"))
+
+        let started = try await authority(h).start(
+            startRequest(), transport: .advised, advice: { _, _ in .unspecified }, api: h.api)
+
+        let sent = try body(h.stub.requests.single)
+        XCTAssertNil(sent["media_transport"])
+        XCTAssertTrue(Set(sent.keys).isSubset(of: Self.startMembers))
+        XCTAssertNil(started.request.mediaTransport)
+        XCTAssertNotNil(started.decision.rawPlaybackPlan, "the plan's bytes are kept as received")
+    }
+
+    func testAStartNamesTheTransportItWasAdvisedAndAsksWithItsOwnChoice() async throws {
+        let h = try await makeHarness()
+        h.stub.reply(201, try fixture("playback_start_opaque_ids"))
+        let asked = Asked()
+
+        let started = try await authority(h).start(
+            startRequest(), transport: .fixed(.regular),
+            advice: { owner, choice in
+                await asked.note(owner, choice)
+                return .transport(.direct)
+            }, api: h.api)
+
+        let sent = try body(h.stub.requests.single)
+        XCTAssertEqual(sent["media_transport"] as? String, "direct")
+        XCTAssertEqual(started.request.mediaTransport, "direct")
+        let seen = await asked.seen
+        XCTAssertEqual(seen.map(\.choice), [.fixed(.regular)])
+        XCTAssertEqual(seen.map(\.owner), [h.auth], "asked once, for the session's owner")
+    }
+
+    func testADirectOnlyDeviceWithNoPathSendsNoStart() async throws {
+        let h = try await makeHarness()
+        do {
+            _ = try await authority(h).start(startRequest(), transport: .advised, advice: { _, _ in .stop }, api: h.api)
+            XCTFail("expected no start")
+        } catch {
+            XCTAssertTrue(error is DirectOnlyUnavailable, "\(error)")
+        }
+        XCTAssertTrue(h.stub.requests.isEmpty)
+    }
+
+    /// The transport is read once: the resend after a transport failure is
+    /// the same body, which the server replays.
+    func testTheResendAfterATransportFailureCarriesTheSameTransport() async throws {
+        let h = try await makeHarness()
+        h.stub.sequence([.failure(URLError(.networkConnectionLost)), .json(201, try fixture("playback_start_opaque_ids"))])
+        let asked = Asked()
+
+        _ = try await authority(h).start(
+            startRequest(), transport: .advised,
+            advice: { owner, choice in
+                await asked.note(owner, choice)
+                return .transport(.direct)
+            }, api: h.api)
+
+        XCTAssertEqual(h.stub.requests.count, 2)
+        let bodies = try h.stub.requests.map { try body($0)["media_transport"] as? String }
+        XCTAssertEqual(bodies, ["direct", "direct"])
+        let count = await asked.seen.count
+        XCTAssertEqual(count, 1)
+    }
+
+    /// The server could not read the device's enrollment and stored no
+    /// decision: the same request goes once more after the wait.
+    func testAStartIsSentAgainWhenTheServerCouldNotReadTheEnrollment() async throws {
+        let unavailable = #"{"type":"https://siloserver.org/problems/dependency_unavailable","title":"t","status":503,"detail":"d"}"#
+        let waits = Waits()
+        func send(_ stub: APIv2TestStub, _ api: APIv2Client, _ auth: CapturedOrdinaryRequestAuth,
+                  transport: String?) async throws -> PlaybackV3DecisionResponse {
+            var request = startRequest()
+            request.mediaTransport = transport
+            return try await PlaybackV2SessionAuthority.resendingWhenEnrollmentUnreadable(
+                namesTransport: transport != nil, sleep: { await waits.note($0) }
+            ) {
+                try await api.startPlayback(request, installationID: installation, auth: auth)
+            }
+        }
+
+        let h = try await makeHarness()
+        h.stub.sequence([.json(503, unavailable), .json(201, try fixture("playback_start_opaque_ids"))])
+        _ = try await send(h.stub, h.api, h.auth, transport: "direct")
+        XCTAssertEqual(h.stub.requests.count, 2)
+        let bodies = try h.stub.requests.map { try body($0)["playback_attempt_id"] as? String }
+        XCTAssertEqual(bodies[0], bodies[1], "the same request")
+        let waited = await waits.all
+        XCTAssertEqual(waited, [PlaybackV2SessionAuthority.enrollmentRetryDelay])
+
+        // A second refusal is the answer, and a request that names no
+        // transport is not sent again at all.
+        let again = try await makeHarness()
+        again.stub.reply(503, unavailable)
+        do {
+            _ = try await send(again.stub, again.api, again.auth, transport: "regular")
+            XCTFail("expected the refusal")
+        } catch APIv2Error.problem(let problem) {
+            XCTAssertEqual(problem.status, 503)
+        }
+        XCTAssertEqual(again.stub.requests.count, 2)
+
+        let plain = try await makeHarness()
+        plain.stub.reply(503, unavailable)
+        do {
+            _ = try await send(plain.stub, plain.api, plain.auth, transport: nil)
+            XCTFail("expected the refusal")
+        } catch APIv2Error.problem {
+        }
+        XCTAssertEqual(plain.stub.requests.count, 1)
+    }
+
+    /// Cancelling the caller ends the wait for the transport, and nothing
+    /// is sent.
+    func testACancelledStartSendsNothing() async throws {
+        let h = try await makeHarness()
+        do {
+            _ = try await authority(h).start(
+                startRequest(), transport: .advised,
+                advice: { _, _ in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return .unspecified
+                }, api: h.api)
+            XCTFail("expected the cancellation")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertTrue(h.stub.requests.isEmpty)
+    }
+
+    func testAReplanNamesItsTransportOnlyWhenItHasOne() async throws {
+        func replan(_ transport: String?) -> PlaybackV3ReplanRequest {
+            let snapshot = ApplePlaybackV3Capabilities.snapshot()
+            return PlaybackV3ReplanRequest(
+                protocolVersion: 3, clientFeatures: ApplePlaybackV3Capabilities.features,
+                operation: PlaybackProtocolV3.ReplanOperation.failureRecovery, playbackAttemptId: "apple:attempt",
+                replanRequestId: "apple-replan:request", failedPlanId: "plan:fixture", planAttemptId: "apple-plan:attempt",
+                planAttemptKey: "v3:opaque-fixture", attemptedPlanKeys: [], attemptCount: 1, qualityPreference: "auto",
+                positionSeconds: 42.5, metered: false, bandwidthEstimateKbps: nil, bandwidthCapKbps: nil,
+                selectedTracks: PlaybackV3SelectedTracks(audio: nil, subtitle: nil), failure: nil, localMutations: [],
+                clientCapabilities: snapshot.capabilities, clientPlaybackContext: snapshot.context,
+                mediaTransport: transport)
+        }
+        let h = try await makeHarness()
+        h.stub.reply(200, try fixture("playback_start_opaque_ids"))
+        _ = try await h.api.replanPlayback(sessionID: session, replan("regular"), installationID: installation, auth: h.auth)
+        _ = try await h.api.replanPlayback(sessionID: session, replan(nil), installationID: installation, auth: h.auth)
+        let sent = try h.stub.requests.map { try body($0) }
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent[0]["media_transport"] as? String, "regular")
+        XCTAssertFalse(sent[1].keys.contains("media_transport"), "a server that does not know the member refuses it")
+    }
+
+    private actor Waits {
+        private(set) var all: [Duration] = []
+        func note(_ wait: Duration) { all.append(wait) }
+    }
+
+    private actor Asked {
+        private(set) var seen: [(owner: CapturedOrdinaryRequestAuth, choice: PlaybackTransportChoice)] = []
+        func note(_ owner: CapturedOrdinaryRequestAuth, _ choice: PlaybackTransportChoice) { seen.append((owner, choice)) }
+    }
+
     func testStartAcceptsOnlyCreated() async throws {
         let h = try await makeHarness()
         h.stub.reply(200, try fixture("playback_start_opaque_ids"))

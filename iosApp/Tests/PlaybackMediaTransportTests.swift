@@ -1,0 +1,305 @@
+import Foundation
+import XCTest
+@testable import Silo
+
+/// The playback side of Direct connections that needs no engine: the
+/// transport a request names, the plan bytes a response keeps, and the
+/// loopback URLs a gateway plan may point the player at.
+final class PlaybackMediaTransportTests: XCTestCase {
+    private let token = "0123456789abcdef0123456789abcdef"
+
+    // MARK: The request
+
+    private func start(features: [String], estimate: Int? = 8_000) -> PlaybackV3StartRequest {
+        let snapshot = ApplePlaybackV3Capabilities.audiobookSnapshot()
+        return PlaybackV3StartRequest(
+            protocolVersion: 3, clientFeatures: features, fileId: 42, profileId: "profile-one",
+            playbackAttemptId: "apple:attempt", qualityPreference: "auto", subtitleFidelityPreference: "preserve",
+            progressPersistence: nil, startPosition: 0, audioTrackId: nil, audioTrackIndex: nil, subtitleTrackId: nil,
+            subtitleTrackIndex: nil, metered: false, bandwidthEstimateKbps: estimate, bandwidthCapKbps: nil,
+            clientCapabilities: snapshot.capabilities, clientPlaybackContext: snapshot.context,
+            bandwidthEstimateSource: estimate == nil ? nil : PlaybackProtocolV3.BandwidthEstimateSource.probe)
+    }
+
+    private let features = [
+        PlaybackProtocolV3.headerAuthenticatedMediaFeature, PlaybackProtocolV3.authorizedMediaOriginsFeature,
+    ]
+
+    func testAStartThatNamesNoTransportIsSentAsItWas() {
+        let sent = start(features: features).applying(.unspecified)
+        XCTAssertNil(sent.mediaTransport, "a server from before Direct connections refuses the member")
+        XCTAssertEqual(sent.clientFeatures, features)
+        XCTAssertEqual(sent.bandwidthEstimateKbps, 8_000)
+    }
+
+    func testARegularStartKeepsProxyOriginsAndItsEstimate() {
+        let sent = start(features: features).applying(.transport(.regular))
+        XCTAssertEqual(sent.mediaTransport, "regular")
+        XCTAssertEqual(sent.clientFeatures, features)
+        XCTAssertEqual(sent.bandwidthEstimateKbps, 8_000)
+        XCTAssertEqual(sent.bandwidthEstimateSource, PlaybackProtocolV3.BandwidthEstimateSource.probe)
+    }
+
+    /// A Direct attempt never gets a proxy origin, and the stored reading of
+    /// the regular path says nothing about the direct one.
+    func testADirectStartLeavesOutProxyOriginsAndTheRegularPathsEstimate() {
+        let sent = start(features: features).applying(.transport(.direct))
+        XCTAssertEqual(sent.mediaTransport, "direct")
+        XCTAssertEqual(sent.clientFeatures, [PlaybackProtocolV3.headerAuthenticatedMediaFeature])
+        XCTAssertNil(sent.bandwidthEstimateKbps)
+        XCTAssertNil(sent.bandwidthEstimateSource)
+    }
+
+    func testThePlansOwnTransportIsRegularUnlessItSaysDirect() throws {
+        func plan(_ member: String) throws -> PlaybackV3Plan {
+            let fixture = try APIv2FixtureTestSupport.data(named: "playback_start_opaque_ids", bundleClass: Self.self)
+            let raw = try XCTUnwrap(JSONMemberSlice.value(of: "playback_plan", inObject: fixture))
+            var text = String(decoding: raw, as: UTF8.self)
+            let brace = try XCTUnwrap(text.firstIndex(of: "{"))
+            text.insert(contentsOf: member, at: text.index(after: brace))
+            return try APIv2Client.playbackPlan(from: Data(text.utf8))
+        }
+        XCTAssertEqual(try plan("").transport, .regular)
+        XCTAssertEqual(try plan(#""media_transport":"regular","#).transport, .regular)
+        XCTAssertEqual(try plan(#""media_transport":"direct","#).transport, .direct)
+        XCTAssertEqual(try plan(#""media_transport":"something_new","#).transport, .regular)
+    }
+
+    // MARK: The plan as received
+
+    func testTheSliceIsTheMembersBytesExactlyAsReceived() {
+        func slice(_ json: String, _ key: String = "playback_plan") -> String? {
+            JSONMemberSlice.value(of: key, inObject: Data(json.utf8)).map { String(decoding: $0, as: UTF8.self) }
+        }
+        // Spacing, number spelling, key order and unknown members survive.
+        XCTAssertEqual(slice(#"{"a":1,"playback_plan":{ "z" : 1.0e3,"new":[1, 2],"a":"x" },"b":2}"#),
+                       #"{ "z" : 1.0e3,"new":[1, 2],"a":"x" }"#)
+        XCTAssertEqual(slice(#"{"playback_plan":{"s":"a \"quoted\" } brace","n":{"playback_plan":1}}}"#),
+                       #"{"s":"a \"quoted\" } brace","n":{"playback_plan":1}}"#)
+        XCTAssertEqual(slice(#"{"x":{"playback_plan":{"nested":true}},"playback_plan":{"top":true}}"#),
+                       #"{"top":true}"#, "only the top-level member")
+        XCTAssertEqual(slice(#"{"playback_plan":null}"#), "null")
+        XCTAssertEqual(slice(#"{"playback_plan":{"a":1},"playback_plan":{"a":2}}"#), #"{"a":2}"#, "the last one wins")
+        XCTAssertEqual(slice("  {\n \"playback_plan\" :\t[1,{\"a\":\"]\"}]\n}"), #"[1,{"a":"]"}]"#)
+        XCTAssertNil(slice(#"{"other":1}"#))
+        XCTAssertNil(slice(#"[{"playback_plan":{}}]"#), "not an object")
+        XCTAssertNil(slice(#"{"playback_plan":{"a":1}"#), "the object never ends")
+        XCTAssertNil(slice(#"{"playback_plan":{"a":"unterminated}}"#))
+        XCTAssertNil(slice(""))
+    }
+
+    func testAStartResponseKeepsItsPlanBytes() throws {
+        let fixture = try APIv2FixtureTestSupport.data(named: "playback_start_opaque_ids", bundleClass: Self.self)
+        let raw = try XCTUnwrap(JSONMemberSlice.value(of: "playback_plan", inObject: fixture))
+        // The same plan, decoded from the slice alone.
+        let plan = try APIv2Client.playbackPlan(from: raw)
+        XCTAssertEqual(plan.stream.url, "/api/v2/stream/11111111-1111-4111-8111-111111111111")
+        XCTAssertTrue(String(decoding: fixture, as: UTF8.self).contains(String(decoding: raw, as: UTF8.self)))
+    }
+
+    // MARK: Gateway URLs
+
+    func testOnlyTheGatewaysExactShapeIsAdmitted() {
+        let admitted = [
+            "http://127.0.0.1:54545/d/\(token)/api/v2/stream/session-1",
+            "http://127.0.0.1:1/d/\(token)/api/v2/playback/transcode/s/master.m3u8?x=1",
+            "http://127.0.0.1:65535/d/\(token)/a",
+        ]
+        for url in admitted {
+            XCTAssertEqual(PlaybackGatewayURL.admit(url)?.absoluteString, url, url)
+        }
+        let refused = [
+            "https://127.0.0.1:54545/d/\(token)/a",                  // not plain HTTP
+            "http://localhost:54545/d/\(token)/a",                   // not the loopback address as written
+            "http://127.0.0.1/d/\(token)/a",                         // no port
+            "http://127.0.0.1:0/d/\(token)/a",
+            "http://127.0.0.1:70000/d/\(token)/a",
+            "http://127.0.0.2:54545/d/\(token)/a",
+            "http://127.0.0.1.example.com:54545/d/\(token)/a",
+            "http://user@127.0.0.1:54545/d/\(token)/a",
+            "http://127.0.0.1:54545@example.com/d/\(token)/a",
+            "http://127.0.0.1:54545/d/\(token)/a#fragment",
+            "http://127.0.0.1:54545/d/\(token)/",                    // nothing of the plan's own
+            "http://127.0.0.1:54545/d/\(token)",
+            "http://127.0.0.1:54545/x/\(token)/a",
+            "http://127.0.0.1:54545/d/\(token.uppercased())/a",
+            "http://127.0.0.1:54545/d/\(token.dropLast())/a",
+            "http://127.0.0.1:54545/d/\(token)0/a",
+            "http://127.0.0.1:54545/api/v2/stream/session-1",
+            "/api/v2/stream/session-1",
+            "https://silo.example/api/v2/stream/session-1",
+            "",
+        ]
+        for url in refused {
+            XCTAssertNil(PlaybackGatewayURL.admit(url), url)
+        }
+    }
+
+    func testAGatewayRequestCarriesNoCredentialAndNeverTakesTheLocalRoute() throws {
+        let url = "http://127.0.0.1:54545/d/\(token)/api/v2/stream/session-1"
+        let request = try XCTUnwrap(StreamRequest.gateway(rawURL: url, serverURL: "https://silo.example/", capturedAuth: nil))
+        XCTAssertTrue(request.isGateway)
+        XCTAssertEqual(request.url.absoluteString, url)
+        XCTAssertEqual(request.headers, [:], "the gateway sends the media authorization itself")
+        XCTAssertEqual(request.serverUrl, "https://silo.example")
+        // A plan that says it runs through the gateway may point nowhere else.
+        XCTAssertNil(StreamRequest.gateway(rawURL: "https://silo.example/api/v2/stream/session-1",
+                                           serverURL: "https://silo.example", capturedAuth: nil))
+        XCTAssertNil(StreamRequest.gateway(rawURL: "/api/v2/stream/session-1",
+                                           serverURL: "https://silo.example", capturedAuth: nil))
+    }
+
+    func testTheTokensOfAnOpenedPlanAreFoundOnceEach() {
+        let other = "fedcba9876543210fedcba9876543210"
+        let plan = """
+        {"plan_id":"p","stream":{"url":"http://127.0.0.1:5000/d/\(token)/api/v2/stream/s"},
+         "subtitle":{"artifact":{"url":"http:\\/\\/127.0.0.1:5000\\/d\\/\(token)\\/api\\/v2\\/stream\\/s\\/subtitles\\/1"}},
+         "fonts":"http://127.0.0.1:5000/d/\(other)/fonts","elsewhere":"https://silo.example/d/\(other)/x",
+         "short":"http://127.0.0.1:5000/d/abc/x"}
+        """
+        XCTAssertEqual(PlaybackGatewayURL.tokens(inPlan: Data(plan.utf8)), [token, other])
+        XCTAssertEqual(PlaybackGatewayURL.tokens(inPlan: Data(#"{"stream":{"url":"/api/v2/stream/s"}}"#.utf8)), [])
+    }
+
+    // MARK: Leaving the direct path
+
+    /// The server keeps the plan that was playing eligible when a recovery
+    /// leaves the direct path: the same recipe on the regular path is not a
+    /// loop. Every other repeat still is.
+    func testTheSamePlanOnTheRegularPathIsNotALoop() {
+        let attempted = ["key-old", "key-failed"]
+        XCTAssertFalse(PlaybackSessionBridge.isReplanLoop(
+            "key-failed", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: true))
+        XCTAssertTrue(PlaybackSessionBridge.isReplanLoop(
+            "key-failed", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: false))
+        XCTAssertTrue(PlaybackSessionBridge.isReplanLoop(
+            "key-old", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: true),
+                      "an earlier failed plan stays excluded")
+        XCTAssertFalse(PlaybackSessionBridge.isReplanLoop(
+            "key-new", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: false))
+    }
+
+    // MARK: Opening a plan
+
+    private func decision() throws -> (plan: PlaybackV3Plan, raw: Data) {
+        let fixture = try APIv2FixtureTestSupport.data(named: "playback_start_opaque_ids", bundleClass: Self.self)
+        let raw = try XCTUnwrap(JSONMemberSlice.value(of: "playback_plan", inObject: fixture))
+        return (try APIv2Client.playbackPlan(from: raw), raw)
+    }
+
+    private var owner: CapturedOrdinaryRequestAuth {
+        CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(serverId: "server", serverURL: "https://silo.example",
+                                            credentialGenerationID: UUID(), localAccountId: "local"),
+            credentialOwner: .persistentServer(serverId: "server"), accessToken: "token", profileId: "p", profileToken: nil)
+    }
+
+    private func route(gateway: Bool, transport: PlaybackMediaTransport) -> PlaybackPlanRoute {
+        PlaybackPlanRoute(id: UUID(), planID: "plan", usesGateway: gateway, mediaTransport: transport, requiresHTTP11: false)
+    }
+
+    func testWithNoDirectClientARegularPlanPlaysAsItCame() async throws {
+        let (plan, raw) = try decision()
+        let opened = try await PlaybackSessionBridge.openPlan(plan, raw: raw, owner: owner) { _, _ in nil }
+        XCTAssertEqual(opened.plan, plan)
+        XCTAssertNil(opened.route)
+    }
+
+    /// A Direct plan is never fetched on the app's own stack.
+    func testADirectPlanThatCannotBeOpenedIsNotRunnable() async throws {
+        let (regular, raw) = try decision()
+        var plan = regular
+        plan.mediaTransport = "direct"
+        for open in [
+            { _, _ in nil } as (Data, CapturedOrdinaryRequestAuth) async throws -> OpenedPlaybackPlan?,
+            { _, _ in throw DirectConnectionsClosed() },
+            { _, _ in throw PlaybackPlanNotRunnable() },
+        ] {
+            do {
+                _ = try await PlaybackSessionBridge.openPlan(plan, raw: raw, owner: owner, open: open)
+                XCTFail("expected the plan to be refused")
+            } catch {
+                XCTAssertTrue(error is PlaybackPlanNotRunnable, "\(error)")
+            }
+        }
+    }
+
+    /// A caller that walked away while the plan opened is not a plan the
+    /// direct path refused.
+    func testACancelledOpenIsACancellation() async throws {
+        let (plan, raw) = try decision()
+        do {
+            _ = try await PlaybackSessionBridge.openPlan(plan, raw: raw, owner: owner) { _, _ in throw CancellationError() }
+            XCTFail("expected the cancellation")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+    }
+
+    /// The Direct connections client keeps one live open per session.
+    func testOpeningAnotherPlanOfTheSessionEndsTheEarlierGatewayOpen() {
+        let direct = route(gateway: true, transport: .direct)
+        let next = route(gateway: true, transport: .direct)
+        let regular = route(gateway: false, transport: .regular)
+        XCTAssertTrue(PlaybackSessionBridge.openEnded(of: direct, byOpening: next, sameSession: true))
+        XCTAssertTrue(PlaybackSessionBridge.openEnded(of: direct, byOpening: regular, sameSession: true))
+        XCTAssertFalse(PlaybackSessionBridge.openEnded(of: direct, byOpening: next, sameSession: false))
+        XCTAssertFalse(PlaybackSessionBridge.openEnded(of: direct, byOpening: nil, sameSession: true),
+                       "a plan that was never opened ends nothing")
+        XCTAssertFalse(PlaybackSessionBridge.openEnded(of: regular, byOpening: next, sameSession: true),
+                       "a regular plan has no gateway URL to lose")
+        XCTAssertFalse(PlaybackSessionBridge.openEnded(of: nil, byOpening: next, sameSession: true))
+    }
+
+    func testAnErrorThatQuotesAGatewayURLLosesItsToken() {
+        let url = "http://127.0.0.1:54545/d/\(token)/api/v2/stream/s/subtitles/1.ass"
+        XCTAssertEqual(PlaybackGatewayURL.redacted(url), "http://127.0.0.1:54545/d/<redacted>/api/v2/stream/s/subtitles/1.ass")
+        XCTAssertEqual(PlaybackGatewayURL.redacted("/api/v2/stream/s"), "/api/v2/stream/s")
+        XCTAssertEqual(PlaybackGatewayURL.redacted("https://silo.example/d/\(token)/x"), "https://silo.example/d/\(token)/x",
+                       "only a gateway URL holds a token")
+    }
+
+    func testADirectOnlyStopIsPassedOn() async throws {
+        let (plan, raw) = try decision()
+        do {
+            _ = try await PlaybackSessionBridge.openPlan(plan, raw: raw, owner: owner) { _, _ in throw DirectOnlyUnavailable() }
+            XCTFail("expected the stop")
+        } catch {
+            XCTAssertTrue(error is DirectOnlyUnavailable, "\(error)")
+        }
+    }
+
+    func testARegularPlanSurvivesAClientThatFailed() async throws {
+        let (plan, raw) = try decision()
+        let opened = try await PlaybackSessionBridge.openPlan(plan, raw: raw, owner: owner) { _, _ in
+            throw DirectConnectionsClosed()
+        }
+        XCTAssertEqual(opened.plan, plan)
+        XCTAssertNil(opened.route)
+    }
+
+    func testAPlanLeftOnTheAppsStackPlaysAsTheServerSentIt() async throws {
+        let (plan, raw) = try decision()
+        let route = route(gateway: false, transport: .regular)
+        let opened = try await PlaybackSessionBridge.openPlan(plan, raw: raw, owner: owner) { _, _ in
+            OpenedPlaybackPlan(plan: Data("ignored".utf8), route: route)
+        }
+        XCTAssertEqual(opened.plan, plan)
+        XCTAssertEqual(opened.route, route)
+    }
+
+    func testAGatewayPlanPlaysThePlanTheClientReturned() async throws {
+        let (plan, raw) = try decision()
+        let gatewayURL = "http://127.0.0.1:54545/d/\(token)/api/v2/stream/11111111-1111-4111-8111-111111111111"
+        let rewritten = Data(String(decoding: raw, as: UTF8.self)
+            .replacingOccurrences(of: "\"/api/v2/stream/11111111-1111-4111-8111-111111111111\"", with: "\"\(gatewayURL)\"").utf8)
+        let route = route(gateway: true, transport: .direct)
+        let opened = try await PlaybackSessionBridge.openPlan(plan, raw: raw, owner: owner) { received, _ in
+            XCTAssertEqual(received, raw, "the client gets the plan exactly as received")
+            return OpenedPlaybackPlan(plan: rewritten, route: route)
+        }
+        XCTAssertEqual(opened.plan.stream.url, gatewayURL)
+        XCTAssertEqual(opened.plan.planId, plan.planId)
+        XCTAssertEqual(opened.route, route)
+    }
+}

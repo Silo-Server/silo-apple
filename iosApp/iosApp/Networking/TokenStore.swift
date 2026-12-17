@@ -853,6 +853,9 @@ actor TokenStore {
             // Account refresh must not re-mirror a stale profile credential
             // during an in-progress profile transition.
             mirrorActiveAccessValueForExtension()
+            // The Direct gateway sends the account's token on media requests.
+            DirectConnections.accessTokenRefreshed(
+                accessValue, registryServerID: serverId, localAccountID: rotated.localAccountId)
             return true
         }
     }

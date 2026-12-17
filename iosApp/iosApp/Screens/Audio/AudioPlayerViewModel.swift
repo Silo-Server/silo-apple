@@ -962,8 +962,10 @@ final class AudioPlayerViewModel {
                 clientPlaybackContext: snapshot.context
             )
             // One identical resend after a transport failure: the server
-            // replays the attempt instead of starting it twice.
-            return (playbackAttemptId, authority, try await authority.start(request))
+            // replays the attempt instead of starting it twice. Audiobooks
+            // stay on the regular path.
+            return (playbackAttemptId, authority,
+                    try await authority.start(request, transport: .fixed(.regular)).decision)
         }
 
         switch response.validatedForApple() {

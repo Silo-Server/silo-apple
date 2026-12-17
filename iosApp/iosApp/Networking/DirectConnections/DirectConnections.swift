@@ -223,6 +223,93 @@ final class DirectConnections {
         }
     }
 
+    // MARK: - Playback
+
+    /// The coordinator that serves `owner`: the signed-in account's own,
+    /// never a temporary playback identity's, and not one that is being
+    /// signed out or waits to be closed after an account switch.
+    private func coordinator(serving owner: CapturedOrdinaryRequestAuth) -> DirectConnectionsCoordinator? {
+        guard owner.credentialOwner != .temporary, let coordinator,
+              coordinator.pair.registryServerID == owner.account.serverId,
+              coordinator.pair.localAccountID == owner.account.localAccountId,
+              coordinator.pair.baseURL.absoluteString == owner.account.serverURL else { return nil }
+        return coordinator
+    }
+
+    /// What a start or replan made as `owner` names as its transport. Call
+    /// it when the request body is encoded, not earlier, and send the same
+    /// answer again with an identical resend.
+    ///
+    /// With no Direct client for the account the answer is `.unspecified`:
+    /// the request names no transport, which is all an older server takes.
+    func transportAdvice(for owner: CapturedOrdinaryRequestAuth,
+                         choice: PlaybackTransportChoice) async -> PlaybackTransportAdvice {
+        guard let coordinator = coordinator(serving: owner) else { return .unspecified }
+        return await coordinator.transportAdvice(choice)
+    }
+
+    /// Opens the `playback_plan` of a start or replan response, exactly as
+    /// received. Nil when the account has no Direct client: the plan is then
+    /// played as it came. Throws ``PlaybackPlanNotRunnable`` for a Direct
+    /// plan the direct path cannot carry.
+    ///
+    /// `reopening` is for a plan the client listed after its gateway moved:
+    /// the open first waits a moment for the direct path to come back.
+    func openPlan(_ plan: Data, owner: CapturedOrdinaryRequestAuth,
+                  reopening: Bool = false) async throws -> OpenedPlaybackPlan? {
+        guard let coordinator = coordinator(serving: owner),
+              let opened = try await (reopening ? coordinator.reopenPlan(plan) : coordinator.openPlan(plan))
+        else { return nil }
+        // Before any player or log sees one of the plan's URLs.
+        PlaybackGatewayURL.hideTokens(opened.route.gatewayTokens)
+        return opened
+    }
+
+    /// Ends the open `route` names, once, from the player that opened it.
+    func closePlan(_ route: PlaybackPlanRoute) {
+        PlaybackGatewayURL.releaseTokens(route.gatewayTokens)
+        Task { await self.coordinator?.closePlan(route.id) }
+    }
+
+    /// Names the player that holds `route`'s plan. It is told of each action
+    /// the client raises for the plan until the route closes.
+    func setPlayer(of route: PlaybackPlanRoute, _ player: @escaping @MainActor (PlaybackPlanAction) -> Void) {
+        coordinator?.setPlayer(of: route.id, player)
+    }
+
+    /// Which plan plays while the app is in the background: `new` does from
+    /// now on, and `old` no longer does. Either may be nil.
+    func moveBackgroundMedia(from old: PlaybackPlanRoute?, to new: PlaybackPlanRoute?) {
+        Task { await self.coordinator?.moveBackgroundMedia(from: old?.id, to: new?.id) }
+    }
+
+    /// Rises each time the gateway routes took a new access token.
+    var authorizationGeneration: Int { coordinator?.authorizationGeneration ?? 0 }
+
+    /// Gives the gateway routes the account's access token as it is now, and
+    /// returns ``authorizationGeneration`` after that. A player whose media
+    /// request the server refused retries when the number has risen since it
+    /// loaded.
+    func refreshAuthorization() async -> Int {
+        await coordinator?.refreshAuthorization() ?? 0
+    }
+
+    /// The account got a new access token. Gateway routes send it on the
+    /// requests that start from now on.
+    func accessTokenRefreshed(_ bearer: String, registryServerID: String, localAccountID: String?) {
+        guard let coordinator, coordinator.pair.registryServerID == registryServerID,
+              coordinator.pair.localAccountID == localAccountID else { return }
+        Task { await coordinator.updateAuthorization(bearer: bearer) }
+    }
+
+    /// ``accessTokenRefreshed(_:registryServerID:localAccountID:)`` for the
+    /// token store, which is not on the main actor.
+    nonisolated static func accessTokenRefreshed(_ bearer: String, registryServerID: String, localAccountID: String?) {
+        Task { @MainActor in
+            shared.accessTokenRefreshed(bearer, registryServerID: registryServerID, localAccountID: localAccountID)
+        }
+    }
+
     // MARK: - Ending
 
     /// The account in use may have changed or signed out. Closes a client

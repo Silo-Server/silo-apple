@@ -27,6 +27,7 @@ struct APIv2PlaybackStartBody: Encodable {
     let watchPartyPreparation: WatchPartyPreparation?
     let bandwidthEstimateSource: String?
     let learnedLimit: String?
+    let mediaTransport: String?
 
     init(_ request: PlaybackV3StartRequest, installationID: String) {
         installationId = installationID
@@ -50,6 +51,7 @@ struct APIv2PlaybackStartBody: Encodable {
         clientPlaybackContext = request.clientPlaybackContext
         allowAlternateVersions = request.allowAlternateVersions
         watchPartyPreparation = request.watchPartyPreparation
+        mediaTransport = request.mediaTransport
         // Only the buffering-quality members the server accepts.
         let permitted = PlaybackV3BufferingQualityRequest.permittedMembers(
             clientFeatures: request.clientFeatures,
@@ -136,6 +138,7 @@ struct APIv2PlaybackPlan: Decodable {
     let availableQualities: [PlaybackV3AvailableQuality]
     let bandwidthLimit: PlaybackV3BandwidthLimit?
     let activeQuality: String?
+    let mediaTransport: String?
 
     func legacy() throws -> PlaybackV3Plan {
         PlaybackV3Plan(
@@ -162,7 +165,8 @@ struct APIv2PlaybackPlan: Decodable {
             subtitleFidelityPolicy: subtitleFidelityPolicy,
             availableQualities: availableQualities,
             bandwidthLimit: bandwidthLimit,
-            activeQuality: activeQuality)
+            activeQuality: activeQuality,
+            mediaTransport: mediaTransport)
     }
 }
 

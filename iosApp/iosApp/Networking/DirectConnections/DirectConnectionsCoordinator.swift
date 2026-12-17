@@ -44,6 +44,9 @@ final class DirectConnectionsCoordinator {
     /// failure. After the last, the next refetch the app makes satisfies the
     /// action.
     static let capabilityRetryDelays: [Duration] = [.seconds(5), .seconds(30)]
+    /// Reads media on the app's own stack: ``DirectConnectionsSample/take``.
+    typealias Sample = @Sendable (URLRequest, _ maxBytes: Int64, _ maxMilliseconds: Int64) async
+        -> DirectConnectionsSample.Result?
 
     let pair: Pair
     /// The newest status, for logs and for the screens that show the path.
@@ -58,6 +61,7 @@ final class DirectConnectionsCoordinator {
     /// in use is no longer this pair's, or when no profile is selected.
     private let currentAuth: @MainActor () async -> CapturedOrdinaryRequestAuth?
     private let sleep: @Sendable (Duration) async throws -> Void
+    private let sample: Sample
     private var observer: Task<Void, Never>?
     /// The actions already started, so a status change does not start one
     /// twice. An ID leaves when its action leaves the status.
@@ -66,6 +70,33 @@ final class DirectConnectionsCoordinator {
     private var answers: [String: Task<Void, Never>] = [:]
     /// An enrollment request was sent by this client.
     private var sentEnrollment = false
+    /// The engine has taken a ticket: the server enrolled this device, so it
+    /// is a server that knows `media_transport`. One that does not refuses a
+    /// start or replan that names it.
+    private var hasTicket = false
+    /// One plan open on this client.
+    private struct OpenPlan {
+        let route: SiloDirect.PlanRoute
+        /// The media URL and stream headers of the plan as the server sent
+        /// it: what a regular sample reads on the app's own stack.
+        let media: (url: String, headers: [String: String])?
+        /// The access token the gateway sends for the route now.
+        var bearer: String
+        /// The player that holds the plan, told of each action raised for it.
+        var player: (@MainActor (PlaybackPlanAction) -> Void)?
+    }
+
+    /// The plans open on this client, by the ID the app holds for each.
+    private var openPlans: [UUID: OpenPlan] = [:]
+    /// The plans a player was already told about, by action ID.
+    private var toldPlans: [String: Set<String>] = [:]
+    /// The plans of a `reopen_plans` action already declined, by action ID.
+    private var declinedPlans: [String: Set<String>] = [:]
+    /// The open plans that play while the app is in the background.
+    private var backgroundPlans: Set<UUID> = []
+    /// Rises each time the gateway routes took a new access token, so a
+    /// player whose media request was refused can tell whether to retry.
+    private(set) var authorizationGeneration = 0
     /// Sign-out has begun. Withdrawing the enrollment makes the engine ask to
     /// enroll again, and answering that would undo the withdrawal, so from
     /// here on no action is answered.
@@ -79,13 +110,15 @@ final class DirectConnectionsCoordinator {
         engine: any DirectConnectionsEngine,
         server: any DirectConnectionsServer,
         currentAuth: @escaping @MainActor () async -> CapturedOrdinaryRequestAuth?,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        sample: @escaping Sample = DirectConnectionsSample.take
     ) {
         self.pair = pair
         self.engine = engine
         self.server = server
         self.currentAuth = currentAuth
         self.sleep = sleep
+        self.sample = sample
         let statuses = engine.statuses()
         observer = Task { [weak self] in
             for await status in statuses {
@@ -120,6 +153,205 @@ final class DirectConnectionsCoordinator {
         await engine.noteIntent(intent)
     }
 
+    // MARK: - Plans
+
+    /// What a start or replan names as its transport, read when its body is
+    /// encoded.
+    func transportAdvice(_ choice: PlaybackTransportChoice) async -> PlaybackTransportAdvice {
+        guard !isClosed, !isEnding else { return .unspecified }
+        switch choice {
+        case .fixed(let transport):
+            return named(transport)
+        case .recovery(let planID, let current):
+            // Read from the engine: the status the stream delivered can
+            // trail it by a turn.
+            for action in await currentActions() {
+                switch action {
+                case .stopDirectOnly(let stop) where stop.planID == planID:
+                    return .stop
+                case .replan(let replan) where replan.planID == planID:
+                    return named(replan.mediaTransport == .direct ? .direct : .regular)
+                default:
+                    continue
+                }
+            }
+            return named(current)
+        case .advised:
+            do {
+                // On a Direct-only device this can wait for enrollment and a
+                // path. Cancelling the caller's task ends the wait.
+                let advice = try await engine.mediaTransport()
+                if advice.stop { return .stop }
+                if advice.mediaTransport == .direct { return .transport(.direct) }
+            } catch is CancellationError {
+                // The caller checks for cancellation and sends nothing.
+                return .unspecified
+            } catch {
+                Self.logger.notice("no transport advice: \(Self.describe(error), privacy: .public)")
+            }
+            return named(.regular)
+        }
+    }
+
+    /// The member is named only to a server known to take it. One that does
+    /// not know it refuses the whole request.
+    private func named(_ transport: PlaybackMediaTransport) -> PlaybackTransportAdvice {
+        hasTicket ? .transport(transport) : .unspecified
+    }
+
+    private func currentActions() async -> [SiloDirect.Action] {
+        (try? await engine.status())?.actions ?? status?.actions ?? []
+    }
+
+    /// Opens a plan as the server sent it, with the account's access token:
+    /// the gateway sends it on a Direct plan's media requests, so the player
+    /// attaches nothing to them. Nil when no session of the account can give
+    /// a token now.
+    ///
+    /// Throws ``PlaybackPlanNotRunnable`` for a Direct plan the direct path
+    /// cannot carry, and ``DirectOnlyUnavailable`` when the device is set to
+    /// Direct only.
+    func openPlan(_ plan: Data) async throws -> OpenedPlaybackPlan? {
+        guard !isClosed, !isEnding else { throw DirectConnectionsClosed() }
+        // The token now, not the one the playback session started with.
+        guard let bearer = await currentAuth()?.accessToken, !bearer.isEmpty else { return nil }
+        let facts = Self.facts(ofPlan: plan)
+        let route: SiloDirect.PlanRoute
+        do {
+            route = try await engine.openPlan(plan, authorization: MediaAuthorization(bearer: bearer))
+        } catch let error as SiloDirectError where error.code == .planNotRunnable {
+            throw await declineActions(ofUnopenedPlan: facts.planID)
+        }
+        let id = UUID()
+        openPlans[id] = OpenPlan(route: route, media: facts.media, bearer: bearer)
+        // A token that rotated while the plan opened missed this route.
+        if let current = await currentAuth()?.accessToken, !current.isEmpty, current != bearer {
+            await updateAuthorization(bearer: current)
+        }
+        guard openPlans[id] != nil else { throw DirectConnectionsClosed() }
+        Self.logger.info(
+            "plan opened: executor=\(route.executor.rawValue, privacy: .public) transport=\(route.mediaTransport.rawValue, privacy: .public)")
+        let usesGateway = route.executor == .gateway
+        return OpenedPlaybackPlan(plan: route.plan, route: PlaybackPlanRoute(
+            id: id, planID: route.planID, usesGateway: usesGateway,
+            mediaTransport: route.mediaTransport == .direct ? .direct : .regular,
+            requiresHTTP11: route.requireHTTP11,
+            gatewayTokens: usesGateway ? PlaybackGatewayURL.tokens(inPlan: route.plan) : []))
+    }
+
+    /// How long a plan listed for reopening waits here for the direct path
+    /// before it is opened. The engine starts again when the app returns to
+    /// the foreground, and an open of a listed plan waits for the path only
+    /// as long as the engine's own readiness budget, which a path that takes
+    /// about that long to set up misses. Waiting here first gives it twice
+    /// the time; a plan that still cannot open is replanned.
+    static let reopenPathWait: Duration = .seconds(3)
+
+    /// Opens again a plan the engine listed after the gateway moved
+    /// (`reopen_plans`), once the direct path is up or ``reopenPathWait`` has
+    /// passed.
+    func reopenPlan(_ plan: Data) async throws -> OpenedPlaybackPlan? {
+        let clock = ContinuousClock()
+        let deadline = clock.now + Self.reopenPathWait
+        while !isClosed, !isEnding, status?.path != .direct, clock.now < deadline {
+            guard (try? await sleep(.milliseconds(100))) != nil else { break }
+        }
+        return try await openPlan(plan)
+    }
+
+    /// A plan that did not open belongs to no route, and the engine has
+    /// already listed what to do about it. The caller does it (a regular
+    /// replan or start, or a stop), so that plan's actions are retired here,
+    /// unless an earlier open of the same plan is still held: its player
+    /// answers them. Returns the error that says which was asked.
+    private func declineActions(ofUnopenedPlan planID: String?) async -> Error {
+        var stops = false
+        for action in await currentActions() {
+            switch action {
+            case .replan(let replan) where replan.planID == planID && !holds(replan.planID):
+                break
+            case .stopDirectOnly(let stop) where stop.planID == planID:
+                stops = true
+                if holds(stop.planID) { continue }
+            default:
+                continue
+            }
+            try? await engine.dismissAction(action.id, planID: nil)
+        }
+        return stops ? DirectOnlyUnavailable() : PlaybackPlanNotRunnable()
+    }
+
+    private func holds(_ planID: String) -> Bool {
+        openPlans.values.contains { $0.route.planID == planID }
+    }
+
+    /// The ID, and the media URL and stream headers, of a plan as the server
+    /// sent it.
+    private nonisolated static func facts(
+        ofPlan plan: Data
+    ) -> (planID: String?, media: (url: String, headers: [String: String])?) {
+        guard let object = try? JSONSerialization.jsonObject(with: plan) as? [String: Any] else { return (nil, nil) }
+        let planID = object["plan_id"] as? String
+        guard let stream = object["stream"] as? [String: Any],
+              let url = stream["url"] as? String, !url.isEmpty else { return (planID, nil) }
+        return (planID, (url, stream["headers"] as? [String: String] ?? [:]))
+    }
+
+    /// Ends one open. The route's loopback URLs stop working at once.
+    func closePlan(_ id: UUID) async {
+        guard let open = openPlans.removeValue(forKey: id) else { return }
+        await moveBackgroundMedia(from: id, to: nil)
+        await engine.closePlan(open.route)
+        Self.logger.info("plan closed: executor=\(open.route.executor.rawValue, privacy: .public)")
+        // A plan listed for reopening that nobody holds any more is declined.
+        if !isClosed, !isEnding, let status { tellPlayers(status.actions) }
+    }
+
+    /// Names the player that holds an open plan. It is told of each action
+    /// the engine raises for the plan, once, starting with any that waits.
+    func setPlayer(of id: UUID, _ player: @escaping @MainActor (PlaybackPlanAction) -> Void) {
+        guard openPlans[id] != nil else { return }
+        openPlans[id]?.player = player
+        if let status { tellPlayers(status.actions) }
+    }
+
+    /// Which open plan plays while the app is in the background (audio, or
+    /// Picture in Picture): `new` does from now on and `old` no longer does.
+    /// The gateway stays up in the background only while a plan plays there,
+    /// so a player that moves from one plan to the next names both in one
+    /// call: the claim is never dropped in between.
+    func moveBackgroundMedia(from old: UUID?, to new: UUID?) async {
+        let claimed = !backgroundPlans.isEmpty
+        if let new, openPlans[new] != nil { backgroundPlans.insert(new) }
+        if let old, old != new { backgroundPlans.remove(old) }
+        if claimed != !backgroundPlans.isEmpty { await engine.setBackgroundMedia(!claimed) }
+    }
+
+    /// The account's access token was refreshed: every gateway route sends
+    /// the new one on the requests that start from now on.
+    func updateAuthorization(bearer: String) async {
+        var changed = false
+        for (id, open) in openPlans where open.route.executor == .gateway && open.bearer != bearer {
+            do {
+                try await engine.updateAuthorization(open.route, MediaAuthorization(bearer: bearer))
+                openPlans[id]?.bearer = bearer
+                changed = true
+            } catch {
+                // `stale`: a newer open replaced the route, or it has ended.
+            }
+        }
+        if changed { authorizationGeneration += 1 }
+    }
+
+    /// Gives the gateway routes the account's token as it is now, and
+    /// returns ``authorizationGeneration`` after that.
+    func refreshAuthorization() async -> Int {
+        if let bearer = await currentAuth()?.accessToken, !bearer.isEmpty {
+            await updateAuthorization(bearer: bearer)
+        }
+        return authorizationGeneration
+    }
+
     // MARK: - Status
 
     private func apply(_ status: SiloDirect.Status) {
@@ -128,19 +360,58 @@ final class DirectConnectionsCoordinator {
             Self.logger.info("status: \(Self.summary(of: status), privacy: .public)")
         }
         self.status = status
-        startedActions.formIntersection(status.actions.map(\.id))
+        let current = Set(status.actions.map(\.id))
+        startedActions.formIntersection(current)
+        toldPlans = toldPlans.filter { current.contains($0.key) }
+        declinedPlans = declinedPlans.filter { current.contains($0.key) }
         for action in status.actions where !startedActions.contains(action.id) {
             switch action {
             case .enroll(let enroll):
                 start(action.id) { await self.answer(enroll) }
             case .refreshCapability(let refresh):
                 start(action.id) { await self.answer(refresh) }
+            case .regularSample(let sample):
+                start(action.id) { await self.answer(sample) }
             default:
-                // The plan actions belong to open plans, and this client
-                // opens none yet. A type a later bundle adds is skipped.
+                // The plan actions go to the players below. A type a later
+                // bundle adds is skipped.
                 continue
             }
         }
+        tellPlayers(status.actions)
+    }
+
+    /// Hands each plan action to the player that holds its plan, once. An
+    /// action whose plan has no player yet waits for ``setPlayer(of:_:)``.
+    private func tellPlayers(_ actions: [SiloDirect.Action]) {
+        for action in actions {
+            switch action {
+            case .replan(let replan):
+                tellPlayer(of: replan.planID, .replan, for: action.id)
+            case .stopDirectOnly(let stop):
+                tellPlayer(of: stop.planID, .stop, for: action.id)
+            case .reopenPlans(let reopen):
+                for planID in reopen.planIDs {
+                    if holds(planID) {
+                        tellPlayer(of: planID, .reopen, for: action.id)
+                    } else if declinedPlans[action.id, default: []].insert(planID).inserted {
+                        // Its player closed it, while the app was away or
+                        // after it was told: nothing resumes it.
+                        Task { try? await self.engine.dismissAction(action.id, planID: planID) }
+                    }
+                }
+            default:
+                continue
+            }
+        }
+    }
+
+    private func tellPlayer(of planID: String, _ action: PlaybackPlanAction, for actionID: String) {
+        guard toldPlans[actionID]?.contains(planID) != true,
+              let player = openPlans.values.first(where: { $0.route.planID == planID && $0.player != nil })?.player
+        else { return }
+        toldPlans[actionID, default: []].insert(planID)
+        player(action)
     }
 
     /// Starts the answer to an action once, and keeps it so sign-out can end
@@ -213,6 +484,7 @@ final class DirectConnectionsCoordinator {
             try await engine.setTicket(
                 enrollID: action.enrollID, ticket: enrollment.ticket,
                 expiresAtUnixMs: Int64((enrollment.expiresAt.timeIntervalSince1970 * 1000).rounded(.down)))
+            hasTicket = true
             Self.logger.info("enrolled")
         } catch let error as SiloDirectError where error.code == .stale || error.code == .closed {
             // A newer enroll action replaced this one, or the client closed:
@@ -255,6 +527,58 @@ final class DirectConnectionsCoordinator {
             Self.logger.notice("capability not fetched: \(Self.describe(error), privacy: .public)")
             return false
         }
+    }
+
+    /// A Direct play runs slower than its plan needs: reads the same media
+    /// once on the app's own stack, and gives the engine the result to
+    /// compare. A read that measured nothing is reported as failed, never as
+    /// a number.
+    private func answer(_ action: SiloDirect.RegularSample) async {
+        let reading = await regularReading(for: action)
+        do {
+            if let reading {
+                try await engine.recordReading(reading)
+            } else {
+                try await engine.sampleFailed(sampleID: action.sampleID)
+            }
+        } catch {
+            // `stale`: the sample was retired, as by a network change.
+        }
+    }
+
+    private func regularReading(for action: SiloDirect.RegularSample) async -> SiloDirect.Reading? {
+        guard !isEnding, let media = openPlans.values.first(where: { $0.route.planID == action.planID })?.media,
+              let auth = await currentAuth(),
+              // The plan's media on the saved address, with what a regular
+              // media request carries. Never the gateway.
+              let stream = StreamRequest.resolve(
+                  rawURL: media.url, serverURL: auth.account.serverURL, additionalHeaders: media.headers,
+                  accessToken: auth.accessToken, requiresHeaderAuthenticatedMedia: true, capturedAuth: auth),
+              !PlaybackGatewayURL.isGateway(stream.url) else { return nil }
+        var request = URLRequest(url: stream.url)
+        AppleDeviceIdentity.current.applyHeaders(to: &request)
+        for (field, value) in stream.headers { request.setValue(value, forHTTPHeaderField: field) }
+        guard let result = await sample(request, action.maxBytes, action.maxMs),
+              // The engine never moves a play to a regular path that is QUIC
+              // too, so a reading whose protocol is unknown is no reading.
+              let httpProtocol = Self.httpProtocol(result.networkProtocol) else { return nil }
+        return SiloDirect.Reading(
+            transport: .regular, kbps: result.bytes * 8 / result.milliseconds, bytes: result.bytes,
+            ms: result.milliseconds,
+            startedUnixMs: Int64((result.startedAt.timeIntervalSince1970 * 1000).rounded(.down)),
+            lanes: 1, source: .sample, httpProtocol: httpProtocol,
+            lowerBound: result.endedAtTimeLimit, sampleID: action.sampleID)
+    }
+
+    /// URLSession's name for the negotiated protocol as the reading's value,
+    /// or nil for one it does not name or this code does not know. Apple's
+    /// stack cannot be pinned to a protocol, so the reading says which it got.
+    nonisolated static func httpProtocol(_ name: String?) -> SiloDirect.Reading.HTTPProtocol? {
+        guard let name = name?.lowercased() else { return nil }
+        if name == "h3" || name.hasPrefix("h3-") { return .h3 }
+        if name == "h2" { return .h2 }
+        if name == "http/1.1" || name == "http/1.0" { return .h1 }
+        return nil
     }
 
     // MARK: - Ending
@@ -308,6 +632,8 @@ final class DirectConnectionsCoordinator {
         observer = nil
         for answer in answers.values { answer.cancel() }
         answers.removeAll()
+        openPlans.removeAll()
+        backgroundPlans.removeAll()
         await engine.close()
         Self.logger.info("closed")
     }
