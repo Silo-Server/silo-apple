@@ -1525,11 +1525,13 @@ final class PlayerSettings {
         await refreshFromServer()
     }
 
-    /// Normalizes a legacy partially-overridden state (where an older build
-    /// overrode only appearance or only brightness on this device) before an
-    /// Settings or player edit, so all controls use the displayed scope.
+    /// Older clients could override only one part of subtitle display.
+    /// A new edit keeps the other fields on this device too.
     private func ensureUnifiedSubtitleDeviceOverrideIfPartiallyActive() {
         guard subtitleUsesDeviceOverride else { return }
+        if !deviceOverriddenKeys.contains(.subtitleSyncMs), serverAcceptsProfileScope(for: .subtitleSyncMs) {
+            enqueueDeviceValue(.subtitleSyncMs, value: .int(subtitleSyncMs))
+        }
         if !subtitleUsesDeviceAppearanceOverride {
             let current = inheritedSubtitleAppearance.sanitized()
             deviceSubtitleAppearance = current
@@ -1588,7 +1590,7 @@ final class PlayerSettings {
             return false
         }
         defaults.set(true, forKey: doneKey)
-        guard !subtitleUsesDeviceAppearanceOverride,
+        guard !subtitleUsesDeviceOverride,
               deviceOverriddenKeys.contains(.subtitleSyncMs) else {
             return false
         }

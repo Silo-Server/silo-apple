@@ -351,6 +351,19 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertTrue(harness.settings.autoSkipRecap)
     }
 
+    func testBrightnessOverrideProtectsTheDeviceDelayDuringMigration() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [
+            .init(key: SettingKey.playbackSubtitleBrightness.rawValue, value: ["hdr": 60],
+                  source: .scope(.profileDevice), scope: .profileDevice),
+            .init(key: SettingKey.playerSubtitleSyncMs.rawValue, value: .int(250),
+                  source: .scope(.profileDevice), scope: .profileDevice),
+        ]
+        await harness.settings.refreshFromServer()
+        XCTAssertFalse(harness.transport.deletes().contains(.playerSubtitleSyncMs))
+        XCTAssertEqual(harness.settings.subtitleSyncMs, 250)
+    }
+
     func testEditsFromPlayerRespectABrightnessOnlyDeviceOverride() async throws {
         let harness = try PlayerSettingsHarness()
         harness.transport.effective = [.init(
@@ -443,6 +456,13 @@ final class SettingsRedesignTests: XCTestCase {
         )
         await preferences.refresh()
         XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
+
+        await transport.fail(.deletes, with: .api(.server(status: 403, code: "forbidden", message: nil)), times: 1)
+        preferences.setPosterSize(.standard)
+        await preferences.waitForPendingSaves()
+        XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
+        XCTAssertEqual(preferences.cardPresentation.posterSize, .compact)
+        XCTAssertNotNil(preferences.syncErrorMessage)
 
         preferences.setPosterSize(.large)
         await preferences.waitForPendingSaves()

@@ -76,6 +76,10 @@ final class SiloProfileSettingsTransport: ProfileSettingsTransport {
         profileId: String?,
         requestIdentity: HTTPRequestIdentity?
     ) async throws {
+        if key == ProfileSettingKeys.subtitleLanguage || key == ProfileSettingKeys.subtitleMode
+            || key == ProfileSettingKeys.showForcedSubtitles {
+            guard requestIdentity != nil else { throw SettingsAPIError.ownerChanged }
+        }
         try await api.putValue(
             key: key,
             scope: .profile,

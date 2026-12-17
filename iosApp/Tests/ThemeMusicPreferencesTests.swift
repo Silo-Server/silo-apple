@@ -125,6 +125,19 @@ extension ThemeMusicPreferencesTests {
         await store.waitForPendingWrites()
     }
 
+    func testOlderModeFailureDoesNotRollBackANewerSelectionWhenReadFails() async {
+        let store = makeStore()
+        await store.refresh()
+        transport.failNextPut = true
+        transport.failReads = true
+        store.setMode(.once)
+        store.setMode(.loop)
+        await store.waitForPendingWrites()
+        XCTAssertEqual(store.mode, .loop)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(transport.stored[.uiThemeMusicLoop]?.value, true)
+    }
+
     func testSetModeFailingEnabledStepSkipsLoopReconcilesServerAndPreservesError() async {
         let store = makeStore()
         await store.refresh()
@@ -174,6 +187,8 @@ final class FakeThemeMusicTransport: ScopedSettingTransport, @unchecked Sendable
 
     var manifestRevision = 18
     var stored: [SettingKey: (value: Bool, source: String)] = [:]
+    var failNextPut = false
+    var failReads = false
     var putError: Error?
     var putErrorByKey: [SettingKey: Error] = [:]
     /// Holds the next write until opened, so a test can switch profiles meanwhile.
@@ -194,6 +209,7 @@ final class FakeThemeMusicTransport: ScopedSettingTransport, @unchecked Sendable
 
     nonisolated func effectiveValues(keys: [SettingKey], requestIdentity: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse {
         try await MainActor.run {
+            if failReads { throw URLError(.notConnectedToInternet) }
             effectiveReads += 1
             requestedKeys = keys
             let rows: [[String: Any]] = keys.map { key in
@@ -218,6 +234,10 @@ final class FakeThemeMusicTransport: ScopedSettingTransport, @unchecked Sendable
         try await MainActor.run {
             guard case .bool(let flag) = value else { return XCTFail("unexpected value \(value)") }
             writes.append(Write(key: key, scope: scope.scope, value: flag))
+            if failNextPut {
+                failNextPut = false
+                throw URLError(.timedOut)
+            }
             if let error = putErrorByKey[key] ?? putError { throw error }
             stored[key] = (flag, scope.scope == .profile ? "profile" : "profile_device")
         }

@@ -264,24 +264,15 @@ final class ThemeMusicPreferences {
         pendingWrites[identity.profileKey, default: 0] -= 1
         guard requestIdentity() == identity, loadedIdentity == identity else { return }
 
-        let failureMessage = firstError.map { Self.writeFailureMessage(for: $0) }
-        if let failureMessage {
-            setting = confirmed
-            errorMessage = failureMessage
-        }
-
-        // Wait until the last queued operation finishes before reconciling
-        // against the server's effective values.
+        // A later selection owns both the optimistic value and its error,
+        // even if the final read is unavailable.
         guard pendingWrites[identity.profileKey, default: 0] == 0 else { return }
-        refreshSequence += 1
-        await read(
-            identity: identity,
-            sequence: refreshSequence,
-            preservingError: failureMessage != nil
-        )
-        if let failureMessage, requestIdentity() == identity, loadedIdentity == identity {
-            errorMessage = failureMessage
+        if let firstError {
+            setting = confirmed
+            errorMessage = Self.writeFailureMessage(for: firstError)
         }
+        refreshSequence += 1
+        await read(identity: identity, sequence: refreshSequence, preservingError: firstError != nil)
     }
 
     private func perform(key: SettingKey, value: Bool, identity: HTTPRequestIdentity) async {

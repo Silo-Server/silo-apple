@@ -662,6 +662,19 @@ final class UICustomizationPreferences {
                         }
                     case .release:
                         pendingDeletes.removeValue(forKey: identity)
+                        if scope.scope == .profileDevice {
+                            // The refused clear leaves the old device value in
+                            // front of the new family choice. Keep its source
+                            // even when this read fails so the next edit retries.
+                            storedCardPresentationSource = .scope(.profileDevice)
+                            saveCache(for: context.cacheKey)
+                            let revision = localMutationRevision
+                            let response = try? await transport.effectiveValues(
+                                keys: [key], requestIdentity: context.requestIdentity
+                            )
+                            guard contextIsCurrent(context), localMutationRevision == revision else { return }
+                            if let row = response?.byKey[key] { applyEffectiveValue(row, for: key) }
+                        }
                         saveCache(for: context.cacheKey)
                     case .ownerChanged, .waitForCondition:
                         break
