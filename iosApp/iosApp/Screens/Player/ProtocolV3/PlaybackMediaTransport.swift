@@ -39,9 +39,15 @@ enum PlaybackTransportAdvice: Equatable, Sendable {
 
 /// How a start or replan gets its transport.
 enum PlaybackTransportChoice: Equatable, Sendable {
-    /// Ask the Direct connections client now. For a start, and for a replan
-    /// the viewer asked for (a track, a quality or an output).
+    /// Ask the Direct connections client now, for a start. On an Automatic
+    /// device a start whose direct path is still coming up waits for it, a
+    /// bounded time (``DirectConnectionsCoordinator/startPathWait``).
     case advised
+    /// Ask the Direct connections client now and take its answer as it is,
+    /// for a replan the viewer asked for (a track, a quality or an output).
+    /// It moves the play onto the direct path when that is up, and holds a
+    /// playing stream for no path that is not.
+    case advisedNow
     /// Send this one where the server takes the member. For playback that
     /// never takes the direct path: an audiobook, a Watch Party, a receiver.
     case fixed(PlaybackMediaTransport)
@@ -128,13 +134,14 @@ extension PlaybackTransportChoice {
     }
 
     /// The transport of a replan. One the viewer asked for (a track, a
-    /// quality, an output) reads it afresh, as the `start` does. One the app
-    /// starts itself gets nil and keeps the transport of the plan it
-    /// replaces (``recovery(planID:current:)``). A Watch Party's names the
-    /// regular path outright: a recovery on a Direct-only device asks for
-    /// the direct path, and a party's media never takes it.
+    /// quality, an output) reads it afresh, as the `start` does, without the
+    /// start's wait for a path (``advisedNow``). One the app starts itself
+    /// gets nil and keeps the transport of the plan it replaces
+    /// (``recovery(planID:current:)``). A Watch Party's names the regular
+    /// path outright: a recovery on a Direct-only device asks for the direct
+    /// path, and a party's media never takes it.
     static func forReplan(viewerAsked: Bool, watchParty: Bool, start: Self) -> Self? {
-        if viewerAsked { return start }
+        if viewerAsked { return start == .advised ? .advisedNow : start }
         return watchParty ? .fixed(.regular) : nil
     }
 }

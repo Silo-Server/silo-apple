@@ -368,7 +368,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
                      "the plan's own transport")
         XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: true, start: .fixed(.regular)),
                        .fixed(.regular))
-        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: .advised), .advised)
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: .advised),
+                       .advisedNow, "asked afresh, without the start's wait for a path")
         XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: true, start: .fixed(.regular)),
                        .fixed(.regular))
     }

@@ -5,13 +5,23 @@ import XCTest
 // MARK: - Fixtures
 
 /// A status as the bundle publishes it, decoded from the contract's JSON.
-private func status(_ generation: Int = 1, reason: String = "not_enrolled", actions: [String] = []) -> SiloDirect.Status {
+private func status(_ generation: Int = 1, reason: String = "not_enrolled", actions: [String] = [],
+                    engine: String = "starting", facts: [String] = [], lowPower: Bool = false,
+                    path: String = "regular") -> SiloDirect.Status {
     let json = """
-    {"generation":\(generation),"engine":"starting","path":"regular","advice":"regular",\
-    "advice_reason":"\(reason)","facts":[],"low_power":false,"actions":[\(actions.joined(separator: ","))]}
+    {"generation":\(generation),"engine":"\(engine)","path":"\(path)","advice":"regular",\
+    "advice_reason":"\(reason)","facts":[\(facts.map { "\"\($0)\"" }.joined(separator: ","))],\
+    "low_power":\(lowPower),"actions":[\(actions.joined(separator: ","))]}
     """
     return try! JSONDecoder().decode(SiloDirect.Status.self, from: Data(json.utf8))
 }
+
+/// What `mediaTransport()` answers on an Automatic device with no path.
+private func regularAdvice(_ reason: String = "path_unconfirmed") -> String {
+    #"{"media_transport":"regular","reason":"\#(reason)","stop":false}"#
+}
+
+private let directAdvice = #"{"media_transport":"direct","reason":"","stop":false}"#
 
 /// A status with the direct path up.
 private func directStatus(_ generation: Int) -> SiloDirect.Status {
@@ -165,9 +175,12 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
     func status() async throws -> SiloDirect.Status { lock.withLock { latest } ?? defaultStatus }
 
     var adviceError: Error?
+    /// Runs inside `mediaTransport()` before it answers.
+    var duringTransport: (@Sendable () async -> Void)?
 
     func mediaTransport() async throws -> SiloDirect.TransportAdvice {
         log.add("\(name).transport")
+        await lock.withLock { duringTransport }?()
         if let error = lock.withLock({ adviceError }) { throw error }
         return try JSONDecoder().decode(SiloDirect.TransportAdvice.self, from: Data(lock.withLock { advice }.utf8))
     }
@@ -300,7 +313,10 @@ final class DirectConnectionsCoordinatorTests: XCTestCase {
         coordinator = DirectConnectionsCoordinator(
             pair: pair(), engine: engine, server: server,
             currentAuth: { [unowned self] in self.session },
-            sleep: { [unowned self] delay in try await self.sleep(delay) })
+            sleep: { [unowned self] delay in try await self.sleep(delay) },
+            // A start's wait for the path has its own tests
+            // (``DirectConnectionsStartTests``).
+            startPathWait: .zero)
     }
 
     /// Records the wait, then waits until cancelled, or returns at once
@@ -619,6 +635,9 @@ final class DirectConnectionsTests: XCTestCase {
             },
             localRouteActive: { [unowned self] registryServerID in self.localRoute && registryServerID == "registry-1" }
         )
+        // The tests of a start's wait and of the engine's lifetime set these.
+        environment.startPathWait = .zero
+        environment.engineRenewal = nil
         direct = DirectConnections(environment: environment)
     }
 
@@ -1158,10 +1177,177 @@ extension DirectConnectionsTests {
         XCTAssertEqual(server.calls, [])
     }
 
-    func testAnAutomaticAccountWithoutAClientNamesNoTransportAndWaitsForNone() async {
+    /// Automatic takes the direct path whenever there is one, so a start
+    /// made while the app is still opening waits for the client its first
+    /// capability read makes.
+    func testAnAutomaticStartMadeBeforeTheFirstReadEndsWaitsForItsClient() async {
+        engineAdvice = directAdvice
+        server.holdsDocuments = true
+        let direct = direct!
+        let refresh = Task { await direct.refresh(reason: "session_hydrate") }
+        await settled({ self.server.calls == ["capability"] }, "the app's own read is in flight")
+
+        let answered = Answered()
+        let asked = Task {
+            let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+            answered.isSet = true
+            return advice
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(answered.isSet, "the start is not answered before the client exists")
+        server.release()
+        let advice = await asked.value
+        await refresh.value
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(server.calls, ["capability"], "the read in flight made the client: no second one")
+    }
+
+    /// A start can come before the app has read anything, as one a deep
+    /// link or another device begins: it makes the first read itself.
+    func testAnAutomaticStartWithNoReadYetMakesTheFirst() async {
+        engineAdvice = directAdvice
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(server.calls, ["capability"])
+    }
+
+    /// A server without Direct connections leaves no client. Its starts
+    /// wait for nothing and read nothing again.
+    func testAnAutomaticStartAfterAReadThatLeftNoClientWaitsForNothing() async {
+        server.documents = [.failure(APIv2Error.serverUpdateRequired)]
+        await direct.refresh(reason: "session_hydrate")
+        XCTAssertNil(direct.coordinator)
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .unspecified)
+        XCTAssertEqual(server.calls, ["capability"], "no second read")
+    }
+
+    /// The read in flight leaves no client: the start that waited behind it
+    /// makes no read of its own.
+    func testAnAutomaticStartBehindAReadThatLeavesNoClientReadsNothingAgain() async {
+        server.holdsDocuments = true
+        server.documents = [.failure(APIv2Error.serverUpdateRequired)]
+        let direct = direct!
+        let refresh = Task { await direct.refresh(reason: "session_hydrate") }
+        await settled({ self.server.calls == ["capability"] }, "the app's own read is in flight")
+        let answered = Answered()
+        let asked = Task {
+            let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+            answered.isSet = true
+            return advice
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(answered.isSet, "the start waits behind the read")
+        server.release()
+        let advice = await asked.value
+        await refresh.value
+        XCTAssertEqual(advice, .unspecified)
+        XCTAssertEqual(server.calls, ["capability"])
+    }
+
+    /// Signing out ends what was read for the account. Signed in again, it
+    /// has its first read to make, and a start waits for it.
+    func testAnAccountSignedInAgainHasItsFirstReadToMake() async {
+        engineAdvice = directAdvice
+        await direct.refresh(reason: "session_hydrate")
+        let signedIn = resolution
+        resolution = .signedOut
+        await direct.refresh(reason: "signed_out")
+        XCTAssertNil(direct.coordinator)
+
+        resolution = signedIn
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(server.calls, ["capability", "capability"], "the start made the new sign-in's first read")
+    }
+
+    /// Nothing takes the direct path while the Local route is in use, and
+    /// the client hears of the route on a queued turn. An Automatic start
+    /// tells it first.
+    func testAnAutomaticStartOnTheLocalRouteTellsTheClientFirst() async {
+        await direct.refresh(reason: "session_hydrate")
+        localRoute = true
+        _ = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(Array(engines[0].calls.suffix(2)), ["local true", "transport"])
+    }
+
+    /// A start can wait some seconds for its answer. A Local route that
+    /// came into use meanwhile keeps it off the direct path.
+    func testALocalRouteThatCameUpWhileAStartWasAdvisedKeepsItOffTheDirectPath() async {
+        engineAdvice = directAdvice
+        await direct.refresh(reason: "session_hydrate")
+        let engine = engines[0]
+        engine.duringTransport = { [unowned self] in await MainActor.run { self.localRoute = true } }
+        // The bundle advises the regular path once it knows of the route.
+        engine.duringLocalRoute = { active in
+            if active { engine.advice = regularAdvice("local_route") }
+        }
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .unspecified, "not the direct path")
+        XCTAssertEqual(Array(engine.calls.suffix(3)), ["transport", "local true", "transport"])
+    }
+
+    /// On the Local route nothing takes the direct path, so no client is
+    /// waited for there.
+    func testAnAutomaticStartOnTheLocalRouteWaitsForNoClient() async {
+        localRoute = true
         let advice = await direct.transportAdvice(for: auth(), choice: .advised)
         XCTAssertEqual(advice, .unspecified)
         XCTAssertEqual(server.calls, [])
+    }
+
+    /// A search that found nothing stands through a capability read under
+    /// the same profile, and another profile gives the engine its time
+    /// again.
+    func testAnotherProfileGivesTheEngineItsTimeAgain() async {
+        environment.startPathWait = .milliseconds(150)
+        direct = DirectConnections(environment: environment)
+        await direct.refresh(reason: "session_hydrate")
+        func waits() -> Int { engines[0].calls.filter { $0 == "intent play" }.count }
+
+        _ = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(waits(), 1, "the start waited for the path")
+        _ = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(waits(), 1, "the engine has had its time")
+
+        await direct.refresh(reason: "foreground_refresh")
+        _ = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(waits(), 1, "a read that changed nothing leaves that standing")
+
+        var other = auth()
+        other = CapturedOrdinaryRequestAuth(
+            account: other.account, credentialOwner: other.credentialOwner,
+            accessToken: other.accessToken, profileId: "p-2", profileToken: nil)
+        resolution = .identified(pair(), auth: other)
+        await direct.refresh(reason: "profile_selected")
+        _ = await direct.transportAdvice(for: other, choice: .advised)
+        XCTAssertEqual(waits(), 2)
+    }
+
+    /// Only a start waits for a client. A replan the viewer asked for holds
+    /// a playing stream for nothing.
+    func testAReplanTheViewerAskedForWaitsForNoClient() async {
+        let advice = await direct.transportAdvice(for: auth(), choice: .advisedNow)
+        XCTAssertEqual(advice, .unspecified)
+        XCTAssertEqual(server.calls, [])
+    }
+
+    /// A capability read is made when the app opens or returns to the
+    /// foreground. The engine is brought up then, ahead of the first play.
+    func testACapabilityReadBringsTheEngineUp() async {
+        environment.engineRenewal = .seconds(3_600)
+        direct = DirectConnections(environment: environment)
+        await direct.refresh(reason: "session_hydrate")
+        XCTAssertFalse(engines[0].calls.contains { $0.hasPrefix("intent") }, "the client has said nothing of Direct yet")
+        engines[0].publish(status(1, reason: "path_unconfirmed"))
+        await settled({ self.engines[0].calls.suffix(2) == ["intent detail", "intent play"] }, "Direct is usable: the engine is woken")
+
+        await direct.refresh(reason: "foreground_refresh")
+        XCTAssertEqual(Array(engines[0].calls.suffix(3)),
+                       [#"capability {"state":"available"}"#, "intent detail", "intent play"])
+        // Closing the client ends the round it keeps.
+        resolution = .signedOut
+        await direct.refresh(reason: "signed_out")
     }
 
     /// Playback that never takes the direct path asks nothing of a client.
@@ -1335,7 +1521,8 @@ final class DirectConnectionsPlanTests: XCTestCase {
             sleep: { [unowned self] delay in try await self.nap(delay) },
             sample: { [unowned self] request, maxBytes, maxMilliseconds in
                 await self.read(request, maxBytes: maxBytes, maxMilliseconds: maxMilliseconds)
-            })
+            },
+            startPathWait: .zero)
     }
 
     /// A short wait (the reopen's poll) passes at once and is counted; a
@@ -1919,5 +2106,532 @@ final class DirectConnectionsPlanTests: XCTestCase {
         let changed = await coordinator.refreshAuthorization()
         XCTAssertEqual(changed, 1)
         XCTAssertEqual(engine.calls.filter { $0.hasPrefix("authorization") }, ["authorization handle-1"])
+    }
+}
+
+// MARK: - Direct by default
+
+/// A clock a test moves: the coordinator's polls for the path advance it.
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = SuspendingClock().now
+
+    var now: SuspendingClock.Instant { lock.withLock { instant } }
+    func advance(_ duration: Duration) { lock.withLock { instant += duration } }
+}
+
+/// Automatic means the direct path whenever there is one: a start waits for
+/// a path that is still coming up, and the engine is kept up so that it
+/// seldom has to.
+@MainActor
+final class DirectConnectionsStartTests: XCTestCase {
+    private static let wait: Duration = .seconds(8)
+
+    private var log: CallLog!
+    private var engine: FakeEngine!
+    private var server: FakeServer!
+    private var session: CapturedOrdinaryRequestAuth?
+    private var clock: TestClock!
+    /// The polls for the path a start made.
+    private var naps = 0
+    private var onNap: (() -> Void)?
+    /// The keep-warm rounds that began to wait for their next turn, and
+    /// what lets one take it.
+    private var roundsWaiting = 0
+    private var turns: AsyncStream<Void>!
+    private var nextTurn: AsyncStream<Void>.Continuation!
+    private var appIsActive = true
+    private var inBackground = false
+    private var coordinator: DirectConnectionsCoordinator!
+
+    override func setUp() async throws {
+        log = CallLog()
+        engine = FakeEngine(log: log)
+        server = FakeServer(log: log)
+        session = auth()
+        clock = TestClock()
+        naps = 0
+        onNap = nil
+        roundsWaiting = 0
+        (turns, nextTurn) = AsyncStream.makeStream(of: Void.self)
+        appIsActive = true
+        inBackground = false
+        make()
+    }
+
+    override func tearDown() async throws {
+        await coordinator.close()
+    }
+
+    private func make(keepsWarm: Bool = false) {
+        let clock = clock!
+        coordinator = DirectConnectionsCoordinator(
+            pair: pair(), engine: engine, server: server,
+            currentAuth: { [unowned self] in self.session },
+            sleep: { [unowned self] delay in try await self.sleep(delay) },
+            now: { clock.now },
+            startPathWait: Self.wait,
+            engineRenewal: keepsWarm ? DirectEngineLifetime.renewal : nil,
+            appIsActive: { [unowned self] in self.appIsActive },
+            appIsInBackground: { [unowned self] in self.inBackground })
+    }
+
+    /// A poll for the path passes at once and moves the clock. A keep-warm
+    /// round waits until the test gives it a turn.
+    private func sleep(_ delay: Duration) async throws {
+        try Task.checkCancellation()
+        guard delay < .seconds(1) else {
+            roundsWaiting += 1
+            for await _ in turns { break }
+            return try Task.checkCancellation()
+        }
+        naps += 1
+        clock.advance(delay)
+        onNap?()
+        await Task.yield()
+    }
+
+    private func settled(_ condition: @escaping @MainActor () -> Bool, _ message: String,
+                         file: StaticString = #filePath, line: UInt = #line) async {
+        let met = await eventually { await condition() }
+        XCTAssertTrue(met, message, file: file, line: line)
+    }
+
+    /// The device is enrolled, so a transport is named, and the engine
+    /// looks for a path it has not found: what a start in the first seconds
+    /// after the app opens meets.
+    private func lookForThePath(_ generation: Int = 2) async {
+        engine.publish(status(actions: [enrollAction()]))
+        await settled({ self.engine.calls.contains { $0.hasPrefix("ticket") } }, "the device enrolls")
+        engine.advice = regularAdvice()
+        engine.publish(status(generation, reason: "path_unconfirmed"))
+        await settled({ self.coordinator.status?.generation == Int64(generation) }, "the status is read")
+    }
+
+    private var asksAndWakes: [String] { engine.calls.filter { $0 == "transport" || $0.hasPrefix("intent") } }
+
+    // MARK: The wait of a start
+
+    func testAnAutomaticStartWaitsForThePathThatIsComingUp() async {
+        await lookForThePath()
+        onNap = { [unowned self] in
+            // The path comes up during the third poll.
+            guard self.naps == 3 else { return }
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(3))
+        }
+        let began = clock.now
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(clock.now - began, .milliseconds(300), "it went out as soon as the path was up")
+        XCTAssertEqual(asksAndWakes, ["transport", "intent play", "transport"],
+                       "asked, woke the engine for the play, and asked again once the path was up")
+    }
+
+    /// Enrollment is part of coming up: a device the server has not
+    /// enrolled yet is waited for too.
+    func testAStartWaitsForADeviceThatIsStillEnrolling() async {
+        onNap = { [unowned self] in
+            guard self.naps == 5 else { return }
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(2))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(naps, 5)
+    }
+
+    func testAStartThatFindsNoPathInTimeTakesTheRegularPathAndTheNextDoesNotWait() async {
+        await lookForThePath()
+        let began = clock.now
+        let first = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(first, .transport(.regular))
+        XCTAssertEqual(clock.now - began, Self.wait)
+
+        naps = 0
+        let second = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(second, .transport(.regular))
+        XCTAssertEqual(naps, 0, "the engine has had its time: nothing is waited for again")
+        XCTAssertEqual(engine.calls.filter { $0 == "intent play" }.count, 1)
+    }
+
+    /// The engine gets the wait once, from when it began to look. A start
+    /// waits out what is left of it.
+    func testTheWaitCountsFromWhenTheEngineBeganToLook() async {
+        await lookForThePath()
+        clock.advance(.seconds(5))
+        let began = clock.now
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(clock.now - began, .seconds(3))
+    }
+
+    /// A parked engine has not begun to look. The start wakes it, and it
+    /// gets the whole wait from then.
+    func testAStartThatWakesAParkedEngineGivesItTheWholeWait() async {
+        engine.advice = regularAdvice()
+        engine.publish(status(2, reason: "path_unconfirmed", engine: "off"))
+        await settled({ self.coordinator.status?.generation == 2 }, "the status is read")
+        clock.advance(.seconds(60))
+        let began = clock.now
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(clock.now - began, Self.wait)
+        XCTAssertEqual(asksAndWakes, ["transport", "intent play"])
+    }
+
+    /// The wait is for a path that is coming up. Where the advice is
+    /// regular for a reason the wait would not change, the start goes out
+    /// at once: the Local route, a server that does not offer Direct, a
+    /// refused enrollment, and what the bundle learned of the network.
+    func testAStartWaitsForNoPathTheWaitWouldNotBring() async {
+        await lookForThePath()
+        for reason in ["local_route", "capability_unavailable", "device_limit", "session_expired",
+                       "udp_blocked", "udp_slow", "direct_unavailable", "a_reason_of_a_later_bundle"] {
+            engine.advice = regularAdvice(reason)
+            let advice = await coordinator.transportAdvice(.advised)
+            XCTAssertEqual(advice, .transport(.regular), reason)
+        }
+        XCTAssertEqual(naps, 0)
+        XCTAssertFalse(engine.calls.contains("intent play"))
+    }
+
+    /// The bundle finds that the network blocks UDP while a start waits:
+    /// the wait ends there. Its finding outlasts the fact, which the bundle
+    /// drops after five minutes.
+    func testAStartStopsWaitingWhenTheBundleFindsTheNetworkBlocksUDP() async {
+        await lookForThePath()
+        let blocked = status(3, reason: "udp_blocked", engine: "off", facts: ["udp_blocked"])
+        onNap = { [unowned self] in
+            if self.naps == 2 { self.engine.raise(blocked) }
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(naps, 2)
+
+        // The fact has expired and the engine looks again.
+        onNap = nil
+        engine.publish(blocked)
+        engine.publish(status(4, reason: "path_unconfirmed"))
+        await settled({ self.coordinator.status?.generation == 4 }, "the status is read")
+        naps = 0
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(naps, 0, "a network that blocked UDP is not waited on again")
+    }
+
+    /// A capability document is read at every return to the foreground. One
+    /// that changes nothing does not give the engine its time again: on a
+    /// network without a direct path a start after each return would wait.
+    /// One after which the server offers Direct to the account does, and so
+    /// does another profile coming into use.
+    func testAFailedSearchStandsThroughACapabilityReadThatChangesNothing() async {
+        await lookForThePath()
+        _ = await coordinator.transportAdvice(.advised)
+        naps = 0
+        await coordinator.setCapability(Data("{}".utf8))
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(naps, 0, "the same answer as before the read")
+
+        engine.publish(status(3, reason: "capability_unavailable", engine: "off"))
+        engine.publish(status(4, reason: "path_unconfirmed"))
+        await settled({ self.coordinator.status?.generation == 4 }, "the status is read")
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertGreaterThan(naps, 0, "Direct came to be offered: the engine gets its time")
+
+        naps = 0
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(naps, 0, "and has had it again")
+        coordinator.profileChanged()
+        let began = clock.now
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(clock.now - began, Self.wait, "another profile came into use: the whole wait again")
+    }
+
+    func testANetworkChangeGivesTheEngineItsTimeAgain() async {
+        await lookForThePath()
+        _ = await coordinator.transportAdvice(.advised)
+        coordinator.networkChanged()
+        let began = clock.now
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(clock.now - began, Self.wait, "the whole wait, on the new network")
+    }
+
+    /// A path that showed and dropped is looked for again, and a start
+    /// waits for it again.
+    func testAPathThatShowedEndsAFailedSearch() async {
+        await lookForThePath()
+        _ = await coordinator.transportAdvice(.advised)
+        engine.publish(directStatus(3))
+        engine.publish(status(4, reason: "path_unconfirmed"))
+        await settled({ self.coordinator.status?.generation == 4 }, "the status is read")
+        naps = 0
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertGreaterThan(naps, 0)
+    }
+
+    /// An engine that stopped after looking the whole wait found no path:
+    /// its next start is not held, as on a device in Low Power Mode, where
+    /// nothing keeps the engine up between plays.
+    func testAnEngineThatStoppedAfterAFruitlessSearchIsNotWaitedOnAgain() async {
+        await lookForThePath()
+        clock.advance(Self.wait)
+        engine.publish(status(3, reason: "path_unconfirmed", engine: "off"))
+        await settled({ self.coordinator.status?.generation == 3 }, "the status is read")
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(naps, 0)
+        XCTAssertFalse(engine.calls.contains("intent play"))
+    }
+
+    /// An engine that never got its ticket could not look for a path. Its
+    /// stopping says nothing of the network.
+    func testAnEngineThatCouldNotLookIsNotSaidToHaveFoundNothing() async {
+        engine.advice = regularAdvice("not_enrolled")
+        engine.publish(status(2, reason: "not_enrolled"))
+        await settled({ self.coordinator.status?.generation == 2 }, "the status is read")
+        clock.advance(Self.wait)
+        engine.publish(status(3, reason: "not_enrolled", engine: "off"))
+        await settled({ self.coordinator.status?.generation == 3 }, "the status is read")
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertGreaterThan(naps, 0, "the next start gives the engine its time")
+    }
+
+    /// The path is up and the advice is still regular, as while a ticket
+    /// that no longer counts is renewed. A start waits for that once. The
+    /// path being there does not give every start its wait again.
+    func testAPathThatIsUpWithoutItsTicketIsWaitedForOnce() async {
+        await lookForThePath()
+        engine.advice = regularAdvice("not_enrolled")
+        engine.publish(status(3, reason: "not_enrolled", engine: "active", path: "direct"))
+        await settled({ self.coordinator.status?.generation == 3 }, "the status is read")
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertGreaterThan(naps, 0)
+        engine.publish(status(4, reason: "not_enrolled", engine: "active", path: "direct"))
+        await settled({ self.coordinator.status?.generation == 4 }, "the status is read")
+        naps = 0
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(naps, 0)
+    }
+
+    /// With the app in the background the bundle runs no engine for a plan
+    /// that does not play over it. A start made there, as an autoplay under
+    /// Picture in Picture, waits for nothing, and says nothing of the search.
+    func testAStartInTheBackgroundWaitsForNothing() async {
+        await lookForThePath()
+        inBackground = true
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(naps, 0)
+        XCTAssertFalse(engine.calls.contains("intent play"))
+
+        inBackground = false
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertGreaterThan(naps, 0, "back in the foreground the engine still has its time")
+    }
+
+    /// The viewer left the app while a start waited: the wait ends, and the
+    /// engine, which the bundle stopped, is not said to have found nothing.
+    func testAWaitTheAppLeavesEndsWithoutAFinding() async {
+        await lookForThePath()
+        onNap = { [unowned self] in
+            if self.naps == 2 { self.inBackground = true }
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(naps, 2)
+
+        onNap = nil
+        inBackground = false
+        naps = 0
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertGreaterThan(naps, 0)
+    }
+
+    /// A replan the viewer asked for takes the direct path when it is up,
+    /// and holds a playing stream for no path that is not.
+    func testAReplanTheViewerAskedForDoesNotWait() async {
+        await lookForThePath()
+        let regular = await coordinator.transportAdvice(.advisedNow)
+        XCTAssertEqual(regular, .transport(.regular))
+        XCTAssertEqual(naps, 0)
+        engine.advice = directAdvice
+        let direct = await coordinator.transportAdvice(.advisedNow)
+        XCTAssertEqual(direct, .transport(.direct), "a play that began on the regular path moves when it can")
+    }
+
+    /// The bundle waits for a Direct-only device itself, and answers with
+    /// the stop where there is no path. Nothing is waited for on top.
+    func testADirectOnlyStartIsLeftToTheBundlesOwnWait() async {
+        await lookForThePath()
+        await coordinator.setConnectionPath(.directOnly)
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(naps, 0)
+    }
+
+    /// A viewer who leaves while the start waits ends the wait. The caller
+    /// checks for cancellation itself and sends nothing.
+    func testAStartWhoseCallerWalkedAwayEndsItsWait() async {
+        await lookForThePath()
+        let coordinator = coordinator!
+        var asked: Task<PlaybackTransportAdvice, Never>?
+        onNap = { [unowned self] in
+            if self.naps == 2 { asked?.cancel() }
+        }
+        asked = Task { await coordinator.transportAdvice(.advised) }
+        let advice = await asked?.value
+        XCTAssertEqual(advice, .unspecified)
+        XCTAssertEqual(naps, 2)
+    }
+
+    // MARK: Keeping the engine up
+
+    private func keepWarm() async {
+        await coordinator.close()
+        make(keepsWarm: true)
+        await settled({ self.roundsWaiting == 1 }, "the first round found nothing to keep up and waits for the next")
+    }
+
+    /// Lets the next keep-warm round run, and returns once it waits again.
+    private func passARound() async {
+        let waiting = roundsWaiting
+        nextTurn.yield()
+        await settled({ self.roundsWaiting == waiting + 1 }, "the round ran")
+    }
+
+    private var wakes: [String] { engine.calls.filter { $0.hasPrefix("intent") } }
+
+    /// The bundle parks its engine a minute after a detail page opened and
+    /// ten seconds after a play ended. While Direct is usable the app tells
+    /// it of both again each round, so a start finds the path ready.
+    func testTheEngineIsKeptUpWhileDirectIsUsable() async {
+        await keepWarm()
+        engine.publish(status(1, reason: "path_unconfirmed"))
+        await settled({ self.wakes == ["intent detail", "intent play"] }, "it is woken as soon as Direct is usable")
+        await passARound()
+        XCTAssertEqual(wakes, ["intent detail", "intent play", "intent detail", "intent play"])
+        engine.publish(directStatus(2))
+        await passARound()
+        XCTAssertEqual(wakes.count, 6, "and kept up once the path is there")
+    }
+
+    /// Nothing is kept up where the engine has no use or the bundle warms
+    /// nothing itself: on the Local route, on a server that does not offer
+    /// Direct, after a refused enrollment, and in Low Power Mode.
+    func testNothingIsKeptUpWhereTheEngineHasNoUse() async {
+        await keepWarm()
+        var generation = 0
+        for reason in ["local_route", "capability_unavailable", "device_limit", "session_expired"] {
+            generation += 1
+            engine.publish(status(generation, reason: reason))
+            let published = Int64(generation)
+            await settled({ self.coordinator.status?.generation == published }, "the status is read")
+            await passARound()
+        }
+        engine.publish(status(5, reason: "path_unconfirmed", lowPower: true))
+        await settled({ self.coordinator.status?.generation == 5 }, "the status is read")
+        await passARound()
+        XCTAssertEqual(wakes, [])
+    }
+
+    /// A Mac app stays open behind other windows. Its engine is kept up
+    /// only while it is the app in use.
+    func testNothingIsKeptUpWhileTheAppIsNotInUse() async {
+        await keepWarm()
+        appIsActive = false
+        engine.publish(status(1, reason: "path_unconfirmed"))
+        await settled({ self.coordinator.status?.generation == 1 }, "the status is read")
+        await passARound()
+        XCTAssertEqual(wakes, [])
+        appIsActive = true
+        await passARound()
+        XCTAssertEqual(wakes, ["intent detail", "intent play"])
+    }
+
+    /// With no session of the account to call with, as when another account
+    /// came into use, the client stays idle.
+    func testNothingIsKeptUpWithoutASessionOfTheAccount() async {
+        await keepWarm()
+        session = nil
+        engine.publish(status(1, reason: "path_unconfirmed"))
+        await settled({ self.coordinator.status?.generation == 1 }, "the status is read")
+        await passARound()
+        XCTAssertEqual(wakes, [])
+    }
+
+    /// The device left its Local route: the engine is woken then, not at
+    /// the next round.
+    func testTheEngineIsWokenWhenItsUseReturns() async {
+        await keepWarm()
+        engine.publish(status(1, reason: "local_route"))
+        await settled({ self.coordinator.status?.generation == 1 }, "the status is read")
+        XCTAssertEqual(wakes, [])
+        engine.publish(status(2, reason: "path_unconfirmed"))
+        await settled({ self.wakes == ["intent detail", "intent play"] }, "woken without a round passing")
+    }
+
+    /// A regular plan's open can end the engine's hold in the bundle. The
+    /// hold is renewed at once, so a replan of that play, or the next
+    /// start, still finds the path up.
+    func testTheHoldIsRenewedWhenARegularPlanOpens() async throws {
+        await keepWarm()
+        engine.publish(status(1, reason: "path_unconfirmed"))
+        await settled({ self.wakes.count == 2 }, "the engine is woken")
+        engine.routes = (.app, .regular)
+        _ = try await coordinator.openPlan(serverPlan())
+        XCTAssertEqual(wakes.count, 4)
+        // A Direct plan holds the engine itself.
+        engine.routes = (.gateway, .direct)
+        _ = try await coordinator.openPlan(serverPlan("plan-2"))
+        XCTAssertEqual(wakes.count, 4)
+    }
+
+    func testNothingIsKeptUpOnceTheClientHasClosed() async {
+        await keepWarm()
+        engine.publish(status(1, reason: "path_unconfirmed"))
+        await settled({ self.wakes.count == 2 }, "the engine is woken")
+        let waiting = roundsWaiting
+        await coordinator.close()
+        nextTurn.yield()
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(wakes.count, 2)
+        XCTAssertEqual(roundsWaiting, waiting, "the round ended with the client: it takes no further turn")
+    }
+
+    /// The round ends with its owner, whether or not it was told to.
+    func testTheRoundEndsWhenItsOwnerIsGone() async {
+        var lifetime: DirectEngineLifetime? = DirectEngineLifetime(
+            engine: engine, every: DirectEngineLifetime.renewal,
+            sleep: { [unowned self] delay in try await self.sleep(delay) }, isWanted: { true })
+        await settled({ self.roundsWaiting == 1 }, "the first round reported and waits")
+        XCTAssertEqual(wakes, ["intent detail", "intent play"])
+        XCTAssertNotNil(lifetime)
+        lifetime = nil
+        nextTurn.yield()
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(roundsWaiting, 1)
+        XCTAssertEqual(wakes.count, 2)
+    }
+
+    /// A device the server refused is not held up. The bundle forgets a
+    /// refusal at every capability document, and a client that woke its
+    /// engine then would ask the server again each time the app returns.
+    func testNothingIsKeptUpForADeviceTheServerRefused() async {
+        await keepWarm()
+        server.enrollment = .failure(problem("direct_device_limit"))
+        engine.publish(status(1, reason: "capability_unavailable", actions: [enrollAction()], engine: "off"))
+        await settled({ self.engine.calls.contains { $0.hasPrefix("failed") } }, "the enrollment is refused")
+        // A capability document arrived, and the bundle's own refusal is gone.
+        engine.publish(status(2, reason: "not_enrolled", engine: "off"))
+        await settled({ self.coordinator.status?.generation == 2 }, "the status is read")
+        await passARound()
+        XCTAssertEqual(wakes, [], "the device is still refused as far as the app knows")
+
+        // A detail page or a play has the bundle ask again, and this time
+        // the server enrolls the device.
+        server.enrollment = .success(
+            APIv2DirectConnectionEnrollment(ticket: "ticket-2", expiresAt: Date(timeIntervalSince1970: 1_800_000_000)))
+        engine.publish(status(3, reason: "not_enrolled", actions: [enrollAction(id: "a-2", enrollID: "e-2")]))
+        await settled({ self.engine.calls.contains { $0.hasPrefix("ticket e-2") } }, "the device enrolls")
+        await passARound()
+        XCTAssertEqual(wakes, ["intent detail", "intent play"])
     }
 }
