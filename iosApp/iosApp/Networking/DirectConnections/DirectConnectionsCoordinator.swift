@@ -363,8 +363,9 @@ final class DirectConnectionsCoordinator {
         private var began: SuspendingClock.Instant?
         /// The engine, as last seen on this search, was enrolled and had
         /// only its path left to confirm. A Direct-only client's status
-        /// does not say whether it is enrolled, and it is taken to be: a
-        /// refusal shows as its own reason.
+        /// does not say whether it is enrolled. It is taken to be, which is
+        /// wrong only while an enrollment keeps failing: a refusal shows as
+        /// its own reason.
         private var couldLook = false
         /// The search found no path: a start waited its time out, the
         /// engine stopped after looking that long with nothing else left to
@@ -397,7 +398,7 @@ final class DirectConnectionsCoordinator {
             let isRunning = status.engine == .starting || status.engine == .active
             // A Direct-only client is advised the direct path whether or not
             // it has one: the advice alone is no path found, and without
-            // the path its engine is looking for it.
+            // the path its engine is taken to be looking for it.
             let hasPath = status.advice == .direct && status.path == .direct
             let lacksOnlyPath = status.advice == .direct
                 || DirectConnectionsCoordinator.lacksOnlyThePath(status.adviceReason)
