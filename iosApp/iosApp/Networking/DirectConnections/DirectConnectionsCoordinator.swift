@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import OSLog
 import SiloDirect
 import Synchronization
@@ -12,6 +13,7 @@ import Synchronization
 /// ``DirectConnections`` makes one for the account in use and closes it when
 /// that account signs out or another takes its place.
 @MainActor
+@Observable
 final class DirectConnectionsCoordinator {
     /// The server and account a client is made for.
     struct Pair: Equatable, Sendable {
@@ -54,6 +56,17 @@ final class DirectConnectionsCoordinator {
     /// The server refused the last enrollment because the account holds the
     /// most devices it may. Cleared by the next enrollment that succeeds.
     private(set) var deviceLimitReached = false
+    /// The account's Connection path on this device, as last handed to the
+    /// engine.
+    private(set) var connectionPath = DirectConnectionPath.automatic
+    /// The Connection path of the device's last enrollment in this launch:
+    /// what the server plans by. Nil until one succeeds.
+    private(set) var enrolledPath: DirectConnectionPath?
+
+    /// The server's capability document says Direct is usable here.
+    var isOffered: Bool {
+        status.map { $0.adviceReason != .capabilityUnavailable } ?? false
+    }
 
     private let engine: any DirectConnectionsEngine
     private let server: any DirectConnectionsServer
@@ -111,7 +124,7 @@ final class DirectConnectionsCoordinator {
         server: any DirectConnectionsServer,
         currentAuth: @escaping @MainActor () async -> CapturedOrdinaryRequestAuth?,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        sample: @escaping Sample = DirectConnectionsSample.take
+        sample: @escaping Sample = { await DirectConnectionsSample.take($0, maxBytes: $1, maxMilliseconds: $2) }
     ) {
         self.pair = pair
         self.engine = engine
@@ -140,12 +153,30 @@ final class DirectConnectionsCoordinator {
         }
     }
 
-    func setConnectionPath(_ path: SiloDirect.ConnectionPath) async {
-        await engine.setConnectionPath(path)
+    func setConnectionPath(_ path: DirectConnectionPath) async {
+        connectionPath = path
+        await engine.setConnectionPath(path.engineValue)
     }
 
     func setLocalRoute(_ active: Bool) async {
         await engine.setLocalRoute(active)
+    }
+
+    /// How long ``waitUntilEnrolled(with:)`` waits.
+    static let enrollmentWait: Duration = .seconds(3)
+
+    /// Waits until the server holds an enrollment made with `path`, for at
+    /// most ``enrollmentWait``. The engine asks to enroll again when the
+    /// path changes, and the server plans by the enrollment it holds, so a
+    /// start sent before that lands is still planned for the old path. A
+    /// client that never enrolled has nothing to wait for.
+    func waitUntilEnrolled(with path: DirectConnectionPath) async {
+        guard sentEnrollment else { return }
+        let clock = ContinuousClock()
+        let deadline = clock.now + Self.enrollmentWait
+        while !isClosed, !isEnding, enrolledPath != path, clock.now < deadline {
+            guard (try? await sleep(.milliseconds(100))) != nil else { return }
+        }
     }
 
     func noteIntent(_ intent: SiloDirect.Intent) async {
@@ -188,6 +219,8 @@ final class DirectConnectionsCoordinator {
                 return .unspecified
             } catch {
                 Self.logger.notice("no transport advice: \(Self.describe(error), privacy: .public)")
+                // Without advice a Direct-only device has no path it may use.
+                if connectionPath == .directOnly { return .stop }
             }
             return named(.regular)
         }
@@ -485,6 +518,7 @@ final class DirectConnectionsCoordinator {
                 enrollID: action.enrollID, ticket: enrollment.ticket,
                 expiresAtUnixMs: Int64((enrollment.expiresAt.timeIntervalSince1970 * 1000).rounded(.down)))
             hasTicket = true
+            enrolledPath = DirectConnectionPath(rawValue: action.connectionPath.rawValue)
             Self.logger.info("enrolled")
         } catch let error as SiloDirectError where error.code == .stale || error.code == .closed {
             // A newer enroll action replaced this one, or the client closed:

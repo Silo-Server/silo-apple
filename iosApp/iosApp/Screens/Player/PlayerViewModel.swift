@@ -592,8 +592,16 @@ class PlayerViewModel {
     /// The error view's retry action, which restarts the reconnect after the
     /// player gave up on a lost connection.
     var retryButtonTitle: String {
-        AppLanguage.string(connectionState == .lost ? .commonTryAgain : .commonRetry)
+        if errorOffersAutomatic { return AppLanguage.string(.playerErrorSwitchToAutomatic) }
+        return AppLanguage.string(connectionState == .lost ? .commonTryAgain : .commonRetry)
     }
+    /// The error on screen is that this device is set to Direct only and
+    /// has no direct connection. Its retry button switches the Connection
+    /// path to Automatic first.
+    private(set) var errorOffersAutomatic = false
+    /// The switch to Automatic was pressed and has not finished: a second
+    /// press must not retry while the device is still enrolled as Direct only.
+    private var isSwitchingToAutomatic = false
     /// Built once per player, in the language the player opened in; one
     /// instance keeps its identity while the reconnect runs.
     private let reconnectingNotice = PlayerNotice(
@@ -2420,10 +2428,17 @@ class PlayerViewModel {
             plannedOutputDynamicRange: playbackPlan?.effectiveRecipe.dynamicRange,
             plannedSourceDolbyVisionProfile: playbackPlan?.source.dolbyVisionProfile
         )
-        return AetherPlaybackStatsProjection.make(
+        var stats = AetherPlaybackStatsProjection.make(
             snapshot: AetherPlaybackStatsSnapshot(engine: aetherPlaybackController.engine),
             source: source
         )
+        // Named only for an account with a Direct connections client; any
+        // other has one path.
+        stats.connectionPath = activePreparedProtocolV3?.route.map {
+            AppLanguage.string(
+                PlaybackConnectionPathLabel(route: $0, usesLocalRoute: streamLocalRoute != nil).text)
+        }
+        return stats
     }
 
     private func handleAetherFailure(_ failure: PlaybackErrorInfo) {
@@ -2596,6 +2611,7 @@ class PlayerViewModel {
     private func handleFileLoaded() {
         hasReachedEndOfFile = false
         error = nil
+        errorOffersAutomatic = false
         errorIsRetryable = true
         isLoading = false
         isPlaying = !aetherPlaybackController.isPaused
@@ -3882,7 +3898,8 @@ class PlayerViewModel {
                 self.finalizeTerminalPlaybackError(
                     Self.diagnosticMessage(for: error),
                     displayMessage: error.localizedDescription,
-                    retryable: Self.isRetryablePlaybackFailure(error)
+                    retryable: Self.isRetryablePlaybackFailure(error),
+                    offersAutomatic: self.offersAutomatic(after: error)
                 )
             }
         }
@@ -4001,6 +4018,10 @@ class PlayerViewModel {
         }
         if error is PlaybackPlanNotRunnable {
             return (true, "network_degraded", "The direct path could not carry the plan.") // i18n-ignore: English data: logged or sent to the server (D44)
+        }
+        if error is DirectOnlyUnavailable {
+            // No other route helps a Direct-only device: playback stops.
+            return (false, "network_degraded", "This device is set to Direct only and has no direct connection.") // i18n-ignore: English data: logged or sent to the server (D44)
         }
         if let loadFailure = error as? AetherPlaybackController.LoadFailure {
             let failure = loadFailure.failure
@@ -5248,6 +5269,13 @@ class PlayerViewModel {
             let streamRequest = takesLocalRoute && resolvesRequestCredentials && !isWatchPartyPlayback
                 ? streamRequest.routed(over: LocalRoute.active)
                 : streamRequest
+            // A Direct-only device plays a regular plan only over its Local
+            // route (contract v1, step 7.5). This is the load that would
+            // fetch it from the saved address instead.
+            if !streamRequest.isGateway, streamRequest.localRoute == nil,
+               let owner = streamRequest.capturedAuth, DirectConnections.shared.isDirectOnly(for: owner) {
+                throw DirectOnlyUnavailable()
+            }
             streamLocalRoute = streamRequest.localRoute
             let audioSourceStreamIndex: Int32?
             let selectedAudioOrdinal = v3.plan.selectedTracks.audio?.index
@@ -6401,6 +6429,7 @@ class PlayerViewModel {
         isLoadingSubtitles = false
         isLoading = true
         error = nil
+        errorOffersAutomatic = false
         errorIsRetryable = true
         noticeDismissTask?.cancel()
         noticeDismissTask = nil
@@ -7338,12 +7367,31 @@ class PlayerViewModel {
         }
     }
 
+    /// Internal for tests: the failure of a start the viewer asked for.
+    func failUserInitiatedStart(with error: Error) {
+        handleBeginFreshLoadFailure(error: error, origin: .userInitiated)
+    }
+
+    /// Internal for tests: the failure of a start the Next Up postroll made.
+    func failAutoplayStart(with error: Error) {
+        handleBeginFreshLoadFailure(error: error, origin: .autoplay)
+    }
+
+    /// Whether `error` ended playback because this device is set to Direct
+    /// only, so the error screen offers the switch to Automatic.
+    private func offersAutomatic(after error: Error) -> Bool {
+        DirectOnlyUnavailable.isCause(
+            of: error, onDirectOnlyDevice: DirectConnections.shared.connectionPath == .directOnly)
+    }
+
     /// Routes a `beginFreshLoad` failure based on what triggered the load.
     /// User-initiated loads keep the historical full-screen error wall.
     /// Autoplay and interruption-recovery loads instead restore the Next Up
     /// postroll with `nextUpStartError` set so the user can pick something
     /// from On Deck or Close without the player being taken hostage by an
-    /// `error` overlay.
+    /// `error` overlay. A Direct-only device with no direct connection gets
+    /// the error screen whatever made the load: it holds the switch to
+    /// Automatic.
     private func handleBeginFreshLoadFailure(error: Error, origin: LoadOrigin) {
         watchPartyAdapter?.onFailure?((error as? PlaybackV3TerminalFailure)?.reason, error.localizedDescription)
         isNextUpTransitioning = false
@@ -7374,12 +7422,19 @@ class PlayerViewModel {
             return Self.displayedPlaybackError(diagnosticMessage)
         }()
 
+        let offersAutomatic = self.offersAutomatic(after: error)
         switch origin {
-        case .userInitiated, .resumeAfterEnd:
+        case .userInitiated, .resumeAfterEnd, .autoplay where offersAutomatic, .recovery where offersAutomatic:
+            if origin == .autoplay {
+                // No countdown may start another episode behind the error.
+                cancelNextUpFlow()
+                isLoadingNextUpEpisode = false
+            }
             finalizeTerminalPlaybackError(
                 diagnosticMessage,
                 displayMessage: message,
-                retryable: Self.isRetryablePlaybackFailure(error)
+                retryable: Self.isRetryablePlaybackFailure(error),
+                offersAutomatic: offersAutomatic
             )
         case .autoplay:
             let logMessage = MediaLogRedactor.sanitize(diagnosticMessage)
@@ -7452,7 +7507,8 @@ class PlayerViewModel {
                 // The start was answered with a plan, so the reconnect is
                 // over and the new transport failed on its own: an ordinary
                 // playback failure.
-                finalizeTerminalPlaybackError(diagnosticMessage, displayMessage: message)
+                finalizeTerminalPlaybackError(
+                    diagnosticMessage, displayMessage: message, offersAutomatic: offersAutomatic)
                 return
             }
             // The failed start stopped the old session in the bridge, so the
@@ -7505,7 +7561,9 @@ class PlayerViewModel {
     private func finalizeTerminalPlaybackError(
         _ message: String,
         displayMessage: String? = nil,
-        retryable: Bool = true
+        retryable: Bool = true,
+        // The failure is a Direct-only device with no direct connection.
+        offersAutomatic: Bool = false
     ) {
         #if os(iOS) || os(tvOS)
         // Terminal outcome #1 of 2 (the other is `handleEndOfFile`). Every
@@ -7547,10 +7605,14 @@ class PlayerViewModel {
         // The error view hides the pill, but Menu, Escape and Return still
         // reach it; a reload's stall froze its timer, so it would never leave.
         skipPrompts.forEach { $0.withdraw() }
-        let shown = displayMessage ?? Self.displayedPlaybackError(message)
+        // The server's own text for that failure is diagnostic English.
+        let shown = offersAutomatic
+            ? AppLanguage.string(.playerErrorDirectUnavailable)
+            : displayMessage ?? Self.displayedPlaybackError(message)
         error = shown
         displayedError = (shown, message)
-        errorIsRetryable = retryable
+        errorOffersAutomatic = offersAutomatic
+        errorIsRetryable = retryable || offersAutomatic
         isLoading = false
         isPlaying = false
         onSiloControlStateChange?()
@@ -7707,6 +7769,7 @@ class PlayerViewModel {
         isBuffering = false
         bufferingProgress = nil
         error = nil
+        errorOffersAutomatic = false
         errorIsRetryable = true
         connectionState = .reconnecting
         scheduleReconnect(next)
@@ -7786,6 +7849,13 @@ class PlayerViewModel {
         Self.logger.warning(
             "Playback reconnect attempt failed step=\(String(describing: step), privacy: .public): \(MediaLogRedactor.sanitize(error), privacy: .public)"
         )
+        // A Direct-only device with no direct connection sends no further
+        // start: the viewer is told, with the switch to Automatic (contract
+        // v1, step 6). The client has already waited for the path.
+        if offersAutomatic(after: error) {
+            giveUpReconnect(message: Self.diagnosticMessage(for: error), offersAutomatic: true)
+            return
+        }
         switch PlaybackReconnectPolicy.verdict(for: error, step: step) {
         case .retryLater:
             scheduleReconnect(reconnectCycle.retryLater(now: Date()))
@@ -7846,13 +7916,18 @@ class PlayerViewModel {
     /// viewer, and keep the position and intent for Try again. A refusal the
     /// server marked not retryable offers no Try again, so the connection is
     /// not reported as lost.
-    private func giveUpReconnect(message: String, displayMessage: String? = nil, retryable: Bool = true) {
+    private func giveUpReconnect(
+        message: String, displayMessage: String? = nil, retryable: Bool = true,
+        // The switch to Automatic resumes like Try again does.
+        offersAutomatic: Bool = false
+    ) {
         Self.logger.error("Playback reconnect gave up after \(self.reconnectCycle.attempts, privacy: .public) attempts")
         let position = reconnectCycle.position
         cancelReconnect()
         currentTime = position
-        finalizeTerminalPlaybackError(message, displayMessage: displayMessage, retryable: retryable)
-        if retryable {
+        finalizeTerminalPlaybackError(
+            message, displayMessage: displayMessage, retryable: retryable, offersAutomatic: offersAutomatic)
+        if retryable || offersAutomatic {
             connectionState = .lost
         }
     }
@@ -7937,6 +8012,23 @@ class PlayerViewModel {
     /// fresh session — simpler than retrying just the stream load, and
     /// tolerates stale server-side sessions that may have been reaped.
     func retry() {
+        if errorOffersAutomatic {
+            // The one-tap switch: the device's Connection path becomes
+            // Automatic, then the same title plays again. The error stays up
+            // until the device is enrolled with the new path.
+            guard !isSwitchingToAutomatic else { return }
+            isSwitchingToAutomatic = true
+            Task { @MainActor [weak self] in
+                await DirectConnections.shared.setConnectionPath(.automatic)
+                guard let self else { return }
+                self.isSwitchingToAutomatic = false
+                // Leaving the player, or another start, cleared the offer.
+                guard !self.isDisposed, self.errorOffersAutomatic else { return }
+                self.errorOffersAutomatic = false
+                self.retry()
+            }
+            return
+        }
         // Only the Retry button calls this; it reloads the same title, which
         // the load's own different-title check would not count.
         stillWatchingGuard.recordViewerAction()
@@ -10914,15 +11006,19 @@ class PlayerViewModel {
         AetherLoadSpec.ValidationError.invalidStreamURL(route?.usesGateway == true ? "" : session.streamUrl)
     }
 
-    /// The transport a start, or a replan the viewer asked for, may take. A
-    /// Watch Party's media stays on the regular path, and so does media an
-    /// AirPlay receiver is playing: a receiver cannot reach the gateway.
+    /// The transport a start, or a replan the viewer asked for, may take
+    /// (``PlaybackTransportChoice/forStart(watchParty:airPlayRoute:directOnly:)``).
     private var mediaTransportChoice: PlaybackTransportChoice {
-        isWatchPartyPlayback || Self.audioRouteIsAirPlay ? .fixed(.regular) : .advised
+        .forStart(
+            watchParty: isWatchPartyPlayback, airPlayRoute: Self.audioRouteIsAirPlay,
+            directOnly: DirectConnections.shared.connectionPath == .directOnly)
     }
 
+    /// Whether the audio route is one an AirPlay receiver may take the video
+    /// over on. Only an iPhone or iPad hands video to a receiver; an Apple
+    /// TV with AirPlay speakers still plays the video itself.
     private static var audioRouteIsAirPlay: Bool {
-        #if os(iOS) || os(tvOS)
+        #if os(iOS)
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
         #else
         false
@@ -10971,9 +11067,8 @@ class PlayerViewModel {
             )
         case .stop:
             progressTask?.cancel()
-            let failure = DirectOnlyUnavailable()
             finalizeTerminalPlaybackError(
-                Self.diagnosticMessage(for: failure), displayMessage: failure.localizedDescription)
+                Self.diagnosticMessage(for: DirectOnlyUnavailable()), offersAutomatic: true)
         case .reopen:
             if !beginProtocolV3AuthenticationReload(
                 fallbackClassification: "network_degraded",

@@ -28,7 +28,7 @@ struct PlaybackSettingsView: View {
             #if os(iOS)
             cellularQualitySection
             #endif
-            if viewModel.showsConnectionGroup {
+            if viewModel.showsConnectionGroup || viewModel.showsConnectionPath {
                 connectionSection
             }
             streamingSection
@@ -119,25 +119,41 @@ struct PlaybackSettingsView: View {
     /// demand, and what Auto plays as-is at that speed.
     private var connectionSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(SettingsViewModel.connectionSpeedTitle)
-                    .foregroundStyle(Color.siloOnSurface)
-                // "measured 3 minutes ago" moves on while the page is open.
-                TimelineView(.everyMinute) { context in
-                    Text(verbatim: viewModel.connectionSpeedLine(at: context.date))
-                        .font(.footnote)
-                        .foregroundStyle(Color.siloSecondaryText)
-                }
+            if viewModel.showsConnectionPath {
+                SettingsChoiceRow(
+                    title: SettingsViewModel.connectionPathTitle,
+                    value: viewModel.connectionPath.label,
+                    options: DirectConnectionPath.allCases.map { SettingsChoice(id: $0.rawValue, label: $0.label) },
+                    selection: Binding(
+                        get: { viewModel.connectionPath.rawValue },
+                        set: { value in
+                            guard let path = DirectConnectionPath(rawValue: value) else { return }
+                            viewModel.selectConnectionPath(path)
+                        }
+                    )
+                )
             }
-            if viewModel.connectionSpeedSkippedText == nil {
-                Button {
-                    Task { await viewModel.testConnectionSpeed() }
-                } label: {
-                    Text(viewModel.isTestingConnectionSpeed
-                         ? SettingsViewModel.testingSpeedLabel
-                         : SettingsViewModel.testSpeedAction)
+            if viewModel.showsConnectionGroup {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(SettingsViewModel.connectionSpeedTitle)
+                        .foregroundStyle(Color.siloOnSurface)
+                    // "measured 3 minutes ago" moves on while the page is open.
+                    TimelineView(.everyMinute) { context in
+                        Text(verbatim: viewModel.connectionSpeedLine(at: context.date))
+                            .font(.footnote)
+                            .foregroundStyle(Color.siloSecondaryText)
+                    }
                 }
-                .disabled(viewModel.isTestingConnectionSpeed)
+                if viewModel.connectionSpeedSkippedText == nil {
+                    Button {
+                        Task { await viewModel.testConnectionSpeed() }
+                    } label: {
+                        Text(viewModel.isTestingConnectionSpeed
+                             ? SettingsViewModel.testingSpeedLabel
+                             : SettingsViewModel.testSpeedAction)
+                    }
+                    .disabled(viewModel.isTestingConnectionSpeed)
+                }
             }
         } header: {
             Text(SettingsViewModel.connectionSectionTitle)
@@ -151,10 +167,22 @@ struct PlaybackSettingsView: View {
         .listRowBackground(Color.siloGroupedCell)
     }
 
-    /// The budget, then the last test's answer, one line each.
+    /// What Direct only means, a refused enrollment, the budget, then the
+    /// last test's answer, one line each.
     private var connectionFooterText: String? {
-        let message = viewModel.connectionSpeedMessage.map { AppLanguage.string($0, locale: locale) }
-        let lines = [viewModel.autoBudgetText, message].compactMap { $0 }
+        var lines: [String] = []
+        if viewModel.showsConnectionPath {
+            lines.append(AppLanguage.string(SettingsViewModel.connectionPathDescription, locale: locale))
+            if viewModel.directDeviceLimitReached {
+                lines.append(AppLanguage.string(SettingsViewModel.directDeviceLimitMessage, locale: locale))
+            }
+        }
+        if viewModel.showsConnectionGroup {
+            lines += [
+                viewModel.autoBudgetText,
+                viewModel.connectionSpeedMessage.map { AppLanguage.string($0, locale: locale) },
+            ].compactMap { $0 }
+        }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 

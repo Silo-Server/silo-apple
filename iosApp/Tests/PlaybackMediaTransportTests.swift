@@ -179,6 +179,75 @@ final class PlaybackMediaTransportTests: XCTestCase {
             "key-new", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: false))
     }
 
+    // MARK: Direct only
+
+    func testThePathLabelComesFromThePlansOwnRoute() {
+        XCTAssertEqual(PlaybackConnectionPathLabel(route: route(gateway: true, transport: .direct), usesLocalRoute: false), .direct)
+        XCTAssertEqual(PlaybackConnectionPathLabel(route: route(gateway: false, transport: .regular), usesLocalRoute: true), .local)
+        XCTAssertEqual(PlaybackConnectionPathLabel(route: route(gateway: false, transport: .regular), usesLocalRoute: false), .regular)
+    }
+
+    func testOnlyADirectOnlyFailureOffersTheSwitchToAutomatic() {
+        let refusal = PlaybackV3TerminalFailure(
+            reason: "routing_policy_unsatisfied", message: "No route satisfies the routing policy.", retryable: false)
+        XCTAssertTrue(DirectOnlyUnavailable.isCause(of: DirectOnlyUnavailable(), onDirectOnlyDevice: true))
+        XCTAssertTrue(DirectOnlyUnavailable.isCause(of: refusal, onDirectOnlyDevice: true))
+        // The server refuses for its other routing rules too. On an
+        // Automatic device the switch would change nothing.
+        XCTAssertFalse(DirectOnlyUnavailable.isCause(of: refusal, onDirectOnlyDevice: false))
+        XCTAssertFalse(DirectOnlyUnavailable.isCause(
+            of: PlaybackV3TerminalFailure(reason: "no_route", message: "No route", retryable: false), onDirectOnlyDevice: true))
+        XCTAssertFalse(DirectOnlyUnavailable.isCause(of: PlaybackPlanNotRunnable(), onDirectOnlyDevice: true))
+    }
+
+    func testAnAirPlayRouteKeepsAStartOnTheRegularPathUnlessTheDeviceIsDirectOnly() {
+        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: false, directOnly: false), .advised)
+        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: true, directOnly: false),
+                       .fixed(.regular), "a receiver cannot reach the gateway")
+        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: true, directOnly: true),
+                       .advised, "there is no regular path to give a receiver")
+        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: true), .fixed(.regular))
+    }
+
+    /// The error screen says what happened and its button switches the
+    /// Connection path to Automatic, whatever else the failure allows.
+    @MainActor
+    func testADirectOnlyFailureShowsItsMessageAndTheSwitchToAutomatic() {
+        let message = AppLanguage.string(.playerErrorDirectUnavailable)
+        let switchTitle = AppLanguage.string(.playerErrorSwitchToAutomatic)
+
+        let stopped = PlayerViewModel()
+        stopped.failUserInitiatedStart(with: DirectOnlyUnavailable())
+        XCTAssertEqual(stopped.error, message)
+        XCTAssertTrue(stopped.errorIsRetryable)
+        XCTAssertEqual(stopped.retryButtonTitle, switchTitle)
+
+        // The server's routing refusal on a device that is not set to
+        // Direct only (no account is signed in here) is an ordinary failure.
+        let refused = PlayerViewModel()
+        refused.failUserInitiatedStart(with: PlaybackV3TerminalFailure(
+            reason: "routing_policy_unsatisfied", message: "No route satisfies the routing policy.", retryable: false))
+        XCTAssertNotEqual(refused.error, message)
+        XCTAssertNotEqual(refused.retryButtonTitle, switchTitle)
+        XCTAssertFalse(refused.errorIsRetryable)
+    }
+
+    /// A failed autoplay normally goes back to the Up Next screen with a
+    /// notice. That screen has no switch, so a Direct-only failure gets the
+    /// error screen instead.
+    @MainActor
+    func testADirectOnlyFailureOfAnAutoplayStartGetsTheErrorScreen() {
+        let stopped = PlayerViewModel()
+        stopped.failAutoplayStart(with: DirectOnlyUnavailable())
+        XCTAssertEqual(stopped.error, AppLanguage.string(.playerErrorDirectUnavailable))
+        XCTAssertEqual(stopped.retryButtonTitle, AppLanguage.string(.playerErrorSwitchToAutomatic))
+
+        let other = PlayerViewModel()
+        other.failAutoplayStart(with: PlaybackV3TerminalFailure(reason: "no_route", message: "No route", retryable: false))
+        XCTAssertNil(other.error)
+        XCTAssertNotNil(other.nextUpStartError)
+    }
+
     // MARK: Opening a plan
 
     private func decision() throws -> (plan: PlaybackV3Plan, raw: Data) {

@@ -544,6 +544,8 @@ final class DirectConnectionsTests: XCTestCase {
     private var refusesEngines = false
     private var signedOut = false
     private var waits: [Duration] = []
+    private var storedPath = DirectConnectionPath.automatic
+    private var savedPaths: [String] = []
     private var environment: DirectConnections.Environment!
     private var direct: DirectConnections!
 
@@ -561,6 +563,8 @@ final class DirectConnectionsTests: XCTestCase {
         refusesEngines = false
         signedOut = false
         waits = []
+        storedPath = .automatic
+        savedPaths = []
         environment = DirectConnections.Environment(
             resolve: { [unowned self] in self.resolution },
             learn: { [unowned self] missing in
@@ -572,7 +576,11 @@ final class DirectConnectionsTests: XCTestCase {
                 try await self.makeEngine("\(baseURL.absoluteString) \(deviceID) \(storageKey)")
             },
             deviceID: { "device-1" },
-            connectionPath: { .automatic },
+            connectionPath: { [unowned self] _ in self.storedPath },
+            saveConnectionPath: { [unowned self] path, pair in
+                self.storedPath = path
+                self.savedPaths.append("\(pair.registryServerID)/\(pair.localAccountID) \(path.rawValue)")
+            },
             localRouteActive: { [unowned self] registryServerID in self.localRoute && registryServerID == "registry-1" }
         )
         direct = DirectConnections(environment: environment)
@@ -902,6 +910,95 @@ final class DirectConnectionsResolutionTests: XCTestCase {
     }
 }
 
+// MARK: - Connection path
+
+extension DirectConnectionsTests {
+    /// The device's choice is kept per saved account and handed to the
+    /// client when it is made and at every capability read.
+    func testTheStoredConnectionPathGoesToTheClientWithTheCapability() async {
+        storedPath = .directOnly
+        await direct.refresh(reason: "test")
+        XCTAssertTrue(engines[0].calls.contains("path direct_only"))
+        XCTAssertEqual(direct.connectionPath, .directOnly)
+    }
+
+    func testChoosingAConnectionPathSavesItForTheAccountAndTellsTheClient() async {
+        await direct.refresh(reason: "test")
+        XCTAssertEqual(direct.connectionPath, .automatic)
+
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertEqual(savedPaths, ["registry-1/local-1 direct_only"])
+        XCTAssertEqual(engines[0].calls.last, "path direct_only")
+        XCTAssertEqual(direct.connectionPath, .directOnly)
+
+        // The same choice again changes nothing.
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertEqual(savedPaths.count, 1)
+    }
+
+    func testTheChoiceIsOfferedWhereTheServerOffersDirectOrTheAccountIsDirectOnly() async {
+        XCTAssertFalse(direct.offersConnectionPath, "no client, no choice")
+        await direct.refresh(reason: "test")
+        engines[0].publish(status(2, reason: "capability_unavailable"))
+        await settled({ self.direct.coordinator?.status?.generation == 2 }, "the status is read")
+        XCTAssertFalse(direct.offersConnectionPath, "the server says Direct is unusable here")
+
+        engines[0].publish(status(3, reason: "not_enrolled"))
+        await settled({ self.direct.coordinator?.status?.generation == 3 }, "the status is read")
+        XCTAssertTrue(direct.offersConnectionPath)
+
+        // Set to Direct only, the choice stays reachable even after the
+        // server stops offering Direct, so it can be set back.
+        await direct.setConnectionPath(.directOnly)
+        engines[0].publish(status(4, reason: "capability_unavailable"))
+        await settled({ self.direct.coordinator?.status?.generation == 4 }, "the status is read")
+        XCTAssertTrue(direct.offersConnectionPath)
+    }
+
+    /// With no client yet (the server has not served the account its
+    /// capability), the choice is still the account's, and the client is
+    /// made with it.
+    func testAChoiceMadeWithoutAClientIsKeptForTheAccount() async {
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertEqual(savedPaths, ["registry-1/local-1 direct_only"])
+
+        await direct.refresh(reason: "test")
+        XCTAssertTrue(engines[0].calls.contains("path direct_only"))
+    }
+
+    func testOnlyTheAccountsOwnPlaybackIsHeldToDirectOnly() async {
+        await direct.refresh(reason: "test")
+        XCTAssertFalse(direct.isDirectOnly(for: auth()))
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertTrue(direct.isDirectOnly(for: auth()))
+        XCTAssertFalse(direct.isDirectOnly(for: auth(account: "someone-else")), "another account has no client")
+    }
+
+    func testThePathStoreKeepsOneChoicePerSavedAccount() throws {
+        let name = "DirectConnectionPathStoreTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let store = DirectConnectionPathStore(defaults: SharedDefaults(suite: suite, standard: suite))
+        let first = pair(), second = pair(local: "local-2")
+        XCTAssertEqual(store.path(for: first), .automatic)
+
+        store.set(.directOnly, for: first)
+        XCTAssertEqual(store.path(for: first), .directOnly)
+        XCTAssertEqual(store.path(for: second), .automatic)
+        // Another address of the same saved server is the same account.
+        XCTAssertEqual(store.path(for: pair(url: "https://other.example")), .directOnly)
+
+        // The key is one of the account's own, so removing the account
+        // removes the choice, and no other account's removal does.
+        let key = DirectConnectionPathStore.key(for: first)
+        XCTAssertTrue(AccountScopedKeyAdoption.isKey(key, ofAccount: "local-1", onServer: "registry-1"))
+        XCTAssertFalse(AccountScopedKeyAdoption.isKey(key, ofAccount: "local-2", onServer: "registry-1"))
+
+        store.set(.automatic, for: first)
+        XCTAssertNil(suite.object(forKey: key), "Automatic stores nothing")
+    }
+}
+
 // MARK: - Plans
 
 /// How the coordinator carries a playback plan: the transport a request
@@ -1043,6 +1140,55 @@ final class DirectConnectionsPlanTests: XCTestCase {
         engine.raise(status(2, actions: [stopAction(plan: "plan-1")]))
         let asked = await coordinator.transportAdvice(.recovery(planID: "plan-1", current: .direct))
         XCTAssertEqual(asked, .stop)
+    }
+
+    // MARK: Direct only
+
+    func testADirectOnlyDeviceWithoutAdviceIsToldToStop() async {
+        await enroll()
+        engine.adviceError = SiloDirectError.native(#"{"code":"internal"}"#)
+        let automatic = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(automatic, .transport(.regular))
+
+        await coordinator.setConnectionPath(.directOnly)
+        let directOnly = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(directOnly, .stop)
+    }
+
+    /// Whether a regular plan may play is the player's to judge at its
+    /// load, where it knows if the Local route carries the media.
+    func testADirectOnlyDeviceStillOpensARegularPlan() async throws {
+        await coordinator.setConnectionPath(.directOnly)
+        let regular = try await open("plan-1", gateway: false)
+        XCTAssertFalse(regular.usesGateway)
+    }
+
+    /// The server plans by the enrollment it holds. After a change of path
+    /// the client asks to enroll again, and a start waits for that.
+    func testAChangeOfPathIsWaitedForUntilTheDeviceIsEnrolledWithIt() async {
+        await enroll()
+        XCTAssertEqual(coordinator.enrolledPath, .automatic)
+        await coordinator.setConnectionPath(.directOnly)
+        naps = 0
+        onNap = { [unowned self] in
+            // The client asks during the second wait.
+            guard self.naps == 2 else { return }
+            self.engine.publish(status(2, actions: [enrollAction(id: "a-2", enrollID: "e-2", path: "direct_only")]))
+        }
+        let clock = ContinuousClock()
+        let began = clock.now
+        await coordinator.waitUntilEnrolled(with: .directOnly)
+        XCTAssertEqual(coordinator.enrolledPath, .directOnly)
+        XCTAssertGreaterThanOrEqual(naps, 2, "it waited for the enrollment")
+        XCTAssertLessThan(clock.now - began, DirectConnectionsCoordinator.enrollmentWait - .seconds(1),
+                          "and no longer")
+    }
+
+    func testAPathChosenBeforeTheDeviceEverEnrolledIsNotWaitedFor() async {
+        await coordinator.setConnectionPath(.directOnly)
+        naps = 0
+        await coordinator.waitUntilEnrolled(with: .directOnly)
+        XCTAssertEqual(naps, 0)
     }
 
     // MARK: Opening and closing

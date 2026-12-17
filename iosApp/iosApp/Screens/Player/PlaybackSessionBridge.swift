@@ -1314,6 +1314,11 @@ actor PlaybackSessionBridge {
             // names the regular path. A Direct-only device stops instead
             // (``DirectOnlyUnavailable``).
             staged = try await stage(.fixed(.regular))
+        } catch let failure as PlaybackV3TerminalFailure where failure.reason == "replacement_required" {
+            // A replayed start whose stored plan the device may no longer
+            // play, after it switched to Direct only. The server asks for a
+            // new attempt, and the viewer is shown no error for it.
+            staged = try await stage(mediaTransport)
         }
         return adoptProtocolV3Start(staged, watchDetail: watchDetail)
     }

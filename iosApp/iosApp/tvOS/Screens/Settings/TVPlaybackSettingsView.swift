@@ -13,11 +13,18 @@ struct TVPlaybackSettingsPane: View {
     @State private var seekIntervals = SeekIntervalPreferences.shared
     @State private var spoilers = EpisodeSpoilerPreferences.shared
     @State private var showUseProfileSettingsConfirmation = false
+    /// The Connection path row was shown since the pane opened, so it stays.
+    /// On a server that stopped offering Direct connections the row is there
+    /// only while the device is set to Direct only; choosing Automatic would
+    /// take the row away while its picker returns focus to it.
+    @State private var keepsConnectionPathRow = false
+
+    private var showsConnectionPath: Bool { keepsConnectionPathRow || viewModel.showsConnectionPath }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             qualitySection
-            if viewModel.showsConnectionGroup {
+            if viewModel.showsConnectionGroup || showsConnectionPath {
                 connectionSection
             }
             streamingSection
@@ -42,6 +49,9 @@ struct TVPlaybackSettingsPane: View {
         }
         .task { await seekIntervals.refresh() }
         .task { await spoilers.refresh() }
+        .onChange(of: viewModel.showsConnectionPath, initial: true) { _, shown in
+            if shown { keepsConnectionPathRow = true }
+        }
         // Reloads on another network, whose speed and limit differ.
         .task(id: BandwidthProbeScheduler.shared.connectionRevision) { await viewModel.loadPlaybackConnection() }
         .alert(
@@ -126,14 +136,36 @@ struct TVPlaybackSettingsPane: View {
         }
     }
 
+    /// The Connection path choice, where the server offers Direct
+    /// connections, then the connection's speed.
+    @ViewBuilder
+    private var connectionSection: some View {
+        TVSettingsSectionHeader(.settingsPlaybackTvHeaderConnection)
+
+        if showsConnectionPath {
+            TVSettingsPickerRow(
+                title: SettingsViewModel.connectionPathTitle,
+                value: viewModel.connectionPath.label
+            ) { showPicker(.connectionPath) }
+            .focused(detailFocus, equals: .playbackConnectionPath)
+
+            TVSettingsFooter(SettingsViewModel.connectionPathDescription)
+            if viewModel.directDeviceLimitReached {
+                TVSettingsWarningFooter(SettingsViewModel.directDeviceLimitMessage)
+            }
+        }
+
+        if viewModel.showsConnectionGroup {
+            connectionSpeedRows
+        }
+    }
+
     /// The speed the bandwidth probe measured on this connection, a test on
     /// demand, and what Auto plays as-is at that speed. Apple TV is never on
     /// cellular, so the row always offers the test unless the network is
     /// metered.
     @ViewBuilder
-    private var connectionSection: some View {
-        TVSettingsSectionHeader(.settingsPlaybackTvHeaderConnection)
-
+    private var connectionSpeedRows: some View {
         Button {
             Task { await viewModel.testConnectionSpeed() }
         } label: {
@@ -481,6 +513,19 @@ struct TVPlaybackSettingsPane: View {
                 selection: selection(.audioLanguage),
                 returnFocus: .playbackAudioLanguage
             )
+        case .connectionPath:
+            TVSettingsPickerRequest(
+                title: SettingsViewModel.connectionPathTitle,
+                options: DirectConnectionPath.allCases.map { .init(id: $0.rawValue, label: $0.label) },
+                selection: Binding(
+                    get: { viewModel.connectionPath.rawValue },
+                    set: { value in
+                        guard let path = DirectConnectionPath(rawValue: value) else { return }
+                        viewModel.selectConnectionPath(path)
+                    }
+                ),
+                returnFocus: .playbackConnectionPath
+            )
         case .bufferAhead:
             TVSettingsPickerRequest(
                 title: .settingsPlaybackBufferAhead,
@@ -589,6 +634,7 @@ struct TVPlaybackSettingsPane: View {
         case audioLanguage
         case autoPlayNext
         case skipCredits
+        case connectionPath
         case bufferAhead
         case deinterlaceMode
         case deinterlaceFieldRate
