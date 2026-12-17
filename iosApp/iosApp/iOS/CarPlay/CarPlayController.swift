@@ -324,15 +324,30 @@ final class CarPlayController: NSObject {
         Task { @MainActor in
             defer { switchingAccount = false }
             guard ownsPicker(scope, generation: generation) else { return }
-            if store.hasActiveOrPendingPlayback { await store.close() }
-            guard ownsPicker(scope, generation: generation) else { return }
             do {
+                // A saved account can have expired since the list was drawn.
+                guard try AccountStore.shared.account(row.id, onServer: row.serverId)?.isSignedIn == true else {
+                    throw AccountSwitchError.accountUnavailable
+                }
+                if store.hasActiveOrPendingPlayback { await store.close() }
+                guard ownsPicker(scope, generation: generation) else { return }
                 try await AccountSessions.switchTo(account: row.id, onServer: row.serverId)
+                guard AuthService.shared.openAccount?.localAccountId == row.id else {
+                    throw AccountSwitchError.accountUnavailable
+                }
                 // Keep the phone on its picker while CarPlay offers the same profiles.
                 NotificationCenter.default.post(name: .siloProfileSelectionRequired, object: nil)
             } catch {
-                if isConnected, !(error is CancellationError) {
-                    CarPlayTemplates.showAlert(error.localizedDescription, on: interfaceController)
+                // The server can have changed before the destination account
+                // failed to open. Leave both scenes on the destination picker.
+                let changedServer = scope.serverId != row.serverId && ServerRegistry.shared.activeServerId == row.serverId
+                if changedServer, AuthService.shared.profileId == nil {
+                    NotificationCenter.default.post(name: .siloProfileSelectionRequired, object: row.serverId)
+                    if isConnected { rebuild(after: .zero) }
+                }
+                if isConnected, !(error is CancellationError) || changedServer {
+                    let message = changedServer ? AccountSwitchError.accountUnavailable.localizedDescription : error.localizedDescription
+                    CarPlayTemplates.showAlert(message, on: interfaceController)
                 }
             }
             identityMayHaveChanged()
@@ -401,6 +416,7 @@ final class CarPlayController: NSObject {
         switchingAccount = true
         Task { @MainActor in
             defer { switchingAccount = false }
+            var closedPrevious = false
             do {
                 // A PIN may have been added while this list was on screen.
                 let fresh = try await AuthService.shared.getProfiles()
@@ -418,6 +434,7 @@ final class CarPlayController: NSObject {
                     ) else {
                         throw ProfileTransitionError.identityChanged
                     }
+                    closedPrevious = true
                     NotificationCenter.default.post(name: .siloProfileSelectionRequired, object: nil)
                 }
                 try await AuthService.shared.selectProfile(profileId: target.id, requiresPIN: target.hasPin,
@@ -428,9 +445,11 @@ final class CarPlayController: NSObject {
                 if isConnected { rebuild(after: .zero) }
                 Task { await PlayerSettings.shared.refreshFromServer() }
             } catch {
-                if isConnected, AccountScope.current == scope {
-                    CarPlayTemplates.showAlert(error.localizedDescription, on: interfaceController)
-                }
+                guard await TokenStore.shared.refreshAccountIdentity() == owner, isConnected,
+                      let current = AccountScope.current,
+                      current.serverId == scope.serverId, current.localAccountId == scope.localAccountId,
+                      current.profileId == (closedPrevious ? nil : scope.profileId) else { return }
+                CarPlayTemplates.showAlert(error.localizedDescription, on: interfaceController)
             }
         }
     }

@@ -498,6 +498,16 @@ final class AuthService: @unchecked Sendable {
         if requiresPIN, profileToken == nil {
             throw ProfileTransitionError.missingPINProof
         }
+        if pickerAccount != nil, profileToken == nil {
+            // Closing playback and flushing the previous profile can take
+            // seconds. Confirm eligibility after that work, before publishing
+            // an identity that local downloads and the phone can use.
+            let profiles = try await apiV2Client.householdProfiles()
+            guard let target = profiles.first(where: { $0.id == profileId }) else {
+                throw ProfileTransitionError.identityChanged
+            }
+            guard !target.hasPin else { throw ProfileTransitionError.missingPINProof }
+        }
         try await activateProfile(
             profileID: profileId,
             profileToken: profileToken,

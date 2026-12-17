@@ -248,7 +248,17 @@ struct ContentView: View {
             guard let event = notification.object as? ProfileVerificationRequiredEvent else { return }
             Task { await AuthService.shared.recoverFromProfileVerificationRequired(event) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .siloProfileSelectionRequired)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .siloProfileSelectionRequired)) { note in
+            #if os(iOS)
+            // A CarPlay server switch can complete after its saved account
+            // has been removed. The old server's Home no longer applies.
+            if let destination = note.object as? String, destination == serverRegistry.activeServerId,
+               AuthService.shared.openAccount == nil {
+                audioStore.dismissFullPlayer()
+                router.routeWithoutSignedInAccount()
+                return
+            }
+            #endif
             guard shouldPresentProfileSelectionAfterRecovery(
                 isLoggedIn: AuthService.shared.isLoggedIn,
                 activeProfileID: AuthService.shared.profileId
