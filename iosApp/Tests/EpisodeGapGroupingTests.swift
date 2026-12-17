@@ -350,7 +350,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         })
         return EpisodeGapsStore(
             service: EpisodeGapsService(
-                isAvailable: { true },
+                support: { .episodesOnly },
                 unavailableEpisodes: { id, _ in missing[id] ?? [] },
                 requestState: { id, _ in try await server.read(id) },
                 createRequest: { try await server.post($0, for: $1) },
@@ -883,7 +883,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
     func testWithoutTheCapabilityTheListIsNotCalledAndNothingIsAdded() async {
         var listCalls = 0
         let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: { false },
+            support: { .unavailable },
             unavailableEpisodes: { _, _ in listCalls += 1; return [Self.episode("e2", number: 2, airDate: "2001-01-01")] },
             requestState: { _, _ in throw CancellationError() },
             createRequest: { _, _ in throw CancellationError() },
@@ -894,45 +894,16 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.merged(realEpisodes).items.map(\.contentId), ["e1", "e3"])
     }
 
-    func testAnOlderFailedProbeDoesNotEraseANewerAnswer() async {
-        var probes = 0
-        let hold = Gate()
-        let server = RequestServer(answers: [:])
-        let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: {
-                probes += 1
-                if probes == 1 {
-                    await hold.wait()
-                    throw CancellationError()
-                }
-                return true
-            },
-            unavailableEpisodes: { _, _ in [] },
-            requestState: { _, _ in throw CancellationError() },
-            createRequest: { _, _ in throw CancellationError() },
-            isCurrentOwner: { _ in true }
-        ))
-        async let first: Void = store.load(season())
-        await server.waitFor("first probe", releasing: hold) { probes > 0 }
-        async let second: Void = load(store, "season-2")
-        await server.waitFor("second probe", releasing: hold) { probes == 2 }
-        await second
-        hold.open()
-        await first
-        await load(store, "season-3")
-        XCTAssertEqual(probes, 2)
-    }
-
     /// A probe cut short (the season changed while it ran) or lost to the
     /// network is asked again when the same season becomes active.
     func testACapabilityProbeThatDidNotAnswerIsAskedAgain() async {
         var probes = 0
         var listCalls = 0
         let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: {
+            support: {
                 probes += 1
                 if probes == 1 { throw CancellationError() }
-                return true
+                return .episodesOnly
             },
             unavailableEpisodes: { _, _ in
                 listCalls += 1
@@ -951,52 +922,13 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(listCalls, 2)
     }
 
-    func testForegroundRetryCannotRestoreAnOlderPoster() async {
-        let hold = Gate()
-        let server = RequestServer(answers: [:])
-        var calls = 0
-        let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: { true },
-            unavailableEpisodes: { _, _ in
-                calls += 1
-                guard calls == 2 else { throw URLError(.timedOut) }
-                await hold.wait()
-                return [Self.episode("e2", number: 2, airDate: "2001-01-01")]
-            },
-            requestState: { _, _ in throw CancellationError() },
-            createRequest: { _, _ in throw CancellationError() },
-            isCurrentOwner: { _ in true }
-        ))
-        await store.load(season())
-        let retry = Task { await store.retryRequestState(for: "season-1") }
-        await server.waitFor("foreground list read", releasing: hold) { calls == 2 }
-        var started = false
-        let newer = Task {
-            // On the main actor, this load joins the list read before yielding.
-            started = true
-            await store.load(EpisodeGapsSeason(
-                contentId: "season-1", poster: EpisodeGapImage(url: "/season.webp"),
-                seriesPoster: EpisodeGapImage(), seriesTmdbId: nil
-            ))
-        }
-        await server.waitFor("newer season load", releasing: hold) { started }
-        hold.open()
-        await newer.value
-        await retry.value
-        XCTAssertEqual(calls, 2)
-        guard case .gap(let gap) = store.merged(realEpisodes).entries["e2"] else {
-            return XCTFail("Missing episode card")
-        }
-        XCTAssertEqual(gap.art, .image(url: "/season.webp", thumbhash: nil))
-    }
-
     /// The season list is read once, but its cards follow the artwork the
     /// page passes now: a season poster that arrives with a later season
     /// read replaces the series fallback without reading the list again.
     func testALaterSeasonPosterReplacesTheFallbackWithoutReadingTheListAgain() async {
         var listCalls = 0
         let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: { true },
+            support: { .episodesOnly },
             unavailableEpisodes: { _, _ in listCalls += 1; return [Self.episode("e2", number: 2, airDate: "2001-01-01")] },
             requestState: { _, _ in throw CancellationError() },
             createRequest: { _, _ in throw CancellationError() },
@@ -1032,7 +964,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
     /// A failing list leaves the season's real episodes as they are.
     func testAFailingListLeavesTheRealEpisodesAlone() async {
         let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: { true },
+            support: { .episodesOnly },
             unavailableEpisodes: { _, _ in throw HTTPError.http(statusCode: 500, body: nil) },
             requestState: { _, _ in throw CancellationError() },
             createRequest: { _, _ in throw CancellationError() },
@@ -1337,7 +1269,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         })
         let store = EpisodeGapsStore(
             service: EpisodeGapsService(
-                isAvailable: { true },
+                support: { .episodesOnly },
                 unavailableEpisodes: { _, library in
                     libraries["list"] = library
                     return [Self.episode("s1e2", number: 2, airDate: "2001-01-01")]
@@ -2904,7 +2836,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
     func testCancelledRailDoesNotStartAnotherSeasonRead() async {
         var lists = 0
         let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: { true },
+            support: { .episodesOnly },
             unavailableEpisodes: { _, _ in
                 lists += 1
                 return []

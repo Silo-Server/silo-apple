@@ -696,7 +696,7 @@ private struct ItemDetailPhoneContent: View {
         return SeriesDetailContext(
             seriesContentId: contentId,
             episodeContentId: selectedSeriesEpisodeId,
-            seasonNumber: viewModel.selectedSeason?.seasonNumber
+            seasonNumber: viewModel.reloadSeasonNumber
         )
     }
 
@@ -761,7 +761,7 @@ private struct ItemDetailPhoneContent: View {
         }
         .themeMusic(
             viewModel.detail?.themes,
-            seasonContentId: isSeriesPage ? viewModel.selectedSeason?.contentId : nil,
+            seasonContentId: isSeriesPage ? viewModel.themeSeasonContentId : nil,
             // A series page waits for its seasons, so a season that owns a
             // theme never opens on a burst of the series' one.
             isLoading: viewModel.detail == nil || viewModel.isDetailProvisional
@@ -817,7 +817,7 @@ private struct ItemDetailPhoneContent: View {
             if isReturning {
                 // Read after the wait, so a Series return that arrived during
                 // it keeps the season it chose.
-                viewModel.initialResumeSeasonNumber = viewModel.selectedSeason?.seasonNumber
+                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
                     ?? viewModel.initialResumeSeasonNumber
             }
             await viewModel.loadDetail(contentId: contentId)
@@ -859,7 +859,7 @@ private struct ItemDetailPhoneContent: View {
             playerCleanupGeneration = nil
             Task {
                 await PlayerCleanupBarrier.waitForCleanup(of: cleanupGeneration)
-                viewModel.initialResumeSeasonNumber = viewModel.selectedSeason?.seasonNumber
+                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
                     ?? viewModel.initialResumeSeasonNumber
                 await viewModel.loadDetail(contentId: contentId)
                 // A track picked inside the player persisted server-side and
@@ -1157,6 +1157,7 @@ private struct ItemDetailPhoneContent: View {
                 itemCollections: viewModel.itemCollections,
                 seasons: viewModel.seasons,
                 selectedSeason: viewModel.selectedSeason,
+                openingSeasonNumber: viewModel.openingSeasonNumber,
                 episodes: viewModel.episodes,
                 episodeFavoriteStates: viewModel.episodeFavoriteStates,
                 episodeWatchlistStates: viewModel.episodeWatchlistStates,
