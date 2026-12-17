@@ -61,7 +61,10 @@ struct RequestRailSkeleton: View {
             // width; without it an overflowing rail widens the whole page
             // column and the scroll view centers it off the leading edge.
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            // On iOS the page scroll view clips at the screen edge, as in RequestCardRail.
+            #if !os(iOS)
             .clipped()
+            #endif
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
