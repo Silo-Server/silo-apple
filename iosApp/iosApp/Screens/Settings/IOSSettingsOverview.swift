@@ -29,8 +29,6 @@ struct IOSSettingsOverview: View {
         GeometryReader { proxy in
             if usesTwoPaneSplit(for: proxy.size.width) {
                 iPadSplitLayout
-                    .navigationTitle(Text(selectedCategory.title))
-                    .navigationBarTitleDisplayMode(.inline)
             } else {
                 mobileOverviewLayout
             }
@@ -46,13 +44,15 @@ struct IOSSettingsOverview: View {
     }
 
     private func usesTwoPaneSplit(for width: CGFloat) -> Bool {
-        UIDevice.current.userInterfaceIdiom == .pad
-            && horizontalSizeClass == .regular
-            && width >= 720
+        horizontalSizeClass == .regular && width >= 720
     }
 
-    // MARK: - iPadOS 2-Pane Split Layout
+    // MARK: - iPadOS / Unfolded Duo 2-Pane Split Layout
 
+    /// Embedded directly in the outer tab `NavigationStack` (never nested
+    /// inside a second `NavigationStack`, which breaks iPad push transitions
+    /// and hides the outer Back button). Sub-routes inside the detail pane
+    /// push cleanly onto the outer stack.
     private var iPadSplitLayout: some View {
         HStack(spacing: 0) {
             iPadRail
@@ -61,26 +61,52 @@ struct IOSSettingsOverview: View {
             Rectangle()
                 .fill(Color.siloSettingsDivider)
                 .frame(width: 1)
-                .ignoresSafeArea()
+                .ignoresSafeArea(edges: .bottom)
 
-            // The tab already owns the navigation path, including Back to the
-            // screen that opened Settings and any links in this detail pane.
-            detailView(for: selectedCategory, isTwoPane: true)
-                .id(selectedCategory)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: 0) {
+                iPadDetailHeader(for: selectedCategory)
+
+                // The tab already owns the navigation path, including Back to the
+                // screen that opened Settings and any links in this detail pane.
+                detailView(for: selectedCategory, isTwoPane: true)
+                    .environment(\.isTwoPaneSettingsDetail, true)
+                    .id(selectedCategory)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background { SettingsBackdrop() }
+        .navigationTitle(Text(.settingsTitle))
+        .siloNavigationTitleDisplayMode(.inline)
+        .siloToolbarColorSchemeDark()
+    }
+
+    private func iPadDetailHeader(for category: AppleSettingsCategory) -> some View {
+        HStack(spacing: 12) {
+            TheatreGlassIconChip(
+                systemImage: category.systemImage,
+                isHighlighted: true,
+                size: 34
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(category.title)
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(Color.siloSettingsTextPrimary)
+                Text(category.subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.siloSettingsTextSecondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
     }
 
     private var iPadRail: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(.settingsTitle)
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(Color.siloSettingsTextPrimary)
-                .padding(.horizontal, 4)
-                .padding(.top, 10)
-
             profileCard(compact: true)
+                .padding(.top, 10)
 
             SettingsSearchField(text: $searchText)
 

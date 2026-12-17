@@ -642,25 +642,26 @@ private struct TVSettingsMeterRowContent: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             Text(title)
                 .font(.system(size: 25, weight: .medium))
                 .lineLimit(1)
+                .layoutPriority(1)
 
-            Spacer(minLength: 14)
+            Spacer(minLength: 10)
 
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 ForEach(0..<10, id: \.self) { index in
                     Capsule(style: .continuous)
                         .fill(segmentFill(filled: index < filledSegments))
-                        .frame(width: 14, height: 7)
+                        .frame(width: 10, height: 7)
                 }
             }
 
             Text(verbatim: LocaleFormat.percent(value))
                 .font(.system(size: 22, weight: .semibold))
                 .monospacedDigit()
-                .frame(minWidth: 68, alignment: .trailing)
+                .frame(minWidth: 64, alignment: .trailing)
 
             Image(systemName: "chevron.forward")
                 .font(.system(size: 17, weight: .semibold))
@@ -704,7 +705,8 @@ struct TVSettingsContextualCaptionBar: View {
         .padding(.horizontal, 26)
         .frame(height: 54)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.025))
+        .background(Color.siloSettingsCanvas.opacity(0.94))
+        .overlay(Color.white.opacity(0.035))
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(Color.siloSettingsDivider)

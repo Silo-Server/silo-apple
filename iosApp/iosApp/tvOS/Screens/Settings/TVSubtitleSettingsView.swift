@@ -164,21 +164,15 @@ struct TVSubtitleSettingsPane: View {
                 .focused(detailFocus, equals: .subtitleTextOpacity)
             }
 
-            TVSettingsSegmentedCycleRow(
-                title: .settingsSubtitlesBackgroundStyle,
-                options: SubtitleBackgroundStylePreset.selectableCases.map {
-                    TVSegmentedOption(id: $0, label: $0.labelResource)
-                },
-                selection: viewModel.subtitleAppearance.backgroundStyle
-            ) { style in
-                var next = viewModel.subtitleAppearance
-                next.backgroundStyle = style
-                if style == .box && next.backgroundOpacity == 0 {
-                    next.backgroundOpacity = SubtitleAppearance.default.backgroundOpacity
+            pickerRow(
+                .settingsSubtitlesBackgroundStyle,
+                focus: .subtitleBackgroundStyle,
+                selection: backgroundStyleBinding
+            ) {
+                SubtitleBackgroundStylePreset.selectableCases.map {
+                    TVSettingsOption(id: $0.rawValue, label: $0.labelResource)
                 }
-                Task { await viewModel.setSubtitleAppearance(next) }
             }
-            .focused(detailFocus, equals: .subtitleBackgroundStyle)
 
             if viewModel.subtitleAppearance.backgroundStyle == .box {
                 TVSettingsMeterRow(
@@ -345,6 +339,21 @@ struct TVSubtitleSettingsPane: View {
             ))
         }
         .focused(detailFocus, equals: focus)
+    }
+
+    private var backgroundStyleBinding: Binding<String> {
+        Binding(
+            get: { viewModel.subtitleAppearance.backgroundStyle.rawValue },
+            set: { rawValue in
+                guard let style = SubtitleBackgroundStylePreset(rawValue: rawValue) else { return }
+                var next = viewModel.subtitleAppearance
+                next.backgroundStyle = style
+                if style == .box && next.backgroundOpacity == 0 {
+                    next.backgroundOpacity = SubtitleAppearance.default.backgroundOpacity
+                }
+                Task { await viewModel.setSubtitleAppearance(next) }
+            }
+        )
     }
 
     private var textOpacityBinding: Binding<String> {

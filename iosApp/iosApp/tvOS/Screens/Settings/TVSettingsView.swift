@@ -556,8 +556,9 @@ struct TVSettingsView: View {
                     .frame(maxWidth: 1080, alignment: .leading)
                     .padding(.bottom, 40)
                 }
-                .contentMargins(.horizontal, 18, for: .scrollContent)
-                .scrollClipDisabled()
+                .contentMargins(.horizontal, 24, for: .scrollContent)
+                .contentMargins(.vertical, 10, for: .scrollContent)
+                .clipped()
                 .id(selectedCategory)
                 .transition(.opacity)
             }
@@ -577,7 +578,7 @@ struct TVSettingsView: View {
             paneHeader
                 .padding(.horizontal, 18)
 
-            HStack(alignment: .top, spacing: 32) {
+            HStack(alignment: .top, spacing: 24) {
                 ScrollView(.vertical, showsIndicators: false) {
                     TVSubtitleSettingsPane(
                         viewModel: viewModel,
@@ -588,8 +589,9 @@ struct TVSettingsView: View {
                     )
                     .padding(.bottom, 40)
                 }
-                .contentMargins(.horizontal, 18, for: .scrollContent)
-                .scrollClipDisabled()
+                .contentMargins(.horizontal, 24, for: .scrollContent)
+                .contentMargins(.vertical, 10, for: .scrollContent)
+                .clipped()
                 .frame(maxWidth: .infinity, alignment: .topLeading)
 
                 TVDockedSubtitlePreviewCard(
@@ -601,7 +603,7 @@ struct TVSettingsView: View {
                         || (viewModel.offersSubtitleBrightness && viewModel.subtitleBrightness.isLowLegibilityRisk),
                     usesSystemCaptions: viewModel.subtitleMatchesSystemAppearance
                 )
-                .frame(width: 420)
+                .frame(width: 390)
                 .padding(.top, 26)
                 .padding(.trailing, 18)
             }

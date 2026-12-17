@@ -424,8 +424,8 @@ struct TheatreGlassSegmentedRow<ID: Hashable>: View {
                             .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
                             .foregroundStyle(isSelected ? Color.white : Color.siloSettingsTextSecondary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .padding(.horizontal, 8)
+                            .minimumScaleFactor(0.68)
+                            .padding(.horizontal, options.count >= 5 ? 4 : 8)
                             .padding(.vertical, 7)
                             .frame(maxWidth: .infinity)
                             .background {
