@@ -1,8 +1,40 @@
+import CarPlay
 import XCTest
 @testable import Silo
 
 final class CarPlayLibraryModelTests: XCTestCase {
     private let english = Locale(identifier: "en")
+
+    @MainActor
+    func testLoadingSurvivesAnEarlierStartFinishingAndRestoresTheBookDetail() {
+        let loading = CarPlayBookLoading()
+        let item = CPListItem(text: "Book", detailText: "Author")
+        let first = loading.begin(.list(item))
+        let second = loading.begin(.list(item))
+        first()
+        XCTAssertEqual(item.detailText, AppLanguage.string(.commonLoading))
+        second()
+        XCTAssertEqual(item.detailText, "Author")
+    }
+
+    @MainActor
+    func testLoadingMovesToTheSelectedCoverAndPreservesNewArtwork() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Cover strips require iOS 26") }
+        let loading = CarPlayBookLoading()
+        let first = CPListImageRowItemRowElement(image: UIImage(), title: "One", subtitle: nil)
+        let second = CPListImageRowItemRowElement(image: UIImage(), title: "Two", subtitle: "10 min")
+        let strip = CPListImageRowItem(text: "Books", elements: [first, second], allowsMultipleLines: false)
+        let done = loading.begin(.cover(strip, 0))
+        let finish = loading.begin(.cover(strip, 1))
+        done()
+        XCTAssertNil(first.subtitle)
+        XCTAssertEqual(second.subtitle, AppLanguage.string(.commonLoading))
+        let cover = try XCTUnwrap(UIImage(systemName: "book"))
+        second.image = cover
+        finish()
+        XCTAssertEqual(second.subtitle, "10 min")
+        XCTAssertTrue(second.image === cover)
+    }
 
     // MARK: Home
 

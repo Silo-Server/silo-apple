@@ -191,6 +191,7 @@ extension CarPlaySearch: CPSearchTemplateDelegate {
             guard let row = item.userInfo as? CarPlayBookRow, let controller else { return completionHandler() }
             controller.play(
                 row,
+                selection: .list(item),
                 expectedScope: expectedScope,
                 expectedGeneration: expectedGeneration,
                 completion: completionHandler

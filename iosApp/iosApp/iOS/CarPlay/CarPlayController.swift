@@ -30,6 +30,7 @@ final class CarPlayController: NSObject {
         }
     )
 
+    private let loading = CarPlayBookLoading()
     private var isConnected = false
     /// The account and profile the current screens were built for.
     private var builtIdentity: AccountScope?
@@ -97,6 +98,7 @@ final class CarPlayController: NSObject {
         playerObservation = nil
         notificationObservers.forEach(NotificationCenter.default.removeObserver)
         notificationObservers = []
+        loading.clear()
         nowPlaying.disconnect()
         let phoneInUse = UIApplication.shared.connectedScenes.contains {
             $0 is UIWindowScene && $0.activationState == .foregroundActive
@@ -381,11 +383,12 @@ final class CarPlayController: NSObject {
             item.playbackProgress = CGFloat(progress)
         }
         item.isPlaying = player.context?.contentId == row.contentId && player.isPlaying
-        item.handler = { [weak self] _, completion in
+        item.handler = { [weak self, weak item] _, completion in
             MainActor.assumeIsolated {
-                guard let self else { return completion() }
+                guard let self, let item else { return completion() }
                 self.play(
                     row,
+                    selection: .list(item),
                     expectedScope: expectedScope,
                     expectedGeneration: expectedGeneration,
                     completion: completion
@@ -416,6 +419,7 @@ final class CarPlayController: NSObject {
     /// fails, or after the spinner limit, whichever comes first.
     func play(
         _ row: CarPlayBookRow,
+        selection: CarPlayBookLoading.Selection,
         expectedScope: AccountScope? = nil,
         expectedGeneration: Int? = nil,
         completion: @escaping () -> Void
@@ -425,6 +429,7 @@ final class CarPlayController: NSObject {
         guard isActiveScope(scope, generation: generation) else {
             return completion()
         }
+        let restore = loading.begin(selection)
         let finish = CompletionOnce(completion)
         Task { @MainActor in
             try? await Task.sleep(for: Self.rowSpinnerLimit)
@@ -432,6 +437,7 @@ final class CarPlayController: NSObject {
         }
         Task { @MainActor [weak self] in
             await self?.play(row, expectedScope: scope, expectedGeneration: generation)
+            restore()
             finish()
         }
     }
@@ -449,6 +455,15 @@ final class CarPlayController: NSObject {
             return
         }
         guard isActiveScope(expectedScope, generation: expectedGeneration) else { return }
+        // Overlap the first stream's capability request with the book lookup.
+        // The player joins the same request or uses its cached result. Leave
+        // downloads free to open offline and let playback handle any failure.
+        if DownloadManager.shared.record(forContentId: row.contentId, in: expectedScope) == nil {
+            Task {
+                guard AccountScope.current == expectedScope else { return }
+                _ = try? await PlaybackV3CapabilityGate.shared.requireNeutralProtocolV3()
+            }
+        }
         let outcome = await store.start(
             contentId: row.contentId,
             libraryId: row.libraryId,
@@ -616,8 +631,53 @@ extension CarPlayController: CPTabBarTemplateDelegate {
     }
 }
 
-/// Calls a CarPlay row's completion handler once, whichever of the start
-/// or its time limit finishes first.
+/// CarPlay can release the row spinner before playback finishes. Keep the
+/// selected book marked until its start ends or another selection replaces it.
+@MainActor
+final class CarPlayBookLoading {
+    enum Selection {
+        case list(CPListItem)
+        case cover(CPListImageRowItem, Int)
+    }
+
+    private var restore: CompletionOnce?
+
+    func clear() {
+        restore?()
+        restore = nil
+    }
+
+    func begin(_ selection: Selection) -> () -> Void {
+        clear()
+        let message = AppLanguage.string(.commonLoading)
+        let reset: CompletionOnce
+        switch selection {
+        case .list(let item):
+            let detail = item.detailText
+            item.setDetailText(message)
+            reset = CompletionOnce { [weak item] in item?.setDetailText(detail) }
+        case .cover(let item, let index):
+            guard #available(iOS 26.0, *),
+                  item.elements.indices.contains(index) else { return {} }
+            let elements = item.elements
+            guard let element = elements[index] as? CPListImageRowItemRowElement else { return {} }
+            let subtitle = element.subtitle
+            element.subtitle = message
+            item.elements = elements
+            reset = CompletionOnce { [weak item] in
+                guard let item else { return }
+                element.subtitle = subtitle
+                let elements = item.elements
+                item.elements = elements
+            }
+        }
+        // Once cleared, an older start cannot undo a second tap on the same book.
+        restore = reset
+        return { reset() }
+    }
+}
+
+/// Runs a row callback once even when multiple tasks can finish it.
 @MainActor
 private final class CompletionOnce {
     private var completion: (() -> Void)?
