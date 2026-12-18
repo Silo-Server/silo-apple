@@ -191,15 +191,16 @@ struct ProfileEditorView: View {
                 HStack(alignment: .top, spacing: 80) {
                     previewColumn
 
-                    // Scroll the control column so focus can reach the PIN field,
-                    // Child toggle, and Create button when they extend past the
-                    // safe area — the focus engine auto-scrolls focusable rows
-                    // into view inside a ScrollView.
+                    // Keep scrolling rows below Cancel. Extend the viewport
+                    // sideways so the focused button can grow past the column.
+                    let focusMargin: CGFloat = 64
                     ScrollView(.vertical, showsIndicators: false) {
                         pickerColumn
+                            .padding(.horizontal, focusMargin)
+                            .padding(.top, 16)
                             .padding(.bottom, 40)
                     }
-                    .scrollClipDisabled()
+                    .padding(.horizontal, -focusMargin)
                 }
                 .frame(maxHeight: .infinity)
                 .padding(.horizontal, 80)

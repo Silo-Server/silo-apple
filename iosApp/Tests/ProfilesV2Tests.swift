@@ -660,8 +660,16 @@ extension ProfilesV2Tests {
                 XCTAssertGreaterThanOrEqual(rect.minX, -1)
                 XCTAssertLessThanOrEqual(rect.maxX, host.view.bounds.width + 1)
                 #if os(iOS)
-                XCTAssertGreaterThanOrEqual(rect.minY, 0)
-                XCTAssertLessThanOrEqual(rect.maxY, host.view.bounds.height + 1)
+                // A Form can mount rows beyond its visible bounds.
+                var visible = host.view.bounds
+                var ancestor = field.superview
+                while let view = ancestor, view !== host.view {
+                    if view.clipsToBounds {
+                        visible = visible.intersection(view.convert(view.bounds, to: host.view))
+                    }
+                    ancestor = view.superview
+                }
+                XCTAssertTrue(visible.insetBy(dx: -1, dy: -1).contains(rect), "\(rect) outside \(visible) at \(size)")
                 #endif
             }
         }
