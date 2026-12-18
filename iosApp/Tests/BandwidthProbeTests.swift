@@ -1557,3 +1557,172 @@ final class ConnectionSpeedTextTests: XCTestCase {
         XCTAssertNil(VM.connectionSpeedSkippedText(network: .offline, cellularQualityApplies: true))
     }
 }
+
+/// The download of the Direct gateway's speed test URL: a loopback URL with
+/// its token in its path, which the gateway ends ten seconds after handing
+/// it out. The listeners are real, because where a request goes (to its
+/// host or to a proxy) and what a connection that closes under a body looks
+/// like are both decided below `URLProtocol`.
+final class BandwidthProbeGatewayDownloadTests: XCTestCase {
+    private let token = String(repeating: "7", count: 32)
+
+    private func gatewayRequest(port: Int) -> URLRequest {
+        URLRequest(url: URL(string: "http://127.0.0.1:\(port)/d/\(token)/api/v2/playback/bandwidth-probe?size=500000000")!)
+    }
+
+    /// A gateway that promises a whole test's bytes, sends for `seconds`,
+    /// then closes the connection.
+    private func cuttingGateway(after seconds: TimeInterval) throws -> LoopbackHTTPListener {
+        try LoopbackHTTPListener(
+            sending: Data(count: 65_536), for: seconds, of: BandwidthProbe.compareBytes,
+            headers: [BandwidthProbeDownload.receiptHeader: "receipt-1"])
+    }
+
+    /// The device's own proxy, as a session finds it in its configuration.
+    private func configuration(withProxyOn port: Int) -> URLSessionConfiguration {
+        let configuration = BandwidthProbeDownload.defaultConfiguration()
+        configuration.connectionProxyDictionary = ["HTTPEnable": 1, "HTTPProxy": "127.0.0.1", "HTTPPort": port]
+        return configuration
+    }
+
+    private func target() -> BandwidthProbeTarget {
+        BandwidthProbeTarget(
+            url: URL(string: "https://silo.example/api/v2/playback/bandwidth-probe")!,
+            targetKbps: nil, automatic: true, maxAge: 3_600,
+            auth: CapturedOrdinaryRequestAuth(
+                account: RefreshAccountIdentity(serverId: "server-1", serverURL: "https://silo.example",
+                                                credentialGenerationID: UUID()),
+                credentialOwner: .persistentServer(serverId: "server-1"),
+                accessToken: "token", profileId: "p-1", profileToken: nil))
+    }
+
+    // MARK: A transfer the gateway cuts
+
+    /// Windows 1 to 3 count: the first is the ramp, and the one the cut
+    /// came in is not complete.
+    func testACutTransferReportsItsCompleteWindowsAsALowerBound() {
+        var meter = BandwidthProbeMeter(mode: .compare)
+        for window in 0..<4 { meter.receive(1_000_000, at: window * 500 + 10) }
+        meter.receive(500_000, at: 2_050)
+        meter.transferCut(at: 2_100)
+        XCTAssertEqual(meter.result, .init(kbps: 16_000, lowerBound: true, bytes: 3_000_000, durationMs: 1_500))
+    }
+
+    /// Two complete windows after the first are the least a rate is taken
+    /// from: what the quick test settles on.
+    func testACutTransferThatFilledTooFewWindowsReportsNothing() {
+        XCTAssertEqual(BandwidthProbeMeter.cutFloorWindows, BandwidthProbe.quickSettleWindows)
+        func cut(at t: Int) -> BandwidthProbeMeter.Measurement? {
+            var meter = BandwidthProbeMeter(mode: .compare)
+            for window in 0..<3 { meter.receive(1_000_000, at: window * 500 + 10) }
+            meter.transferCut(at: t)
+            return meter.result
+        }
+        XCTAssertNil(cut(at: 1_499), "one complete window after the first")
+        XCTAssertEqual(cut(at: 1_500), .init(kbps: 16_000, lowerBound: true, bytes: 2_000_000, durationMs: 1_000))
+    }
+
+    /// A test that stopped at its own limit has its rate. What becomes of
+    /// the connection after that changes nothing.
+    func testACutAfterTheTestStoppedChangesNothing() {
+        var meter = BandwidthProbeMeter(mode: .compare)
+        for window in 0..<16 { meter.receive(1_000_000, at: window * 500 + 10) }
+        meter.advance(to: BandwidthProbe.compareMaxMs)
+        let settled = meter.result
+        XCTAssertEqual(settled?.lowerBound, false)
+        meter.transferCut(at: 9_000)
+        XCTAssertEqual(meter.result, settled)
+    }
+
+    /// Cut after one complete window past the first: under the floor.
+    func testAGatewayDownloadCutTooEarlyMeasuredNothing() async throws {
+        let gateway = try cuttingGateway(after: 1.15)
+        let port = try await gateway.start()
+        defer { gateway.stop() }
+        let result = try await BandwidthProbeDownload.overGateway(mode: .compare).measure(gatewayRequest(port: port))
+        if case .measured = result { XCTFail("one complete window after the first is no rate, got \(result)") }
+    }
+
+    /// The caller's configuration keeps its proxy: the regular leg, which
+    /// may share it, still goes the device's way.
+    func testTheGatewaysDownloadLeavesTheCallersConfigurationAlone() {
+        let shared = configuration(withProxyOn: 8_080)
+        _ = BandwidthProbeDownload.overGateway(mode: .compare, base: shared)
+        XCTAssertEqual(shared.connectionProxyDictionary?["HTTPPort"] as? Int, 8_080)
+    }
+
+    /// On the regular path a connection that drops is a failed test, as
+    /// before: nothing there ends a download on purpose.
+    func testADownloadOnTheRegularPathCutMidTransferStillFails() async throws {
+        let origin = try cuttingGateway(after: 2.3)
+        let port = try await origin.start()
+        defer { origin.stop() }
+        let result = try await BandwidthProbeDownload(mode: .compare).measure(gatewayRequest(port: port))
+        guard case .networkError = result else {
+            XCTFail("a dropped connection is a failed test, got \(result)")
+            return
+        }
+    }
+
+    // MARK: A device proxy
+
+    /// A configured HTTP proxy is sent every URL it carries, loopback ones
+    /// too. The gateway's URL holds its token in its path, so its download
+    /// uses no proxy.
+    func testAGatewayDownloadGoesPastAConfiguredProxy() async throws {
+        let gateway = try LoopbackHTTPListener(status: 200, body: Data(count: 1_024))
+        let proxy = try LoopbackHTTPListener(status: 502)
+        let gatewayPort = try await gateway.start()
+        let proxyPort = try await proxy.start()
+        defer {
+            gateway.stop()
+            proxy.stop()
+        }
+        let request = gatewayRequest(port: gatewayPort)
+
+        // What any other download does: the proxy is handed the URL, token
+        // and all, and the gateway never hears of it.
+        _ = try await BandwidthProbeDownload(mode: .compare, configuration: configuration(withProxyOn: proxyPort)).measure(request)
+        XCTAssertEqual(proxy.requestLines().count, 1)
+        XCTAssertTrue(proxy.requestLines().first?.contains(token) == true)
+        XCTAssertEqual(gateway.requestLines(), [])
+
+        _ = try await BandwidthProbeDownload.overGateway(mode: .compare, base: configuration(withProxyOn: proxyPort))
+            .measure(request)
+        XCTAssertEqual(proxy.requestLines().count, 1, "nothing more reached the proxy")
+        XCTAssertEqual(gateway.requestLines().count, 1)
+        XCTAssertTrue(gateway.requestLines().first?.hasPrefix("GET /d/\(token)/") == true)
+    }
+
+    // MARK: Test speed's direct leg
+
+    /// The direct leg of **Test speed** is such a download. On a device
+    /// with a proxy, with a first byte so late that the gateway ends the
+    /// URL under the leg, it reaches the gateway and reports what it read.
+    func testTheDirectLegGoesPastAProxyAndKeepsWhatACutTransferMeasured() async throws {
+        let gateway = try cuttingGateway(after: 2.3)
+        let proxy = try LoopbackHTTPListener(status: 502)
+        let gatewayPort = try await gateway.start()
+        let proxyPort = try await proxy.start()
+        defer {
+            gateway.stop()
+            proxy.stop()
+        }
+        let url = try XCTUnwrap(gatewayRequest(port: gatewayPort).url)
+        var server = LiveBandwidthProbeServer()
+        server.openDirectProbe = { _, _ in url }
+        server.directDownloadConfiguration = { [self] in configuration(withProxyOn: proxyPort) }
+
+        let result = try await server.measureDirect(target(), mode: .compare)
+        guard case .measured(let measured, let receipt, _) = result else {
+            XCTFail("more than two complete windows are a rate, got \(result)")
+            return
+        }
+        XCTAssertTrue(measured.lowerBound, "the path carried this much; the test never saw it settle")
+        XCTAssertGreaterThanOrEqual(measured.durationMs, BandwidthProbeMeter.cutFloorWindows * BandwidthProbe.windowMs)
+        XCTAssertGreaterThanOrEqual(measured.kbps, BandwidthProbe.minKbps)
+        XCTAssertEqual(receipt, "receipt-1", "the receipt names the direct connection, so the result is filed under it")
+        XCTAssertEqual(proxy.requestLines(), [], "the proxy never saw the URL")
+        XCTAssertEqual(gateway.requestLines().count, 1)
+    }
+}
