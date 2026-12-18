@@ -76,6 +76,7 @@ struct SyncPasskeyRegistration: View {
                     problem = .siloSyncPasskeyUnsupported
                     needsHelp = true
                 } catch SyncFailure.changed { problem = .siloSyncReviewAgain }
+                catch SyncFailure.rateLimited(let date) { problem = SyncSettings.error(.rateLimited(until: date)) }
                 catch { problem = .siloSyncPasskeyRefresh; needsHelp = true }
             }
         }
@@ -275,6 +276,7 @@ private struct SyncPasskeyDetail: View {
                     }
                 } catch is CancellationError { return }
                 catch SyncFailure.changed { issue = .siloSyncReviewAgain }
+                catch SyncFailure.rateLimited(let date) { issue = SyncSettings.error(.rateLimited(until: date)) }
                 catch { issue = .siloSyncPasskeyCheckFailed }
             }
         }
@@ -291,6 +293,7 @@ private struct SyncPasskeyDetail: View {
                     removed()
                 } catch is CancellationError { return }
                 catch SyncFailure.changed { issue = .siloSyncReviewAgain }
+                catch SyncFailure.rateLimited(let date) { issue = SyncSettings.error(.rateLimited(until: date)) }
                 catch SyncFailure.profilePINRequired { issue = .siloSyncRequestPIN }
                 catch { issue = .siloSyncPasskeyRemovalFailed }
             }

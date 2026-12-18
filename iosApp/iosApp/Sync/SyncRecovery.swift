@@ -316,6 +316,7 @@ struct SyncKitManager: View {
                 catch is CancellationError { return }
                 catch SyncPasskeyIssue.capacity { problem = .siloSyncPasskeyLimit }
                 catch SyncFailure.changed { problem = .siloSyncReviewAgain }
+                catch SyncFailure.rateLimited(let date) { problem = SyncSettings.error(.rateLimited(until: date)) }
                 catch { problem = .siloSyncError }
             }
         }
