@@ -606,9 +606,10 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(scheduler.directReading?.kbps, 60_000)
     }
 
-    /// A reading from before the path went missing is not what a later,
-    /// refused test leaves on the line.
-    func testARefusedDirectLegAfterAMissingPathBringsNoOldReadingBack() async {
+    /// A leg the rate limit refused did not run: the line stays as the last
+    /// leg that ran left it. After a missing path that is "Direct
+    /// unavailable", and not the reading from before the path went missing.
+    func testARefusedDirectLegAfterAMissingPathLeavesTheLineAsItWas() async {
         server.automatic = false
         server.offersDirect = true
         await signIn()
@@ -622,6 +623,12 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
 
         server.directResult = .rateLimited(retryAfterSeconds: 288)
         _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable, "still what the last leg that ran found")
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 288)
+
+        // Another network has no such finding.
+        scheduler.networkChanged(Self.otherWifi)
         XCTAssertFalse(scheduler.directSpeedUnavailable)
         XCTAssertNil(scheduler.directReading)
     }

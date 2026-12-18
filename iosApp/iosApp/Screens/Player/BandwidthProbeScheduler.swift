@@ -1088,6 +1088,7 @@ final class BandwidthProbeScheduler {
     /// and to the Direct connections client. It never changes the test's
     /// outcome, which is the regular path's.
     private func measureDirect(_ run: Run, target: BandwidthProbeTarget, transport: String) async {
+        let wasUnavailable = directSpeedUnavailable
         directSpeedUnavailable = false
         let measuredOn = network
         let measuredOver = currentConnection
@@ -1141,6 +1142,11 @@ final class BandwidthProbeScheduler {
             Self.logger.notice("direct speed test rate limited: retry after \(seconds, privacy: .public) s")
             rateLimits[target.serverId] = clock.now.addingTimeInterval(TimeInterval(seconds))
             directRetryAfterSeconds = seconds
+            // A leg the server refused did not run. What the last leg that
+            // ran found still stands, a missing path included.
+            if session == measuredFor, currentConnection == measuredOver {
+                directSpeedUnavailable = wasUnavailable
+            }
         case .tooLittleData:
             Self.logger.notice("direct speed test measured nothing")
         case .networkError(let reason):
