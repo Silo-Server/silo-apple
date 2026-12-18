@@ -293,46 +293,33 @@ struct IOSSettingsOverview: View {
 
     private func profileCard(compact: Bool) -> some View {
         Button(action: switchProfile) {
-            HStack(spacing: compact ? 11 : 13) {
-                ProfileAvatarView(
-                    avatar: viewModel.activeProfile?.avatarEmoji,
-                    imageUrl: viewModel.activeProfile?.avatarImageUrl,
-                    name: viewModel.displayName,
-                    size: compact ? 38 : 48
-                )
-                .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 6))
-                    layout {
-                        Text(viewModel.displayName)
-                            .font(.headline)
-                            .foregroundStyle(Color.siloSettingsTextPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if viewModel.userInfo?.isAdmin == true {
-                            Text(.settingsAccountAdmin)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(Color.siloSettingsTextSecondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.white.opacity(0.085), in: Capsule())
-                        }
-                    }
-
-                    Text(verbatim: viewModel.accountSubtitleLine)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.siloSettingsTextSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 6)
-
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.siloSettingsTextTertiary)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: compact ? 9 : 13) {
+                    ProfileAvatarView(
+                        avatar: viewModel.activeProfile?.avatarEmoji,
+                        imageUrl: viewModel.activeProfile?.avatarImageUrl,
+                        name: viewModel.displayName,
+                        size: compact ? 32 : 48
+                    )
                     .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) { profileName }
+                                .fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading, spacing: 3) { profileName }
+                        }
+                        if !compact && !typeSize.isAccessibilitySize { accountLine }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.siloSettingsTextTertiary)
+                        .accessibilityHidden(true)
+                }
+                if compact || typeSize.isAccessibilitySize { accountLine }
             }
+            .multilineTextAlignment(.leading)
             .padding(.horizontal, compact ? 12 : 14)
             .padding(.vertical, compact ? 10 : 13)
             .background(
@@ -357,6 +344,29 @@ struct IOSSettingsOverview: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint(Text(.menuSwitchProfile))
+    }
+
+    @ViewBuilder
+    private var profileName: some View {
+        Text(viewModel.displayName)
+            .font(.headline)
+            .foregroundStyle(Color.siloSettingsTextPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+        if viewModel.userInfo?.isAdmin == true {
+            Text(.settingsAccountAdmin)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.siloSettingsTextSecondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.white.opacity(0.085), in: Capsule())
+        }
+    }
+
+    private var accountLine: some View {
+        Text(verbatim: viewModel.accountSubtitleLine)
+            .font(.subheadline)
+            .foregroundStyle(Color.siloSettingsTextSecondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
