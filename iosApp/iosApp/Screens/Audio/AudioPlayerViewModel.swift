@@ -69,6 +69,9 @@ final class AudioPlayerViewModel {
         subsystem: Bundle.main.bundleIdentifier ?? "org.siloserver.silo",
         category: "Playback"
     )
+    /// Stops a streamed book when the device is set to Direct only
+    /// (``stopStreamForDirectOnly()``).
+    @ObservationIgnored private var directOnlyObserverToken: NSObjectProtocol?
 
     private(set) var context: AudiobookPlaybackContext?
     /// The book opened from its download without the server: every part
@@ -204,6 +207,19 @@ final class AudioPlayerViewModel {
         }
         sleepTimer.configure { [weak self] in
             self?.pause()
+        }
+        directOnlyObserverToken = NotificationCenter.default.addObserver(
+            forName: DirectConnections.directOnlyChosen,
+            object: DirectConnections.shared,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.stopStreamForDirectOnly() }
+        }
+    }
+
+    deinit {
+        if let directOnlyObserverToken {
+            NotificationCenter.default.removeObserver(directOnlyObserverToken)
         }
     }
 
@@ -442,6 +458,32 @@ final class AudioPlayerViewModel {
         isPlaying ? pause() : play()
     }
 
+    /// The device was set to Direct only
+    /// (``DirectConnections/directOnlyChosen``). A Direct-only device
+    /// streams no audiobook, which a start is told with
+    /// ``DirectOnlyUnavailable``, so a book that is streaming stops with the
+    /// same error. Its position is saved and its session ended, and the book
+    /// stays in the player, as after a part that failed to load. A part that
+    /// plays from a download has no session and plays on. Internal for tests.
+    func stopStreamForDirectOnly() {
+        guard let session = activeSession, let authority = activeAuthority,
+              DirectConnections.shared.isDirectOnly(for: authority.owner) else { return }
+        logger.info("Direct only chosen: the streamed audiobook stops")
+        // A load in flight for the book is superseded with it.
+        loadGeneration += 1
+        requestedPlayback = false
+        pendingSeekTarget = nil
+        deferredTrackEndEpoch = nil
+        clearSeekFilter()
+        resetEngineAfterLoadFailure(ifCurrent: loadGeneration)
+        engineState = .idle
+        handlePlaybackError(DirectOnlyUnavailable())
+        Task { [weak self] in
+            await self?.syncNow()
+            await self?.stopPlaybackSession(session, authority: authority, reason: "device set to Direct only")
+        }
+    }
+
     func seek(to globalTime: Double) {
         guard context != nil else { return }
         let target = clampGlobal(globalTime)
@@ -580,6 +622,16 @@ final class AudioPlayerViewModel {
     }
 
     var sleepEndOfChapterTargetIDForTesting: String? { sleepEndOfChapterID }
+
+    /// The installed book streaming its first part in `session`, started
+    /// under `authority`.
+    func installStreamedSessionForTesting(_ session: PlaybackSessionResponse, authority: PlaybackV2SessionAuthority) {
+        activeSession = session
+        activeAuthority = authority
+        activeTrackIndex = context?.tracks.first?.index
+    }
+
+    var streamedSessionIDForTesting: String? { activeSession?.sessionId }
     #endif
 
     private func applyCommittedPlayhead(_ clampedTarget: Double, isExplicitSeek: Bool) {
@@ -790,6 +842,12 @@ final class AudioPlayerViewModel {
             var candidateEngineEpoch: AetherAudioPlaybackController.LoadEpoch?
             do {
                 try requireCurrentLoad(generation)
+                // The start is refused on a Direct-only device before it is
+                // sent. The device may have been set to it while this one
+                // was out.
+                guard !DirectConnections.shared.isDirectOnly(for: started.authority.owner) else {
+                    throw DirectOnlyUnavailable()
+                }
                 guard let streamRequest = await makeStreamRequest(
                     session: started.session,
                     additionalHeaders: started.streamHeaders
