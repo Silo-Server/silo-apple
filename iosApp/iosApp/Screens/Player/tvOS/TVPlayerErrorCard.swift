@@ -2,17 +2,21 @@
 import SwiftUI
 
 /// The playback error screen on Apple TV: a centered card with the player's
-/// pill buttons. Retry takes focus when it is offered, otherwise Go Back.
+/// pill buttons. Retry takes focus when it is offered and does nothing but
+/// play again, otherwise Go Back (``initialFocus(offersRetry:retryChangesASetting:)``).
 /// Movement between the two is native focus; Menu stays with the player
 /// shell's `onExitCommand`.
 struct TVPlayerErrorCard: View {
     let message: String
     /// The Retry pill's title, or nil when retrying cannot help.
     let retryTitle: String?
+    /// The Retry pill changes a setting before it plays again, as Switch to
+    /// Automatic does on a Direct only device.
+    var retryChangesASetting = false
     let onRetry: () -> Void
     let onGoBack: () -> Void
 
-    private enum FocusTarget: Hashable {
+    enum FocusTarget: Hashable {
         case retry
         case goBack
     }
@@ -21,8 +25,16 @@ struct TVPlayerErrorCard: View {
     @Namespace private var focusNamespace
     @Environment(\.scenePhase) private var scenePhase
 
+    /// Where focus starts. The card can appear under a press meant for the
+    /// title that was loading, so the first focus is a button that changes
+    /// nothing a viewer chose: Retry when all it does is play again, and Go
+    /// Back when Retry would change a setting or is not offered.
+    static func initialFocus(offersRetry: Bool, retryChangesASetting: Bool) -> FocusTarget {
+        offersRetry && !retryChangesASetting ? .retry : .goBack
+    }
+
     private var initialFocusTarget: FocusTarget {
-        retryTitle == nil ? .goBack : .retry
+        Self.initialFocus(offersRetry: retryTitle != nil, retryChangesASetting: retryChangesASetting)
     }
 
     var body: some View {
@@ -54,7 +66,7 @@ struct TVPlayerErrorCard: View {
                     }
                     .buttonStyle(TVPillButtonStyle(kind: .secondary))
                     .focused($focusedTarget, equals: .retry)
-                    .prefersDefaultFocus(true, in: focusNamespace)
+                    .prefersDefaultFocus(initialFocusTarget == .retry, in: focusNamespace)
                 }
 
                 Button(action: onGoBack) {
@@ -62,7 +74,7 @@ struct TVPlayerErrorCard: View {
                 }
                 .buttonStyle(TVPillButtonStyle(kind: .secondary))
                 .focused($focusedTarget, equals: .goBack)
-                .prefersDefaultFocus(retryTitle == nil, in: focusNamespace)
+                .prefersDefaultFocus(initialFocusTarget == .goBack, in: focusNamespace)
             }
             .padding(.top, 18)
             .focusScope(focusNamespace)

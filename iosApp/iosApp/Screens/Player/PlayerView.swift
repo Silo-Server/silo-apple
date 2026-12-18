@@ -1049,6 +1049,7 @@ struct PlayerView: View {
         TVPlayerErrorCard(
             message: error,
             retryTitle: viewModel.errorIsRetryable ? viewModel.retryButtonTitle : nil,
+            retryChangesASetting: viewModel.errorOffersAutomatic,
             onRetry: { viewModel.retry() },
             onGoBack: { dismissPlayer() }
         )
