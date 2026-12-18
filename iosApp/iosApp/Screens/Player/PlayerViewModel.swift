@@ -3467,6 +3467,8 @@ class PlayerViewModel {
             let priorPrefsForCurrentItem = self.prefsForCurrentItem
             let priorPrefsResolvedForCurrentItem = self.prefsResolvedForCurrentItem
             let priorDeferredAutoSubtitlePick = self.deferredAutoSubtitlePick
+            let priorStreamLocalRoute = self.streamLocalRoute
+            let priorStreamOwner = self.streamOwner
             // Captured when the replan replaces them, not here: a
             // markers_updated event can land while the replan is in flight.
             var replacedMarkers: PlayerMarkerTimeline?
@@ -3508,6 +3510,12 @@ class PlayerViewModel {
                 // A pick held for this replan was resolved against its plan
                 // and audio, which no longer apply.
                 self.deferredAutoSubtitlePick = priorDeferredAutoSubtitlePick
+                // A load that failed before the engine took it cleared
+                // these, and the prior stream still plays.
+                if self.activeAetherLoadEpoch == priorAetherLoadEpoch {
+                    self.streamLocalRoute = priorStreamLocalRoute
+                    self.streamOwner = priorStreamOwner
+                }
             }
             var uncommittedPrepared: PreparedPlayback?
             var chainedLoadFailureRecovery: (position: Double, classification: String, message: String)?
@@ -11214,14 +11222,16 @@ class PlayerViewModel {
     /// made, and the client raises no action for a regular plan. So it is
     /// replanned as after a failure, and that request asks as a Direct-only
     /// start does: for the direct path, or to stop and offer the switch to
-    /// Automatic. A plan on the direct path or the Local route plays on, and
-    /// a title that has ended fetches nothing more.
+    /// Automatic. A plan on the direct path or the Local route plays on.
     ///
     /// While a replan, a reload or a start holds the source, the plan that
     /// work leaves is looked at when it ends
     /// (``answerDeferredDirectPlanAction()``). A running reconnect replaces
-    /// the plan itself, and its next request asks as a start does. False
-    /// when nothing started. Internal for tests.
+    /// the plan itself, and its next request asks as a start does. A title
+    /// that has ended is left on its end screen: the viewer's seeks are
+    /// refused there, and it comes back through a load (Keep Watching, the
+    /// next title, a party's remount), which is checked. False when nothing
+    /// started. Internal for tests.
     @discardableResult
     func holdPlanToDirectOnly() -> Bool {
         // What holds the source decides which plan is left to look at.

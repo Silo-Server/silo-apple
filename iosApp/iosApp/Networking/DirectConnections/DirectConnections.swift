@@ -328,9 +328,12 @@ final class DirectConnections {
     /// the most devices it may.
     var deviceLimitReached: Bool { coordinator?.deviceLimitReached ?? false }
 
-    /// Posted, with this object, when the account in use was set to Direct
-    /// only. A plan that plays from the saved address is then one the device
-    /// may no longer play, and its player replaces it.
+    /// Posted, with this object, when ``setConnectionPath(_:)`` changed the
+    /// choice of the account in use to Direct only: last, after its client,
+    /// where it has one, was given the choice. A plan that plays from the
+    /// saved address is then one the device may no longer play, and its
+    /// player replaces it. The choice may have changed again by the time
+    /// this is heard, so a listener reads it afresh.
     static let directOnlyChosen = Notification.Name("silo.directConnections.directOnlyChosen")
 
     /// Saves the choice of the account in use and hands it to its client,

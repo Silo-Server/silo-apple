@@ -367,7 +367,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
     }
 
     /// A Direct-only device may play a plan on the direct path or on its
-    /// Local route, and a choice that was set back holds nothing.
+    /// Local route, and a choice that was set back holds nothing. A title
+    /// that has ended fetches nothing, and stays on its end screen.
     @MainActor
     func testAPlanTheDeviceMayStillPlayIsLeftAloneWhenItIsSetToDirectOnly() async throws {
         let localRoute = LocalRoute(
@@ -377,6 +378,10 @@ final class PlaybackMediaTransportTests: XCTestCase {
             ("on the direct path", { try self.playPlan(on: $0, gateway: true) }),
             ("on the Local route", { try self.playPlan(on: $0, localRoute: localRoute) }),
             ("on an Automatic device", { try self.playPlan(on: $0, accountSetTo: .automatic) }),
+            ("after its end", {
+                try self.playPlan(on: $0)
+                $0.hasReachedEndOfFile = true
+            }),
         ]
         for (name, play) in cases {
             let model = PlayerViewModel()
