@@ -7,7 +7,7 @@ import UIKit
 /// Renders the enabled overlay badges for an item where the profile's prefs
 /// place them: the top-left corner, the two bottom corners, and a rail
 /// centred on each side edge. Designed to layer over a card's artwork, under
-/// any focus chrome. Adds nothing when no badge is visible.
+/// any focus chrome. Watch status also appears when profile badges are off.
 ///
 /// The layout rules are the web's (`web/src/components/overlays/CardOverlays.tsx`
 /// and `docs/architecture/card-overlays.md` in silo-server), so a card looks
@@ -16,18 +16,10 @@ import UIKit
 /// - A corner draws at most three badges and a rail four; the rest are
 ///   dropped rather than overlapping.
 /// - The top-right corner belongs to `CardWatchStatus`. No badge is drawn
-///   there, and the top row stops short of it on poster cards.
+///   there, and the top row leaves room for it.
 /// - A filled badge on a rail is a tab, flush against the card edge.
 /// - The bottom corners share the bottom edge row by row.
 /// - The `band` preset draws each edge's badges as one strip over a scrim.
-///
-/// Usage:
-/// ```
-/// ZStack {
-///     posterImage
-///     CardOverlays(data: .from(item), prefs: prefs, variant: .poster)
-/// }
-/// ```
 struct CardOverlays: View {
     /// The measured poster overlay layer on the web Home carousel. Every
     /// length below is in points at this card width and scales with the card.
@@ -40,7 +32,10 @@ struct CardOverlays: View {
     /// The share of the card's width a rail's badges may take.
     private static let railMaxWidth: CGFloat = 0.6
 
-    let data: OverlayData
+    /// Nil when the card has no metadata or the viewer turned badges off.
+    let data: OverlayData?
+    let played: Bool
+    var episodesLeft: Int?
     let prefs: CardOverlayPrefs
     var variant: Variant = .poster
     /// The server's uploaded badge images by ref (`OverlayPrefsStore.images`).
@@ -59,6 +54,12 @@ struct CardOverlays: View {
     }
 
     var body: some View {
+        if data != nil || played || episodesLeft != nil {
+            layers
+        }
+    }
+
+    private var layers: some View {
         let preset = OverlayPresets.preset(prefs.preset).applying(prefs.style)
         let topLeft = resolve(.topLeft, preset: preset, limit: Self.maxBadgesPerCorner)
         let bottomLeft = resolve(.bottomLeft, preset: preset, limit: Self.maxBadgesPerCorner)
@@ -66,7 +67,7 @@ struct CardOverlays: View {
         let leftRail = resolve(.leftEdge, preset: preset, limit: Self.maxBadgesPerRail)
         let rightRail = resolve(.rightEdge, preset: preset, limit: Self.maxBadgesPerRail)
 
-        GeometryReader { proxy in
+        return GeometryReader { proxy in
             let scale = OverlayScale.value(
                 cardWidth: proxy.size.width,
                 variant: variant,
@@ -75,10 +76,6 @@ struct CardOverlays: View {
             )
             let context = BadgeContext(preset: preset, scale: scale)
             let inset = Self.edgeInset * scale
-            // Posters can show an episode count. Wide cards only show a check.
-            let topTrailing = variant == .poster
-                ? inset + (CardWatchStatus.size + Self.edgeGap) * scale
-                : inset
             let bottomPadding = bottomInset(inset: inset)
             let band = preset.layout == .band
             // A filled badge on a rail sits flush against the edge as a tab;
@@ -88,19 +85,8 @@ struct CardOverlays: View {
             let railWidth = proxy.size.width * Self.railMaxWidth
 
             ZStack {
-                if !topLeft.isEmpty {
-                    if band {
-                        BandMarks(badges: topLeft, context: context)
-                            .padding(EdgeInsets(top: inset, leading: inset, bottom: inset * 3, trailing: topTrailing))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Self.bandScrim(from: .top))
-                            .frame(maxHeight: .infinity, alignment: .top)
-                    } else {
-                        BadgeStack(badges: topLeft, alignment: .leading, context: context)
-                            .padding(EdgeInsets(top: inset, leading: inset, bottom: 0, trailing: topTrailing))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    }
-                }
+                topRow(topLeft, context: context, artwork: proxy.size)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 if !leftRail.isEmpty {
                     BadgeStack(badges: leftRail, alignment: .leading, context: context, rail: flushRails ? .left : nil)
                         .frame(maxWidth: railWidth, alignment: .leading)
@@ -136,7 +122,57 @@ struct CardOverlays: View {
         .allowsHitTesting(false)
     }
 
+    @ViewBuilder
+    private func topRow(_ badges: [ResolvedBadge], context: BadgeContext, artwork: CGSize) -> some View {
+        let inset = context.length(Self.edgeInset)
+        let gap = context.length(Self.edgeGap)
+        let hasStatus = played || episodesLeft != nil
+        let status = CardWatchStatus(
+            played: played,
+            episodesLeft: episodesLeft,
+            metrics: WatchStatusMetrics(artwork: artwork, variant: variant, dynamicTypeSize: dynamicTypeSize)
+        )
+
+        if badges.isEmpty {
+            if hasStatus { status }
+        } else if context.preset.layout == .band {
+            // Let the band drop trailing marks to fit the remaining width.
+            HStack(alignment: .top, spacing: gap) {
+                BandMarks(badges: badges, context: context)
+                    .padding(.top, inset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if hasStatus { status }
+            }
+            .padding(.leading, inset)
+            .padding(.trailing, hasStatus ? 0 : inset)
+            .padding(.bottom, inset * 3)
+            .background(Self.bandScrim(from: .top))
+        } else {
+            let stack = BadgeStack(badges: badges, alignment: .leading, context: context)
+                .padding(.leading, inset)
+            if hasStatus {
+                // Measure the localized count with the badges. If they do not
+                // fit together, let the badges use the full row below it.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 0) {
+                        stack.padding(.top, inset)
+                        Spacer(minLength: gap)
+                        status
+                    }
+                    VStack(spacing: context.stackGap) {
+                        status.frame(maxWidth: .infinity, alignment: .trailing)
+                        stack.padding(.trailing, inset).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            } else {
+                stack.padding([.top, .trailing], inset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
     private func resolve(_ position: OverlayPosition, preset: OverlayPreset, limit: Int) -> [ResolvedBadge] {
+        guard let data else { return [] }
         let badges = OverlayRegistry.enabled(at: position, in: prefs).compactMap {
             ResolvedBadge(def: $0, data: data, config: prefs.items[$0.id], preset: preset, images: images)
         }
@@ -170,11 +206,8 @@ struct CardOverlays: View {
 
 // MARK: - Scale
 
-/// How large a card's overlay layer draws: every badge length and the
-/// watch-status corner are their reference points times this.
-///
-/// It is the card's scale times the viewer's text size, so badges grow with
-/// the card and with Larger Text the way the card's title does.
+/// Metadata badges follow the card and the viewer's text size.
+/// Watch status shares the text factor and has its own size limits.
 enum OverlayScale {
     /// Badges grow with text size up to this much; past it they would cover
     /// a small poster. Smaller-than-default text never shrinks them.
@@ -188,17 +221,6 @@ enum OverlayScale {
     ) -> CGFloat {
         cardScale(cardWidth: cardWidth, variant: variant, posterSize: posterSize)
             * textFactor(dynamicTypeSize)
-    }
-
-    /// A poster card's scale, which the card's width already sizes.
-    static func poster(cardWidth: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
-        value(cardWidth: cardWidth, variant: .poster, posterSize: .standard, dynamicTypeSize: dynamicTypeSize)
-    }
-
-    /// A wide card's scale, which does not depend on its width. Used by the
-    /// wide cards' own watched checks so they match the badges beside them.
-    static func wide(posterSize: CardPosterSize, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
-        posterSize.scale * textFactor(dynamicTypeSize)
     }
 
     /// A poster's lengths are measured on the web's 185-point card and scale
