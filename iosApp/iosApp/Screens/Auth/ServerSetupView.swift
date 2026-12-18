@@ -61,7 +61,7 @@ struct ServerSetupView: View {
             discovery.start()
         }
         .sheet(item: $destination, onDismiss: consumePrefill) { target in
-            SyncSettings(destination: target)
+            SyncSettings(destination: target, codeSource: .setup((try? viewModel.buildCandidateURLs().first) ?? viewModel.host))
         }
         .sheet(item: $restoreEntry, onDismiss: {
             consumePrefill()
@@ -183,8 +183,14 @@ struct ServerSetupView: View {
                 .padding(.leading, 4)
         }
 
+        ServerCodeButton {
+            focusedField = nil
+            destination = .join
+        }
+        .disabled(viewModel.isLoading)
+        .padding(.top, 8)
+
         advancedOptions
-            .padding(.top, 12)
 
         // Found servers and recents are for picking before typing; while
         // the address field has the keyboard, the field and Continue need
@@ -342,12 +348,6 @@ struct ServerSetupView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Color.siloOnSurface.opacity(0.4))
                     .padding(.leading, 4)
-                Button(.siloSyncJoin, systemImage: "qrcode.viewfinder") {
-                    focusedField = nil
-                    destination = .join
-                }
-                .buttonStyle(.marquee(.plain, fullWidth: false))
-                .disabled(viewModel.isLoading)
                 if store.canReceiveDevice {
                     Button(.siloSyncServices, systemImage: "gearshape") {
                         focusedField = nil

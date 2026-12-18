@@ -11,7 +11,7 @@ enum SyncDestination: String, Identifiable {
     var title: LocalizedStringResource {
         switch self {
         case .accounts: .siloSyncAccounts
-        case .join: .siloSyncJoin
+        case .join: .siloSyncCodeTitle
         case .options: .siloSyncMoreOptions
         case .recovery: .siloSyncSecurity
         case .advanced: .siloSyncManageAdvanced
@@ -160,8 +160,8 @@ struct SyncSettings: View {
     private let localID: String?
     @State private var matchReview: SyncDeviceMatch?
     @State private var matchLoaded = false
-    @State private var appCode = ""
-    @State private var typedAddress = ""
+    private let codeSource: ServerCodeSource
+    @State private var codeAddress: String
     @State private var transferred: SyncPlatformTransfer.Item?
     @State private var turnOffReview: SyncExitAccess?
     @State private var stopping = false
@@ -171,19 +171,17 @@ struct SyncSettings: View {
     @State private var matchCleanupOwed = false
     @State private var approvalPIN = SyncPasskeyPINPrompt()
     @State private var profileChoice: SyncAccount?
-    @State private var scanning = false
-    @State private var access: SyncGrantRequest?
     @State private var relay: SyncPageLink?
     @State private var reviewingRelay = false
-    @State private var joined: SyncJoinReview?
 
-    init(link: String = "", destination: SyncDestination = .settings, localID: String? = nil) {
+    init(link: String = "", destination: SyncDestination = .settings, localID: String? = nil,
+         codeSource: ServerCodeSource = .setup("")) {
+        self.codeSource = codeSource
+        _codeAddress = State(initialValue: codeSource.address)
         self.localID = localID
         _link = State(initialValue: link)
-        root = link.isEmpty ? destination : .join
+        root = link.isEmpty ? destination : ((try? SyncJoin(link)) != nil ? .join : .advanced)
     }
-
-    private var join: SyncJoin? { try? SyncJoin(link) }
 
     /// The page on top of the stack. Setting it shows that page directly over
     /// the root, so Back always returns to where the sheet opened.
@@ -196,7 +194,7 @@ struct SyncSettings: View {
     }
 
     private func chrome(_ route: SyncRoute) -> SyncPageChrome {
-        let hide = store.busy || !unlocked || (path.first == route && root == .join)
+        let hide = store.busy || !unlocked
         return SyncPageChrome(hidesBack: hide, busy: store.busy) { dismiss() }
     }
 
@@ -217,23 +215,6 @@ struct SyncSettings: View {
                     }
                 }
         })
-        #if os(iOS)
-        .sheet(isPresented: $scanning) {
-            NavigationStack {
-                SyncScanner { value in
-                    if (try? SyncJoin(value)) != nil {
-                        link = value
-                    } else {
-                        link = ""
-                        store.failure = .malformed
-                    }
-                    scanning = false
-                }
-                .navigationTitle(.siloSyncScan)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(.commonCancel) { scanning = false } } }
-            }
-        }
-        #endif
         #if os(macOS)
         .frame(minWidth: 470, minHeight: 570)
         #endif
@@ -257,12 +238,13 @@ struct SyncSettings: View {
             }
         }
         .onChange(of: store.busy) { _, busy in
-            if !busy && unlocked { try? reloadLogins() }
+            if !busy && unlocked && root != .join { try? reloadLogins() }
         }
         .onChange(of: AccountDirectory.shared.accounts.map(\.id)) { _, _ in
-            if unlocked { try? reloadLogins() }
+            if unlocked && root != .join { try? reloadLogins() }
         }
         .onChange(of: store.enabled) { _, enabled in
+            if root == .join { dismiss(); return }
             if !enabled {
                 destination = .settings
                 transferred = try? SyncPlatformTransfer.read()
@@ -272,7 +254,7 @@ struct SyncSettings: View {
         .task(id: unlockAttempt) { if unlockAttempt != nil { await unlock() } }
         #if os(iOS)
         .task(id: unlocked) {
-            if unlocked && UIDevice.current.userInterfaceIdiom == .pad {
+            if unlocked && root != .join && UIDevice.current.userInterfaceIdiom == .pad {
                 await SyncTVInboxes.shared.refresh()
             }
         }
@@ -282,6 +264,11 @@ struct SyncSettings: View {
             store.recoveryCode = nil
         }
         .onChange(of: phase) { _, value in
+            if value == .active, root == .join, !store.enabled, unlockAttempt == nil {
+                // The public entry form may return from copying an address
+                // or a code in the browser. Recheck its normal unlock policy.
+                unlockAttempt = UUID()
+            }
             if value == .background {
                 matchReview = nil
                 matchLoaded = false
@@ -297,7 +284,6 @@ struct SyncSettings: View {
                 stopping = false
                 relay = nil
                 store.recoveryCode = nil
-                appCode = ""
                 link = ""
                 transferred = nil
             }
@@ -451,13 +437,12 @@ struct SyncSettings: View {
             if let localID {
                 localAccount(localID)
             } else {
-                joinedSection
                 serverSections(overview)
             }
         case .recovery:
             SyncBackupView(store: store)
         case .join:
-            joinSection
+            ServerCodeForm(store: store, source: codeSource, incoming: $link, address: $codeAddress)
         case .options:
             if store.enabled || !store.restoringAccounts.isEmpty { serverSections(overview) }
             if !store.enabled {
@@ -559,12 +544,11 @@ struct SyncSettings: View {
     @ViewBuilder private var advancedSections: some View {
         SyncConnectedAppsSection(store: store)
         Section(.siloSyncManageBrowser) {
-            Button(.siloSyncScanOther, systemImage: "qrcode.viewfinder") { relay = SyncPageLink(code: "") }
+            Button(.siloSyncCodeAccess, systemImage: "qrcode.viewfinder") { relay = SyncPageLink(code: "") }
             Text(.siloSyncManageTrustedBrowser).foregroundStyle(.secondary)
         }
         Section {
             Button(.siloSyncServices, systemImage: "icloud") { services = true }
-            Button(.siloSyncJoin, systemImage: "qrcode.viewfinder") { path.append(.page(.join)) }
             if store.enabled, matchCleanupOwed || (try? store.deviceMatch(saved: logins))?.needsReview == true {
                 SyncMatchLink(value: SyncRoute.match).disabled(!router.canOpenSyncAccount)
             }
@@ -664,9 +648,6 @@ struct SyncSettings: View {
             }) { target in
                 SyncPairingView(store: store, code: target.code, expected: target.expected)
             }
-            .sheet(item: $access) { request in
-                SyncGrantView(request: request, store: store)
-            }
             .sheet(item: $profileChoice) { account in
                 SyncProfilesView(store: store, account: account)
             }
@@ -675,12 +656,13 @@ struct SyncSettings: View {
     var body: some View {
         navigation
             .syncPasskeyPINPrompt(approvalPIN)
-            .alert(.siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
+            .alert(root == .join ? LocalizedStringResource.siloSyncCodeTitle : .siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
                 Button(.commonDone) { store.failure = nil }
             } message: { Text(errorMessage) }
     }
 
     private var errorMessage: LocalizedStringResource {
+        if root == .join { return ServerCodeSource.message(store.failure) }
         if store.vault?.uncertainDelete != nil { return .siloSyncDeleteUncertain }
         if store.vault?.pendingRecovery != nil { return .siloSyncRecoveryUnknown }
         if store.failure == .serviceMismatch { return .siloSyncServiceMismatch }
@@ -809,38 +791,6 @@ struct SyncSettings: View {
         }
     }
 
-    private var joinSection: some View {
-        Section {
-            if let app = try? SyncGrantRequest(link) {
-                Label(.siloSyncThirdParty, systemImage: "app.badge")
-                Text(verbatim: app.name)
-                Button(.siloSyncAllowApp) { access = app }
-            } else if let join {
-                joinButton(join)
-            } else {
-                TextField(AppLanguage.string(.siloSyncJoinField), text: $link)
-                    .autocorrectionDisabled()
-                    .privacySensitive()
-                #if os(iOS)
-                if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                    Button(.siloSyncScan, systemImage: "qrcode.viewfinder") { scanning = true }
-                }
-                #endif
-                if !link.isEmpty { Text(.siloSyncInvalid).foregroundStyle(.secondary) }
-                DisclosureGroup(.siloSyncManualCode) {
-                    TextField(AppLanguage.string(.siloSyncServerAddress), text: $typedAddress)
-                        .autocorrectionDisabled()
-                    SecureField(AppLanguage.string(.siloSyncAppCode), text: $appCode).autocorrectionDisabled()
-                    if let entered = try? SyncJoin(server: typedAddress, appCode: appCode) {
-                        joinButton(entered)
-                    } else if !appCode.isEmpty && !typedAddress.isEmpty { Text(.siloSyncInvalid) }
-                }
-            }
-        } header: { Text(.siloSyncJoin) } footer: {
-            if join == nil && link.isEmpty { Text(.siloSyncJoinHelp) }
-        }
-    }
-
     @ViewBuilder private func localAccount(_ id: String) -> some View {
         if let login = saved.first(where: { $0.id == id }) {
             if let member = linkedAccount {
@@ -939,20 +889,6 @@ struct SyncSettings: View {
         }
     }
 
-    @ViewBuilder private var joinedSection: some View {
-        if let account = joined?.current(in: store.verifiedAccounts) {
-            Section(.siloSyncAccountAdded) {
-                Text(verbatim: account.displayLabel)
-                #if os(iOS)
-                if !store.pairedTVs.isEmpty { SyncTVInviteMenu(store: store, account: account) }
-                #endif
-                Button(.siloSyncConnect) { perform { try await open([account]) } }
-                    .disabled(!router.canOpenSyncAccount)
-                Button(.siloSyncSetupLater) { self.joined = nil }
-            }
-        }
-    }
-
     private func needsSignIn(_ account: SyncAccount) -> Bool {
         store.vault?.unverified?[account.id] == account.join
     }
@@ -1045,22 +981,6 @@ struct SyncSettings: View {
         }
     }
 
-    @ViewBuilder private func joinButton(_ join: SyncJoin) -> some View {
-        Text(verbatim: join.address).textSelection(.enabled)
-        Button(.siloSyncJoin) {
-            perform {
-                guard let scope = try await store.newSession(link: join),
-                      let account = store.accounts.first(where: { $0.id == scope && $0.contains(join.address) })
-                else { throw SyncFailure.changed }
-                link = ""
-                appCode = ""
-                typedAddress = ""
-                joined = SyncJoinReview(account)
-                destination = .accounts
-            }
-        }
-    }
-
     private func open(_ accounts: [SyncAccount]) async throws {
         guard unlocked, phase == .active, router.canOpenSyncAccount, !Task.isCancelled else { return }
         let logins = try Self.personalLogins()
@@ -1118,13 +1038,19 @@ struct SyncSettings: View {
         guard !Task.isCancelled, phase != .background else { return }
         await store.runWhenIdle {
             guard phase != .background else { throw CancellationError() }
+            if root == .join {
+                // The code page can open with Sync off. Keep the rest of
+                // the account list behind its normal device unlock.
+                unlocked = true
+                return
+            }
             try reloadLogins()
             try store.reconcileRestoreSignIns(saved, verifiedServer: SyncStore.matchServer)
             transferred = try? SyncPlatformTransfer.read()
             unlocked = true
             let initial = automaticAction
             automaticAction = false
-            if link.hasPrefix(SyncRelay.prefix) {
+            if link.hasPrefix(SyncRelay.prefix) || (try? SyncGrantRequest(link)) != nil {
                 routeRelay()
             } else if initial, destination == .directSignIn {
                 guard let member = linkedAccount else { throw SyncFailure.changed }
@@ -1147,9 +1073,7 @@ struct SyncSettings: View {
             await store.run {
                 guard unlocked else { throw CancellationError() }
                 if !deviceAuthenticated {
-                    let bypassAction = SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store) ||
-                        (destination == .join && !store.enabled && !link.hasPrefix(SyncRelay.prefix))
-                    if !bypassAction {
+                    if !SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store) {
                         try await SyncAuthPolicy.unlock(locale: locale)
                         guard unlocked, phase != .background else { throw CancellationError() }
                         deviceAuthenticated = true
@@ -1163,6 +1087,7 @@ struct SyncSettings: View {
 
     static func error(_ failure: SyncFailure?) -> LocalizedStringResource {
         switch failure {
+        case .serverCodeInPairing: .siloSyncCodeUseSignIn
         case .personKeyConflict: .siloSyncReplacePersonKeyTitle
         case .identity, .changed: .siloSyncIdentityError
         case .malformed, .server(401), .server(404): .siloSyncInvalid

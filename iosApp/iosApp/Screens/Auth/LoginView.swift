@@ -15,6 +15,8 @@ struct LoginView: View {
     /// Counts failed password attempts so the fields shake on each one.
     @State private var passwordFailures = 0
     @State private var showsForgotPassword = false
+    @State private var codeSource: ServerCodeSource?
+    @State private var showingCode = false
     @FocusState private var focusedField: Field?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
@@ -40,6 +42,12 @@ struct LoginView: View {
         .task {
             await viewModel.loadSignInOptions()
             await viewModel.startRequestedSignIn(router: router)
+        }
+        .task(id: server.serverURL) {
+            codeSource = await ServerCodeSource.available(for: server.serverURL, request: router.accountSignIn)
+        }
+        .sheet(isPresented: $showingCode) {
+            if let codeSource { SyncSettings(destination: .join, codeSource: codeSource) }
         }
         .onChange(of: scenePhase) { _, phase in
             // Back from Settings or another app: read discovery again without
@@ -242,6 +250,14 @@ struct LoginView: View {
                         .padding(.top, 14)
                 }
 
+                if codeSource != nil {
+                    ServerCodeButton {
+                        focusedField = nil
+                        showingCode = true
+                    }
+                    .disabled(viewModel.isBusy)
+                    .padding(.top, 12)
+                }
                 footnote
             }
         }

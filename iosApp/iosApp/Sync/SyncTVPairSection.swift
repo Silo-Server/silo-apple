@@ -130,7 +130,7 @@ struct SyncPairingView: View {
             case .tv: return .siloSyncPairTV
             case .device: return .siloSyncPersonalDevice
             case .page: return .siloSyncPage
-            case nil: return .siloSyncTitle
+            case nil: return .siloSyncCodeAccess
             }
         }
     }
@@ -144,7 +144,7 @@ struct SyncPairingView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button(expected == nil ? LocalizedStringResource.siloSyncManualCode : .siloSyncTvPairingLink) {
+                    Button(.siloSyncTvPairingLink) {
                         scanning = false
                     }
                 }
@@ -229,9 +229,14 @@ struct SyncPairingView: View {
                     }
                 }
                 #endif
-                SecureField(AppLanguage.string(expected == .device ? .siloSyncDeviceLink : .siloSyncPairCode), text: $draft)
+                let placeholder: LocalizedStringResource = switch expected {
+                case .tv: .siloSyncPairCode
+                case .device: .siloSyncDeviceLink
+                default: .siloSyncTvPairingLink
+                }
+                SecureField(AppLanguage.string(placeholder), text: $draft)
                     .autocorrectionDisabled()
-                Button(expected == nil ? LocalizedStringResource.siloSyncConnect : .companionContinue) {
+                Button(.companionContinue) {
                     input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft = ""
                 }.disabled(draft.isEmpty || store.busy)
@@ -289,6 +294,7 @@ struct SyncPairingView: View {
 
     private func connect() async {
         do {
+            if (try? SyncJoin(input)) != nil { throw SyncFailure.serverCodeInPairing }
             if let request = try Self.appRequest(input, expected: expected) {
                 step = .grant(request)
                 return

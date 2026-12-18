@@ -120,7 +120,7 @@ final class SyncServerRouteTests: XCTestCase {
             _ = try await SyncSignIn.request(plain, server: "server", purpose: "redeem", person: nil,
                                              device: SyncDeviceKey(), code: first.syncEncoded)
             XCTFail("Sent the redemption code over HTTP")
-        } catch { XCTAssertEqual(error as? SyncFailure, .identity) }
+        } catch { XCTAssertEqual(error as? SyncFailure, .codeTrust) }
     }
 
     func testDiscoverySkipsAnUnauthenticatedEnrollmentTransport() async throws {

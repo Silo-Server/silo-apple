@@ -136,7 +136,7 @@ enum SyncSignIn {
     // The code itself can be redeemed with a different set of keys. A sealed
     // reply protects the returned credentials only after the code is sent.
     static func requireRedemptionTransport(_ proof: SyncAddress.Proof?) throws {
-        guard proof == .validated || proof == .matched else { throw SyncFailure.identity }
+        guard proof == .validated || proof == .matched else { throw SyncFailure.codeTrust }
     }
 
     // Check the entire protocol before spending an app code or authorizing
@@ -268,7 +268,8 @@ extension SyncStore {
     var accounts: [SyncAccount] { (try? SyncAccount.all(servers)) ?? [] }
 
     @discardableResult
-    func newSession(link: SyncJoin? = nil, local: Account? = nil, synced: SyncAccount? = nil,
+    func newSession(link: SyncJoin? = nil, codeSource: ServerCodeSource? = nil,
+                    local: Account? = nil, synced: SyncAccount? = nil,
                     pin: String = "", replacePersonKey: Bool = false) async throws -> String? {
         let selection = TokenStore.shared.selectionRevision
         markActivation("E01")
@@ -327,6 +328,7 @@ extension SyncStore {
         let address = transport.base
         let registry = ServerRegistry.shared.entry(matching: ServerRegistry.serverId(for: local?.origin ?? address))
         if let known = registry?.verifiedServerId, known != server { throw SyncFailure.identity }
+        if let expected = codeSource?.server, server != expected { throw SyncFailure.codeServerMismatch }
         let existing = synced ?? accounts.first { $0.server == server && $0.account == local?.serverUserId }
         let reset = existing.map { state.unverified?[$0.id] == $0.join } ?? false
         let scopeID = local.flatMap { $0.serverUserId }.map { server + "/" + $0 }
@@ -423,6 +425,7 @@ extension SyncStore {
                 return main
             }
         } catch SyncSignIn.CapabilityError.passwordOnly {
+            if link != nil { throw SyncFailure.codeUnavailable }
             try discardAttempt()
             guard let local, synced == nil else { throw SyncFailure.renewSignIn }
             try await savePasswordLogin(local, transport: transport, server: server, existing: existing,
@@ -481,6 +484,11 @@ extension SyncStore {
         }?.origin ?? address
         let credentials = try SyncSignIn.credentials(reply, server: server, url: registeredURL,
                                                      name: registry?.fetchedName ?? existing?.name)
+        if let expected = codeSource?.account, account != expected {
+            _ = try? await transport.request("POST", "/api/v2/auth/logout",
+                                             headers: ["Authorization": "Bearer " + credentials.accessToken])
+            throw SyncFailure.codeAccountMismatch
+        }
         let tokens = reply["tokens"] as? SyncJSON
         let user = tokens?["user"] as? SyncJSON
         let created = try SyncSignIn.accountTime(tokens?["account_created_at"] as? String)

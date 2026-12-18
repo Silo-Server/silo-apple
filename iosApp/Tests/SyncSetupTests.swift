@@ -300,6 +300,73 @@ final class SyncSetupTests: XCTestCase {
         XCTAssertNotNil(store.vault?.tvPendingReaders?[owner.id])
     }
 
+    func testServerCodeAcceptsTheWebCopyAndReviewsTheExactDestination() throws {
+        let raw = Data(repeating: 5, count: 32).syncEncoded
+        let base = "https://home.example.org:9443/media"
+        let setup = ServerCodeSource.setup("")
+        let manual = try setup.read(" " + raw + "\n", address: "home.example.org:9443/media/")
+        XCTAssertEqual(manual.address, base)
+        XCTAssertEqual(manual.code, raw)
+        let link = "silo://join#v1." + Data(base.utf8).syncEncoded + "." + raw
+        XCTAssertEqual(try setup.read(link, address: ""), manual)
+        XCTAssertThrowsError(try setup.read(raw, address: ""))
+        XCTAssertThrowsError(try setup.read("short", address: base))
+        XCTAssertThrowsError(try setup.read(raw, address: base + "?redirect=other"))
+        XCTAssertThrowsError(try setup.read(SyncRelay.prefix + "test", address: base)) {
+            XCTAssertEqual($0 as? SyncFailure, .accessCodeInSignIn)
+        }
+        let fixed = ServerCodeSource(address: base, server: "home", account: nil)
+        XCTAssertEqual(try fixed.read(raw, address: base), manual)
+        let other = "silo://join#v1." + Data("https://other.example.org".utf8).syncEncoded + "." + raw
+        XCTAssertThrowsError(try fixed.read(other, address: base)) {
+            XCTAssertEqual($0 as? SyncFailure, .codeServerMismatch)
+        }
+    }
+
+    @MainActor
+    func testServerCodeOpensOnlyItsOwnLocalSessionWhileThePersonKeyNeedsReview() throws {
+        var vault = try SyncVault.fresh()
+        var list = try vault.list
+        let address = "https://home.example.org"
+        let row: SyncJSON = ["server_id": "home", "sign_in": "key", "addresses": [["url": address]],
+                             "accounts": [["account_id": "sam", "added_at": "first"]]]
+        list["servers"] = [row]
+        vault.listBytes = try list.syncData
+        let epoch = UUID()
+        vault.sessionEpochs = ["home/sam": epoch]
+        vault.requireKeyCheck("home/sam", join: "first")
+        let store = SyncStore(vault: vault, persist: { _ in XCTFail("A receipt must not change Sync authority") })
+        let member = try XCTUnwrap(store.accounts.first)
+        var local = Account(serverId: "local", origin: address, serverUserId: "sam", accessToken: "sample",
+                            refreshToken: nil, epoch: epoch)
+        let receipt = try ServerCodeReceipt(member: member, epoch: epoch, saved: [local]) { _ in "home" }
+        XCTAssertTrue(receipt.matches(local, server: "home"))
+        XCTAssertFalse(receipt.matches(local, server: "replacement"))
+        XCTAssertNil(store.restoredLogin(member, saved: [local]) { _ in "home" })
+        local.epoch = UUID()
+        XCTAssertFalse(receipt.matches(local, server: "home"))
+        XCTAssertThrowsError(try ServerCodeReceipt(member: member, epoch: epoch, saved: [local]) { _ in "home" })
+        local.epoch = epoch
+        local.tvOwner = TVAccountOwnership(pairing: "tv", server: "home", account: "sam", join: "first")
+        XCTAssertFalse(receipt.matches(local, server: "home"))
+        XCTAssertThrowsError(try ServerCodeReceipt(member: member, epoch: epoch, saved: [local]) { _ in "home" })
+    }
+
+    func testOnlyAppCodeRedemptionDistinguishesAnExpiredCodeFromAKeyRetry() throws {
+        let redeem = "/api/v2/auth/app-codes/redeem"
+        func failure(_ status: Int, _ type: String, _ field: String, on path: String) throws -> SyncFailure {
+            let problem: SyncJSON = ["type": "/problems/" + type, "title": "Test", "status": status, "detail": "",
+                                     "errors": [["location": "body.message.payload", "code": field, "detail": ""]]]
+            return SyncTransport.serverFailure(path: path, status: status, bytes: try problem.syncData)
+        }
+        XCTAssertEqual(try failure(404, "app_code_invalid", "", on: redeem), .codeInvalid)
+        XCTAssertEqual(try failure(409, "capability_disabled", "", on: redeem), .codeUnavailable)
+        XCTAssertEqual(try failure(409, "conflict", "duplicate", on: redeem), .codeNameTaken)
+        XCTAssertEqual(try failure(409, "conflict", "key_enrolled", on: redeem), .codeKeyConflict)
+        XCTAssertEqual(try failure(409, "conflict", "other", on: redeem), .server(409))
+        XCTAssertEqual(try failure(409, "conflict", "key_enrolled", on: "/api/v2/auth/keys/enroll"), .server(409))
+    }
+
     func testManualAppCodePreservesLongAddressWithoutCreatingAJoinLink() throws {
         let base = "https://media.example.org/" + String(repeating: "a", count: 210)
         let code = try Data.syncRandom().syncEncoded

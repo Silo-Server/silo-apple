@@ -172,6 +172,19 @@ struct SyncTransport {
     static func serverFailure(path: String, status: Int, bytes: Data) -> SyncFailure {
         guard path.hasPrefix("/api/v2/"), let problem = try? JSONDecoder().decode(APIv2Problem.self, from: bytes),
               problem.status == status else { return .server(status) }
+        if path == "/api/v2/auth/app-codes/redeem" {
+            switch (status, problem.identifier) {
+            case (404, "app_code_invalid"): return .codeInvalid
+            case (409, "capability_disabled"): return .codeUnavailable
+            case (409, "conflict"):
+                switch problem.errors?.first?.code {
+                case "duplicate": return .codeNameTaken
+                case "key_enrolled": return .codeKeyConflict
+                default: break
+                }
+            default: break
+            }
+        }
         // A session can be refused before the server evaluates any PIN.
         if status == 403 {
             switch problem.identifier {

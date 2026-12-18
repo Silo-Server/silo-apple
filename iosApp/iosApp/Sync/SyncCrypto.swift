@@ -9,6 +9,8 @@ enum SyncFailure: Error, Equatable {
     case sessionCannotManageKeys, primaryRequired, profilePINRequired
     case providerUnavailable, providerRenewal, providerDenied, renewSignIn, approvalDenied, appCheckRequired
     case serviceMismatch, diagnosticsCleanup, legacySync
+    case codeInvalid, codeUnavailable, codeNameTaken, codeKeyConflict, codeTrust
+    case codeServerMismatch, codeAccountMismatch, accessCodeInSignIn, serverCodeInPairing
     case server(Int)
 }
 
