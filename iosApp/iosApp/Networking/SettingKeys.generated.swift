@@ -190,7 +190,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
 }
 
 public extension SettingKey {
-    static let revision = 35
+    static let revision = 37
 
     /// Keys the server stores. The rest never leave the device.
     static let remote: [SettingKey] = [
@@ -288,6 +288,16 @@ public extension SettingKey {
         .uiCustomCss,
         .uiCustomThemeVars,
         .uiTheme,
+    ]
+
+    /// Keys whose value names something on one server (a library, section,
+    /// collection or uploaded image). Never carry one to another server.
+    static let serverLocal: Set<SettingKey> = [
+        .navShortcuts,
+        .uiCardOverlays,
+        .uiDisabledLibraryIds,
+        .uiLibraryOrder,
+        .uiSidebarPins,
     ]
 }
 

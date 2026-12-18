@@ -1035,6 +1035,48 @@ extension DirectConnectionsTests {
         XCTAssertTrue(engines[0].calls.contains("path direct_only"))
     }
 
+    /// Adds "said" to the log each time this client says Direct only was
+    /// chosen, until the returned token is removed.
+    private func logsDirectOnlyChosen() -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(
+            forName: DirectConnections.directOnlyChosen, object: direct, queue: nil
+        ) { [log] _ in log?.add("said") }
+    }
+
+    /// A player that hears of the choice asks for its transport at once, so
+    /// the choice is said after the client holds it, and only when the
+    /// account's choice became Direct only.
+    func testChoosingDirectOnlyIsSaidOnceTheClientHoldsIt() async {
+        await direct.refresh(reason: "test")
+        let token = logsDirectOnlyChosen()
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertEqual(Array(log.all.suffix(2)), ["engine1.path direct_only", "said"])
+
+        // The same choice again is no change, and a play on an Automatic
+        // device is held to nothing.
+        await direct.setConnectionPath(.directOnly)
+        await direct.setConnectionPath(.automatic)
+        XCTAssertEqual(log.all.filter { $0 == "said" }.count, 1)
+    }
+
+    /// With no client the choice is the account's all the same, and a play
+    /// from the saved address is one the device may no longer play.
+    func testChoosingDirectOnlyIsSaidWithoutAClient() async {
+        let token = logsDirectOnlyChosen()
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertEqual(log.all, ["said"])
+
+        // With no account selected there is nobody to choose for.
+        storedPath = .automatic
+        accountInUse = nil
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertEqual(log.all, ["said"])
+    }
+
     func testOnlyTheAccountsOwnPlaybackIsHeldToDirectOnly() async {
         await direct.refresh(reason: "test")
         XCTAssertFalse(direct.isDirectOnly(for: auth()))
@@ -1494,6 +1536,63 @@ extension DirectConnectionsTests {
         XCTAssertFalse(engines[0].calls.contains("transport"))
     }
 
+    // MARK: A Watch Party
+
+    /// What a party's player asks for with the Connection path the test
+    /// has stored, worked out as the player does.
+    private var partyStart: PlaybackTransportChoice {
+        .forStart(watchParty: true, airPlayRoute: false, directOnly: storedPath == .directOnly)
+    }
+
+    /// A party on a Direct-only device starts as any play of that device
+    /// does: over the direct path when there is one.
+    func testADirectOnlyDevicesPartyStartsOverTheDirectPath() async {
+        storedPath = .directOnly
+        engineAdvice = directAdvice
+        await direct.refresh(reason: "session_hydrate")
+        let advice = await direct.transportAdvice(for: auth(), choice: partyStart)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(engines[0].calls.last, "transport", "the client is asked, as for its other starts")
+    }
+
+    /// With no direct path and no Local route it is told to stop, and a
+    /// stop sends no start (`PlaybackSessionTransportTests`).
+    func testADirectOnlyDevicesPartyStartWithNoPathIsToldToStop() async {
+        storedPath = .directOnly
+        engineAdvice = #"{"media_transport":"regular","reason":"direct_unavailable","stop":true}"#
+        await direct.refresh(reason: "session_hydrate")
+        let advice = await direct.transportAdvice(for: auth(), choice: partyStart)
+        XCTAssertEqual(advice, .stop)
+    }
+
+    /// On the Local route the bundle advises the regular path (Silo rule
+    /// 4): the start names no direct transport and is not stopped. The
+    /// party's stream then takes the route, where a regular plan plays.
+    func testADirectOnlyDevicesPartyOnTheLocalRoutePlaysARegularPlanThere() async {
+        storedPath = .directOnly
+        engineAdvice = regularAdvice("local_route")
+        await direct.refresh(reason: "session_hydrate")
+        localRoute = true
+        let advice = await direct.transportAdvice(for: auth(), choice: partyStart)
+        XCTAssertEqual(advice, .unspecified, "planned as regular")
+        XCTAssertEqual(Array(engines[0].calls.suffix(2)), ["local true", "transport"])
+        XCTAssertTrue(PlaybackTransportChoice.streamTakesLocalRoute(
+            offered: true, credentialsPerRequest: true, watchParty: true, directOnly: true))
+        XCTAssertFalse(DirectOnlyUnavailable.refuses(gatewayPlan: false, onLocalRoute: true, directOnly: true))
+    }
+
+    /// An Automatic device's party is as it was: the regular path, named
+    /// without asking the client, whatever path is up.
+    func testAnAutomaticDevicesPartyAsksNoClient() async {
+        engineAdvice = directAdvice
+        await direct.refresh(reason: "session_hydrate")
+        XCTAssertEqual(partyStart, .fixed(.regular))
+        let advice = await direct.transportAdvice(for: auth(), choice: partyStart)
+        XCTAssertNotEqual(advice, .transport(.direct))
+        XCTAssertNotEqual(advice, .stop)
+        XCTAssertFalse(engines[0].calls.contains("transport"))
+    }
+
     func testThePathStoreKeepsOneChoicePerSavedAccount() throws {
         let name = "DirectConnectionPathStoreTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -1689,6 +1788,36 @@ final class DirectConnectionsPlanTests: XCTestCase {
         let actioned = await coordinator.transportAdvice(regular, onlyDirect: true)
         XCTAssertEqual(actioned, .transport(.regular))
         XCTAssertEqual(engine.calls.filter { $0 == "transport" }.count, asked)
+    }
+
+    // MARK: A Watch Party on a Direct-only device
+
+    /// A room's seek, a resync or a recovery replans a party member that
+    /// plays over the direct path onto the direct path again, and a track
+    /// or quality the viewer picks is asked afresh. None names the regular
+    /// path outright, which would stop the member at the first one.
+    func testADirectOnlyPartyMembersReplansStayOnTheDirectPath() async {
+        await enroll()
+        await coordinator.setConnectionPath(.directOnly)
+        engine.advice = directAdvice
+        let partyStart = PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: true)
+
+        XCTAssertNil(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: true, start: partyStart))
+        // A replan with no transport of its own is sent as the playing
+        // plan's recovery.
+        let own = await coordinator.transportAdvice(.recovery(planID: "plan-1", current: .direct), onlyDirect: true)
+        XCTAssertEqual(own, .transport(.direct))
+
+        let asked = PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: true, start: partyStart)
+        XCTAssertEqual(asked, .advisedNow)
+        let viewers = await coordinator.transportAdvice(.advisedNow, onlyDirect: true)
+        XCTAssertEqual(viewers, .transport(.direct))
+
+        // The path went: the viewer's replan stops the member, as outside a
+        // party, and so does the room's once the client lists the stop.
+        engine.advice = #"{"media_transport":"regular","reason":"direct_unavailable","stop":true}"#
+        let withoutAPath = await coordinator.transportAdvice(.advisedNow, onlyDirect: true)
+        XCTAssertEqual(withoutAPath, .stop)
     }
 
     /// Two tasks tell the engine of the Local route, and the first one's
@@ -2022,28 +2151,47 @@ final class DirectConnectionsPlanTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(naps, 2, "it waited for the path")
     }
 
-    /// `not_ready` with the path up, or any other refusal: nothing is
-    /// measured another way in its place.
+    /// `not_ready`, still so once the path was waited for: there is no
+    /// direct path, and nothing is measured another way in its place.
     func testADirectProbeWithNoPathIsUnavailable() async {
         engine.publish(directStatus(5))
         await settled({ self.coordinator.status?.generation == 5 }, "the status is read")
-        for refusals in [[notReady, notReady], [SiloDirectError.native(#"{"code":"internal"}"#)]] {
-            engine.probeErrors = refusals
-            do {
-                _ = try await coordinator.openSpeedProbe(bytes: 500_000_000)
-                XCTFail("expected the probe to be unavailable")
-            } catch {
-                XCTAssertTrue(error is DirectSpeedTestUnavailable, "\(error)")
-            }
-            XCTAssertTrue(engine.probeErrors.isEmpty, "every refusal was met")
-        }
-        session = nil
+        engine.probeErrors = [notReady, notReady]
         do {
             _ = try await coordinator.openSpeedProbe(bytes: 500_000_000)
-            XCTFail("expected no probe without a token")
+            XCTFail("expected the probe to be unavailable")
         } catch {
             XCTAssertTrue(error is DirectSpeedTestUnavailable, "\(error)")
         }
+        XCTAssertTrue(engine.probeErrors.isEmpty, "every refusal was met")
+    }
+
+    /// A probe that could not be asked for never got as far as having or
+    /// lacking a path: another refusal of the bundle's, no token to
+    /// authorize the download with, a client that is closed.
+    func testADirectProbeThatCouldNotBeAskedForSaysNothingOfThePath() async {
+        engine.publish(directStatus(5))
+        await settled({ self.coordinator.status?.generation == 5 }, "the status is read")
+        func notStarted(_ why: String, file: StaticString = #filePath, line: UInt = #line) async {
+            do {
+                _ = try await coordinator.openSpeedProbe(bytes: 500_000_000)
+                XCTFail("expected no probe: \(why)", file: file, line: line)
+            } catch {
+                XCTAssertTrue(error is DirectSpeedTestNotStarted, "\(why): \(error)", file: file, line: line)
+            }
+        }
+        for code in ["internal", "closed", "stale", "invalid_argument"] {
+            engine.probeErrors = [SiloDirectError.native(#"{"code":"\#(code)"}"#)]
+            await notStarted(code)
+            XCTAssertTrue(engine.probeErrors.isEmpty, "the refusal was met")
+        }
+        let asked = engine.calls.filter { $0.hasPrefix("probe") }.count
+        session = nil
+        await notStarted("no token")
+        session = auth()
+        await coordinator.close()
+        await notStarted("a closed client")
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("probe") }.count, asked, "neither reached the bundle")
     }
 
     func testEveryFinishedSpeedTestIsGivenToTheEngine() async {
