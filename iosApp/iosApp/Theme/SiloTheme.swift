@@ -165,7 +165,7 @@ enum SiloTheme {
         static let dropdownCornerRadius: CGFloat = 22
         static let dropdownPadding: CGFloat = 14
         static let dropdownRowTextSize: CGFloat = 22
-        static let dropdownHeaderSize: CGFloat = 14
+        static let dropdownHeaderSize: CGFloat = 19
         /// Panel top offset — anchored just under the bar.
         static let dropdownTopInset: CGFloat = 132
 
