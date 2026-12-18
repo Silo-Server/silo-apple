@@ -47,6 +47,19 @@ final class AudiobookDirectOnlyTests: XCTestCase {
             installationID: "installation")
     }
 
+    private func session(_ id: String) -> PlaybackSessionResponse {
+        PlaybackSessionResponse(
+            sessionId: id, userId: nil, profileId: "p", mediaFileId: 42, playMethod: "direct",
+            position: 300, isPaused: false, streamUrl: "/api/v2/stream/\(id)", audioTrackIndex: nil,
+            durationSeconds: 1800, subtitleUrls: nil, playbackInfo: nil
+        )
+    }
+
+    private func selection(_ authority: PlaybackV2SessionAuthority) throws -> AccountSelection {
+        let account = authority.owner.account
+        return AccountSelection(serverId: account.serverId, localAccountId: try XCTUnwrap(account.localAccountId))
+    }
+
     /// A player with the book playing. With `authority`, its current part
     /// streams in a session started under it; without, the part plays from
     /// a download and has no session.
@@ -54,12 +67,7 @@ final class AudiobookDirectOnlyTests: XCTestCase {
         let player = AudioPlayerViewModel()
         player.installPreviewSession(context: try book(), currentTime: 300, isPlaying: true)
         if let authority {
-            player.installStreamedSessionForTesting(
-                PlaybackSessionResponse(
-                    sessionId: "session-1", userId: nil, profileId: "p", mediaFileId: 42, playMethod: "direct",
-                    position: 300, isPaused: false, streamUrl: "/api/v2/stream/session-1", audioTrackIndex: nil,
-                    durationSeconds: 1800, subtitleUrls: nil, playbackInfo: nil),
-                authority: authority)
+            player.installStreamedSessionForTesting(session("session-1"), authority: authority)
         }
         return player
     }
@@ -109,6 +117,101 @@ final class AudiobookDirectOnlyTests: XCTestCase {
         XCTAssertTrue(downloaded.isPlaying)
         XCTAssertNil(empty.error)
         XCTAssertFalse(empty.hasActiveSession)
+    }
+
+    func testSettingChangedWhilePreparingRequestPreventsEngineAccess() async throws {
+        let player = try player(streamingUnder: nil)
+        let authority = owner(setTo: .automatic)
+        let account = try selection(authority)
+        var stopped: [String] = []
+        player.streamFixture = .init(
+            session: session("candidate"), authority: authority,
+            prepare: { DirectConnectionPathStore().set(.directOnly, for: account) },
+            load: { XCTFail("No media may reach the engine after request preparation") },
+            stop: { stopped.append($0) }
+        )
+        do {
+            try await player.loadStreamForTesting()
+            XCTFail("The disallowed candidate was installed")
+        } catch {
+            XCTAssertTrue(error is DirectOnlyUnavailable, "The current load should report the setting change")
+        }
+        XCTAssertEqual(stopped, ["candidate"])
+        XCTAssertNil(player.streamedSessionIDForTesting)
+    }
+
+    func testSettingStopsFirstPartDuringEngineLoadAndCloseWaitsForItsStop() async throws {
+        let player = try player(streamingUnder: nil)
+        let authority = owner(setTo: .automatic)
+        let account = try selection(authority)
+        var stopped: [String] = []
+        player.streamFixture = .init(
+            session: session("first"), authority: authority,
+            load: { [unowned player] in
+                XCTAssertTrue(player.hasEngineSourceForTesting)
+                DirectConnectionPathStore().set(.directOnly, for: account)
+                player.stopStreamForDirectOnly()
+                XCTAssertFalse(player.hasEngineSourceForTesting)
+                XCTAssertTrue(player.hasPendingClose)
+            },
+            stop: { stopped.append($0) }
+        )
+        do {
+            try await player.loadStreamForTesting()
+            XCTFail("The interrupted engine load must be superseded")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "The observer took ownership of the stop")
+        }
+        XCTAssertEqual(player.error?.message, DirectOnlyUnavailable().localizedDescription)
+        await player.close()
+        XCTAssertEqual(stopped, ["first"])
+        XCTAssertFalse(player.hasPendingClose)
+    }
+
+    func testCloseJoinsPendingDirectOnlyStopForAnActiveBook() async throws {
+        let authority = owner(setTo: .directOnly)
+        let player = try player(streamingUnder: authority)
+        var stopped: [String] = []
+        player.streamFixture = .init(session: session("unused"), authority: authority, stop: {
+            await Task.yield()
+            stopped.append($0)
+        })
+        player.stopStreamForDirectOnly()
+        XCTAssertTrue(player.hasPendingClose)
+        XCTAssertNil(player.streamedSessionIDForTesting)
+        await player.close()
+        XCTAssertEqual(stopped, ["session-1"])
+        XCTAssertFalse(player.hasPendingClose)
+    }
+
+    func testRejectedLoadYieldsToANewerLoadDuringServerStop() async throws {
+        let player = try player(streamingUnder: nil)
+        let authority = owner(setTo: .automatic)
+        let account = try selection(authority)
+        let successor = session("seek")
+        player.streamFixture = .init(
+            session: session("first"), authority: authority,
+            load: { DirectConnectionPathStore().set(.directOnly, for: account) },
+            stop: { [unowned player] id in
+                XCTAssertEqual(id, "first")
+                DirectConnectionPathStore().set(.automatic, for: account)
+                player.streamFixture = .init(session: successor, authority: authority)
+                do {
+                    try await player.loadStreamForTesting()
+                } catch {
+                    XCTFail("New load failed: \(error)")
+                }
+            }
+        )
+        do {
+            try await player.loadStreamForTesting()
+            XCTFail("The first load should have been refused")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "A stale failure would reset the new load in start()")
+        }
+        XCTAssertEqual(player.streamedSessionIDForTesting, "seek")
+        XCTAssertTrue(player.hasEngineSourceForTesting)
+        await player.close()
     }
 }
 #endif
