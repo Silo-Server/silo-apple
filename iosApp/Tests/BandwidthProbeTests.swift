@@ -566,6 +566,62 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.reports.count, 1)
     }
 
+    /// Hold the scheduler's final read after the refusal. Settings can
+    /// display only the part of Retry-After left when the read finishes.
+    private func settingsAfterDirectRefusal(readDelay: TimeInterval) async -> SettingsViewModel {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .rateLimited(retryAfterSeconds: 10)
+        await signIn()
+        let settings = SettingsViewModel()
+        let reads = server.storedCount
+        server.holdsReads = true
+        let test = Task { await settings.testConnectionSpeed(using: scheduler) {} }
+        await expectEventually("the post-test connection read") { self.server.storedCount > reads }
+        await advance(seconds: readDelay)
+        server.releaseReads()
+        await test.value
+        return settings
+    }
+
+    func testSettingsShowsOnlyTheRemainingDirectWait() async {
+        let settings = await settingsAfterDirectRefusal(readDelay: 3.25)
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 6.75)
+        XCTAssertEqual(settings.connectionSpeedMessage.map { AppLanguage.string($0) },
+                       AppLanguage.string(SettingsViewModel.tryAgainMessage(seconds: 7)))
+    }
+
+    func testSettingsOmitsADirectWaitThatExpiredDuringTheRead() async {
+        let settings = await settingsAfterDirectRefusal(readDelay: 10)
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+        XCTAssertNil(settings.connectionSpeedMessage)
+    }
+
+    func testSettingsKeepsTheDirectWaitOnlyOnTheSameConnection() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .rateLimited(retryAfterSeconds: 10)
+        await signIn()
+        let settings = SettingsViewModel()
+        await settings.testConnectionSpeed(using: scheduler) {
+            settings.clearStaleDirectRetry(for: scheduler.connectionRevision)
+        }
+        XCTAssertEqual(settings.connectionSpeedMessage.map { AppLanguage.string($0) },
+                       AppLanguage.string(SettingsViewModel.tryAgainMessage(seconds: 10)))
+
+        scheduler.networkChanged(Self.otherWifi)
+        settings.clearStaleDirectRetry(for: scheduler.connectionRevision)
+        XCTAssertNil(settings.connectionSpeedMessage)
+
+        // The existing whole-test limit applies across networks.
+        server.result = .rateLimited(retryAfterSeconds: 30)
+        await settings.testConnectionSpeed(using: scheduler) {}
+        scheduler.networkChanged(Self.wifi)
+        settings.clearStaleDirectRetry(for: scheduler.connectionRevision)
+        XCTAssertEqual(settings.connectionSpeedMessage.map { AppLanguage.string($0) },
+                       AppLanguage.string(SettingsViewModel.tryAgainMessage(seconds: 30)))
+    }
+
     /// A direct leg the server's rate limit refused says nothing about the
     /// path. The earlier reading stays, nothing is filed or recorded for the
     /// leg, and the scheduler keeps the wait for Settings to show.
