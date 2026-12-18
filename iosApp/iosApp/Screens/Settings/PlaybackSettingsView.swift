@@ -1,359 +1,415 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// Playback preferences sub-screen — a native grouped list in the
-/// style of the iOS Settings app: plain rows, navigation-link pickers,
-/// and footers for the fine print.
+/// Playback preferences screen in Silo's Theatre Glass visual system.
 struct PlaybackSettingsView: View {
     @Bindable var viewModel: SettingsViewModel
-    @State private var spoilers = EpisodeSpoilerPreferences.shared
-    @State private var showUseProfileSettingsConfirmation = false
+    @State private var seekStore = SeekIntervalPreferences.shared
+    @State private var navPrefs = AppNavPreferences.shared
+    @State private var showResetConfirmation = false
 
-    /// The app language, so a switch re-renders the labels.
+    /// The app language, so a switch re-renders labels and formatted strings.
     @Environment(\.locale) private var locale
 
     var body: some View {
-        List {
+        TheatreGlassScrollPage {
             if viewModel.hasHeldPlaybackChanges {
-                HeldSettingChangesSection(
+                TheatreGlassHeldChangesCard(
                     retry: { await viewModel.retryHeldPlaybackChanges() },
                     discard: { await viewModel.discardHeldPlaybackChanges() },
                     message: viewModel.heldPlaybackChangesMessage
                 )
             }
+
             if viewModel.playbackChangeWasRejected {
                 rejectedChangeSection
             }
-            qualitySection
-            #if os(iOS)
-            cellularQualitySection
-            #endif
-            if viewModel.showsConnectionGroup {
-                connectionSection
+
+            videoQualitySection
+            audioAndEpisodesSection
+            skipIntervalsSection
+            advancedSection
+
+            if viewModel.hasPlaybackDeviceOverrides {
+                resetSection
             }
-            streamingSection
-            behaviorSection
-            // Hidden entirely on servers that do not serve the two keys.
-            if spoilers.showsSettings {
-                EpisodeSpoilerSettingsSection(store: spoilers)
-            }
-            SeekIntervalSettingsSections()
-            resetSection
         }
-        .task { await spoilers.refresh() }
+        .task {
+            navPrefs.refresh()
+            await seekStore.refresh()
+        }
         // Reloads on another network, whose speed and limit differ.
-        .task(id: BandwidthProbeScheduler.shared.connectionRevision) { await viewModel.loadPlaybackConnection() }
-        .settingsListChrome()
-        .settingsPage(title: .settingsPlayback)
+        .task(id: BandwidthProbeScheduler.shared.connectionRevision) {
+            await viewModel.loadPlaybackConnection()
+        }
+        .settingsPage(title: .settingsCategoryPlayback)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .alert(
-            Text(SettingsViewModel.useProfileSettingsTitle),
-            isPresented: $showUseProfileSettingsConfirmation
+            Text(.settingsPlaybackResetForDeviceConfirmTitle),
+            isPresented: $showResetConfirmation
         ) {
-            Button(.settingsProfileSettingsUseAll, role: .destructive) {
+            Button(.settingsSubtitlesResetConfirm, role: .destructive) {
                 Task { await viewModel.resetPlaybackDeviceSettings() }
             }
             Button(.commonCancel, role: .cancel) {}
         } message: {
-            Text(verbatim: viewModel.useProfileSettingsMessage)
+            Text(.settingsPlaybackResetForDeviceConfirmMessage)
         }
     }
 
-    // MARK: - Quality
+    // MARK: - Video quality
 
-    /// Resolution and bitrate are two pickers: someone may want only 1080p on
-    /// a fast connection, and a 1080p file can carry a higher bitrate than a
-    /// 4K one. Each writes and clears only its own setting, as on the web.
-    private var qualitySection: some View {
-        Section {
-            choiceRow(.settingsControlResolution, .resolution, value: .verbatim(viewModel.qualityResolutionLabel), options: resolutionChoices)
+    private var videoQualitySection: some View {
+        TheatreGlassSection(
+            title: .settingsPlaybackVideoQualitySection,
+            footer: videoQualityFooter
+        ) {
+            choiceRow(
+                .settingsControlResolution,
+                .resolution,
+                value: .verbatim(viewModel.qualityResolutionLabel),
+                options: resolutionChoices
+            )
 
-            choiceRow(.settingsControlBitrate, .maxBitrate, value: viewModel.maxBitrateLabel, options: maxBitrateChoices)
+            TheatreGlassDivider()
 
-            // Three-way (labels fixed by the contract).
-            if viewModel.showsBufferingQualityMode {
-                choiceRow(
-                    SettingsViewModel.bufferingQualityTitle,
-                    .bufferingQualityMode,
-                    value: .verbatim(viewModel.bufferingQualityMode.label),
-                    options: BufferingQualityMode.allCases.map { SettingsChoice(id: $0.wireValue, label: .verbatim($0.label)) }
-                )
-            }
+            choiceRow(
+                .settingsControlBitrate,
+                .maxBitrate,
+                value: viewModel.maxBitrateLabel,
+                options: maxBitrateChoices
+            )
 
-            // The sentence wraps, so Reset takes its own row rather than
-            // sitting under it inside the same cell.
-            if let limit = viewModel.learnedConnectionLimitText {
-                Text(verbatim: limit)
-                    .foregroundStyle(Color.siloOnSurface)
-                Button(.settingsLearnedLimitReset) {
-                    Task { await viewModel.resetLearnedConnectionLimit() }
-                }
-            }
-        } header: {
-            Text(.settingsSectionQuality)
-                .foregroundStyle(Color.siloSecondaryText)
-        } footer: {
-            Text(verbatim: qualityFooterText)
-                .settingsFooterStyle()
-        }
-        .listRowBackground(Color.siloGroupedCell)
-    }
+            #if os(iOS)
+            TheatreGlassDivider()
 
-    /// The quality note, the buffering description, then a failed Reset, one
-    /// line each.
-    private var qualityFooterText: String {
-        var lines = [viewModel.qualityFooterText]
-        if viewModel.showsBufferingQualityMode {
-            lines.append(AppLanguage.string(SettingsViewModel.bufferingQualityDescription, locale: locale))
-        }
-        if let error = viewModel.learnedLimitResetError {
-            lines.append(AppLanguage.string(error, locale: locale))
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    // MARK: - Connection
-
-    /// The speed the bandwidth probe measured on this connection, a test on
-    /// demand, and what Auto plays as-is at that speed.
-    private var connectionSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(SettingsViewModel.connectionSpeedTitle)
-                    .foregroundStyle(Color.siloOnSurface)
-                // "measured 3 minutes ago" moves on while the page is open.
-                TimelineView(.everyMinute) { context in
-                    Text(verbatim: viewModel.connectionSpeedLine(at: context.date))
-                        .font(.footnote)
-                        .foregroundStyle(Color.siloSecondaryText)
-                }
-            }
-            if viewModel.connectionSpeedSkippedText == nil {
-                Button {
-                    Task { await viewModel.testConnectionSpeed() }
-                } label: {
-                    Text(viewModel.isTestingConnectionSpeed
-                         ? SettingsViewModel.testingSpeedLabel
-                         : SettingsViewModel.testSpeedAction)
-                }
-                .disabled(viewModel.isTestingConnectionSpeed)
-            }
-        } header: {
-            Text(SettingsViewModel.connectionSectionTitle)
-                .foregroundStyle(Color.siloSecondaryText)
-        } footer: {
-            if let footer = connectionFooterText {
-                Text(verbatim: footer)
-                    .settingsFooterStyle()
-            }
-        }
-        .listRowBackground(Color.siloGroupedCell)
-    }
-
-    /// The budget, then the last test's answer, one line each.
-    private var connectionFooterText: String? {
-        let message = viewModel.connectionSpeedMessage.map { AppLanguage.string($0, locale: locale) }
-        let lines = [viewModel.autoBudgetText, message].compactMap { $0 }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
-    }
-
-    #if os(iOS)
-    /// iPhone and iPad only. One preset list, since bitrate is what matters
-    /// on a data plan.
-    private var cellularQualitySection: some View {
-        Section {
             choiceRow(
                 .settingsPlaybackCellularQuality,
                 .cellularQuality,
+                subtitle: .settingsPlaybackCellularQualityCaption,
                 value: .verbatim(viewModel.cellularQualityLabel),
                 options: cellularQualityChoices
             )
-        } footer: {
-            Text(SettingsViewModel.cellularQualityFooterText)
-                .settingsFooterStyle()
-        }
-        .listRowBackground(Color.siloGroupedCell)
-    }
-    #endif
-
-    // MARK: - Streaming
-
-    private var streamingSection: some View {
-        Section {
-            choiceRow(.settingsControlAudioLanguage, .audioLanguage, value: audioLanguageLabel, options: audioLanguageChoices)
-
-            Toggle(.settingsManifestPlayerHdrEnabledLabel, isOn: $viewModel.hdrEnabled)
-                .foregroundStyle(Color.siloOnSurface)
-                .tint(.siloSwitchOn)
-
-            Toggle(.settingsManifestPlayerDolbyVisionEnabledLabel, isOn: $viewModel.dolbyVisionEnabled)
-                .foregroundStyle(Color.siloOnSurface)
-                .tint(.siloSwitchOn)
-                .disabled(!viewModel.hdrEnabled)
-
-            Toggle(.settingsPlaybackSeekCache, isOn: $viewModel.seekCacheEnabled)
-                .foregroundStyle(Color.siloOnSurface)
-                .tint(.siloSwitchOn)
-
-            Picker(.settingsPlaybackBufferAhead, selection: $viewModel.bufferAhead) {
-                ForEach(BufferAheadMode.allCases, id: \.self) { mode in
-                    Text(mode.label).tag(mode)
-                }
-            }
-            .foregroundStyle(Color.siloOnSurface)
-            .settingsPickerStyle()
-
-            Toggle(.settingsPlaybackLosslessAudio, isOn: $viewModel.losslessAudioEnabled)
-                .foregroundStyle(Color.siloOnSurface)
-                .tint(.siloSwitchOn)
-
-            if AetherObjectAudioPolicy.isAvailable {
-                Toggle(.settingsPlaybackTrueHdAtmos, isOn: $viewModel.trueHDAtmosEnabled)
-                    .foregroundStyle(Color.siloOnSurface)
-                    .tint(.siloSwitchOn)
-            }
-
-            Picker(.settingsPlaybackDeinterlacing, selection: $viewModel.deinterlaceMode) {
-                ForEach(DeinterlacePreference.allCases, id: \.self) { mode in
-                    Text(mode.label).tag(mode)
-                }
-            }
-            .foregroundStyle(Color.siloOnSurface)
-            .settingsPickerStyle()
-
-            Picker(.settingsPlaybackDeinterlacingFieldRate, selection: $viewModel.deinterlaceFieldRate) {
-                ForEach(DeinterlaceFieldRatePreference.allCases, id: \.self) { rate in
-                    Text(rate.label).tag(rate)
-                }
-            }
-            .foregroundStyle(Color.siloOnSurface)
-            .settingsPickerStyle()
-
-            // iOS only: the engine's background policy is driven by the app
-            // lifecycle notifications, which macOS does not post — a toggle
-            // there would control nothing.
-            #if os(iOS)
-            Toggle(.settingsPlaybackBackgroundPlayback, isOn: $viewModel.backgroundPlaybackEnabled)
-                .foregroundStyle(Color.siloOnSurface)
-                .tint(.siloSwitchOn)
             #endif
-        } header: {
-            Text(.settingsSectionStreaming)
-                .foregroundStyle(Color.siloSecondaryText)
-        } footer: {
-            Text(verbatim: streamingFooterText)
-                .settingsFooterStyle()
+
+            if viewModel.showsBufferingQualityMode {
+                TheatreGlassDivider()
+
+                TheatreGlassSegmentedRow(
+                    title: SettingsViewModel.bufferingQualityTitle,
+                    subtitle: .settingsPlaybackBufferingAutoCaption,
+                    isCustom: !viewModel.usesProfileSetting(.bufferingQualityMode),
+                    options: bufferingModeOptions,
+                    selection: Binding(
+                        get: { viewModel.bufferingQualityMode },
+                        set: { viewModel.bufferingQualityMode = $0 }
+                    )
+                )
+            }
+
+            if let limit = viewModel.learnedConnectionLimitText {
+                TheatreGlassDivider()
+                learnedLimitRow(limit)
+            }
+
+            if viewModel.showsConnectionGroup {
+                TheatreGlassDivider()
+                connectionSpeedRow
+            }
         }
-        .listRowBackground(Color.siloGroupedCell)
     }
 
-    private var streamingFooterText: String {
-        var text = SettingsViewModel.hdrFooterText
-        text += " " + AppLanguage.string(.settingsPlaybackSurroundFooter, locale: locale)
-        if AetherObjectAudioPolicy.isAvailable {
-            text += " " + AppLanguage.string(.settingsPlaybackAtmosFooter, locale: locale)
+    private var videoQualityFooter: LocalizedStringResource {
+        var lines = [AppLanguage.string(.settingsPlaybackVideoQualityCaption, locale: locale)]
+        if let error = viewModel.learnedLimitResetError {
+            lines.append(AppLanguage.string(error, locale: locale))
         }
-        return text
+        if let message = viewModel.connectionSpeedMessage {
+            lines.append(AppLanguage.string(message, locale: locale))
+        }
+        return .verbatim(lines.joined(separator: "\n"))
     }
 
-    // MARK: - Behavior
+    private func learnedLimitRow(_ limit: String) -> some View {
+        SettingsLabelValue {
+            Text(verbatim: limit)
+                .font(.callout)
+                .foregroundStyle(Color.siloSettingsTextSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } value: {
+            inlinePillButton(.settingsLearnedLimitReset, disabled: false) {
+                Task { await viewModel.resetLearnedConnectionLimit() }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
 
-    private var behaviorSection: some View {
-        Section {
-            // On / Off choices rather than switches: a switch has no third
-            // position for going back to the profile's choice.
+    private var connectionSpeedRow: some View {
+        SettingsLabelValue {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(SettingsViewModel.connectionSpeedTitle)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Color.siloSettingsTextPrimary)
+                // "measured 3 minutes ago" ticks forward while the screen stays open.
+                TimelineView(.everyMinute) { context in
+                    Text(verbatim: viewModel.connectionSpeedLine(at: context.date))
+                        .font(.subheadline)
+                        .foregroundStyle(Color.siloSettingsTextSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let budget = viewModel.autoBudgetText {
+                    Text(verbatim: budget)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.siloSettingsTextTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } value: {
+            if viewModel.connectionSpeedSkippedText == nil {
+                inlinePillButton(
+                    viewModel.isTestingConnectionSpeed
+                        ? SettingsViewModel.testingSpeedLabel
+                        : SettingsViewModel.testSpeedAction,
+                    disabled: viewModel.isTestingConnectionSpeed
+                ) {
+                    Task { await viewModel.testConnectionSpeed() }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+
+    private func inlinePillButton(
+        _ label: LocalizedStringResource,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(disabled ? Color.siloSettingsTextTertiary : Color.siloSettingsTextPrimary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.085), in: Capsule(style: .continuous))
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    // MARK: - Audio & episodes
+
+    private var audioAndEpisodesSection: some View {
+        TheatreGlassSection(title: .settingsPlaybackAudioEpisodesSection) {
             choiceRow(
-                .settingsControlAutoplay,
-                .autoPlayNext,
-                value: viewModel.autoPlayNext ? .settingsOn : .settingsOff,
-                options: onOffChoices
+                .settingsControlAudioLanguage,
+                .audioLanguage,
+                value: audioLanguageLabel,
+                options: audioLanguageChoices
             )
 
-            // The Mac player has no Next Up screen, so the limit does not apply there.
+            TheatreGlassDivider()
+
+            TheatreGlassSegmentedRow(
+                title: .settingsPlaybackNextEpisode,
+                subtitle: .settingsPlaybackNextEpisodeCaption,
+                isCustom: viewModel.hasNextEpisodeDeviceOverride,
+                options: nextEpisodeOptions,
+                selection: $viewModel.nextEpisodeMode
+            )
+
+            TheatreGlassDivider()
+
+            TheatreGlassSegmentedRow(
+                title: .settingsControlIntros,
+                isCustom: !viewModel.usesProfileSetting(.introSkipMode),
+                options: introSkipOptions,
+                selection: $viewModel.introSkipMode
+            )
+
+            TheatreGlassDivider()
+
+            TheatreGlassToggleRow(
+                title: .settingsManifestPlaybackAutoSkipRecapLabel,
+                isCustom: !viewModel.usesProfileSetting(.autoSkipRecap),
+                isOn: $viewModel.skipRecaps
+            )
+
+            TheatreGlassDivider()
+
+            TheatreGlassToggleRow(
+                title: .settingsControlCredits,
+                isCustom: !viewModel.usesProfileSetting(.autoSkipCredits),
+                isOn: $viewModel.skipCredits
+            )
+
+            // The Mac player has no Next Up screen, so Still Watching does not apply there.
             #if !os(macOS)
-            // Client-local, so there is no profile value to go back to.
-            SettingsChoiceRow(
+            TheatreGlassDivider()
+
+            TheatreGlassPickerRow(
                 title: .settingsManifestPlayerPassoutThresholdLabel,
                 value: SettingsViewModel.stillWatchingLabel(viewModel.stillWatchingThreshold),
-                options: SettingsViewModel.stillWatchingChoices.map { SettingsChoice(id: $0.id, label: $0.label) },
+                options: SettingsViewModel.stillWatchingChoices(including: viewModel.stillWatchingThreshold)
+                    .map { SettingsChoice(id: $0.id, label: $0.label) },
                 selection: $viewModel.stillWatchingSelection
             )
             #endif
 
-            choiceRow(
-                .settingsNextUpTitle,
-                .nextUpPrompt,
-                value: nextUpChoices.first { $0.id == viewModel.nextUpChoiceTag }?.label
-                    ?? .settingsNextUpSecondsBeforeEnd(viewModel.nextUpPromptSeconds),
-                options: nextUpChoices
-            )
+            #if os(iOS)
+            TheatreGlassDivider()
 
-            // Three-way (labels fixed by the contract).
-            choiceRow(
-                .settingsControlIntros,
-                .introSkipMode,
-                value: .verbatim(viewModel.introSkipMode.label),
-                options: IntroSkipMode.allCases.map { SettingsChoice(id: $0.wireValue, label: .verbatim($0.label)) }
+            TheatreGlassToggleRow(
+                title: .settingsPlaybackBackgroundPlayback,
+                isOn: $viewModel.backgroundPlaybackEnabled
             )
-
-            choiceRow(
-                .settingsControlCredits,
-                .autoSkipCredits,
-                value: viewModel.skipCredits ? .settingsOn : .settingsOff,
-                options: onOffChoices
-            )
-        } header: {
-            Text(.settingsSectionEpisodes)
-                .foregroundStyle(Color.siloSecondaryText)
+            #endif
         }
-        .listRowBackground(Color.siloGroupedCell)
     }
 
-    // MARK: - Refused change
+    // MARK: - Skip intervals
+
+    private var skipIntervalsSection: some View {
+        TheatreGlassSection(
+            title: .settingsSectionVideo,
+            footer: skipIntervalsFooter
+        ) {
+            seekIntervalRow(
+                title: .settingsControlSkipBack,
+                media: .video,
+                direction: .backward,
+                surface: .videoPlayer
+            )
+
+            TheatreGlassDivider()
+
+            seekIntervalRow(
+                title: .settingsControlSkipForward,
+                media: .video,
+                direction: .forward,
+                surface: .videoPlayer
+            )
+
+            if navPrefs.showAudiobooks {
+                TheatreGlassDivider()
+
+                seekIntervalRow(
+                    title: .settingsSkipIntervalsPickerAudiobookBackApple,
+                    media: .audiobook,
+                    direction: .backward,
+                    surface: .audiobook
+                )
+
+                TheatreGlassDivider()
+
+                seekIntervalRow(
+                    title: .settingsSkipIntervalsPickerAudiobookForwardApple,
+                    media: .audiobook,
+                    direction: .forward,
+                    surface: .audiobook
+                )
+            }
+        }
+        .disabled(!seekStore.allowsEditing)
+        .opacity(seekStore.allowsEditing ? 1 : 0.5)
+    }
+
+    private func seekIntervalRow(
+        title: LocalizedStringResource,
+        media: SeekMedia,
+        direction: SeekDirection,
+        surface: SeekIntervalSurface
+    ) -> some View {
+        let current = seekStore.seconds(direction, for: surface)
+        return TheatreGlassPickerRow(
+            title: title,
+            value: .verbatim(SeekIntervalLabel.choiceLabel(current)),
+            options: SeekIntervalContract.choices.map {
+                SettingsChoice(id: String($0), label: .verbatim(SeekIntervalLabel.choiceLabel($0)))
+            },
+            selection: Binding(
+                get: { String(seekStore.seconds(direction, for: surface)) },
+                set: { newValue in
+                    guard let seconds = Int(newValue) else { return }
+                    seekStore.setInterval(seconds, media: media, direction: direction)
+                }
+            )
+        )
+    }
+
+    private var skipIntervalsFooter: LocalizedStringResource? {
+        var lines: [String] = []
+        if let status = seekStore.statusMessage {
+            lines.append(status)
+        }
+        let mediaList: [SeekMedia] = navPrefs.showAudiobooks ? [.video, .audiobook] : [.video]
+        for media in mediaList {
+            for direction in SeekDirection.allCases {
+                if let error = seekStore.writeErrors[SeekIntervalContract.key(media, direction)] {
+                    lines.append(error)
+                }
+            }
+        }
+        return lines.isEmpty ? nil : .verbatim(lines.joined(separator: "\n"))
+    }
+
+    // MARK: - Advanced & Reset
+
+    private var advancedSection: some View {
+        TheatreGlassSection {
+            TheatreGlassNavigationRow(
+                title: .settingsPlaybackAdvanced,
+                subtitle: .settingsPlaybackAdvancedSubtitle,
+                systemImage: "slider.horizontal.3"
+            ) {
+                PlaybackAdvancedSettingsView(viewModel: viewModel)
+            }
+        }
+    }
 
     private var rejectedChangeSection: some View {
-        Section {
-            Button(.settingsPlaybackRejectedOk) {
+        TheatreGlassSection(
+            title: .settingsHeldChangeHeader,
+            footer: SettingsViewModel.rejectedPlaybackChangeMessage
+        ) {
+            TheatreGlassActionRow(title: .settingsPlaybackRejectedOk) {
                 Task { await viewModel.acknowledgeRejectedPlaybackChange() }
             }
-        } header: {
-            Text(.settingsHeldChangeHeader)
-                .foregroundStyle(Color.siloSecondaryText)
-        } footer: {
-            Text(SettingsViewModel.rejectedPlaybackChangeMessage)
-                .settingsFooterStyle()
         }
-        .listRowBackground(Color.siloGroupedCell)
     }
 
-    // MARK: - Use Profile Settings
-
     private var resetSection: some View {
-        Section {
-            Button(.settingsProfileSettingsUseAll, role: .destructive) {
-                showUseProfileSettingsConfirmation = true
+        TheatreGlassSection(footer: .settingsPlaybackResetForDeviceCaption) {
+            TheatreGlassActionRow(
+                title: .settingsPlaybackResetForDevice,
+                isDestructive: true
+            ) {
+                showResetConfirmation = true
             }
-        } footer: {
-            Text(.settingsProfileSettingsResetFooter)
-                .settingsFooterStyle()
         }
-        .listRowBackground(Color.siloGroupedCell)
     }
 
     // MARK: - Options
 
-    /// A profile-backed row. The row always shows the value that applies,
-    /// wherever it comes from; the choice list leads with "Use Profile
-    /// Setting", checked while this device has no value of its own.
     private func choiceRow(
         _ title: LocalizedStringResource,
         _ setting: ProfileBackedPlaybackSetting,
+        subtitle: LocalizedStringResource? = nil,
         value: LocalizedStringResource,
         options: [SettingsChoice]
     ) -> some View {
-        SettingsChoiceRow(
+        TheatreGlassPickerRow(
             title: title,
+            subtitle: subtitle,
+            isCustom: !viewModel.usesProfileSetting(setting),
             value: value,
             options: [useProfileSettingChoice] + options,
             selection: Binding(
@@ -382,10 +438,6 @@ struct PlaybackSettingsView: View {
 
     #if os(iOS)
     private var cellularQualityChoices: [SettingsChoice] {
-        // A pair no preset covers — set through the API, or written by a
-        // client whose ladder has a rung this table does not — gets its own
-        // entry describing what is actually stored, rather than the list
-        // checking a preset the user never chose.
         var choices: [SettingsChoice] = []
         if !viewModel.usesProfileSetting(.cellularQuality), viewModel.cellularQualityPresetId == nil {
             choices.append(SettingsChoice(
@@ -402,33 +454,134 @@ struct PlaybackSettingsView: View {
         return audioLanguageChoices.first { $0.id == code }?.label ?? .verbatim(code)
     }
 
-    /// "Original language" first, then each language. "Use Profile Setting"
-    /// stays the separate choice that clears this device's value.
     private var audioLanguageChoices: [SettingsChoice] {
         let original = SettingPresentationMetadata.audioLanguageUnsetLabel(language: AppLanguage.language(of: locale))
         return [SettingsChoice(id: PlaybackPrefSentinel.originalLanguage, label: .verbatim(original))]
             + viewModel.audioLanguageOptions.map { SettingsChoice(id: $0.code, label: .verbatim($0.label)) }
     }
 
-    private var onOffChoices: [SettingsChoice] {
+    private var bufferingModeOptions: [TheatreGlassSegmentedOption<BufferingQualityMode>] {
         [
-            SettingsChoice(id: SettingsViewModel.onTag, label: .settingsOn),
-            SettingsChoice(id: SettingsViewModel.offTag, label: .settingsOff),
+            TheatreGlassSegmentedOption(id: .always, label: .optionsAuto, accessibilityLabel: .settingsBufferingQualityAlways),
+            TheatreGlassSegmentedOption(id: .ask, label: .settingsPlaybackNextEpisodeAsk, accessibilityLabel: .settingsBufferingQualityAsk),
+            TheatreGlassSegmentedOption(id: .never, label: .settingsBufferingQualityNever, accessibilityLabel: .settingsBufferingQualityNever),
         ]
     }
 
-    /// Off first where the server stores it, then the timings.
-    private var nextUpChoices: [SettingsChoice] {
-        let off = viewModel.offersNextUpOff
-            ? [SettingsChoice(id: SettingsViewModel.offTag, label: .settingsOff)]
-            : []
-        return off + [
-            (0, LocalizedStringResource.settingsNextUpAtEnd),
-            (10, .settingsNextUpSecondsBeforeEnd(10)),
-            (30, .settingsNextUpSecondsBeforeEnd(30)),
-            (60, .settingsNextUpMinutesBeforeEnd(1)),
-            (120, .settingsNextUpMinutesBeforeEnd(2)),
-        ].map { SettingsChoice(id: String($0.0), label: $0.1) }
+    private var nextEpisodeOptions: [TheatreGlassSegmentedOption<NextEpisodeMode>] {
+        viewModel.availableNextEpisodeModes.map { mode in
+            TheatreGlassSegmentedOption(id: mode, label: mode.label)
+        }
+    }
+
+    private var introSkipOptions: [TheatreGlassSegmentedOption<IntroSkipMode>] {
+        [
+            TheatreGlassSegmentedOption(id: .never, label: .settingsIntroSkipNever, accessibilityLabel: .settingsIntroSkipNever),
+            TheatreGlassSegmentedOption(id: .ask, label: .settingsPlaybackNextEpisodeAsk, accessibilityLabel: .settingsIntroSkipAsk),
+            TheatreGlassSegmentedOption(id: .always, label: .optionsAuto, accessibilityLabel: .settingsIntroSkipAlways),
+        ]
+    }
+}
+
+// MARK: - Playback Advanced subscreen
+
+/// Local device capabilities and decoder/buffer settings kept out of the main
+/// Playback screen so everyday playback controls stay scannable.
+struct PlaybackAdvancedSettingsView: View {
+    @Bindable var viewModel: SettingsViewModel
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        TheatreGlassScrollPage {
+            TheatreGlassSection(footer: .verbatim(advancedFooterText)) {
+                TheatreGlassToggleRow(
+                    title: .settingsManifestPlayerHdrEnabledLabel,
+                    isOn: $viewModel.hdrEnabled
+                )
+
+                TheatreGlassDivider()
+
+                TheatreGlassToggleRow(
+                    title: .settingsManifestPlayerDolbyVisionEnabledLabel,
+                    isOn: $viewModel.dolbyVisionEnabled
+                )
+                .disabled(!viewModel.hdrEnabled)
+                .opacity(viewModel.hdrEnabled ? 1 : 0.45)
+
+                TheatreGlassDivider()
+
+                TheatreGlassToggleRow(
+                    title: .settingsPlaybackLosslessAudio,
+                    isOn: $viewModel.losslessAudioEnabled
+                )
+
+                if AetherObjectAudioPolicy.isAvailable {
+                    TheatreGlassDivider()
+
+                    TheatreGlassToggleRow(
+                        title: .settingsPlaybackTrueHdAtmos,
+                        isOn: $viewModel.trueHDAtmosEnabled
+                    )
+                }
+
+                TheatreGlassDivider()
+
+                TheatreGlassPickerRow(
+                    title: .settingsPlaybackBufferAhead,
+                    value: .verbatim(viewModel.bufferAhead.label),
+                    options: BufferAheadMode.allCases.map {
+                        SettingsChoice(id: $0.rawValue, label: .verbatim($0.label))
+                    },
+                    selection: Binding(
+                        get: { viewModel.bufferAhead.rawValue },
+                        set: { raw in
+                            guard let mode = BufferAheadMode(rawValue: raw) else { return }
+                            viewModel.bufferAhead = mode
+                        }
+                    )
+                )
+
+                TheatreGlassDivider()
+
+                TheatreGlassPickerRow(
+                    title: .settingsPlaybackDeinterlacing,
+                    value: .verbatim(viewModel.deinterlaceMode.label),
+                    options: DeinterlacePreference.allCases.map {
+                        SettingsChoice(id: $0.rawValue, label: .verbatim($0.label))
+                    },
+                    selection: Binding(
+                        get: { viewModel.deinterlaceMode.rawValue },
+                        set: { raw in
+                            guard let mode = DeinterlacePreference(rawValue: raw) else { return }
+                            viewModel.deinterlaceMode = mode
+                        }
+                    )
+                )
+
+                TheatreGlassDivider()
+
+                TheatreGlassSegmentedRow(
+                    title: .settingsPlaybackDeinterlacingFieldRate,
+                    options: DeinterlaceFieldRatePreference.allCases.map {
+                        TheatreGlassSegmentedOption(id: $0, label: .verbatim($0.label))
+                    },
+                    selection: $viewModel.deinterlaceFieldRate
+                )
+                .disabled(viewModel.deinterlaceMode == .software)
+            }
+        }
+        .settingsPage(title: .settingsPlaybackAdvanced)
+        .siloNavigationTitleDisplayMode(.inline)
+        .siloToolbarColorSchemeDark()
+    }
+
+    private var advancedFooterText: String {
+        var text = SettingsViewModel.hdrFooterText
+        text += " " + AppLanguage.string(.settingsPlaybackSurroundFooter, locale: locale)
+        if AetherObjectAudioPolicy.isAvailable {
+            text += " " + AppLanguage.string(.settingsPlaybackAtmosFooter, locale: locale)
+        }
+        return text
     }
 }
 
@@ -441,89 +594,4 @@ struct SettingsChoice: Identifiable, Hashable {
         hasher.combine(id)
     }
 }
-
-/// A settings row whose trailing text is the value that applies, which a
-/// native Picker cannot show once its selected option is "Use Profile
-/// Setting". Looks like the navigation-link pickers beside it on iOS and a
-/// menu picker on macOS.
-struct SettingsChoiceRow: View {
-    let title: LocalizedStringResource
-    let value: LocalizedStringResource
-    let options: [SettingsChoice]
-    @Binding var selection: String
-
-    var body: some View {
-        #if os(macOS)
-        LabeledContent {
-            Menu {
-                Picker(title, selection: $selection) {
-                    ForEach(options) { Text($0.label).tag($0.id) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
-                Text(value)
-            }
-            .fixedSize()
-        } label: {
-            Text(title)
-        }
-        .foregroundStyle(Color.siloOnSurface)
-        #else
-        NavigationLink {
-            SettingsChoiceList(title: title, options: options, selection: $selection)
-        } label: {
-            LabeledContent {
-                Text(value)
-            } label: {
-                Text(title)
-            }
-            .accessibilityElement(children: .combine)
-        }
-        .foregroundStyle(Color.siloOnSurface)
-        #endif
-    }
-}
-
-#if !os(macOS)
-/// The pushed choice list, in the style of the navigation-link picker it
-/// stands in for: a checkmark on the selected row, and back on choosing.
-struct SettingsChoiceList: View {
-    let title: LocalizedStringResource
-    let options: [SettingsChoice]
-    @Binding var selection: String
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(options) { option in
-                    Button {
-                        selection = option.id
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(option.label)
-                                .foregroundStyle(Color.siloOnSurface)
-                            Spacer(minLength: 16)
-                            if option.id == selection {
-                                Image(systemName: "checkmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.tint)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityAddTraits(option.id == selection ? .isSelected : [])
-                }
-            }
-            .listRowBackground(Color.siloGroupedCell)
-        }
-        .settingsListChrome()
-        .settingsPage(title: title)
-        .siloNavigationTitleDisplayMode(.inline)
-        .siloToolbarColorSchemeDark()
-    }
-}
-#endif
 #endif

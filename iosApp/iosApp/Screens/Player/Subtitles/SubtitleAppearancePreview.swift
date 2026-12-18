@@ -14,6 +14,7 @@ struct SubtitleAppearancePreview: View {
     let appearance: SubtitleAppearance
     var brightnessPercent: Int = SubtitleBrightness.maxPercent
     var height: CGFloat = Self.defaultHeight
+    var showsBackdrop: Bool = true
 
     static let sampleLine: LocalizedStringResource = .playerSubtitlesPreviewSample
 
@@ -30,11 +31,15 @@ struct SubtitleAppearancePreview: View {
 
     var body: some View {
         ZStack(alignment: alignment) {
-            LinearGradient(
-                colors: [Color(white: 0.32), Color(white: 0.06)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            if showsBackdrop {
+                LinearGradient(
+                    colors: [Color(white: 0.32), Color(white: 0.06)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            } else {
+                Color.clear
+            }
 
             sampleText
                 .subtitleBrightnessDimming(brightnessPercent)

@@ -5113,8 +5113,7 @@ class PlayerViewModel {
         // its own and keeps the historical mapping from the synced Seek Cache
         // toggle, so a device that never touches this picker behaves exactly as
         // before.
-        let forwardBufferSegments = settings.bufferAhead.forwardBufferSegments
-            ?? (settings.seekCacheEnabled ? Int.max : 4)
+        let forwardBufferSegments = settings.effectiveForwardBufferSegments
         let audioBridgeMode: AudioBridgeMode = settings.losslessAudioEnabled
             ? .lossless
             : .surroundCompat
@@ -5843,7 +5842,7 @@ class PlayerViewModel {
     }
 
     func setSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
-        await settings.setSubtitleDeviceOverrideEnabled(enabled)
+        await settings.setUnifiedSubtitleDeviceOverrideEnabled(enabled)
     }
 
     /// Applies `mutate` to the current subtitle brightness, stages it
@@ -5858,10 +5857,6 @@ class PlayerViewModel {
         Task { [settings] in
             await settings.flushPendingDeviceSettings()
         }
-    }
-
-    func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
-        await settings.setSubtitleBrightnessDeviceOverrideEnabled(enabled)
     }
 
     func setSubtitleMatchesSystemAppearance(_ enabled: Bool) {

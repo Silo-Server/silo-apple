@@ -1,324 +1,419 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 
-/// Searchable iOS Settings overview in the system Settings idiom: an
-/// inset-grouped list of one-line rows with graphite icon tiles. Search
-/// still matches each row's longer description, which VoiceOver reads as
-/// the row's hint.
+/// Leave room for a phone-sized settings form beside the category list.
+/// An unfolded Duo still has the phone idiom in both orientations.
+enum SettingsSplitLayout {
+    static func railWidth(width: CGFloat, regular: Bool, isPad: Bool) -> CGFloat? {
+        guard regular else { return nil }
+        if isPad { return width >= 720 ? 280 : nil }
+        guard width >= 620 else { return nil }
+        return min(264, max(212, (width * 0.32).rounded()))
+    }
+}
+
+private struct ReturnToSettingsSplit: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Binding var pushedCategory: AppleSettingsCategory?
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: Bool.self) { proxy in
+            SettingsSplitLayout.railWidth(
+                width: proxy.size.width, regular: horizontalSizeClass == .regular && !typeSize.isAccessibilitySize, isPad: false
+            ) != nil
+        } action: { expanded in
+            if expanded && UIDevice.current.userInterfaceIdiom == .phone {
+                pushedCategory = nil
+            }
+        }
+    }
+}
+
 struct IOSSettingsOverview: View {
     let viewModel: SettingsViewModel
     let diagnosticsModel: DiagnosticsViewModel
     let uiCustomization: UICustomizationPreferences
 
     @Environment(AppRouter.self) private var router
-    @State private var navPrefs = AppNavPreferences.shared
-    @State private var launchPreferences = ProfileLaunchPreferences.shared
-    @State private var experimental = ExperimentalFeatures.shared
-    @State private var searchText = ""
-    @State private var showsSignInTV = false
-    @State private var accountSignIn = AccountSignInModel.live()
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.locale) private var locale
 
+    @State private var navPrefs = AppNavPreferences.shared
+    @State private var launchPreferences = ProfileLaunchPreferences.shared
+    @State private var accountSignIn = AccountSignInModel.live()
+    @State private var downloadManager = DownloadManager.shared
+    @State private var searchText = ""
+    @State private var selectedCategory: AppleSettingsCategory?
+    @State private var pushedCategory: AppleSettingsCategory?
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
     var body: some View {
-        List {
-            Section {
-                SettingsAccountCard(
-                    avatar: viewModel.activeProfile?.avatarEmoji,
-                    avatarImageUrl: viewModel.activeProfile?.avatarImageUrl,
-                    name: viewModel.displayName,
-                    subtitle: .verbatim(viewModel.accountSubtitleLine),
-                    isAdministrator: viewModel.userInfo?.isAdmin == true,
-                    action: switchProfile
-                )
+        let _ = locale
+        GeometryReader { proxy in
+            let railWidth = SettingsSplitLayout.railWidth(
+                width: proxy.size.width, regular: horizontalSizeClass == .regular && !typeSize.isAccessibilitySize, isPad: isPad
+            )
+            Group {
+                if let railWidth {
+                    splitLayout(railWidth: railWidth, category: selectedCategory ?? .general)
+                } else {
+                    mobileOverviewLayout
+                }
             }
+            .onChange(of: railWidth != nil) { _, expanded in
+                // Keep the selected page when the Duo changes displays.
+                guard !isPad else { return }
+                pushedCategory = expanded ? nil : selectedCategory
+            }
+        }
+        .navigationDestination(item: $pushedCategory) { category in
+            detailView(for: category, isTwoPane: false)
+                // The overview no longer receives geometry changes while
+                // this page covers it. Hand the selection back on unfold.
+                .modifier(ReturnToSettingsSplit(pushedCategory: $pushedCategory))
+        }
+        .background { SettingsBackdrop() }
+        .onAppear(perform: navPrefs.refresh)
+        .task { await accountSignIn.load() }
+        .onChange(of: downloadManager.showsDownloads) { _, available in
+            if !available && selectedCategory == .downloads {
+                selectedCategory = nil
+                pushedCategory = nil
+            }
+        }
+    }
+
+    // MARK: - Expanded layout
+
+    private func splitLayout(railWidth: CGFloat, category: AppleSettingsCategory) -> some View {
+        HStack(spacing: 0) {
+            categoryRail
+                .frame(width: railWidth)
+
+            Rectangle()
+                .fill(Color.siloSettingsDivider)
+                .frame(width: 1)
+                .ignoresSafeArea(edges: .bottom)
+
+            VStack(alignment: .leading, spacing: 0) {
+                detailHeader(for: category)
+
+                // The tab already owns the navigation path, including Back to the
+                // screen that opened Settings and any links in this detail pane.
+                detailView(for: category, isTwoPane: true)
+                    .environment(\.isTwoPaneSettingsDetail, true)
+                    .id(category)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background { SettingsBackdrop() }
+        .navigationTitle(Text(.settingsTitle))
+        .siloNavigationTitleDisplayMode(.inline)
+        .siloToolbarColorSchemeDark()
+    }
+
+    private func detailHeader(for category: AppleSettingsCategory) -> some View {
+        HStack(spacing: 12) {
+            TheatreGlassIconChip(
+                systemImage: category.systemImage,
+                isHighlighted: true,
+                size: 34
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(category.title)
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(Color.siloSettingsTextPrimary)
+                Text(category.subtitle)
+                    .font(.callout)
+                    .foregroundStyle(Color.siloSettingsTextSecondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+    }
+
+    private var categoryRail: some View {
+        VStack(alignment: .leading, spacing: isPad ? 14 : 10) {
+            profileCard(compact: true)
+                .padding(.top, 10)
 
             SettingsSearchField(text: $searchText)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
 
-            if hasSearchResults {
-                preferencesSection
-                playbackSection
-
-                if diagnosticsModel.shouldShowSettings && matchesDiagnostics {
-                    diagnosticsSection
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 4) {
+                    if matchingCategories.isEmpty && !matchesSignOut {
+                        ContentUnavailableView.search
+                            .padding(.vertical, 28)
+                    } else {
+                        ForEach(matchingCategories) { category in
+                            categoryRow(category)
+                        }
+                    }
                 }
+                .padding(.vertical, 2)
+            }
+            .scrollDismissesKeyboard(.interactively)
 
-                if matchesAccountSignIn {
-                    accountSignInSection
-                }
+            if isPad { Spacer(minLength: 4) }
 
-                if matchesConnectionSection {
-                    connectionSection
+            if matchesSignOut {
+                Button(role: .destructive) {
+                    router.signOutAndReset()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                            .font(.callout.weight(.semibold))
+                        Text(.settingsSignOut)
+                            .font(.body.weight(.semibold))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(Color.siloSettingsDanger)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(Color.siloSettingsDanger.opacity(0.085), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(Color.siloSettingsDanger.opacity(0.18), lineWidth: 1)
+                    }
                 }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, isPad ? 16 : 12)
+        .padding(.bottom, isPad ? 16 : 10)
+        .background(Color.black.opacity(0.24).ignoresSafeArea())
+    }
 
-                if matchesExperimentalSection {
-                    experimentalSection
+    private func categoryRow(_ category: AppleSettingsCategory) -> some View {
+        let isSelected = (selectedCategory ?? .general) == category
+        return Button {
+            withAnimation(.easeOut(duration: 0.16)) {
+                selectedCategory = category
+            }
+        } label: {
+            HStack(spacing: 11) {
+                TheatreGlassIconChip(
+                    systemImage: category.systemImage,
+                    isHighlighted: isSelected,
+                    size: 28
+                )
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(category.title)
+                        .font(.body.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Color.white : Color.siloSettingsTextPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if isPad {
+                        Text(category.subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(isSelected ? Color.siloSettingsTextSecondary : Color.siloSettingsTextTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, isPad ? 9 : 8)
+            .frame(minHeight: 44)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color.white.opacity(0.10))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                        }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
 
-                if matchesAboutSection {
-                    aboutSection
-                }
+    // MARK: - iPhone / Compact Overview Layout
 
-                if matchesSignOut {
-                    signOutSection
-                }
-            } else {
+    private var mobileOverviewLayout: some View {
+        TheatreGlassScrollPage {
+            profileCard(compact: false)
+
+            SettingsSearchField(text: $searchText)
+
+            if matchingCategories.isEmpty && !matchesSignOut {
                 ContentUnavailableView.search
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 36)
-                    .listRowBackground(Color.clear)
+            } else {
+                if !matchingCategories.isEmpty {
+                    TheatreGlassSection {
+                        ForEach(Array(matchingCategories.enumerated()), id: \.element.id) { index, category in
+                            if index > 0 {
+                                TheatreGlassDivider(inset: 54)
+                            }
+                            Button {
+                                selectedCategory = category
+                                pushedCategory = category
+                            } label: {
+                                TheatreGlassNavigationLabel(
+                                    title: category.title,
+                                    subtitle: category.subtitle,
+                                    systemImage: category.systemImage,
+                                    value: summaryValue(for: category)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if matchesSignOut {
+                    TheatreGlassSection {
+                        TheatreGlassActionRow(
+                            title: .settingsSignOut,
+                            systemImage: "rectangle.portrait.and.arrow.right",
+                            isDestructive: true
+                        ) {
+                            router.signOutAndReset()
+                        }
+                    }
+                }
             }
         }
-        .siloGroupedListStyle()
-        .siloScrollContentBackgroundHidden()
-        .scrollDismissesKeyboard(.interactively)
-        .frame(maxWidth: .infinity)
-        .background(Color.siloBackground.ignoresSafeArea())
         .settingsPage(title: .settingsTitle)
         .siloNavigationTitleDisplayMode(.large)
         .siloToolbarColorSchemeDark()
-        .onAppear(perform: navPrefs.refresh)
-        .task { await accountSignIn.load() }
-        .sheet(isPresented: $showsSignInTV) {
-            SignInTVView(onAddAccount: { server, link, choosingAccount in
-                showsSignInTV = false
-                router.addAccount(forTVApproval: link, on: server, choosingAccount: choosingAccount)
-            }, onClose: { showsSignInTV = false })
-        }
     }
 
-    @ViewBuilder
-    private var preferencesSection: some View {
-        if matchesGeneral || matchesInterface {
-            Section(.settingsOverviewPreferences) {
-                if matchesGeneral {
-                    NavigationLink {
-                        GeneralSettingsView()
-                    } label: {
-                        SettingsOverviewRow(
-                            title: .settingsGeneral,
-                            subtitle: .settingsOverviewGeneralSubtitle,
-                            systemImage: "gearshape.fill",
-                            value: launchPreferences.behavior.title
-                        )
-                    }
-                }
+    // MARK: - Shared Profile Card & Destination Routing
 
-                if matchesInterface {
-                    NavigationLink {
-                        InterfaceCustomizationView()
-                    } label: {
-                        SettingsOverviewRow(
-                            title: .settingsInterfaceTitle,
-                            subtitle: .settingsOverviewInterfaceSubtitle,
-                            systemImage: "rectangle.3.group.fill",
-                            value: uiCustomization.cardPresentation.posterSize.title
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var playbackSection: some View {
-        if matchesPlaybackSection {
-            Section(.settingsPlayback) {
-                if matchesPlayback {
-                    NavigationLink {
-                        PlaybackSettingsView(viewModel: viewModel)
-                    } label: {
-                        SettingsOverviewRow(
-                            title: .settingsPlayback,
-                            subtitle: .settingsOverviewPlaybackSubtitle,
-                            systemImage: "play.fill",
-                            value: .verbatim(viewModel.preferredQualityLabel)
-                        )
-                    }
-                }
-
-                if matchesSubtitles {
-                    NavigationLink {
-                        SubtitleSettingsView(viewModel: viewModel)
-                    } label: {
-                        SettingsOverviewRow(
-                            title: .settingsSubtitles,
-                            subtitle: .settingsOverviewSubtitlesSubtitle,
-                            systemImage: "captions.bubble.fill",
-                            value: .verbatim(viewModel.subtitleLanguageName)
-                        )
-                    }
-                }
-
-                if matchesDownloads {
-                    NavigationLink {
-                        DownloadStoreGate { DownloadsSettingsView() }
-                    } label: {
-                        SettingsOverviewRow(
-                            title: .settingsDownloadsTitle,
-                            subtitle: .settingsOverviewDownloadsSubtitle,
-                            systemImage: "arrow.down.circle.fill"
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private var diagnosticsSection: some View {
-        Section(.settingsOverviewSupport) {
-            NavigationLink {
-                DiagnosticsSettingsView(
-                    model: diagnosticsModel,
-                    profile: viewModel.activeProfile
-                )
-            } label: {
-                SettingsOverviewRow(
-                    title: .settingsDiagnostics,
-                    subtitle: .settingsOverviewDiagnosticsSubtitle,
-                    systemImage: "stethoscope",
-                    value: diagnosticsModel.featureState.title
-                )
-            }
-        }
-    }
-
-    /// Shown only when the server has an external sign-in provider or the
-    /// account already has a provider identity.
-    private var accountSignInSection: some View {
-        Section(.settingsOverviewAccount) {
-            NavigationLink {
-                AccountSignInView(model: accountSignIn)
-            } label: {
-                SettingsOverviewRow(
-                    title: .settingsSignInTitle,
-                    subtitle: .settingsOverviewSignInSubtitle,
-                    systemImage: "person.badge.key.fill",
-                    value: accountSignIn.identities.first.map { .verbatim($0.providerName) }
-                )
-            }
-            .accessibilityIdentifier("settings.accountSignIn")
-        }
-    }
-
-    private var matchesAccountSignIn: Bool {
-        accountSignIn.showsEntry && matches(.settingsSearchIosTermsAccountSignIn, "sign-in", "sign in", "account", "provider", "sso", "single sign-on", "connect")
-    }
-
-    private var connectionSection: some View {
-        Section(.settingsOverviewConnection) {
-            Button {
-                router.navigate(to: .accounts)
-            } label: {
-                SettingsOverviewRow(
-                    title: .accountsTitle,
-                    subtitle: .settingsOverviewAccountsSubtitle,
-                    systemImage: "person.2.fill",
-                    value: .verbatim(viewModel.serverDisplayName),
-                    showsChevron: true
-                )
-            }
-            if matchesSignInTV {
-                Button {
-                    showsSignInTV = true
-                } label: {
-                    SettingsOverviewRow(
-                        title: .signInTvSettingsLabel,
-                        subtitle: .settingsOverviewSignInTvSubtitle,
-                        systemImage: "tv",
-                        showsChevron: true
+    private func profileCard(compact: Bool) -> some View {
+        Button(action: switchProfile) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: compact ? 9 : 13) {
+                    ProfileAvatarView(
+                        avatar: viewModel.activeProfile?.avatarEmoji,
+                        imageUrl: viewModel.activeProfile?.avatarImageUrl,
+                        name: viewModel.displayName,
+                        size: compact ? 32 : 48
                     )
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) { profileName }
+                                .fixedSize(horizontal: true, vertical: false)
+                            VStack(alignment: .leading, spacing: 3) { profileName }
+                        }
+                        if !compact && !typeSize.isAccessibilitySize { accountLine }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.siloSettingsTextTertiary)
+                        .accessibilityHidden(true)
                 }
+                if compact || typeSize.isAccessibilitySize { accountLine }
             }
-        }
-    }
-
-    private var matchesSignInTV: Bool {
-        matches(.settingsSearchIosTermsSignInTv, "sign in a tv", "sign in a device", "approve", "tv", "apple tv", "android tv", "code", "device", "app")
-    }
-
-    private var aboutSection: some View {
-        Section(.settingsAboutTitle) {
-            SettingsOverviewRow(
-                title: .settingsAboutVersion,
-                subtitle: .settingsOverviewVersionSubtitle,
-                systemImage: "info.circle.fill",
-                value: .verbatim(SettingsViewModel.versionString)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, compact ? 12 : 14)
+            .padding(.vertical, compact ? 10 : 13)
+            .background(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(Color.siloSettingsGlass)
             )
-
-            Link(destination: SiloLegalLinks.privacyPolicy) {
-                SettingsOverviewRow(
-                    title: .settingsAboutPrivacyPolicy,
-                    subtitle: .settingsOverviewPrivacyPolicySubtitle,
-                    systemImage: "hand.raised.fill",
-                    showsChevron: true
-                )
+            .overlay {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(Color.siloSettingsGlassBorder, lineWidth: 1)
             }
-
-            NavigationLink {
-                AcknowledgementsView()
-            } label: {
-                SettingsOverviewRow(
-                    title: .settingsAboutAcknowledgements,
-                    subtitle: .settingsOverviewAcknowledgementsSubtitle,
-                    systemImage: "curlybraces"
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [Color.siloSettingsGlassSpecular, Color.clear],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
+                .frame(height: 1.5)
+                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .allowsHitTesting(false)
             }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(Text(.menuSwitchProfile))
+    }
 
-            Link(destination: SiloLegalLinks.sourceCode) {
-                SettingsOverviewRow(
-                    title: .settingsAboutSourceCode,
-                    subtitle: .settingsOverviewSourceCodeSubtitle,
-                    systemImage: "chevron.left.forwardslash.chevron.right",
-                    showsChevron: true
-                )
-            }
+    @ViewBuilder
+    private var profileName: some View {
+        Text(viewModel.displayName)
+            .font(.headline)
+            .foregroundStyle(Color.siloSettingsTextPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+        if viewModel.userInfo?.isAdmin == true {
+            Text(.settingsAccountAdmin)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.siloSettingsTextSecondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.white.opacity(0.085), in: Capsule())
         }
     }
 
-    private var experimentalSection: some View {
-        // A query naming the section shows every row; otherwise each row
-        // appears only for its own terms.
-        Section(.settingsExperimentalExtraFeatures) {
-            if matchesExperimentalName || matchesAudiobooks {
-                SettingsOverviewToggleRow(
-                    title: .settingsExperimentalShowAudiobooks,
-                    subtitle: .settingsExperimentalShowAudiobooksSubtitle,
-                    systemImage: "book.closed.fill",
-                    isOn: Binding(
-                        get: { navPrefs.showAudiobooks },
-                        set: { navPrefs.setShowAudiobooks($0) }
-                    )
-                )
-            }
+    private var accountLine: some View {
+        Text(verbatim: viewModel.accountSubtitleLine)
+            .font(.subheadline)
+            .foregroundStyle(Color.siloSettingsTextSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 
-            ForEach(ExperimentalFeature.allCases.filter {
-                matchesExperimentalName || matches(feature: $0)
-            }, id: \.self) { feature in
-                SettingsOverviewToggleRow(
-                    title: feature.title,
-                    subtitle: feature.subtitle,
-                    systemImage: feature.systemImage,
-                    isOn: Binding(
-                        get: { experimental.isEnabled(feature) },
-                        set: { feature.setEnabled($0) }
-                    )
-                )
+    @ViewBuilder
+    private func detailView(for category: AppleSettingsCategory, isTwoPane: Bool) -> some View {
+        switch category {
+        case .general:
+            GeneralSettingsView(viewModel: viewModel)
+        case .appearance:
+            InterfaceCustomizationView()
+        case .playback:
+            PlaybackSettingsView(viewModel: viewModel)
+        case .subtitles:
+            SubtitleSettingsView(viewModel: viewModel)
+        case .downloads:
+            DownloadStoreGate(onBack: isTwoPane ? { selectedCategory = .general } : nil) {
+                DownloadsSettingsView()
             }
+        case .accountServer:
+            AccountAndServerSettingsView(
+                viewModel: viewModel,
+                accountSignIn: accountSignIn,
+                onSwitchProfile: switchProfile
+            )
+        case .supportAbout:
+            SupportAndAboutSettingsView(
+                diagnosticsModel: diagnosticsModel,
+                profile: viewModel.activeProfile
+            )
         }
     }
 
-    private var signOutSection: some View {
-        Section {
-            // Signs out of the current account; the router confirms first,
-            // naming the account, its server, and its downloads.
-            Button(.settingsSignOut, role: .destructive) {
-                router.signOutAndReset()
-            }
-            .frame(maxWidth: .infinity)
-            .foregroundStyle(Color.red)
+    private func summaryValue(for category: AppleSettingsCategory) -> LocalizedStringResource? {
+        switch category {
+        case .general:
+            return launchPreferences.behavior.title
+        case .appearance:
+            return uiCustomization.cardPresentation.posterSize.title
+        case .playback:
+            return .verbatim(viewModel.preferredQualityLabel)
+        case .subtitles:
+            return .verbatim(viewModel.subtitleLanguageName)
+        case .downloads:
+            return nil
+        case .accountServer:
+            return .verbatim(viewModel.serverDisplayName)
+        case .supportAbout:
+            return .verbatim(SettingsViewModel.versionString)
         }
     }
 
@@ -326,93 +421,93 @@ struct IOSSettingsOverview: View {
         router.switchProfile()
     }
 
-    private var matchesPlayback: Bool {
-        matches(.settingsSearchIosTermsPlayback, "playback", "quality", "resolution", "bitrate", "buffering", "speed", "limit", "cellular", "mobile data", "audio", "dolby vision", "episodes", "skipping", "skip interval", "rewind", "fast forward", "audiobooks", "spoilers", "blur", "thumbnails", "descriptions")
+    // MARK: - Unified Category Search
+
+    private var availableCategories: [AppleSettingsCategory] {
+        AppleSettingsCategory.allCases.filter { category in
+            if category == .downloads {
+                return downloadManager.showsDownloads
+            }
+            return true
+        }
     }
 
-    private var matchesInterface: Bool {
-        matches(.settingsSearchIosTermsInterface, "interface", "appearance", "cards", "posters", "title art", "theme music", "theme song")
+    private var matchingCategories: [AppleSettingsCategory] {
+        availableCategories.filter { matches(category: $0) }
     }
 
-    private var matchesGeneral: Bool {
-        matches(.settingsSearchIosTermsGeneral, "general", "profile", "selection", "launch", "startup", "automatic", "every time", "hours", "who's watching", "pin")
-    }
-
-    private var matchesSubtitles: Bool {
-        matches(.settingsSearchIosTermsSubtitles, "subtitles", "captions", "language", "behavior", "appearance")
-    }
-
-    private var matchesDownloads: Bool {
-        DownloadManager.shared.showsDownloads
-            && matches(.settingsSearchIosTermsDownloads, "downloads", "offline", "quality", "cleanup", "storage")
-    }
-
-    private var matchesDiagnostics: Bool {
-        matches(.settingsSearchTermsDiagnostics, "diagnostics", "support", "reports", "debug", "crash")
-    }
-
-    private var matchesAudiobooks: Bool {
-        matches(.settingsSearchIosTermsAudiobooks, "audiobooks", "navigation", "library")
-    }
-
-    private var matchesConnectionSection: Bool {
-        matches(.settingsSearchIosTermsConnection, "server", "connection", "account", "sign out", viewModel.serverDisplayName)
-            || matchesSignInTV
-    }
-
-    private var matchesAboutSection: Bool {
-        matches(
-            .settingsSearchIosTermsAbout,
-            "about",
-            "version",
-            SettingsViewModel.versionString,
-            "privacy",
-            "policy",
-            "information",
-            "open source",
-            "licenses",
-            "acknowledgements",
-            "source code",
-            "AGPL",
-            "credits",
-            "attribution",
-            "TMDB"
-        )
-    }
-
-    private var matchesExperimentalName: Bool {
-        matches(.settingsSearchIosTermsExtraFeatures, "extra features", "experimental")
-    }
-
-    private var matchesExperimentalSection: Bool {
-        matchesExperimentalName
-            || matchesAudiobooks
-            || ExperimentalFeature.allCases.contains { matches(feature: $0) }
+    private func matches(category: AppleSettingsCategory) -> Bool {
+        switch category {
+        case .general:
+            return matches(
+                .settingsSearchIosTermsGeneral,
+                "general", "profile", "selection", "launch", "startup", "automatic",
+                "every time", "hours", "who's watching", "pin", "language", "metadata",
+                "audiobooks", "watch party", "features"
+            ) || matches(.settingsSearchIosTermsAudiobooks, "audiobooks", "navigation", "library")
+        case .appearance:
+            return matches(
+                .settingsSearchIosTermsInterface,
+                "appearance", "interface", "home", "rows", "cards", "posters", "poster size",
+                "title art", "theme music", "theme song", "advisory", "age", "ratings",
+                "spoilers", "blur", "thumbnails", "descriptions"
+            )
+        case .playback:
+            return matches(
+                .settingsSearchIosTermsPlayback,
+                "playback", "quality", "resolution", "bitrate", "buffering", "speed",
+                "limit", "cellular", "mobile data", "audio", "hdr", "dolby vision",
+                "atmos", "lossless", "buffer ahead", "deinterlacing", "episodes",
+                "next episode", "auto-play", "skipping", "intros", "recaps", "credits",
+                "still watching", "skip interval", "rewind", "fast forward",
+                "background playback", "advanced", "reset"
+            )
+        case .subtitles:
+            return matches(
+                .settingsSearchIosTermsSubtitles,
+                "subtitles", "captions", "language", "behavior", "mode", "forced",
+                "appearance", "font", "color", "opacity", "background", "outline",
+                "position", "brightness", "sdr", "hdr", "dolby vision", "system captions"
+            )
+        case .downloads:
+            return matches(
+                .settingsSearchIosTermsDownloads,
+                "downloads", "offline", "wi-fi", "quality", "watched", "cleanup",
+                "subscriptions", "storage", "limit"
+            )
+        case .accountServer:
+            return matches(
+                .settingsSearchIosTermsConnection,
+                "account", "server", "connection", "servers", "accounts",
+                viewModel.serverDisplayName
+            ) || matches(
+                .settingsSearchIosTermsSignInTv,
+                "sign in a tv", "sign in a device", "approve", "tv", "apple tv", "code", "device"
+            ) || (
+                accountSignIn.showsEntry && matches(
+                    .settingsSearchIosTermsAccountSignIn,
+                    "sign-in", "sign in", "provider", "sso", "single sign-on", "external"
+                )
+            )
+        case .supportAbout:
+            return (
+                diagnosticsModel.shouldShowSettings && matches(
+                    .settingsSearchTermsDiagnostics,
+                    "diagnostics", "support", "reports", "debug", "crash"
+                )
+            ) || matches(
+                .settingsSearchIosTermsAbout,
+                "support", "about", "version", SettingsViewModel.versionString,
+                "privacy", "policy", "open source", "licenses", "acknowledgements",
+                "source code", "AGPL", "credits", "attribution", "TMDB"
+            )
+        }
     }
 
     private var matchesSignOut: Bool {
         matches(.settingsSearchTermsSignOut, "sign out", "account")
     }
 
-    private var matchesPlaybackSection: Bool {
-        matchesPlayback || matchesSubtitles || matchesDownloads
-    }
-
-    private var hasSearchResults: Bool {
-        matchesGeneral
-            || matchesInterface
-            || matchesPlaybackSection
-            || (diagnosticsModel.shouldShowSettings && matchesDiagnostics)
-            || matchesAccountSignIn
-            || matchesConnectionSection
-            || matchesExperimentalSection
-            || matchesAboutSection
-            || matchesSignOut
-    }
-
-    /// The English terms always match (they are matching data, never shown),
-    /// and so do the catalog's terms in the app language. Translations may
-    /// separate them with their own script's comma.
     private func matches(_ catalogTerms: LocalizedStringResource, _ terms: String...) -> Bool {
         guard let query else { return true }
         let translated = AppLanguage.string(catalogTerms, locale: locale)
@@ -421,18 +516,6 @@ struct IOSSettingsOverview: View {
         return Self.matches(query, terms + translated)
     }
 
-    /// An extra feature's row matches its title and subtitle as shown, and
-    /// in English.
-    private func matches(feature: ExperimentalFeature) -> Bool {
-        guard let query else { return true }
-        return Self.matches(query, [feature.title, feature.subtitle].flatMap {
-            [AppLanguage.string($0, locale: locale), AppLanguage.string($0, locale: Self.english)]
-        })
-    }
-
-    private static let english = Locale(identifier: "en")
-
-    /// The trimmed search text; nil when empty, which matches every row.
     private var query: String? {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty ? nil : query
