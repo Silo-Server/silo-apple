@@ -767,6 +767,10 @@ final class WatchPartyStateTests: XCTestCase {
         entered = await session.join(code: "PARTY")
         XCTAssertTrue(entered)
         context = try XCTUnwrap(session.playbackContext)
+        // The first room's player on purpose. Leaving that room disposed it,
+        // so it starts no load here. A new player's own load could fail and
+        // replace the remembered failure, and this test would then pass
+        // without the reset it is here for.
         let second = WatchPartyPlaybackAdapter(player: player)
         defer { second.stop() }
         second.prepare(context)
