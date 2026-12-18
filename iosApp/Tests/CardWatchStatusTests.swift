@@ -52,6 +52,85 @@ final class CardWatchStatusTests: XCTestCase {
         }
     }
 
+    func testDetailEpisodeWatchedCheckUsesEmeraldAtPhysicalTopRight() throws {
+        let episodeJSON = #"{"content_id":"episode-1","season_number":1,"episode_number":1,"title":"Pilot","runtime":42,"user_data":{"played":true}}"#
+        let episode = try HTTPClient.makeJSONDecoder().decode(EpisodeListItem.self, from: Data(episodeJSON.utf8))
+        #if os(tvOS)
+        let cardWidth: CGFloat = 360
+        let stillHeight: CGFloat = 200
+        let card = TVEpisodeCard(
+            episode: episode,
+            baseCardWidth: cardWidth,
+            onSelect: {},
+            cardHeightRatio: stillHeight / cardWidth
+        )
+        .environment(\.layoutDirection, .rightToLeft)
+        #else
+        let cardWidth: CGFloat = 240
+        let stillHeight: CGFloat = 135
+        let card = PhoneEpisodeCard(
+            episode: episode,
+            reservesPartTabs: false,
+            isCurrent: false,
+            episodeLabels: nil,
+            cardWidth: cardWidth,
+            stillHeight: stillHeight,
+            stillCornerRadius: 8,
+            onSelect: {},
+            onPlay: nil,
+            onSetWatched: nil,
+            isUpdatingWatched: false,
+            isFavorite: false,
+            inWatchlist: false,
+            onSetFavorite: nil,
+            onSetWatchlist: nil
+        )
+        .environment(\.layoutDirection, .rightToLeft)
+        #endif
+
+        let image = try XCTUnwrap(ImageRenderer(content: card).cgImage)
+        let width = image.width
+        let height = min(image.height, Int(stillHeight))
+        let strip = try XCTUnwrap(image.cropping(to: CGRect(x: 0, y: 0, width: width, height: height)))
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: strip.height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(strip, in: CGRect(x: 0, y: 0, width: width, height: strip.height))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+
+        func emeraldPixelCount(xRange: Range<Int>, yRange: Range<Int>) -> Int {
+            var count = 0
+            for y in yRange {
+                for x in xRange {
+                    let offset = (y * width + x) * 4
+                    let r = Int(pixels[offset])
+                    let g = Int(pixels[offset + 1])
+                    let b = Int(pixels[offset + 2])
+                    let a = Int(pixels[offset + 3])
+                    if a > 200 && g > 140 && g - r > 80 && b > 80 {
+                        count += 1
+                    }
+                }
+            }
+            return count
+        }
+
+        let topBand = 0..<min(height, 45)
+        let rightCorner = max(0, width - 50)..<width
+        let leftCorner = 0..<min(width, 50)
+        withExtendedLifetime(context) {
+            XCTAssertGreaterThan(
+                emeraldPixelCount(xRange: rightCorner, yRange: topBand), 50,
+                "Detail episode card should render the emerald watched check at physical top-right even in RTL"
+            )
+            XCTAssertEqual(
+                emeraldPixelCount(xRange: leftCorner, yRange: topBand), 0,
+                "Watched check must not mirror to the physical left corner in RTL"
+            )
+        }
+    }
+
     func testEpisodesLeftShowsOnlyOnAStartedUnfinishedTitle() {
         XCTAssertEqual(MediaItemUserState(watchedCount: 4, unplayedCount: 6).episodesLeft, 6)
         // Untouched: its count would be on every new show.
