@@ -1957,10 +1957,9 @@ final class DownloadManager {
     }
 
     private func processQueue() {
-        guard DownloadSettings.shared.deviceLimitBytes > 0 else {
-            startNextDownload()
-            return
-        }
+        guard let scope = loadedScope else { return }
+        let capped = DownloadSettings.shared.deviceLimitBytes > 0
+        guard capped || file.records.values.contains(where: { $0.localStatus == .queued }) else { return }
         if storageCheck != nil {
             storageChangedDuringCheck = true
             return
@@ -1969,13 +1968,25 @@ final class DownloadManager {
         // Scan the whole download directory off the main thread. A queue pass after
         // completion or deletion must see the bytes that just landed or disappeared.
         storageCheck = Task {
-            let bytes = await Task.detached(priority: .utility) {
-                DownloadFilePaths.bytes(under: DownloadFilePaths.rootDirectory())
-            }.value
+            var bytes: Int64 = 0
+            if capped {
+                await waitForQueuedSaves()
+                bytes = await Task.detached(priority: .utility) {
+                    let root = DownloadFilePaths.rootDirectory()
+                    let active = DownloadFilePaths.scopePath(
+                        serverId: scope.serverId, localAccountId: scope.localAccountId,
+                        profileId: scope.profileId, root: root
+                    )
+                    return DownloadFilePaths.bytes(under: root, countingPartialsOutside: active)
+                }.value
+            }
+            // The shared background session outlives a profile switch and a
+            // process restart. A task from any owner still occupies the slot.
+            let transferring = await sessionDelegate.hasActiveTransfer()
             guard !Task.isCancelled else { return }
             storageCheck = nil
             defer { updateHandoffBackgroundTask() }
-            if storageChangedDuringCheck {
+            if storageChangedDuringCheck || loadedScope != scope {
                 processQueue()
                 return
             }
@@ -1986,7 +1997,7 @@ final class DownloadManager {
                     pauseDownload(id: record.id)
                 }
             }
-            startNextDownload()
+            if !transferring { startNextDownload() }
         }
         updateHandoffBackgroundTask()
     }
@@ -1994,9 +2005,8 @@ final class DownloadManager {
     private func exceedsDeviceLimit(_ record: DownloadRecord) -> Bool {
         let limit = DownloadSettings.shared.deviceLimitBytes
         guard limit > 0 else { return false }
-        let partials = file.records.values.lazy.filter {
-            $0.id != record.id && ($0.resumeDataFilename != nil || $0.localStatus == .paused)
-        }.reduce(Int64(0)) { $0 + max(0, $1.bytesDownloaded) }
+        let partials = file.records.values.lazy.filter { $0.id != record.id }
+            .reduce(Int64(0)) { $0 + $1.retainedPartialBytes }
         let expected = record.expectedBytes ?? 0
         return !DownloadSettings.fits(limit: limit, used: deviceBytesUsed + partials,
             expected: expected > 0 ? expected : record.fileSize,
@@ -2742,6 +2752,10 @@ final class DownloadManager {
 
         case let .failed(ref, statusCode, resumeData, message, cause):
             handleMediaFailure(ref, statusCode: statusCode, resumeData: resumeData, message: message, cause: cause)
+
+        case .transferEnded:
+            // An inactive owner's file stays parked. Wake the visible queue too.
+            if file.records.values.contains(where: { $0.localStatus == .queued }) { processQueue() }
 
         case .allEventsDelivered:
             // iOS can suspend the process as soon as the completion handler

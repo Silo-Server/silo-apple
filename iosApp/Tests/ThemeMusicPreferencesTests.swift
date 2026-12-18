@@ -138,6 +138,16 @@ extension ThemeMusicPreferencesTests {
         XCTAssertEqual(transport.stored[.uiThemeMusicLoop]?.value, true)
     }
 
+    func testModeReadbackConfirmsOnceDespiteRedundantLoopWriteFailure() async {
+        let store = makeStore()
+        await store.refresh()
+        transport.putErrorByKey[.uiThemeMusicLoop] = SettingsAPIError.transport(description: "offline")
+        store.setMode(.once)
+        await store.waitForPendingWrites()
+        XCTAssertEqual(store.mode, .once)
+        XCTAssertNil(store.errorMessage)
+    }
+
     func testSetModeFailingEnabledStepSkipsLoopReconcilesServerAndPreservesError() async {
         let store = makeStore()
         await store.refresh()

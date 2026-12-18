@@ -523,14 +523,16 @@ final class ProfilePrefsEditor {
                 let clears = pendingDeviceClears
                 pendingDeviceClears.removeAll()
                 for identity in clears {
-                    guard identity == subtitleIdentity(identity.key) else { continue }
+                    guard identity == subtitleIdentity(identity.key) else {
+                        heldDeviceClears.insert(identity)
+                        continue
+                    }
                     let cleared = await writer.clearDeviceOverride(
                         identity.key, profileId: identity.profileId, requestIdentity: identity.owner
                     )
-                    guard identity == subtitleIdentity(identity.key),
-                          pendingSubtitleEditorValues[identity] == nil else { continue }
+                    guard pendingSubtitleEditorValues[identity] == nil else { continue }
                     if !cleared { heldDeviceClears.insert(identity) }
-                    needsEffectiveRefresh = true
+                    if identity == subtitleIdentity(identity.key) { needsEffectiveRefresh = true }
                 }
                 let writes = takePendingSubtitleWrites()
                 guard !writes.isEmpty else { continue }
@@ -575,9 +577,13 @@ final class ProfilePrefsEditor {
                             requestIdentity: identity.owner
                         )
 
+                        // The cleanup belongs to the original profile even if the editor
+                        // switched profiles while the delete was in flight.
+                        if !clearedDeviceOverride, pendingSubtitleEditorValues[identity] == nil {
+                            heldDeviceClears.insert(identity)
+                        }
                         if identity == subtitleIdentity(write.key), pendingSubtitleEditorValues[identity] == nil {
                             if !clearedDeviceOverride {
-                                heldDeviceClears.insert(identity)
                                 needsEffectiveRefresh = true
                             } else if resolvedSources[write.key] == .scope(.profileDevice) {
                                 resolvedSources[write.key] = .scope(.profile)
@@ -754,19 +760,11 @@ final class ProfilePrefsEditor {
     private func refreshSubtitleResolutionAfterWrite() async {
         let owner = boundOwner
         let profileId = boundProfileId
-        let expected = [
-            ProfileSettingKeys.subtitleLanguage: subtitleLanguage,
-            ProfileSettingKeys.subtitleMode: subtitleMode,
-            ProfileSettingKeys.showForcedSubtitles: showForcedSubtitles,
-        ]
+        let generations = editGenerations
         do {
             let (preferences, byKey) = try await writer.load()
-            let current = [
-                ProfileSettingKeys.subtitleLanguage: subtitleLanguage,
-                ProfileSettingKeys.subtitleMode: subtitleMode,
-                ProfileSettingKeys.showForcedSubtitles: showForcedSubtitles,
-            ]
-            guard boundOwner == owner, boundProfileId == profileId, current == expected else { return }
+            guard boundOwner == owner, boundProfileId == profileId,
+                  Self.subtitleKeys.allSatisfy({ editGenerations[$0] == generations[$0] }) else { return }
 
             subtitleLanguage = preferences.subtitleLanguage ?? PlaybackPrefSentinel.none
             subtitleMode = preferences.subtitleMode

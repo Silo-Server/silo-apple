@@ -143,13 +143,17 @@ final class ThemeMusicPreferences {
     private func read(
         identity: HTTPRequestIdentity,
         sequence: Int,
-        preservingError: Bool = false
+        failedMode: ThemeMusicMode? = nil
     ) async {
         guard pendingWrites[identity.profileKey, default: 0] == 0 else { return }
         guard let response = try? await transport.effectiveValues(keys: Self.keys, requestIdentity: identity) else { return }
         guard sequence == refreshSequence, requestIdentity() == identity,
               pendingWrites[identity.profileKey, default: 0] == 0 else { return }
-        adopt(ThemeMusicSetting(effective: response), for: identity, preservingError: preservingError)
+        let resolved = ThemeMusicSetting(effective: response)
+        let stillFailed = failedMode.map {
+            resolved != ThemeMusicSetting(enabled: $0.enabled, loop: $0.loop)
+        } ?? false
+        adopt(resolved, for: identity, preservingError: stillFailed)
     }
 
     private func adopt(
@@ -272,7 +276,7 @@ final class ThemeMusicPreferences {
             errorMessage = Self.writeFailureMessage(for: firstError)
         }
         refreshSequence += 1
-        await read(identity: identity, sequence: refreshSequence, preservingError: firstError != nil)
+        await read(identity: identity, sequence: refreshSequence, failedMode: firstError == nil ? nil : mode)
     }
 
     private func perform(key: SettingKey, value: Bool, identity: HTTPRequestIdentity) async {

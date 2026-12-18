@@ -38,6 +38,25 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
         XCTAssertFalse(DownloadManager.canStartDownload(runningPipelines: 0, transferring: 3))
     }
 
+    func testOtherProfilesRetainedBytesExcludeLoadedProfileAndCompletedFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func store(_ profile: String) -> URL {
+            DownloadFilePaths.storeFileURL(serverId: "server", localAccountId: "account", profileId: profile, root: root)
+        }
+        var file = DownloadStoreFile.empty
+        file.records["paused"] = record(.paused, id: "paused", bytes: 800)
+        file.records["queued"] = record(.queued, id: "queued", bytes: 250)
+        file.records["queued"]?.resumeDataFilename = "resume.bin"
+        file.records["other"] = record(.completed, id: "other", bytes: 50)
+        let data = try JSONEncoder().encode(file)
+        try data.write(to: store("a"))
+        try data.write(to: store("b"))
+        let loaded = store("b").deletingLastPathComponent()
+        let disk = DownloadFilePaths.bytes(under: root)
+        XCTAssertEqual(DownloadFilePaths.bytes(under: root, countingPartialsOutside: loaded), disk + 1_050)
+    }
+
     private func record(
         _ status: LocalDownloadStatus, task: Int? = nil, id: String = "d1", bytes: Int64 = 0, age: TimeInterval = 0
     ) -> DownloadRecord {

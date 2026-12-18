@@ -2109,6 +2109,27 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(transport.writes().count, 2, "Retry only the unfinished cleanup")
     }
 
+    func testFailedSubtitleClearFollowsItsProfileAcrossRebinding() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.failDeviceDeletesWith = .transport(description: "offline")
+        await transport.deleteGate.block(.null)
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.bindProfile(id: "a")
+        let save = Task { @MainActor in await editor.setSubtitleLanguage("ja") }
+        await transport.deleteGate.waitUntilEntered(.null)
+        editor.bindProfile(id: "b")
+        await transport.deleteGate.release(.null)
+        await save.value
+        XCTAssertFalse(editor.hasHeldChanges)
+        editor.bindProfile(id: "a")
+        XCTAssertTrue(editor.hasHeldChanges)
+        transport.failDeviceDeletesWith = nil
+        await editor.retryHeldChanges()
+        XCTAssertFalse(editor.hasHeldChanges)
+        XCTAssertEqual(transport.deviceDeletes().count, 2)
+        XCTAssertEqual(transport.writes().count, 1)
+    }
+
     func testMetadataEditRevertedDuringWriteStillLandsNewestValue() async throws {
         let transport = FakeProfileSettingsTransport()
         transport.writeDelays[.string("ja")] = .milliseconds(100)
@@ -2163,6 +2184,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     var writeDelays: [SettingJSONValue: Duration] = [:]
     var effectiveDelay: Duration?
     let writeGate = ProfileSettingsWriteGate()
+    let deleteGate = ProfileSettingsWriteGate()
 
     private let lock = NSLock()
     private var recordedWrites: [Write] = []
@@ -2243,6 +2265,7 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
             recordedDeviceDeletes.append(key)
             return failDeviceDeletesWith
         }
+        await deleteGate.waitIfBlocked(.null)
         if let failure { throw failure }
     }
 }

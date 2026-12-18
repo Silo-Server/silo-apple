@@ -2324,6 +2324,27 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(Set(harness.transport.deletes()), Set(SettingKey.playbackResetKeys))
     }
 
+    func testOldServerResetLeavesANewerQualitySelectionAlone() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.settings.setIntroSkipMode(.always)
+        let gate = SettingsWriteGate()
+        await gate.block()
+        harness.transport.effectiveGate = gate
+        harness.transport.effectiveError = .serverUpgradeRequired
+        harness.transport.failNextDeletes(SettingKey.playbackResetKeys.count, with: .serverUpgradeRequired)
+        let reset = Task { await harness.settings.resetPlaybackDeviceOverrides() }
+        await gate.waitUntilEntered()
+        harness.transport.failNextWrites(1, with: .serverUpgradeRequired)
+        harness.settings.setQualityResolution("720p")
+        let expected = harness.settings.preferredQualityResolution
+        XCTAssertNotEqual(expected, "auto")
+        await gate.release()
+        await reset.value
+        XCTAssertEqual(harness.settings.preferredQualityResolution, expected)
+        XCTAssertTrue(harness.settings.deviceOverriddenKeys.contains(.playbackPreferredQuality))
+        XCTAssertEqual(harness.settings.introSkipMode, .ask)
+    }
+
     func testAnOldServerResetAppliesPlaybackContractDefaultsAndPreservesSubtitlesAndHardware() async throws {
         let harness = try PlayerSettingsHarness()
         harness.settings.setQualityPreset(try XCTUnwrap(SiloQualityPresets.preset(id: "720p")))

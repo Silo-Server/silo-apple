@@ -2688,24 +2688,26 @@ final class PlayerSettings {
             Self.cacheKey(baseKey, scopeID: scopeID)
         }
 
-        defaults.set("auto", forKey: key(Keys.preferredQuality))
-        defaults.removeObject(forKey: key(Keys.maxBitrateKbps))
-        // Absent is the cellular pair's contract default.
-        defaults.removeObject(forKey: key(Keys.cellularPreferredQuality))
-        defaults.removeObject(forKey: key(Keys.cellularMaxBitrateKbps))
-        defaults.set("", forKey: key(Keys.audioLanguage))
-        defaults.set(false, forKey: key(Keys.autoSkipIntro))
-        defaults.set(IntroSkipMode.default.wireValue, forKey: key(Keys.introSkipMode))
-        defaults.set(BufferingQualityMode.default.wireValue, forKey: key(Keys.bufferingQualityMode))
-        defaults.set(false, forKey: key(Keys.autoSkipCredits))
-        defaults.set(false, forKey: key(Keys.autoSkipRecap))
-        defaults.set(true, forKey: key(Keys.autoPlayNextEpisode))
-        defaults.set(30, forKey: key(Keys.nextUpPromptSeconds))
-        defaults.set(true, forKey: key(Keys.nextUpEnabled))
-        let resetSet = Set(SettingKey.playbackResetKeys.map(\.rawValue))
-        let existing = defaults.stringArray(forKey: key(Keys.deviceOverriddenKeys)) ?? []
-        let remaining = existing.filter { !resetSet.contains($0) }
-        defaults.set(remaining, forKey: key(Keys.deviceOverriddenKeys))
+        // enqueueDeviceClear removed every reset key before the first await.
+        // A device override present now was chosen while the reset was running.
+        let newer = Self.cachedOverriddenKeys(defaults, scopeID: scopeID)
+        func reset(_ setting: SettingKey, _ cache: String, to value: Any? = nil) {
+            guard !newer.contains(setting) else { return }
+            defaults.set(value, forKey: key(cache))
+        }
+        reset(.preferredQuality, Keys.preferredQuality, to: "auto")
+        reset(.maxBitrateKbps, Keys.maxBitrateKbps)
+        reset(.cellularPreferredQuality, Keys.cellularPreferredQuality)
+        reset(.cellularMaxBitrateKbps, Keys.cellularMaxBitrateKbps)
+        reset(.audioLanguage, Keys.audioLanguage, to: "")
+        reset(.introSkipMode, Keys.autoSkipIntro, to: false)
+        reset(.introSkipMode, Keys.introSkipMode, to: IntroSkipMode.default.wireValue)
+        reset(.bufferingQualityMode, Keys.bufferingQualityMode, to: BufferingQualityMode.default.wireValue)
+        reset(.autoSkipCredits, Keys.autoSkipCredits, to: false)
+        reset(.autoSkipRecap, Keys.autoSkipRecap, to: false)
+        reset(.autoPlayNext, Keys.autoPlayNextEpisode, to: true)
+        reset(.nextUpPromptSeconds, Keys.nextUpPromptSeconds, to: 30)
+        reset(.nextUpEnabled, Keys.nextUpEnabled, to: true)
     }
 
     private static func cacheKey(_ baseKey: String) -> String {
