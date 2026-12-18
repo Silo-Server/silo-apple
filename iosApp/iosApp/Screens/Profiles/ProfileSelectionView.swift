@@ -250,10 +250,18 @@ struct ProfileSelectionView: View {
 
     // MARK: - Background
 
-    /// The shared backdrop shows through; this
-    /// only darkens it so names stay legible.
+    /// Give the editor a neutral canvas behind the system sheet.
+    @ViewBuilder
     private var background: some View {
+        #if os(iOS)
+        if managing {
+            SiloPageBackdrop()
+        } else {
+            MarqueeScrim(style: .ambient)
+        }
+        #else
         MarqueeScrim(style: .ambient)
+        #endif
     }
 
     private var tintedProfileID: String? {

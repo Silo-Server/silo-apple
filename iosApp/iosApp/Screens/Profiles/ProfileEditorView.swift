@@ -11,8 +11,8 @@ enum ProfileSaveResult {
 }
 
 /// On tvOS this is a full-screen two-column takeover (live preview on the
-/// left, form on the right). On iOS it renders as a sheet-friendly
-/// single-column scroll view.
+/// left, form on the right). On iOS the avatar chooser has its own page so the
+/// editable fields stay within reach even in a short sheet.
 struct ProfileEditorView: View {
     @Environment(\.locale) private var locale
     let edit: HouseholdProfileEdit?
@@ -23,6 +23,7 @@ struct ProfileEditorView: View {
     @State private var showsAllowances = false
     #if os(iOS)
     @State private var selectedPhoto: PhotosPickerItem?
+    @State private var showsAvatars = false
     #endif
 
     init(edit: HouseholdProfileEdit? = nil, onSaved: @escaping (ProfileSaveResult) -> Void) {
@@ -91,6 +92,8 @@ struct ProfileEditorView: View {
         Group {
             #if os(tvOS)
             tvOSLayout
+            #elseif os(macOS)
+            macOSLayout
             #else
             iOSLayout
             #endif
@@ -324,8 +327,215 @@ struct ProfileEditorView: View {
 
     // MARK: - iOS
 
-    #if !os(tvOS)
+    #if os(iOS)
     private var iOSLayout: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    avatarPreview
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+
+                Section {
+                    LabeledContent {
+                        nameField
+                            .multilineTextAlignment(.trailing)
+                            .submitLabel(.next)
+                            .onSubmit { focusedField = .pin }
+                    } label: {
+                        Text(.newProfileName)
+                    }
+                    pinField
+                } footer: {
+                    if draft.trimmedName.unicodeScalars.count > 64 {
+                        Text(.profilesEditNameLength).foregroundStyle(.red)
+                    }
+                    if !ProfilePIN.isAcceptableForCreate(draft.pin) {
+                        Text(edit == nil ? Self.incompletePINHint : .profilesErrorPinLength)
+                    } else if edit?.profile.hasPin == true && !draft.removePin {
+                        Text(pinLabel)
+                    }
+                }
+
+                Section {
+                    Toggle(.newProfileChild, isOn: $draft.isChild)
+                        .siloSettingsSwitchStyle()
+                } footer: {
+                    Text(.newProfileChildDetail)
+                }
+
+                if draft.isChild || edit != nil {
+                    Section { ratingControls }
+                    if edit?.profile.isPrimary != true {
+                        Section { libraryControls }
+                    }
+                }
+
+                if requestsAllowedSupported == true {
+                    Section {
+                        Toggle(Self.requestsAllowedTitle, isOn: requestsAllowedBinding)
+                            .siloSettingsSwitchStyle()
+                    } footer: {
+                        Text(Self.requestsAllowedHelp)
+                    }
+                }
+
+                if edit?.canDelete == true {
+                    Section { deleteButton }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .siloScrollContentBackgroundHidden()
+            .siloSheetBackground(legacyColor: .siloBackground)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $showsAvatars) { avatarChooser }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: {
+                        Label(.commonCancel, systemImage: "xmark")
+                    }
+                    .disabled(isLoading)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if isLoading {
+                        ProgressView()
+                    } else {
+                        Button { Task { await submit() } } label: {
+                            Label(saveLabel, systemImage: "checkmark")
+                        }
+                        .disabled(!valid)
+                    }
+                }
+            }
+        }
+        .tint(.siloPrimary)
+        .task(id: selectedPhoto) { await loadPhoto() }
+    }
+
+    private var canUseInitials: Bool {
+        !draft.avatar.isEmpty || draft.avatarURL != nil || draft.photo != nil
+    }
+
+    @ViewBuilder
+    private var avatarPreview: some View {
+        if !categories.isEmpty || edit?.household.avatarUploadEnabled == true || canUseInitials {
+            Button {
+                focusedField = nil
+                showsAvatars = true
+            } label: {
+                avatarImage
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "pencil.circle.fill")
+                            .font(.title)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.black, .white)
+                            .background(.black, in: Circle())
+                    }
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(.profilesFormAvatar))
+        } else {
+            avatarImage.accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private var avatarImage: some View {
+        let size: CGFloat = 84
+        if selectedPhoto != nil {
+            ProgressView().frame(width: size, height: size)
+        } else if let data = draft.photo, let image = UIImage(data: data) {
+            Image(uiImage: image).resizable().scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+        } else {
+            ProfileAvatarView(avatar: draft.avatar, imageUrl: draft.avatarURL, name: draft.name,
+                              size: size, backgroundColor: ProfileTilePalette.tint(for: edit?.profile.id ?? "preview"))
+        }
+    }
+
+    private var avatarChooser: some View {
+        Form {
+            Section {
+                if edit?.household.avatarUploadEnabled == true {
+                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                        HStack {
+                            Label(.profilesEditPhoto, systemImage: "photo")
+                            if selectedPhoto != nil { ProgressView() }
+                        }
+                    }
+                }
+                if canUseInitials {
+                    Button {
+                        chooseAvatar(nil)
+                        showsAvatars = false
+                    } label: {
+                        Label(.profilesEditInitials, systemImage: "person.crop.circle")
+                    }
+                }
+                if let category, categories.count > 1 {
+                    Picker(.profilesFormStyle, selection: Binding(
+                        get: { category.id },
+                        set: { selectedCategoryID = $0 }
+                    )) {
+                        ForEach(categories) { item in
+                            Text(verbatim: item.label).tag(item.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+            }
+            if let category {
+                Section {
+                    avatarGrid(category)
+                }
+            }
+        }
+        .navigationTitle(Text(.profilesFormAvatar))
+        .navigationBarTitleDisplayMode(.inline)
+        .siloScrollContentBackgroundHidden()
+        .siloSheetBackground(legacyColor: .siloBackground)
+    }
+
+    private func avatarGrid(_ category: ProfileAvatarCatalog.Category) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 14)], spacing: 16) {
+            ForEach(category.presets) { preset in
+                PresetCell(
+                    preset: preset,
+                    isSelected: preset.ref == draft.avatar && draft.photo == nil,
+                    onSelect: {
+                        chooseAvatar(preset)
+                        showsAvatars = false
+                    }
+                )
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+        .listRowBackground(Color.clear)
+    }
+
+    // Keep the transfer alive if the user returns to the editor during a download.
+    private func loadPhoto() async {
+        guard let item = selectedPhoto else { return }
+        let data = try? await item.loadTransferable(type: Data.self)
+        guard !Task.isCancelled, item == selectedPhoto else { return }
+        selectedPhoto = nil
+        guard let data, let jpeg = Self.avatarJPEG(data) else {
+            formError = CreateProfileFailure(title: AppLanguage.string(.profilesEditTitle),
+                                             message: AppLanguage.string(.profilesEditPhotoError))
+            return
+        }
+        draft.photo = jpeg
+        showsAvatars = false
+    }
+    #elseif os(macOS)
+    // MARK: - macOS
+
+    private var macOSLayout: some View {
         NavigationStack {
             ZStack {
                 SiloPageBackdrop()
@@ -425,28 +635,21 @@ struct ProfileEditorView: View {
 
     #endif
 
-    @ViewBuilder
+    #if !os(iOS)
     private var preview: some View {
-        #if os(iOS)
-        if let data = draft.photo, let image = UIImage(data: data) {
-            VStack {
-                Image(uiImage: image).resizable().scaledToFill()
-                    .frame(width: 92, height: 92).clipShape(Circle())
-                Text(verbatim: previewProfile.name).font(.headline)
-            }
-        } else {
-            previewTile
-        }
-        #else
-        previewTile
-        #endif
-    }
-
-    private var previewTile: some View {
         ProfileTile(profile: previewProfile, action: {})
             .allowsHitTesting(false)
             .disabled(true)
     }
+
+    @ViewBuilder
+    private var avatarActions: some View {
+        if edit != nil && (!draft.avatar.isEmpty || draft.avatarURL != nil || draft.photo != nil) {
+            Button(.profilesEditInitials) { chooseAvatar(nil) }
+                .buttonStyle(GhostChipButtonStyle())
+        }
+    }
+    #endif
 
     private var selectedPhotoReady: Bool {
         #if os(iOS)
@@ -454,36 +657,6 @@ struct ProfileEditorView: View {
         #else
         true
         #endif
-    }
-
-    @ViewBuilder
-    private var avatarActions: some View {
-        if edit != nil {
-            #if os(iOS)
-            if edit?.household.avatarUploadEnabled == true {
-                PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                    Label(.profilesEditPhoto, systemImage: "photo")
-                }
-                .task(id: selectedPhoto) {
-                    guard let item = selectedPhoto else { return }
-                    let data = try? await item.loadTransferable(type: Data.self)
-                    guard !Task.isCancelled, item == selectedPhoto else { return }
-                    selectedPhoto = nil
-                    guard let data, let jpeg = Self.avatarJPEG(data) else {
-                        formError = CreateProfileFailure(title: AppLanguage.string(.profilesEditTitle),
-                                                         message: AppLanguage.string(.profilesEditPhotoError))
-                        return
-                    }
-                    draft.photo = jpeg
-                }
-                if selectedPhoto != nil { ProgressView() }
-            }
-            #endif
-            if !draft.avatar.isEmpty || draft.avatarURL != nil || draft.photo != nil {
-                Button(.profilesEditInitials) { chooseAvatar(nil) }
-                    .buttonStyle(GhostChipButtonStyle())
-            }
-        }
     }
 
     private func chooseAvatar(_ preset: ProfileAvatarCatalog.Preset?) {
@@ -511,9 +684,11 @@ struct ProfileEditorView: View {
     @ViewBuilder
     private func limits(_ edit: HouseholdProfileEdit) -> some View {
         if edit.household.maxAdvisoryAgeSupported == true {
+            #if !os(iOS)
             Text(.profilesEditAge)
                 .font(.siloCaption)
                 .foregroundStyle(Color.siloSecondaryText)
+            #endif
             Picker(.profilesEditAge, selection: $draft.maxAdvisoryAge) {
                 Text(.profilesEditNoLimit).tag(nil as Int?)
                 ForEach(1...21, id: \.self) { age in
@@ -529,9 +704,11 @@ struct ProfileEditorView: View {
                     .tint(.siloSwitchOn)
             }
         }
+        #if !os(iOS)
         Text(.profilesEditQuality)
             .font(.siloCaption)
             .foregroundStyle(Color.siloSecondaryText)
+        #endif
         Picker(.profilesEditQuality, selection: $draft.maxPlaybackQuality) {
             Text(.profilesEditNoLimit).tag("")
             Text(verbatim: "1080p").tag("1080p")
@@ -602,6 +779,7 @@ struct ProfileEditorView: View {
         categories.first { $0.id == selectedCategoryID } ?? categories.first
     }
 
+    #if !os(iOS)
     private var categoryPicker: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
@@ -637,20 +815,26 @@ struct ProfileEditorView: View {
         }
     }
 
+    #endif
+
     // MARK: - Shared bits
 
     @ViewBuilder
     private var nameField: some View {
         TextField(text: $draft.name, prompt: Text(.newProfileNamePlaceholder)) { Text(.newProfileNamePlaceholder) }
+            #if !os(iOS)
             .textFieldStyle(SiloTextFieldStyle())
+            #endif
             .focused($focusedField, equals: .name)
             .autocorrectionDisabled()
             #if !os(macOS)
             .textInputAutocapitalization(.words)
             #endif
+        #if !os(iOS)
         if draft.trimmedName.unicodeScalars.count > 64 {
             Text(.profilesEditNameLength).foregroundStyle(.red)
         }
+        #endif
     }
 
     @ViewBuilder
@@ -662,9 +846,25 @@ struct ProfileEditorView: View {
                     if remove { draft.pin = "" }
                 }
         }
+        #if os(iOS)
+        if !draft.removePin {
+            LabeledContent {
+                securePINInput.multilineTextAlignment(.trailing)
+            } label: {
+                Text(.newProfilePin)
+            }
+        }
+        #else
+        securePINInput
+        #endif
+    }
+
+    private var securePINInput: some View {
         SecureField(text: $draft.pin, prompt: Text(.newProfilePinPlaceholder)) { Text(.newProfilePinPlaceholder) }
             .disabled(draft.removePin)
+            #if !os(iOS)
             .textFieldStyle(SiloTextFieldStyle())
+            #endif
             .focused($focusedField, equals: .pin)
             #if os(tvOS)
             .autocorrectionDisabled()
@@ -690,89 +890,108 @@ struct ProfileEditorView: View {
         ("R", Text(.newProfileRatingR))
     ]
 
+    #if !os(iOS)
     private var accessControls: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 7) {
-                Text(.newProfileRating)
+            ratingControls
+            libraryControls
+        }
+        .padding(14)
+        .background(Color.siloSurfaceElevated, in: RoundedRectangle(cornerRadius: 12))
+    }
+    #endif
+
+    @ViewBuilder
+    private var ratingControls: some View {
+        #if os(iOS)
+        ratingPicker
+        #else
+        VStack(alignment: .leading, spacing: 7) {
+            Text(.newProfileRating)
+                .font(.siloCaption)
+                .foregroundStyle(Color.siloSecondaryText)
+            ratingPicker
+        }
+        #endif
+        if let edit { limits(edit) }
+        if allowances?.state == "available" {
+            Button(.webProfilesAllowedTitlesHeading) { showsAllowances = true }
+        }
+    }
+
+    private var ratingPicker: some View {
+        Picker(.newProfileRating, selection: $draft.maxContentRating) {
+            ForEach(Self.contentRatings, id: \.value) { option in
+                option.label.tag(option.value)
+            }
+            if !Self.contentRatings.contains(where: { $0.value == draft.maxContentRating }) {
+                Text(verbatim: draft.maxContentRating).tag(draft.maxContentRating)
+            }
+        }
+        .pickerStyle(.menu)
+    }
+
+    @ViewBuilder
+    private var libraryControls: some View {
+        if edit?.profile.isPrimary != true {
+            Toggle(.newProfileRestrict, isOn: $draft.libraryRestrictionsEnabled)
+                .tint(.siloSwitchOn)
+        }
+
+        if draft.libraryRestrictionsEnabled && edit?.profile.isPrimary != true {
+            if case .loading = libraryLoad {
+                ProgressView(.newProfileLibrariesLoading)
                     .font(.siloCaption)
-                    .foregroundStyle(Color.siloSecondaryText)
-                Picker(.newProfileRating, selection: $draft.maxContentRating) {
-                    ForEach(Self.contentRatings, id: \.value) { option in
-                        option.label.tag(option.value)
-                    }
-                    if !Self.contentRatings.contains(where: { $0.value == draft.maxContentRating }) {
-                        Text(verbatim: draft.maxContentRating).tag(draft.maxContentRating)
-                    }
-                }
-                .pickerStyle(.menu)
-            }
-
-            if let edit { limits(edit) }
-            if allowances?.state == "available" {
-                Button(.webProfilesAllowedTitlesHeading) { showsAllowances = true }
-            }
-            if edit?.profile.isPrimary != true {
-                Toggle(.newProfileRestrict, isOn: $draft.libraryRestrictionsEnabled)
-                    .tint(.siloSwitchOn)
-            }
-
-            if draft.libraryRestrictionsEnabled && edit?.profile.isPrimary != true {
-                if case .loading = libraryLoad {
-                    ProgressView(.newProfileLibrariesLoading)
-                        .font(.siloCaption)
-                } else if case .failed(let message) = libraryLoad {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(.newProfileLibrariesFailedDetail(message))
-                            .font(.siloCaption)
-                            .foregroundStyle(Color.siloSecondaryText)
-                        // Not `.disabled` while retrying: that would move focus
-                        // off the button, which is what keeping it mounted avoids.
-                        Button {
-                            guard !isRetryingLibraries else { return }
-                            Task { await loadLibraries() }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if isRetryingLibraries {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                }
-                                Text(.profilesAccessRetry)
-                            }
-                        }
-                        .buttonStyle(GhostChipButtonStyle())
-                        .accessibilityValue(isRetryingLibraries ? AppLanguage.string(.commonLoading) : "")
-                    }
-                } else if libraries.isEmpty {
-                    Text(.newProfileLibrariesEmpty)
+            } else if case .failed(let message) = libraryLoad {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(.newProfileLibrariesFailedDetail(message))
                         .font(.siloCaption)
                         .foregroundStyle(Color.siloSecondaryText)
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(.newProfileAllowed)
-                            .font(.siloCaption)
-                            .foregroundStyle(Color.siloSecondaryText)
-                        ForEach(libraries) { library in
-                            Toggle(
-                                library.name,
-                                isOn: Binding(
-                                    get: { draft.allowedLibraryIds.contains(library.id) },
-                                    set: { allowed in
-                                        if allowed {
-                                            draft.allowedLibraryIds.insert(library.id)
-                                        } else {
-                                            draft.allowedLibraryIds.remove(library.id)
-                                        }
-                                    }
-                                )
-                            )
-                            .tint(.siloSwitchOn)
+                    // Not `.disabled` while retrying: that would move focus
+                    // off the button, which is what keeping it mounted avoids.
+                    Button {
+                        guard !isRetryingLibraries else { return }
+                        Task { await loadLibraries() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isRetryingLibraries {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                            Text(.profilesAccessRetry)
                         }
+                    }
+                    .buttonStyle(GhostChipButtonStyle())
+                    .accessibilityValue(isRetryingLibraries ? AppLanguage.string(.commonLoading) : "")
+                }
+            } else if libraries.isEmpty {
+                Text(.newProfileLibrariesEmpty)
+                    .font(.siloCaption)
+                    .foregroundStyle(Color.siloSecondaryText)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(.newProfileAllowed)
+                        .font(.siloCaption)
+                        .foregroundStyle(Color.siloSecondaryText)
+                    ForEach(libraries) { library in
+                        Toggle(
+                            library.name,
+                            isOn: Binding(
+                                get: { draft.allowedLibraryIds.contains(library.id) },
+                                set: { allowed in
+                                    if allowed {
+                                        draft.allowedLibraryIds.insert(library.id)
+                                    } else {
+                                        draft.allowedLibraryIds.remove(library.id)
+                                    }
+                                }
+                            )
+                        )
+                        .tint(.siloSwitchOn)
                     }
                 }
             }
         }
-        .padding(14)
-        .background(Color.siloSurfaceElevated, in: RoundedRectangle(cornerRadius: 12))
     }
 
     /// Records a hand-made change so the Child Profile preset keeps it.
@@ -1033,6 +1252,8 @@ private struct PresetCell: View {
 
     #if os(tvOS)
     private let cellSize: CGFloat = 96
+    #elseif os(iOS)
+    private let cellSize: CGFloat = 84
     #else
     private let cellSize: CGFloat = 48
     #endif

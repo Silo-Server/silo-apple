@@ -628,7 +628,12 @@ extension ProfilesV2Tests {
         #if os(tvOS)
         let sizes = [CGSize(width: 1920, height: 1080)]
         #else
-        let sizes = [CGSize(width: 375, height: 780), CGSize(width: 690, height: 940)]
+        // Include the short sheet on both Duo displays, with room reserved
+        // for the system toolbar on the cover display.
+        let sizes = [
+            CGSize(width: 375, height: 780), CGSize(width: 382, height: 662),
+            CGSize(width: 652, height: 661), CGSize(width: 690, height: 940)
+        ]
         #endif
         let window = try makeTestWindow(frame: CGRect(origin: .zero, size: sizes[0]))
         window.rootViewController = host
@@ -654,6 +659,10 @@ extension ProfilesV2Tests {
                 XCTAssertGreaterThan(rect.width, 0)
                 XCTAssertGreaterThanOrEqual(rect.minX, -1)
                 XCTAssertLessThanOrEqual(rect.maxX, host.view.bounds.width + 1)
+                #if os(iOS)
+                XCTAssertGreaterThanOrEqual(rect.minY, 0)
+                XCTAssertLessThanOrEqual(rect.maxY, host.view.bounds.height + 1)
+                #endif
             }
         }
     }
