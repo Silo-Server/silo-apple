@@ -239,7 +239,7 @@ struct SyncEnrollmentView: View {
                             if let issue = coordinator.memberships[row.id]?.issue {
                                 Text(issue.label)
                             } else if coordinator.memberships[row.id] == .addressOnly {
-                                Text(.siloSyncRestoreManual)
+                                Text(.siloSyncManageAddressSignIn)
                             } else if coordinator.memberships[row.id] == .publishing {
                                 Text(.siloSyncPendingChanges)
                             } else {
@@ -477,7 +477,7 @@ struct SyncEnrollmentView: View {
             }
         case .addressOnly:
             Text(.siloSyncAddressSaved)
-            Text(.siloSyncRestoreManual).font(.subheadline).foregroundStyle(.secondary)
+            Text(.siloSyncManageAddressSignIn).font(.subheadline).foregroundStyle(.secondary)
         case .publishing: Text(.siloSyncPendingChanges)
         case .awaitingApproval:
             Text(.siloSyncRestoreApproval)

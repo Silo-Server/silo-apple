@@ -322,7 +322,11 @@ struct AccountDetailView: View {
                     Section {
                         if !openedFromSync { syncEntry }
                         if let member = syncedAccount, syncStore.restoreStatus(for: member) != .denied {
-                            Button(.siloSyncDirectSignIn) { sync = .directSignIn }
+                            // Returning to sign-in from a healthy address-only account
+                            // cannot enable automatic sign-in on another device.
+                            if !openedFromSync || syncStatus != .addressOnly {
+                                Button(.siloSyncDirectSignIn) { sync = .directSignIn }
+                            }
                             if canReviewRequests(for: member) {
                                 Button(.siloSyncPendingSignIns) { sync = .requests }
                             }

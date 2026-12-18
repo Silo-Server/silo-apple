@@ -5,12 +5,22 @@ import SwiftUI
 /// In particular, enrolling another recovery method does not finish a sign-in.
 struct SyncOverview {
     enum State: Equatable {
-        case ready, address, renew, publishing, restore(SyncRestoreResult.Status)
+        case ready, signedInHere, signIn, renew, publishing, restore(SyncRestoreResult.Status)
+
+        var usableHere: Bool { self == .ready || self == .signedInHere }
+
+        var requiresDirectSignIn: Bool {
+            switch self {
+            case .signIn, .restore(.address), .restore(.manual), .restore(.provider), .restore(.pin): true
+            default: false
+            }
+        }
 
         var label: LocalizedStringResource {
             switch self {
             case .ready: .siloSyncRestoreReady
-            case .address: .siloSyncAddressSaved
+            case .signedInHere: .settingsAccountSignedIn
+            case .signIn: .commonSignIn
             case .renew: .accountSignInAgain
             case .publishing: .siloSyncPendingChanges
             case .restore(let status): status.title
@@ -23,10 +33,10 @@ struct SyncOverview {
         let states: [String: State]
 
         var id: String { group.id }
-        var readyCount: Int { states.values.filter { $0 == .ready }.count }
+        var readyCount: Int { states.values.filter(\.usableHere).count }
         var ready: Bool { !states.isEmpty && readyCount == states.count }
         var label: LocalizedStringResource {
-            if ready { return .siloSyncRestoreReady }
+            if ready { return group.password ? .settingsAccountSignedIn : .siloSyncRestoreReady }
             if states.isEmpty { return .siloSyncAddressSaved }
             if states.count == 1, let state = states.values.first { return state.label }
             return .siloSyncManageAccountsReady(count: states.count, readyCount)
@@ -35,6 +45,7 @@ struct SyncOverview {
 
     let servers: [Server]
     let local: [Account]
+    var serverCount: Int { servers.filter { !$0.states.isEmpty }.count }
     var readyCount: Int { servers.filter(\.ready).count }
     /// Keep the locked parent status and the actions on the unlocked page in sync.
     let actions: [SyncAttentionItem]
@@ -58,14 +69,19 @@ struct SyncOverview {
                     states[id] = .renew
                 } else if vault?.pending[id] != nil || vault?.publication != nil {
                     states[id] = .publishing
-                } else if group.password {
-                    states[id] = .address
-                } else if let epoch = vault?.sessionEpochs?[id], byServer[group.id]?.contains(where: {
-                    $0.serverUserId == member.account && $0.epoch == epoch && member.contains($0.origin)
-                }) == true {
-                    states[id] = .ready
                 } else {
-                    states[id] = .renew
+                    let matches = byServer[group.id]?.filter {
+                        $0.serverUserId == member.account && member.contains($0.origin)
+                    } ?? []
+                    if group.password {
+                        // A normal server sign-in can replace the device session.
+                        // This displays local access only. It grants no Sync authority.
+                        states[id] = matches.isEmpty ? .signIn : .signedInHere
+                    } else if let epoch = vault?.sessionEpochs?[id], matches.contains(where: { $0.epoch == epoch }) {
+                        states[id] = .ready
+                    } else {
+                        states[id] = .renew
+                    }
                 }
             }
             result.append(Server(group: group, states: states))
@@ -95,12 +111,8 @@ struct SyncOverview {
                                 systemImage: "person.badge.key", route: .passkeys))
         }
         for server in servers {
-            if server.states.isEmpty {
-                issues.append(.init(id: "server/" + server.id, title: .siloSyncAddressSaved, subject: server.group.name,
-                                    systemImage: "server.rack", route: .server(server.id)))
-            }
             for member in server.group.accounts {
-                guard let state = server.states[member.id], state != .ready, state != .publishing else { continue }
+                guard let state = server.states[member.id], !state.usableHere, state != .publishing else { continue }
                 issues.append(.init(id: "login/" + member.id, title: state.label, subject: member.displayLabel,
                                     systemImage: "person.crop.circle", route: .account(member.id)))
             }

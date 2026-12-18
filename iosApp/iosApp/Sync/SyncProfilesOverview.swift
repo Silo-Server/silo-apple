@@ -104,8 +104,10 @@ struct SyncProfilesView: View {
         } else {
             NavigationStack {
                 Form {
-                    Text(verbatim: account.displayLabel).font(.headline)
-                    Text(.siloSyncProfileOwnership)
+                    Section {
+                        Text(verbatim: account.displayLabel).font(.headline)
+                        Text(.siloSyncManageProfilesOptional).foregroundStyle(.secondary)
+                    }
                     Section(.siloSyncProfileChooseSource) {
                         ForEach(sources) { source in
                             Button { chosen = SyncProfileSuggestion(source: source, target: account) } label: {
@@ -113,7 +115,9 @@ struct SyncProfilesView: View {
                             }
                         }
                     }
-                    Button(.siloSyncProfileSeparate) { dismiss() }
+                    Section {
+                        Button(.siloSyncProfileSeparate) { dismiss() }
+                    } footer: { Text(.siloSyncProfileOwnership) }
                 }
                 .formStyle(.grouped)
                 .navigationTitle(.accountProfiles)

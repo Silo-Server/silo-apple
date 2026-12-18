@@ -532,8 +532,10 @@ struct SyncSettings: View {
                 Label(.siloSyncBackupOn, systemImage: "checkmark.circle.fill")
                     .font(.headline)
                     .foregroundStyle(.green)
-                if !summary.servers.isEmpty {
-                    Text(.siloSyncManageServersReady(count: summary.servers.count, summary.readyCount))
+                if summary.serverCount > 0 {
+                    Text(.siloSyncManageServersReady(count: summary.serverCount, summary.readyCount))
+                } else if !summary.servers.isEmpty {
+                    Text(.siloSyncManageServerCount(summary.servers.count))
                 } else { Text(.siloSyncSetupEmpty) }
             }
             .accessibilityElement(children: .combine)
@@ -927,7 +929,7 @@ struct SyncSettings: View {
                                         .font(.subheadline).foregroundStyle(.secondary)
                                 }
                                 Text(item.label).font(.caption)
-                                    .foregroundStyle(item.ready ? Color.green : Color.orange)
+                                    .foregroundStyle(item.states.isEmpty ? Color.secondary : item.ready ? .green : .orange)
                             }
                         } icon: { Image(systemName: "server.rack") }
                     }
@@ -963,21 +965,13 @@ struct SyncSettings: View {
         NavigationLink(value: SyncRoute.account(account.id)) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: account.username)
-                Text(state.label).font(.caption).foregroundStyle(state == .ready ? Color.green : Color.orange)
+                Text(state.label).font(.caption).foregroundStyle(state.usableHere ? Color.green : Color.orange)
             }
         }
     }
 
     private func passwordOnly(_ account: SyncAccount) -> Bool {
         store.servers.first { $0.mergeText("server_id") == account.server }?.mergeText("sign_in") == "password"
-    }
-
-    private func profilesValue(_ account: SyncAccount) -> LocalizedStringResource {
-        switch account.consent {
-        case true: .siloSyncProfilesShared
-        case false: .siloSyncProfilesSeparate
-        default: .siloSyncProfilesUndecided
-        }
     }
 
     @ViewBuilder private func accountSections(_ account: SyncAccount) -> some View {
@@ -987,9 +981,17 @@ struct SyncSettings: View {
         }
         let status = store.restoreStatus(for: account)
         let unfinished = status != nil && status != .connected
+        let state = overview.servers.first { $0.id == account.server }?.states[account.id]
+        let direct = state?.requiresDirectSignIn == true
         Section {
-            if let status, unfinished {
+            if state == .signedInHere {
+                Label(.siloSyncManageSignedInHere(DeviceNoun.current), systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text(.siloSyncManageAddressSignIn).foregroundStyle(.secondary)
+            } else if let status, unfinished {
                 Text(status.message).foregroundStyle(.secondary)
+            } else if direct {
+                Text(.siloSyncRestoreManual).foregroundStyle(.secondary)
             }
             if valid && !passwordOnly(account) && (!unfinished || status?.canRetry == true) {
                 Button(unfinished ? .commonTryAgain : .siloSyncConnect) {
@@ -1015,28 +1017,35 @@ struct SyncSettings: View {
                     .disabled(!router.canOpenSyncAccount)
                 }
             }
+            if direct || (login == nil && (status == nil || status?.canSignInDirectly == true || status == .connected)) {
+                Button(.siloSyncDirectSignIn) { directSignIn(account) }.disabled(!router.canOpenSyncAccount)
+            }
             if let login, let epoch = login.epoch, localID == nil {
                 NavigationLink(value: SyncRoute.details(login.serverId, login.id, epoch)) {
                     Label(.siloSyncManageDetails, systemImage: "person.crop.circle")
                 }
-            } else if login == nil && (status == nil || status?.canSignInDirectly == true || status == .connected) {
-                Button(.siloSyncDirectSignIn) { directSignIn(account) }.disabled(!router.canOpenSyncAccount)
             }
             if let login, !valid, status != .denied && status != .approval {
                 SyncAddLoginButton(login: login, unlocked: deviceAuthenticated)
             }
         } header: { Text(verbatim: account.displayLabel) }
         SyncAccountAccessSection(store: store, members: [account])
-        if valid {
+        if valid && (state?.usableHere == true || account.consent == true || SyncProfileAttention.shared.contains(account)) {
             Section {
                 Button { profileChoice = account } label: {
-                    LabeledContent { Text(profilesValue(account)) } label: { Text(.accountProfiles) }
+                    LabeledContent {
+                        Text(account.consent == true ? .siloSyncProfilesShared : .siloSyncProfilesSeparate)
+                    } label: { Text(.accountProfiles) }
                 }
-                #if os(iOS)
-                if !store.pairedTVs.isEmpty { SyncTVInviteMenu(store: store, account: account) }
-                #endif
+            } footer: {
+                if account.consent != true { Text(.siloSyncManageProfilesOptional) }
             }
         }
+        #if os(iOS)
+        if valid && !store.pairedTVs.isEmpty {
+            Section { SyncTVInviteMenu(store: store, account: account) }
+        }
+        #endif
         Section {
             Button(.siloSyncRemoveAccount, role: .destructive) {
                 removal = SyncRemovalReview(store: store, members: [account], server: nil)

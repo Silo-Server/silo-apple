@@ -179,7 +179,7 @@ extension SyncRestoreResult.Status {
         case .denied: .siloSyncAccessDeclined
         case .pin: .siloSyncNeedsPIN
         case .review: .siloSyncReviewSignIn
-        case .address: .siloSyncAddressSaved
+        case .address: .commonSignIn
         }
     }
 

@@ -59,6 +59,81 @@ final class SyncDevicesTests: XCTestCase {
     }
 
     @MainActor
+    func testSavedAddressUsesTheVerifiedLocalLoginWithoutGrantingSyncAccess() throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let url = "https://cabin.example.org"
+        let row: SyncJSON = ["server_id": "cabin", "name": "Cabin", "sign_in": "password",
+                             "addresses": [["url": url]], "accounts": [["account_id": "sam", "added_at": time]]]
+        let empty: SyncJSON = ["server_id": "other", "addresses": [["url": "https://other.example.org"]],
+                               "accounts": [SyncJSON]()]
+        list["servers"] = [row, empty]
+        state.listBytes = try list.syncData
+        let prior = UUID()
+        state.sessionEpochs = ["cabin/sam": prior]
+        let store = SyncStore(vault: state, persist: { _ in XCTFail("Displaying status must not enroll a device") })
+        let login = Account(serverId: "local", origin: url, serverUserId: "sam",
+                            accessToken: "sample", refreshToken: nil, epoch: UUID())
+        func summary(_ saved: [Account], server: String? = "cabin") -> SyncOverview {
+            SyncOverview(store: store, saved: saved) { _ in server }
+        }
+        let signedIn = summary([login])
+        XCTAssertEqual(signedIn.serverCount, 1, "An address without accounts needs no action")
+        XCTAssertEqual(signedIn.readyCount, 1)
+        XCTAssertEqual(signedIn.servers.first?.states["cabin/sam"], .signedInHere)
+        XCTAssertTrue(signedIn.actions.isEmpty)
+        XCTAssertEqual(store.vault?.sessionEpochs?["cabin/sam"], prior)
+        let member = try XCTUnwrap(store.accounts.first)
+        XCTAssertNil(store.restoredLogin(member, saved: [login]) { _ in "cabin" })
+
+        var paired = login
+        paired.tvOwner = TVAccountOwnership(pairing: "tv", server: "cabin", account: "sam", join: time)
+        var expired = login
+        expired.needsSignIn = true
+        let alias = Account(serverId: "alias", origin: "https://other.example.org", serverUserId: "sam",
+                            accessToken: "other", refreshToken: nil, epoch: UUID())
+        for missing in [summary([]), summary([paired]), summary([expired]), summary([alias]),
+                        summary([login], server: "other"), summary([login], server: nil)] {
+            XCTAssertEqual(missing.readyCount, 0)
+            XCTAssertEqual(missing.actions.compactMap(\.route), [.account(member.id)])
+            XCTAssertEqual(missing.servers.first?.states[member.id]?.requiresDirectSignIn, true)
+        }
+    }
+
+    @MainActor
+    func testAddressRestoreAsksForSignInAndKeepsReviewAndDenialVisible() throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let url = "https://cabin.example.org"
+        let row: SyncJSON = ["server_id": "cabin", "sign_in": "password", "addresses": [["url": url]],
+                             "accounts": [["account_id": "sam", "added_at": time]]]
+        list["servers"] = [row]
+        state.listBytes = try list.syncData
+        try state.queueIntroductions()
+        let store = SyncStore(vault: state, persist: { _ in })
+        let member = try XCTUnwrap(store.accounts.first)
+        let login = Account(serverId: "local", origin: url, serverUserId: "sam",
+                            accessToken: "sample", refreshToken: nil, epoch: UUID())
+        func summary(_ saved: [Account]) -> SyncOverview {
+            SyncOverview(store: store, saved: saved) { _ in "cabin" }
+        }
+        XCTAssertEqual(summary([]).servers.first?.states[member.id], .restore(.address))
+        XCTAssertEqual(summary([]).actions.first?.route, .account(member.id))
+        try store.beginRestoreSignIn(member, address: url, saved: [])
+        try store.reconcileRestoreSignIns([login]) { _ in "cabin" }
+        XCTAssertEqual(summary([login]).readyCount, 1)
+        XCTAssertTrue(summary([login]).actions.isEmpty)
+
+        state.unverified = [member.id: member.join]
+        try store.save(state)
+        XCTAssertEqual(summary([login]).servers.first?.states[member.id], .restore(.review))
+        state.restoration?[member.id] = .init(join: member.join, status: .denied)
+        try store.save(state)
+        XCTAssertEqual(summary([login]).servers.first?.states[member.id], .restore(.denied))
+        XCTAssertEqual(summary([login]).servers.first?.states[member.id]?.requiresDirectSignIn, false)
+    }
+
+    @MainActor
     func testRemovalPreviewScopesTVAndAppToTheSelectedMembershipAndRejectsChangedList() throws {
         var state = try SyncVault.fresh()
         var list = try state.list
