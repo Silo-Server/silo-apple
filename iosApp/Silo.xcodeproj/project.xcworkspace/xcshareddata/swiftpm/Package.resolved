@@ -1,5 +1,5 @@
 {
-  "originHash" : "1a138dff5ed771e66789d49e7d8f7e1cc83a4997ae4af06dfa9d79450c4838d6",
+  "originHash" : "115e300b707d425b81482eb2e23af18ec9d02d40dd9b5802fd5e24cc64dffa3d",
   "pins" : [
     {
       "identity" : "aetherengine",
@@ -34,6 +34,15 @@
       "state" : {
         "revision" : "9e37a277bdb527bf3ae71156ded1423f495f5168",
         "version" : "13.2.3"
+      }
+    },
+    {
+      "identity" : "silo-direct",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Silo-Server/silo-direct",
+      "state" : {
+        "revision" : "59da316819d69d5604f9aa3537d8e168a5d11d9d",
+        "version" : "0.1.0"
       }
     },
     {

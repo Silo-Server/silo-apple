@@ -71,15 +71,6 @@ playback setting also lets guests seek and skip intros and recaps.
 
 ## Build
 
-The apps link the [Silo Direct](https://github.com/Silo-Server/silo-direct)
-bundle, which has no published release yet. Build it once from the commit the
-script pins. It needs macOS, takes a few minutes, and writes the gitignored
-`iosApp/.silo-direct`:
-
-```sh
-scripts/silo-direct-local.sh
-```
-
 Generate the Xcode project from the checked-in XcodeGen spec:
 
 ```sh
