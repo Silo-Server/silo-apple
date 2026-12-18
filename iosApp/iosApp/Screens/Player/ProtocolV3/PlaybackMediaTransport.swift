@@ -49,7 +49,8 @@ enum PlaybackTransportChoice: Equatable, Sendable {
     /// playing stream for no path that is not.
     case advisedNow
     /// Send this one where the server takes the member. For playback that
-    /// never takes the direct path: an audiobook, a Watch Party, a receiver.
+    /// never takes the direct path: an audiobook, and on an Automatic device
+    /// a Watch Party or a receiver.
     case fixed(PlaybackMediaTransport)
     /// A replan the app starts itself for the plan `planID`: a recovery, a
     /// seek, a quality step. It names the transport an action of the client
@@ -106,6 +107,14 @@ struct PlaybackPlanNotRunnable: Error, Equatable {}
 struct DirectOnlyUnavailable: LocalizedError, Equatable {
     var errorDescription: String? { AppLanguage.string(.playerErrorDirectUnavailable) }
 
+    /// Whether a plan's stream at this address may not be loaded: the device
+    /// is set to Direct only, and the plan is neither on the Direct gateway
+    /// nor on the Local route (contract v1, step 7.5). It is the load that
+    /// would fetch a regular plan from the saved address.
+    static func refuses(gatewayPlan: Bool, onLocalRoute: Bool, directOnly: Bool) -> Bool {
+        directOnly && !gatewayPlan && !onLocalRoute
+    }
+
     /// Whether `error` ends playback because the device is set to Direct
     /// only: this error, or, on such a device, the server's answer that no
     /// route satisfies its routing rules. The server gives that answer for
@@ -124,25 +133,39 @@ extension PlaybackTransportChoice {
         if case .fixed = self { true } else { false }
     }
 
-    /// The transport a start, or a replan the viewer asked for, may take. A
-    /// Watch Party's media stays on the regular path. So does media that an
-    /// AirPlay receiver may take over: the receiver fetches it itself and
-    /// cannot reach the gateway. A Direct-only device has no regular path to
-    /// give the receiver, so it keeps the advice and plays on the device.
+    /// The transport a start, or a replan the viewer asked for, may take. On
+    /// an Automatic device a Watch Party's media stays on the regular path.
+    /// So does media that an AirPlay receiver may take over: the receiver
+    /// fetches it itself and cannot reach the gateway. A Direct-only device
+    /// has no regular path to give either, so it keeps the advice: its party
+    /// plays over the direct path or the Local route or is stopped, like any
+    /// other start of its own, and it plays on the device, not the receiver.
     static func forStart(watchParty: Bool, airPlayRoute: Bool, directOnly: Bool) -> Self {
-        watchParty || (airPlayRoute && !directOnly) ? .fixed(.regular) : .advised
+        (watchParty || airPlayRoute) && !directOnly ? .fixed(.regular) : .advised
     }
 
     /// The transport of a replan. One the viewer asked for (a track, a
     /// quality, an output) reads it afresh, as the `start` does, without the
     /// start's wait for a path (``advisedNow``). One the app starts itself
     /// gets nil and keeps the transport of the plan it replaces
-    /// (``recovery(planID:current:)``). A Watch Party's names the regular
-    /// path outright: a recovery on a Direct-only device asks for the direct
-    /// path, and a party's media never takes it.
+    /// (``recovery(planID:current:)``). A Watch Party whose `start` is fixed
+    /// names that outright. On a Direct-only device its start is not, and a
+    /// room's seek or a recovery keeps a party on the direct path as it does
+    /// any other play.
     static func forReplan(viewerAsked: Bool, watchParty: Bool, start: Self) -> Self? {
         if viewerAsked { return start == .advised ? .advisedNow : start }
-        return watchParty ? .fixed(.regular) : nil
+        return watchParty && start.isFixed ? start : nil
+    }
+
+    /// Whether a plan's stream moves onto the Local route its load was
+    /// offered. It does only where each request's credentials are refreshed
+    /// and scoped to the origin it is on. A Watch Party stays on the saved
+    /// address, which it can always load from again when the route drops. A
+    /// Direct-only device may not play from the saved address at all, so its
+    /// party takes the route like its other plays.
+    static func streamTakesLocalRoute(offered: Bool, credentialsPerRequest: Bool, watchParty: Bool,
+                                      directOnly: Bool) -> Bool {
+        offered && credentialsPerRequest && (!watchParty || directOnly)
     }
 }
 

@@ -328,6 +328,14 @@ final class DirectConnections {
     /// the most devices it may.
     var deviceLimitReached: Bool { coordinator?.deviceLimitReached ?? false }
 
+    /// Posted, with this object, when ``setConnectionPath(_:)`` changed the
+    /// choice of the account in use to Direct only: last, after its client,
+    /// where it has one, was given the choice. A plan that plays from the
+    /// saved address is then one the device may no longer play, and its
+    /// player replaces it. The choice may have changed again by the time
+    /// this is heard, so a listener reads it afresh.
+    static let directOnlyChosen = Notification.Name("silo.directConnections.directOnlyChosen")
+
     /// Saves the choice of the account in use and hands it to its client,
     /// which enrolls the device again with it. Returns once the server holds
     /// that enrollment (or a short wait has passed), so a start that follows
@@ -338,14 +346,20 @@ final class DirectConnections {
     /// Direct is unavailable.
     func setConnectionPath(_ path: DirectConnectionPath) async {
         guard let account = environment.accountInUse() else { return }
-        if environment.connectionPath(account) != path {
+        let changed = environment.connectionPath(account) != path
+        if changed {
             environment.saveConnectionPath(path, account)
             pathRevision += 1
         }
-        guard let coordinator, coordinator.pair.account == account,
-              coordinator.connectionPath != path else { return }
-        await coordinator.setConnectionPath(path)
-        await coordinator.waitUntilEnrolled(with: path)
+        if let coordinator, coordinator.pair.account == account, coordinator.connectionPath != path {
+            await coordinator.setConnectionPath(path)
+            await coordinator.waitUntilEnrolled(with: path)
+        }
+        // Said last: what a player asks on hearing it is advised for the
+        // new choice.
+        if changed, path == .directOnly {
+            NotificationCenter.default.post(name: Self.directOnlyChosen, object: self)
+        }
     }
 
     /// Whether `owner`'s account is set to Direct only on this device. Such

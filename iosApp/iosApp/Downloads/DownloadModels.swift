@@ -674,6 +674,12 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
     /// Completed or revoked: the media occupies storage and stays playable.
     var isOnDevice: Bool { localStatus == .completed || localStatus == .revoked }
 
+    /// Resume data refers to a partial file outside the downloads directory.
+    var retainedPartialBytes: Int64 {
+        guard !isOnDevice, resumeDataFilename != nil || localStatus == .paused else { return 0 }
+        return max(0, bytesDownloaded)
+    }
+
     var isPlayableOffline: Bool { isOnDevice && mediaFilename != nil }
 
     /// The leaf media item id watch-progress is keyed by: the episode id for

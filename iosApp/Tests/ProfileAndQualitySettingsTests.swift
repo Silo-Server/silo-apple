@@ -1589,6 +1589,16 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
     }
 
     /// A refusal retrying cannot change is reported, not retried.
+    func testRefusedMetadataLanguageRestoresTheConfirmedSelection() async {
+        let transport = FakeProfileSettingsTransport()
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.seed(from: nil)
+        transport.failWritesWith = .invalidValue(message: "refused")
+        await editor.setPreferredMetadataLanguage("fr")
+        XCTAssertEqual(editor.preferredMetadataLanguage, PlaybackPrefSentinel.none)
+        guard case .failed = editor.saveState else { return XCTFail("Expected failure") }
+    }
+
     func testARefusedWriteIsNotRetried() async throws {
         let transport = FakeProfileSettingsTransport()
         transport.failWritesWith = .invalidValue(message: "not a language tag")
@@ -2014,6 +2024,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
     func testAProfileWriteReResolvesWhenADeviceOverrideStillWins() async throws {
         let transport = FakeProfileSettingsTransport()
+        transport.failDeviceDeletesWith = .transport(description: "offline")
         transport.effective = [
             .init(
                 key: SettingKey.playbackSubtitleLanguage.rawValue,
@@ -2028,9 +2039,14 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         await editor.setSubtitleLanguage("ja")
 
         XCTAssertEqual(
+            transport.deviceDeletes(),
+            [.playbackSubtitleLanguage],
+            "a subtitle track profile write must first attempt to clear any stale profile_device override"
+        )
+        XCTAssertEqual(
             transport.effectiveCalls().count,
             2,
-            "a successful profile write must refresh an effective value known to be shadowed"
+            "when clearing the shadowing override fails, a profile write must refresh the shadowed effective value"
         )
         XCTAssertEqual(
             editor.subtitleLanguage,
@@ -2045,6 +2061,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
     func testEditDuringShadowRefreshStillSavesNewestValue() async throws {
         let transport = FakeProfileSettingsTransport()
+        transport.failDeviceDeletesWith = .transport(description: "offline")
         transport.effective = [
             .init(
                 key: SettingKey.playbackSubtitleLanguage.rawValue,
@@ -2080,7 +2097,37 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
             "en",
             "the device override remains the displayed effective value after the profile write lands"
         )
-        XCTAssertEqual(editor.saveState, .saved)
+        XCTAssertEqual(editor.saveState, .held)
+        transport.failDeviceDeletesWith = nil
+        transport.effective = [.init(
+            key: SettingKey.playbackSubtitleLanguage.rawValue, value: .string("ko"),
+            source: .scope(.profile), scope: .profile
+        )]
+        await editor.retryHeldChanges()
+        XCTAssertEqual(editor.subtitleLanguage, "ko")
+        XCTAssertFalse(editor.hasHeldChanges)
+        XCTAssertEqual(transport.writes().count, 2, "Retry only the unfinished cleanup")
+    }
+
+    func testFailedSubtitleClearFollowsItsProfileAcrossRebinding() async {
+        let transport = FakeProfileSettingsTransport()
+        transport.failDeviceDeletesWith = .transport(description: "offline")
+        await transport.deleteGate.block(.null)
+        let editor = ProfilePrefsEditor(writer: Self.writer(transport))
+        editor.bindProfile(id: "a")
+        let save = Task { @MainActor in await editor.setSubtitleLanguage("ja") }
+        await transport.deleteGate.waitUntilEntered(.null)
+        editor.bindProfile(id: "b")
+        await transport.deleteGate.release(.null)
+        await save.value
+        XCTAssertFalse(editor.hasHeldChanges)
+        editor.bindProfile(id: "a")
+        XCTAssertTrue(editor.hasHeldChanges)
+        transport.failDeviceDeletesWith = nil
+        await editor.retryHeldChanges()
+        XCTAssertFalse(editor.hasHeldChanges)
+        XCTAssertEqual(transport.deviceDeletes().count, 2)
+        XCTAssertEqual(transport.writes().count, 1)
     }
 
     func testMetadataEditRevertedDuringWriteStillLandsNewestValue() async throws {
@@ -2132,15 +2179,24 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     var effective: [EffectiveSettingValue] = []
     var failReadsWith: SettingsAPIError?
     var failWritesWith: SettingsAPIError?
+    var failDeviceDeletesWith: SettingsAPIError?
     var failWritesByKey: [SettingKey: SettingsAPIError] = [:]
     var writeDelays: [SettingJSONValue: Duration] = [:]
     var effectiveDelay: Duration?
     let writeGate = ProfileSettingsWriteGate()
+    let deleteGate = ProfileSettingsWriteGate()
 
     private let lock = NSLock()
     private var recordedWrites: [Write] = []
     private var recordedCompletions: [Write] = []
     private var recordedEffectiveCalls: [[SettingKey]] = []
+    private var recordedDeviceDeletes: [SettingKey] = []
+
+    func deviceDeletes() -> [SettingKey] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedDeviceDeletes
+    }
 
     func writes() -> [Write] {
         lock.lock()
@@ -2198,6 +2254,19 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
         lock.withLock { recordedCompletions.append(write) }
+    }
+
+    func deleteDeviceValue(
+        key: SettingKey,
+        profileId: String?,
+        requestIdentity: HTTPRequestIdentity?
+    ) async throws {
+        let failure = lock.withLock {
+            recordedDeviceDeletes.append(key)
+            return failDeviceDeletesWith
+        }
+        await deleteGate.waitIfBlocked(.null)
+        if let failure { throw failure }
     }
 }
 
