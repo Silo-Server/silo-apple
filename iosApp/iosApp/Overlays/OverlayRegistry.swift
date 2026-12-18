@@ -58,6 +58,21 @@ enum OverlayRegistry {
 
 // MARK: - Tech
 
+extension OverlayRegistry {
+    /// Keep the audio format intact, even when its name contains spaces.
+    /// With no audio, resolution and dynamic range can each take a line.
+    static func formatLines(for id: OverlayId, data: OverlayData) -> [String] {
+        guard id == .resolutionHdr || id == .resolutionHdrAudio else { return [] }
+        let resolution = MediaTextFormatting.resolution(data.resolution)
+        if id == .resolutionHdr && resolution == nil { return [] }
+        let video = [resolution, compactHdrSuffix(data.hdr)]
+        if id == .resolutionHdrAudio, let audio = nonEmpty(data.audio) {
+            return [joinedKey(video), audio].compactMap { $0 }
+        }
+        return video.compactMap { $0 }
+    }
+}
+
 private extension OverlayRegistry {
 
     /// Mirrors web's `compactHdrSuffix` in `mediaFormat.ts`.
@@ -138,11 +153,7 @@ private extension OverlayRegistry {
             defaultPosition: .topLeft,
             defaultEnabled: false,
             iconCapable: true,
-            getValue: { data in
-                guard let res = MediaTextFormatting.resolution(data.resolution) else { return nil }
-                if let hdr = compactHdrSuffix(data.hdr) { return "\(res) \(hdr)" }
-                return res
-            },
+            getValue: { nonEmpty(formatLines(for: .resolutionHdr, data: $0).joined(separator: " ")) },
             getIcon: { resolutionHdrIcon($0.hdr) },
             // The resolution and dynamic range as the API returns them,
             // joined by a space: "2160p DV HDR10", or "1080p" without HDR.
@@ -158,13 +169,7 @@ private extension OverlayRegistry {
             iconCapable: true,
             // The parts the file has, so a file without a known resolution
             // still shows its audio codec while the audio badge is hidden.
-            getValue: { data in
-                let label = [MediaTextFormatting.resolution(data.resolution), compactHdrSuffix(data.hdr), data.audio]
-                    .compactMap { $0 }
-                    .filter { !$0.isEmpty }
-                    .joined(separator: " ")
-                return label.isEmpty ? nil : label
-            },
+            getValue: { nonEmpty(formatLines(for: .resolutionHdrAudio, data: $0).joined(separator: " ")) },
             // An Atmos or HDR10 mark would repeat words already in the label.
             getIcon: { resolutionHdrIcon($0.hdr) },
             // The API's resolution, dynamic range and audio values joined by

@@ -181,16 +181,15 @@ struct TVMediaCard: View {
             .frame(width: resolvedCardWidth, height: cardHeight)
             .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
 
-            if let overlayData, overlayStore.enabled {
-                CardOverlays(
-                    data: overlayData,
-                    prefs: overlayStore.prefs,
-                    variant: .poster,
-                    images: overlayStore.images
-                )
-                .frame(width: resolvedCardWidth, height: cardHeight)
-                .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
-            }
+            CardOverlays(
+                data: overlayStore.enabled ? overlayData : nil,
+                played: isPlayed,
+                episodesLeft: personalState.episodesLeft(userState),
+                prefs: overlayStore.prefs,
+                images: overlayStore.images
+            )
+            .frame(width: resolvedCardWidth, height: cardHeight)
+            .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
 
             if let boxSet {
                 ZStack(alignment: .bottom) {
@@ -202,14 +201,6 @@ struct TVMediaCard: View {
                 .frame(width: resolvedCardWidth, height: cardHeight)
                 .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
             }
-
-            // Shown whether or not badges are on.
-            CardWatchStatus(
-                played: isPlayed,
-                episodesLeft: personalState.episodesLeft(userState),
-                cardWidth: resolvedCardWidth
-            )
-            .frame(width: resolvedCardWidth, height: cardHeight)
 
             if marksCurrentFilm {
                 BoxSetCurrentFilmMarker(showsOutline: !isFocused)
