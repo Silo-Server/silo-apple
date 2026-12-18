@@ -348,6 +348,7 @@ struct ProfileAvatarMenu: View {
     var showsName = false
     #if os(iOS)
     @State private var isPresented = false
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 40
     #endif
     let onOpenSettings: () -> Void
     let onOpenRequests: () -> Void
@@ -376,11 +377,18 @@ struct ProfileAvatarMenu: View {
             #endif
             action()
         } label: {
+            #if os(iOS)
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .frame(width: iconWidth)
+                    .accessibilityHidden(true)
+                Text(title)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+            #else
             Label(title, systemImage: systemImage)
-                #if os(iOS)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-                #endif
+            #endif
         }
     }
 
@@ -488,7 +496,7 @@ struct ProfileAvatarMenu: View {
             HStack(spacing: 12) {
                 ProfileAvatarView(
                     avatar: profile?.avatarEmoji, imageUrl: profile?.avatarImageUrl,
-                    name: profileName, size: 40
+                    name: profileName, size: iconWidth
                 )
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -512,7 +520,6 @@ struct ProfileAvatarMenu: View {
             signOut.foregroundStyle(.red)
         }
         .buttonStyle(.plain)
-        .labelStyle(.titleAndIcon)
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
     }
