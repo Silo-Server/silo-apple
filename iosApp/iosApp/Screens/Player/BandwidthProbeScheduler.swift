@@ -414,6 +414,14 @@ final class BandwidthProbeScheduler {
     /// The last **Test speed** on this connection found no direct path to
     /// measure. Settings says so in place of a direct speed.
     private(set) var directSpeedUnavailable = false
+    /// The connection read after the probe can use up some or all of the
+    /// wait. Settings needs only what remains when the test returns.
+    @ObservationIgnored private var directRetryDeadline: Date?
+    var directRetryAfterSeconds: TimeInterval? {
+        guard let directRetryDeadline else { return nil }
+        let remaining = directRetryDeadline.timeIntervalSince(clock.now)
+        return remaining > 0 ? remaining : nil
+    }
 
     /// Whether other media plays, such as audio. The app sets it; video
     /// players report themselves (``playbackStarting(by:)``,
@@ -719,6 +727,7 @@ final class BandwidthProbeScheduler {
         readingsKey = nil
         directReading = nil
         directSpeedUnavailable = false
+        directRetryDeadline = nil
         probeReading = nil
         playbackSample = nil
         lastTarget = nil
@@ -956,6 +965,7 @@ final class BandwidthProbeScheduler {
             if interruption.count != waitedFrom { return interruption.reason }
         }
         let run = Run(isTestSpeed: testSpeed)
+        if testSpeed { directRetryDeadline = nil }
         inFlight = run
         isProbing = true
         let task = Task { [weak self] () -> Outcome in
@@ -1081,8 +1091,12 @@ final class BandwidthProbeScheduler {
     /// server with its receipt, which files it under the direct connection,
     /// and to the Direct connections client. It never changes the test's
     /// outcome, which is the regular path's.
+    ///
+    /// Settings shows what the last leg that ran found. A leg the server's
+    /// rate limit refused did not run, and neither did one that was
+    /// cancelled or could not be asked for: they leave ``directReading``
+    /// and ``directSpeedUnavailable`` as they were.
     private func measureDirect(_ run: Run, target: BandwidthProbeTarget, transport: String) async {
-        directSpeedUnavailable = false
         let measuredOn = network
         let measuredOver = currentConnection
         let measuredFor = session
@@ -1090,13 +1104,22 @@ final class BandwidthProbeScheduler {
         let result: BandwidthProbeResult
         do {
             result = try await server.measureDirect(target, mode: .compare)
+        } catch is DirectSpeedTestNotStarted {
+            Self.logger.notice("direct speed test not started")
+            return
         } catch {
             if !(error is CancellationError) {
                 Self.logger.notice("direct speed test failed: \(BandwidthProbeDownload.describe(error), privacy: .public)")
+                // The leg ran and failed, which is no missing path.
+                if run.cancelledFor == nil { directSpeedUnavailable = false }
             }
             return
         }
         guard run.cancelledFor == nil else { return }
+        // Whatever a leg that ran found, it replaces an earlier "Direct
+        // unavailable"; only one that found no path sets it again below.
+        let ran = if case .rateLimited = result { false } else { true }
+        if ran { directSpeedUnavailable = false }
         switch result {
         case .measured(let rate, let receipt, let networkProtocol):
             guard (BandwidthProbe.minKbps...BandwidthProbe.maxKbps).contains(rate.kbps),
@@ -1125,12 +1148,17 @@ final class BandwidthProbeScheduler {
         case .unavailable(status: 0):
             Self.logger.notice("direct speed test: no direct path")
             directSpeedUnavailable = true
+            // What an earlier test measured was a path that is gone. A later
+            // test that fails some other way must not bring it back.
+            directReading = nil
         case .unavailable(let status):
             // The download was refused over a path that is there.
             Self.logger.notice("direct speed test refused: HTTP \(status, privacy: .public)")
         case .rateLimited(let seconds):
             Self.logger.notice("direct speed test rate limited: retry after \(seconds, privacy: .public) s")
-            rateLimits[target.serverId] = clock.now.addingTimeInterval(TimeInterval(seconds))
+            let deadline = clock.now.addingTimeInterval(TimeInterval(seconds))
+            rateLimits[target.serverId] = deadline
+            directRetryDeadline = deadline
         case .tooLittleData:
             Self.logger.notice("direct speed test measured nothing")
         case .networkError(let reason):

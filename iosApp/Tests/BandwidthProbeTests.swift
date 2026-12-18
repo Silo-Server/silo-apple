@@ -566,6 +566,197 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.reports.count, 1)
     }
 
+    /// Hold the scheduler's final read after the refusal. Settings can
+    /// display only the part of Retry-After left when the read finishes.
+    private func settingsAfterDirectRefusal(readDelay: TimeInterval) async -> SettingsViewModel {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .rateLimited(retryAfterSeconds: 10)
+        await signIn()
+        let settings = SettingsViewModel()
+        let reads = server.storedCount
+        server.holdsReads = true
+        let test = Task { await settings.testConnectionSpeed(using: scheduler) {} }
+        await expectEventually("the post-test connection read") { self.server.storedCount > reads }
+        await advance(seconds: readDelay)
+        server.releaseReads()
+        await test.value
+        return settings
+    }
+
+    func testSettingsShowsOnlyTheRemainingDirectWait() async {
+        let settings = await settingsAfterDirectRefusal(readDelay: 3.25)
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 6.75)
+        XCTAssertEqual(settings.connectionSpeedMessage.map { AppLanguage.string($0) },
+                       AppLanguage.string(SettingsViewModel.tryAgainMessage(seconds: 7)))
+    }
+
+    func testSettingsOmitsADirectWaitThatExpiredDuringTheRead() async {
+        let settings = await settingsAfterDirectRefusal(readDelay: 10)
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+        XCTAssertNil(settings.connectionSpeedMessage)
+    }
+
+    func testSettingsKeepsTheDirectWaitOnlyOnTheSameConnection() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .rateLimited(retryAfterSeconds: 10)
+        await signIn()
+        let settings = SettingsViewModel()
+        await settings.testConnectionSpeed(using: scheduler) {
+            settings.clearStaleDirectRetry(for: scheduler.connectionRevision)
+        }
+        XCTAssertEqual(settings.connectionSpeedMessage.map { AppLanguage.string($0) },
+                       AppLanguage.string(SettingsViewModel.tryAgainMessage(seconds: 10)))
+
+        scheduler.networkChanged(Self.otherWifi)
+        settings.clearStaleDirectRetry(for: scheduler.connectionRevision)
+        XCTAssertNil(settings.connectionSpeedMessage)
+
+        // The existing whole-test limit applies across networks.
+        server.result = .rateLimited(retryAfterSeconds: 30)
+        await settings.testConnectionSpeed(using: scheduler) {}
+        scheduler.networkChanged(Self.wifi)
+        settings.clearStaleDirectRetry(for: scheduler.connectionRevision)
+        XCTAssertEqual(settings.connectionSpeedMessage.map { AppLanguage.string($0) },
+                       AppLanguage.string(SettingsViewModel.tryAgainMessage(seconds: 30)))
+    }
+
+    /// A direct leg the server's rate limit refused says nothing about the
+    /// path. The earlier reading stays, nothing is filed or recorded for the
+    /// leg, and the scheduler keeps the wait for Settings to show.
+    func testARateLimitedDirectLegKeepsTheEarlierReadingAndFilesNothingForIt() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        _ = await scheduler.runNow()
+        let earlier = scheduler.directReading
+        XCTAssertEqual(earlier?.kbps, 80_000)
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+
+        await advance(seconds: 60)
+        server.directResult = .rateLimited(retryAfterSeconds: 288)
+        let outcome = await scheduler.runNow()
+
+        if case .measured = outcome {} else { XCTFail("the regular path was measured, not \(outcome)") }
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 288)
+        XCTAssertFalse(scheduler.directSpeedUnavailable, "a refused test is not a missing path")
+        XCTAssertEqual(scheduler.directReading, earlier, "the earlier reading and its time")
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000, 80_000, 115_000], "nothing is sent for the refused leg")
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct, .regular])
+
+        // The wait belongs to the test that was refused: one that never
+        // reaches its direct leg has none.
+        let regular = server.result
+        server.result = .rateLimited(retryAfterSeconds: 30)
+        let refused = await scheduler.runNow()
+        XCTAssertEqual(refused, .rateLimited(retryAfterSeconds: 30))
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+        XCTAssertEqual(scheduler.directReading, earlier)
+
+        server.result = regular
+        server.directResult = .measured(
+            .init(kbps: 60_000, lowerBound: false, bytes: 30_000_000, durationMs: 4_000), receipt: "direct-receipt")
+        _ = await scheduler.runNow()
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+        XCTAssertEqual(scheduler.directReading?.kbps, 60_000)
+    }
+
+    /// A leg the rate limit refused did not run: the line stays as the last
+    /// leg that ran left it. After a missing path that is "Direct
+    /// unavailable", and not the reading from before the path went missing.
+    func testARefusedDirectLegAfterAMissingPathLeavesTheLineAsItWas() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertEqual(scheduler.directReading?.kbps, 80_000)
+
+        server.directResult = .unavailable(status: 0)
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+
+        server.directResult = .rateLimited(retryAfterSeconds: 288)
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable, "still what the last leg that ran found")
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 288)
+
+        // Another network has no such finding.
+        scheduler.networkChanged(Self.otherWifi)
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertNil(scheduler.directRetryAfterSeconds, "the earlier network's retry message must not carry over")
+    }
+
+    /// A leg that could not be asked for (no token just then, the client
+    /// replaced, a fault in the bundle) never had or lacked a path. The line
+    /// stays as it was, whichever way that was, and nothing is filed.
+    func testADirectLegThatCouldNotBeAskedForLeavesTheLineAsItWas() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        _ = await scheduler.runNow()
+        let earlier = scheduler.directReading
+        XCTAssertEqual(earlier?.kbps, 80_000)
+
+        await advance(seconds: 60)
+        server.directError = DirectSpeedTestNotStarted()
+        let outcome = await scheduler.runNow()
+        if case .measured = outcome {} else { XCTFail("the regular path was measured, not \(outcome)") }
+        XCTAssertEqual(scheduler.directReading, earlier, "the earlier reading and its time")
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directRetryAfterSeconds, "nothing was refused by the server")
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000, 80_000, 115_000])
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct, .regular])
+
+        // And where the last leg that ran found no path, it still says so.
+        server.directError = nil
+        server.directResult = .unavailable(status: 0)
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        server.directError = DirectSpeedTestNotStarted()
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+    }
+
+    /// A leg that playback cut short did not run either. The line stays as
+    /// the last leg that ran left it, and takes nothing from the one cut.
+    func testADirectLegCutShortByPlaybackLeavesTheLineAsItWas() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .unavailable(status: 0)
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+
+        let player = NSObject()
+        server.directResult = .measured(
+            .init(kbps: 80_000, lowerBound: false, bytes: 30_000_000, durationMs: 3_000), receipt: "direct-receipt")
+        server.duringDirect = { [unowned self] in self.scheduler.playbackStarting(by: player) }
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .regular], "nothing is recorded for the leg cut short")
+        scheduler.playbackEnded(by: player)
+    }
+
+    /// With no earlier reading there is still none, and no missing path.
+    func testARateLimitedFirstDirectLegLeavesNoReading() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .rateLimited(retryAfterSeconds: 288)
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 288)
+        XCTAssertEqual(server.reports.count, 1)
+        XCTAssertEqual(server.recorded.map(\.path), [.regular])
+    }
+
     /// Over the Local route the direct path carries nothing and its probe is
     /// refused, so Test speed stays the one accurate test.
     func testOverTheLocalRouteTestSpeedMeasuresOnePath() async {
@@ -1434,9 +1625,13 @@ private final class FakeProbeServer: BandwidthProbeServer {
 
     func measuresDirect(_ target: BandwidthProbeTarget) async -> Bool { offersDirect }
 
+    /// What the direct leg throws in place of a result.
+    var directError: Error?
+
     func measureDirect(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult {
         directModes.append(mode)
         duringDirect?()
+        if let directError { throw directError }
         return directResult
     }
 

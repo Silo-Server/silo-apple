@@ -2151,28 +2151,47 @@ final class DirectConnectionsPlanTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(naps, 2, "it waited for the path")
     }
 
-    /// `not_ready` with the path up, or any other refusal: nothing is
-    /// measured another way in its place.
+    /// `not_ready`, still so once the path was waited for: there is no
+    /// direct path, and nothing is measured another way in its place.
     func testADirectProbeWithNoPathIsUnavailable() async {
         engine.publish(directStatus(5))
         await settled({ self.coordinator.status?.generation == 5 }, "the status is read")
-        for refusals in [[notReady, notReady], [SiloDirectError.native(#"{"code":"internal"}"#)]] {
-            engine.probeErrors = refusals
-            do {
-                _ = try await coordinator.openSpeedProbe(bytes: 500_000_000)
-                XCTFail("expected the probe to be unavailable")
-            } catch {
-                XCTAssertTrue(error is DirectSpeedTestUnavailable, "\(error)")
-            }
-            XCTAssertTrue(engine.probeErrors.isEmpty, "every refusal was met")
-        }
-        session = nil
+        engine.probeErrors = [notReady, notReady]
         do {
             _ = try await coordinator.openSpeedProbe(bytes: 500_000_000)
-            XCTFail("expected no probe without a token")
+            XCTFail("expected the probe to be unavailable")
         } catch {
             XCTAssertTrue(error is DirectSpeedTestUnavailable, "\(error)")
         }
+        XCTAssertTrue(engine.probeErrors.isEmpty, "every refusal was met")
+    }
+
+    /// A probe that could not be asked for never got as far as having or
+    /// lacking a path: another refusal of the bundle's, no token to
+    /// authorize the download with, a client that is closed.
+    func testADirectProbeThatCouldNotBeAskedForSaysNothingOfThePath() async {
+        engine.publish(directStatus(5))
+        await settled({ self.coordinator.status?.generation == 5 }, "the status is read")
+        func notStarted(_ why: String, file: StaticString = #filePath, line: UInt = #line) async {
+            do {
+                _ = try await coordinator.openSpeedProbe(bytes: 500_000_000)
+                XCTFail("expected no probe: \(why)", file: file, line: line)
+            } catch {
+                XCTAssertTrue(error is DirectSpeedTestNotStarted, "\(why): \(error)", file: file, line: line)
+            }
+        }
+        for code in ["internal", "closed", "stale", "invalid_argument"] {
+            engine.probeErrors = [SiloDirectError.native(#"{"code":"\#(code)"}"#)]
+            await notStarted(code)
+            XCTAssertTrue(engine.probeErrors.isEmpty, "the refusal was met")
+        }
+        let asked = engine.calls.filter { $0.hasPrefix("probe") }.count
+        session = nil
+        await notStarted("no token")
+        session = auth()
+        await coordinator.close()
+        await notStarted("a closed client")
+        XCTAssertEqual(engine.calls.filter { $0.hasPrefix("probe") }.count, asked, "neither reached the bundle")
     }
 
     func testEveryFinishedSpeedTestIsGivenToTheEngine() async {

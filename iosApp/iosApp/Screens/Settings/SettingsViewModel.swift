@@ -567,6 +567,7 @@ final class SettingsViewModel {
     /// with `connection_speed_v1`, the Connection group.
     @MainActor
     func loadPlaybackConnection() async {
+        clearStaleDirectRetry(for: BandwidthProbeScheduler.shared.connectionRevision)
         learnedLimitResetError = nil
         // Only the latest read publishes: a cancelled one, or one a newer
         // read overtook, changes nothing.
@@ -663,6 +664,7 @@ final class SettingsViewModel {
     /// in N seconds" clears itself once the N seconds have passed.
     private(set) var connectionSpeedMessage: LocalizedStringResource?
     @ObservationIgnored private var connectionSpeedMessageExpiry: Task<Void, Never>?
+    @ObservationIgnored private var directRetryRevision: UInt64?
     /// When the measurement the server didn't save was taken. Settings keeps
     /// showing the server's reading rather than that one.
     @ObservationIgnored private var unsavedMeasurementAt: Date?
@@ -759,18 +761,31 @@ final class SettingsViewModel {
     /// connection again for the server's budget.
     @MainActor
     func testConnectionSpeed() async {
+        await testConnectionSpeed(using: .shared, reload: loadPlaybackConnection)
+    }
+
+    @MainActor
+    func testConnectionSpeed(using scheduler: BandwidthProbeScheduler, reload: () async -> Void) async {
         guard !isTestingConnectionSpeed else { return }
         isTestingConnectionSpeed = true
         setConnectionSpeedMessage(nil)
         defer { isTestingConnectionSpeed = false }
-        switch await BandwidthProbeScheduler.shared.runNow() {
+        switch await scheduler.runNow() {
         case .measured:
             unsavedMeasurementAt = nil
-            await loadPlaybackConnection()
+            // The direct leg alone was refused: the Direct line keeps its
+            // earlier reading, and this says why it did not move.
+            if let remaining = scheduler.directRetryAfterSeconds,
+               let seconds = Int(exactly: remaining.rounded(.up)) {
+                // Round up only for the label. Expire at the original deadline.
+                setConnectionSpeedMessage(Self.tryAgainMessage(seconds: seconds), for: .seconds(remaining))
+                directRetryRevision = scheduler.connectionRevision
+            }
+            await reload()
         case .notSaved(let measurement):
             unsavedMeasurementAt = measurement.reading.measuredAt
             setConnectionSpeedMessage(Self.speedTestNotSavedMessage)
-            await loadPlaybackConnection()
+            await reload()
         case .rateLimited(let seconds):
             setConnectionSpeedMessage(Self.tryAgainMessage(seconds: seconds), for: .seconds(seconds))
         case .playbackActive:
@@ -788,17 +803,27 @@ final class SettingsViewModel {
         .settingsConnectionRetry(seconds)
     }
 
+    /// The same connection reloads after each successful measurement. Only
+    /// a different connection invalidates the message about its Direct row.
+    @MainActor
+    func clearStaleDirectRetry(for revision: UInt64) {
+        guard let directRetryRevision, directRetryRevision != revision else { return }
+        setConnectionSpeedMessage(nil)
+    }
+
     /// Shows `message`, for `lifetime` when one is given.
     @MainActor
     private func setConnectionSpeedMessage(_ message: LocalizedStringResource?, for lifetime: Duration? = nil) {
         connectionSpeedMessageExpiry?.cancel()
         connectionSpeedMessageExpiry = nil
+        directRetryRevision = nil
         connectionSpeedMessage = message
         guard let lifetime else { return }
+        let deadline = ContinuousClock.now.advanced(by: lifetime)
         connectionSpeedMessageExpiry = Task { [weak self] in
-            try? await Task.sleep(for: lifetime)
+            try? await Task.sleep(until: deadline, clock: .continuous)
             guard !Task.isCancelled else { return }
-            self?.connectionSpeedMessage = nil
+            self?.setConnectionSpeedMessage(nil)
         }
     }
 

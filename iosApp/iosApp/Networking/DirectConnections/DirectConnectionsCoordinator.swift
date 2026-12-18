@@ -960,7 +960,8 @@ final class DirectConnectionsCoordinator {
     /// (contract v1, step 10). It serves one GET, on which the gateway sends
     /// the account's token and the device ID, and stops working 10 s after
     /// this call. Throws ``DirectSpeedTestUnavailable`` when no direct path
-    /// is ready, which is always so while the Local route is in use.
+    /// is ready, which is always so while the Local route is in use, and
+    /// ``DirectSpeedTestNotStarted`` when the probe could not be asked for.
     ///
     /// The engine waits for a path itself, and from a parked engine that
     /// wait has ended a moment before the path came up. So after a first
@@ -974,16 +975,21 @@ final class DirectConnectionsCoordinator {
                 return try await openProbe(bytes: bytes)
             }
         } catch let error as SiloDirectError {
-            // Any refusal of the engine's is no direct path to measure.
-            Self.logger.info("direct speed test unavailable: \(Self.describe(error), privacy: .public)")
-            throw DirectSpeedTestUnavailable()
+            // Only `not_ready` says there is no direct path (contract v1,
+            // step 10). Any other refusal says nothing of one, and neither
+            // does a client that closed while the path was waited for.
+            let foundNoPath = error.code == .notReady && !isClosed && !isEnding
+            Self.logger.info(
+                "direct speed test \(foundNoPath ? "unavailable" : "not started", privacy: .public): \(Self.describe(error), privacy: .public)")
+            if foundNoPath { throw DirectSpeedTestUnavailable() }
+            throw DirectSpeedTestNotStarted()
         }
     }
 
     /// One `OpenProbe`, with the account's token as it is now.
     private func openProbe(bytes: Int) async throws -> URL {
         guard !isClosed, !isEnding, let bearer = await currentAuth()?.accessToken, !bearer.isEmpty else {
-            throw DirectSpeedTestUnavailable()
+            throw DirectSpeedTestNotStarted()
         }
         return try await engine.openProbe(
             sizeBytes: Int64(bytes), authorization: MediaAuthorization(bearer: bearer)).url
