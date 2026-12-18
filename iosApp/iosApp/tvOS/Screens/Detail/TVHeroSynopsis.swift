@@ -1,36 +1,83 @@
 #if os(tvOS)
 import SwiftUI
 
-/// The hero's overview, clamped to three lines. Deliberately not focusable:
-/// as a focus stop it caught Up presses from the season row and action row,
-/// and expanding it was rarely used.
-///
-/// An on-view translation status ("Translating…" / "Translated by AI") is
-/// drawn as the last line of the same block, in place of the third line of
-/// text, so it fits the Series hero's fixed synopsis slot and moves nothing
-/// below it. The original text dims while a translation runs.
+/// A description that fits is just text. A clipped one is a native focus
+/// target above the actions, with the same footprint in either focus state.
 struct TVHeroSynopsis: View {
     let overview: String
-    var status: DescriptionTranslationStatus? = nil
-    /// Lines of text, counting the status line. The Series hero gives one
-    /// up to a multi-episode video's episode tabs.
+    var status: DescriptionTranslationStatus?
     var maxLines = 3
+    var reader: (() -> TVDescriptionView)?
+
+    @FocusState private var focused: Bool
+    @State private var reading = false
+
+    private var lines: Int { max(1, maxLines - (status == nil ? 0 : 1)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(overview)
-                .font(.system(size: 26, weight: .regular))
-                .foregroundColor(.white.opacity(0.92))
-                .lineSpacing(4)
-                .lineLimit(max(1, status == nil ? maxLines : maxLines - 1))
-                .fixedSize(horizontal: false, vertical: true)
-                .opacity(status == .translating ? 0.5 : 1)
+            if let reader {
+                // The clamped label sets the available height. Measuring just
+                // one more line detects overflow even for very long overviews.
+                text(lines).hidden().overlay(alignment: .topLeading) {
+                    ViewThatFits(in: .vertical) {
+                        text(lines + 1)
+                        expandButton
+                    }
+                }
+                .fullScreenCover(isPresented: $reading, onDismiss: { focused = true }, content: reader)
+            } else {
+                text(lines)
+            }
             if let status {
                 DescriptionTranslationStatusLabel(status: status, fontSize: 21)
             }
         }
         .frame(maxWidth: TVDetailLayout.heroContentWidth, alignment: .leading)
         .animation(.easeInOut(duration: 0.2), value: status)
+    }
+
+    private func text(_ limit: Int) -> some View {
+        Text(overview)
+            .font(.system(size: 26))
+            .foregroundStyle(focused ? Color.black : .white.opacity(0.92))
+            .lineSpacing(4)
+            .lineLimit(limit)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .opacity(status == .translating ? 0.5 : 1)
+    }
+
+    private var expandButton: some View {
+        Button { reading = true } label: {
+            HStack(spacing: 18) {
+                text(lines)
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 21, weight: .bold))
+                    .foregroundStyle(focused ? Color.black : .white.opacity(0.75))
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(SynopsisButtonStyle(focused: focused))
+        .focused($focused)
+        .accessibilityHint(Text(.detailOverviewMore))
+    }
+}
+
+private struct SynopsisButtonStyle: ButtonStyle {
+    let focused: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 16)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(focused ? Color.white : .clear)
+                    .padding(.vertical, -6)
+            }
+            .scaleEffect(configuration.isPressed ? 0.99 : 1)
+            .focusEffectDisabled()
     }
 }
 #endif

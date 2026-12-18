@@ -106,9 +106,7 @@ struct TVSeriesDetailView: View {
     var synopsisStatus: DescriptionTranslationStatus? = nil
     /// True while the selected season's episode descriptions are translating.
     var isTranslatingEpisodes = false
-    /// Translate Description in the More menu; nil hides it. A More-menu
-    /// item keeps the action reachable without adding a focus stop to the
-    /// hero, whose synopsis is deliberately not focusable.
+    /// Translate Description in the More menu; nil hides it.
     var onTranslateDescription: (() -> Void)? = nil
     /// The viewer's rating of the series (never of an episode), 1...10, nil
     /// when unrated.
@@ -243,7 +241,11 @@ struct TVSeriesDetailView: View {
     // MARK: - Fixed series hero
 
     private var heroView: some View {
-        TVDetailHero(
+        let episode = heroEpisodeDescription
+        let stack = gapStackDescription
+        let overview = stack ?? episode?.inlineText ?? detail.overview
+        let status = episode == nil && heroGap == nil ? synopsisStatus : episode?.status
+        return TVDetailHero(
             // Show and Season browsing share one title identity. Episode
             // focus changes the bounded synopsis/metadata only, never the
             // logo or title block that determines the page geometry.
@@ -259,8 +261,15 @@ struct TVSeriesDetailView: View {
             sourceTokens: heroSourceTokens,
             ratingChip: DetailHeroMetadata.contentRatingChip(from: detail),
             overlayData: OverlayData.from(detail),
-            overview: heroOverview,
-            synopsisStatus: heroSynopsisStatus,
+            overview: overview,
+            synopsisStatus: status,
+            descriptionReader: stack == nil && (episode == nil || episode?.overview != nil) ? {
+                TVDescriptionView(
+                    detail: detail, status: synopsisStatus,
+                    runtime: episode?.runtime, episode: episode
+                )
+            } : nil,
+            isRatingEditing: isRatingEditing,
             factsLine: heroFactsLine,
             ratings: heroRatings,
             // The series' rating, also while an episode's facts are shown.
@@ -298,9 +307,7 @@ struct TVSeriesDetailView: View {
             metadataReservedHeight: 36,
             // Fits three 26-point synopsis lines plus line spacing.
             synopsisReservedHeight: 112,
-            // The rating editor must stay the only enabled control while it
-            // edits; an enabled tab above it would take focus and cancel the draft.
-            synopsisAccessory: heroPartTabs.map { AnyView($0.disabled(isRatingEditing)) },
+            synopsisAccessory: heroPartTabs.map { AnyView($0) },
             creditReservedHeight: 28,
             actionSpacing: 4,
             extendsBackdropFadeBelowHero: true,
@@ -314,7 +321,7 @@ struct TVSeriesDetailView: View {
     // MARK: - Multi-episode video
 
     /// The episodes a multi-episode video plays, when their descriptions
-    /// differ: the hero then offers a tab per episode under the synopsis.
+    /// differ. The hero shows one tab per episode above the synopsis.
     private var heroParts: [EpisodePart]? {
         displayedEpisode?.tabbedParts
     }
@@ -325,8 +332,7 @@ struct TVSeriesDetailView: View {
     }
 
     /// "E4", "E5". Moving focus onto a tab selects it, so the synopsis
-    /// follows focus like the episode row does; Up and Down reach the
-    /// action row as usual.
+    /// follows focus like the episode row does.
     private var heroPartTabs: TVHeroEpisodePartTabs? {
         guard heroGap == nil, let parts = heroParts, let selected = heroSelectedPart else { return nil }
         return TVHeroEpisodePartTabs(
@@ -345,72 +351,28 @@ struct TVSeriesDetailView: View {
         )
     }
 
-    /// The episode text the hero shows. The season's episode rows are what
-    /// an on-view translation refreshes, so they win over the focused
-    /// episode's playback detail, which is read once per focus.
-    ///
-    /// Spoiler protection keeps the episode title and drops its description
-    /// (the Series overview is never hidden). The playback detail may be a
-    /// cached copy; the refreshed episode list can know the episode has
-    /// started, so either source can reveal it.
-    private var heroEpisodeOverview: (text: String, machineTranslatedFields: [String]?)? {
+    /// Resolve the text once so the reader respects the same tab, translation
+    /// and spoiler policy as the preview. A gap has no playback detail.
+    private var heroEpisodeDescription: TVDescriptionEpisode? {
+        if let heroGap {
+            guard case .gap(let gap) = heroGap else { return nil }
+            return TVDescriptionEpisode(
+                episode: gap.episode,
+                hidesOverview: EpisodeSpoilerPreferences.shared.gapCardSettings.hidesOverviews,
+                locale: locale
+            )
+        }
+        guard let episode = displayedEpisode else { return nil }
         let spoilers = EpisodeSpoilerPreferences.shared.settings
-        let hidesOverview = [matchingPlaybackDetail?.userData, displayedEpisode?.userData]
+        // Either source can know the episode has started before the other.
+        let hidesOverview = [matchingPlaybackDetail?.userData, episode.userData]
             .allSatisfy { spoilers.hidesOverview(for: EpisodeWatchState($0)) }
-        if hidesOverview { return nil }
-        if let part = heroSelectedPart, part.contentId != displayedEpisode?.contentId {
-            // A later episode's tab: its description arrives with the row.
-            guard let overview = part.overview, !overview.isEmpty else { return nil }
-            return (overview, part.machineTranslatedFields)
-        }
-        if let episode = displayedEpisode, let overview = episode.overview, !overview.isEmpty {
-            return (overview, episode.machineTranslatedFields)
-        }
-        if let detail = matchingPlaybackDetail, let overview = detail.overview, !overview.isEmpty {
-            return (overview, detail.machineTranslatedFields)
-        }
-        return nil
-    }
-
-    private var heroSynopsisStatus: DescriptionTranslationStatus? {
-        if heroGap != nil { return nil }
-        guard displayedEpisode != nil else { return synopsisStatus }
-        guard let overview = heroEpisodeOverview else { return nil }
-        // A pending translation is known for the row's own (first episode's)
-        // description; a later episode's tab carries only its AI marker.
-        let showsLaterPart = heroSelectedPart.map { $0.contentId != displayedEpisode?.contentId } ?? false
-        return .resolve(
-            translating: !showsLaterPart && isTranslatingEpisodes
-                && displayedEpisode?.pendingTranslationLanguage?.isEmpty == false,
-            machineTranslatedFields: overview.machineTranslatedFields
+        return TVDescriptionEpisode(
+            episode: episode, part: heroSelectedPart,
+            playback: matchingPlaybackDetail, catalog: matchingCatalogDetail,
+            version: effectiveNextUpVersion, translating: isTranslatingEpisodes,
+            hidesOverview: hidesOverview, locale: locale
         )
-    }
-
-    private var heroOverview: String? {
-        if let heroGap { return gapHeroOverview(heroGap) }
-        guard displayedEpisode != nil else { return detail.overview }
-        // A multi-episode video with tabs names the chosen tab's episode;
-        // without tabs it shows its first episode's title, as a single
-        // episode does, playback detail's title first. That detail describes
-        // the first episode, so an untitled later tab reads "Episode 5".
-        let partTitle = heroSelectedPart.map { $0.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-        let laterPart = heroSelectedPart.flatMap { $0.contentId == displayedEpisode?.contentId ? nil : $0 }
-        let episodeTitle = partTitle.flatMap { $0.isEmpty ? nil : $0 }
-            ?? laterPart.map { AppLanguage.string(.detailEpisode(LocaleFormat.integer($0.episodeNumber, locale: locale)), locale: locale) }
-            ?? matchingPlaybackDetail?.title
-            ?? displayedEpisode?.title
-            ?? displayedEpisode.map { AppLanguage.string(.detailEpisode(LocaleFormat.integer($0.episodeNumber, locale: locale)), locale: locale) }
-        let overview = heroEpisodeOverview?.text
-        switch (episodeTitle, overview) {
-        case let (.some(title), .some(line)) where !title.isEmpty && !line.isEmpty:
-            return "\(title) · \(line)"
-        case let (.some(title), _):
-            return title
-        case let (_, .some(line)):
-            return line
-        default:
-            return nil
-        }
     }
 
     private var heroSourceTokens: [String] {
@@ -574,21 +536,11 @@ struct TVSeriesDetailView: View {
         focusedGapId.flatMap { gapEntries[$0] }
     }
 
-    private func gapHeroOverview(_ entry: EpisodeGapEntry) -> String? {
-        switch entry {
-        case .gap(let gap):
-            let episode = gap.episode
-            let trimmed = episode.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let title = !trimmed.isEmpty
-                ? trimmed
-                : heroEpisodeName(episode.episodeNumber)
-            // Spoiler protection keeps the title and drops the description;
-            // a missing or upcoming episode is always unwatched.
-            guard !EpisodeSpoilerPreferences.shared.gapCardSettings.hidesOverviews,
-                  let overview = episode.overview, !overview.isEmpty else { return title }
-            return "\(AppLanguage.isolated(title)) · \(overview)"
+    private var gapStackDescription: String? {
+        switch heroGap {
         case .stack(let stack), .fold(let stack):
             return "\(stack.countText(locale: locale)) · \(stack.airedText(locale: locale))"
+        default: return nil
         }
     }
 
@@ -1972,7 +1924,7 @@ private struct TVSeriesModeTabStyle: ButtonStyle {
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: isSelected)
     }
 }
-/// A multi-episode video's episode tabs in the Series hero, under its
+/// A multi-episode video's episode tabs in the Series hero, above its
 /// synopsis. Focus selects: the hero shows the focused tab's episode.
 struct TVHeroEpisodePartTabs: View {
     let parts: [EpisodePart]

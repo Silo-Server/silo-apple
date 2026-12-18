@@ -677,10 +677,9 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
         .onPreferenceChange(TVDisabledDetailActionsKey.self) { actions in
             disabledActions = actions
         }
-        // Attaching the handler consumes Up at this hard top boundary of a
-        // pushed detail page, keeping focus on the action row; Up must never
-        // behave like Back/Menu or pop the page to the root. While the star
-        // button edits, it is also where Left and Right change the draft.
+        // Native Up reaches the description or episode tabs when available.
+        // Consume unhandled moves at the page boundary. While the star button
+        // edits, Left and Right change the draft.
         .onMoveCommand { direction in
             guard ratingEditor.isEditing else { return }
             switch direction {
