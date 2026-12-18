@@ -633,6 +633,27 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertNil(scheduler.directReading)
     }
 
+    /// A leg that playback cut short did not run either. The line stays as
+    /// the last leg that ran left it, and takes nothing from the one cut.
+    func testADirectLegCutShortByPlaybackLeavesTheLineAsItWas() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .unavailable(status: 0)
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+
+        let player = NSObject()
+        server.directResult = .measured(
+            .init(kbps: 80_000, lowerBound: false, bytes: 30_000_000, durationMs: 3_000), receipt: "direct-receipt")
+        server.duringDirect = { [unowned self] in self.scheduler.playbackStarting(by: player) }
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .regular], "nothing is recorded for the leg cut short")
+        scheduler.playbackEnded(by: player)
+    }
+
     /// With no earlier reading there is still none, and no missing path.
     func testARateLimitedFirstDirectLegLeavesNoReading() async {
         server.automatic = false

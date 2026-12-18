@@ -1087,9 +1087,12 @@ final class BandwidthProbeScheduler {
     /// server with its receipt, which files it under the direct connection,
     /// and to the Direct connections client. It never changes the test's
     /// outcome, which is the regular path's.
+    ///
+    /// Settings shows what the last leg that ran found. A leg the server's
+    /// rate limit refused did not run, and neither did one that was
+    /// cancelled: both leave ``directReading`` and
+    /// ``directSpeedUnavailable`` as they were.
     private func measureDirect(_ run: Run, target: BandwidthProbeTarget, transport: String) async {
-        let wasUnavailable = directSpeedUnavailable
-        directSpeedUnavailable = false
         let measuredOn = network
         let measuredOver = currentConnection
         let measuredFor = session
@@ -1100,10 +1103,16 @@ final class BandwidthProbeScheduler {
         } catch {
             if !(error is CancellationError) {
                 Self.logger.notice("direct speed test failed: \(BandwidthProbeDownload.describe(error), privacy: .public)")
+                // The leg ran and failed, which is no missing path.
+                if run.cancelledFor == nil { directSpeedUnavailable = false }
             }
             return
         }
         guard run.cancelledFor == nil else { return }
+        // Whatever a leg that ran found, it replaces an earlier "Direct
+        // unavailable"; only one that found no path sets it again below.
+        let ran = if case .rateLimited = result { false } else { true }
+        if ran { directSpeedUnavailable = false }
         switch result {
         case .measured(let rate, let receipt, let networkProtocol):
             guard (BandwidthProbe.minKbps...BandwidthProbe.maxKbps).contains(rate.kbps),
@@ -1142,11 +1151,6 @@ final class BandwidthProbeScheduler {
             Self.logger.notice("direct speed test rate limited: retry after \(seconds, privacy: .public) s")
             rateLimits[target.serverId] = clock.now.addingTimeInterval(TimeInterval(seconds))
             directRetryAfterSeconds = seconds
-            // A leg the server refused did not run. What the last leg that
-            // ran found still stands, a missing path included.
-            if session == measuredFor, currentConnection == measuredOver {
-                directSpeedUnavailable = wasUnavailable
-            }
         case .tooLittleData:
             Self.logger.notice("direct speed test measured nothing")
         case .networkError(let reason):
