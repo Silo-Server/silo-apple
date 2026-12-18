@@ -4,8 +4,9 @@ import PhotosUI
 import ImageIO
 #endif
 
-enum ProfileSaveResult {
+enum ProfileSaveResult: Equatable {
     case reload
+    case unconfirmedAccess
     case updated(UserProfile)
     case deleted
 }
@@ -124,7 +125,7 @@ struct ProfileEditorView: View {
                 formError = nil
                 // The server may already have the profile: close the form so
                 // the refreshed list shows whether it exists before any retry.
-                if err.closesForm { onSaved(.reload) }
+                if let result = err.resultOnDismiss { onSaved(result) }
             }
         } message: { err in
             Text(err.message)
@@ -713,6 +714,7 @@ struct ProfileEditorView: View {
         let api = SiloAPI.shared.apiV2Client
         var saved: APIv2Profile?
         var uploaded = false
+        var changingAccess = deleting
         do {
             if deleting {
                 try await api.deleteHouseholdProfile(edit)
@@ -731,6 +733,7 @@ struct ProfileEditorView: View {
                     uploaded = true
                 }
                 if let patch {
+                    changingAccess = patch.pin != .unchanged
                     saved = try await api.saveHouseholdProfile(edit, patch: patch)
                 }
             }
@@ -747,10 +750,11 @@ struct ProfileEditorView: View {
             case .unconfirmed, .ownerChanged:
                 let message: LocalizedStringResource = uploaded ? .profilesEditPhotoUnconfirmed : .profilesEditUnconfirmed
                 formError = CreateProfileFailure(title: AppLanguage.string(.profilesEditTitle),
-                                                 message: AppLanguage.string(message), closesForm: true)
+                                                 message: AppLanguage.string(message),
+                                                 resultOnDismiss: changingAccess ? .unconfirmedAccess : .reload)
             case .definite where uploaded:
                 formError = CreateProfileFailure(title: title, message: AppLanguage.string(.profilesEditPhotoOnly),
-                                                 closesForm: true)
+                                                 resultOnDismiss: .reload)
             case .definite:
                 formError = CreateProfileFailure(title: title, message: CreateProfileFailure(error).message)
             }
@@ -1154,13 +1158,12 @@ struct ProfileEditorView: View {
 struct CreateProfileFailure: Equatable {
     let title: String
     let message: String
-    /// Close the form and reload the profile list when the alert is dismissed.
-    let closesForm: Bool
+    let resultOnDismiss: ProfileSaveResult?
 
-    init(title: String = AppLanguage.string(.newProfileErrorTitle), message: String, closesForm: Bool = false) {
+    init(title: String = AppLanguage.string(.newProfileErrorTitle), message: String, resultOnDismiss: ProfileSaveResult? = nil) {
         self.title = title
         self.message = message
-        self.closesForm = closesForm
+        self.resultOnDismiss = resultOnDismiss
     }
 
     init(_ error: Error) {
@@ -1169,7 +1172,7 @@ struct CreateProfileFailure: Equatable {
             self.init(
                 title: AppLanguage.string(.newProfileUnconfirmedTitle),
                 message: AppLanguage.string(.newProfileUnconfirmedBody),
-                closesForm: true
+                resultOnDismiss: .reload
             )
             return
         case .ownerChanged:
@@ -1178,7 +1181,7 @@ struct CreateProfileFailure: Equatable {
             self.init(
                 title: AppLanguage.string(.newProfileUnconfirmedTitle),
                 message: AppLanguage.string(.newProfileUnconfirmedOwnerChanged),
-                closesForm: true
+                resultOnDismiss: .reload
             )
             return
         case .definite:

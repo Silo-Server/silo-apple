@@ -79,6 +79,7 @@ struct ProfileAllowances: View {
     @State private var searchError: String?
     @State private var loaded = false
     @State private var busy = false
+    @State private var saving = false
     @State private var error: String?
 
     var body: some View {
@@ -134,20 +135,31 @@ struct ProfileAllowances: View {
                     } header: { Text(.webProfilesAllowedTitlesCollectionsHeading) }
                 }
                 #if os(tvOS)
-                Button(.commonDone) { dismiss() }
+                doneButton
                 #endif
             }
             .navigationTitle(.webProfilesAllowedTitlesHeading)
             #if !os(tvOS)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(.commonDone) { dismiss() }
+                    doneButton
                 }
             }
             #endif
         }
+        // The editor owns the manager session. Keep it until the write
+        // and its readback finish, but let people leave during ordinary reads.
+        .interactiveDismissDisabled(saving)
+        #if os(tvOS)
+        .onExitCommand { if !saving { dismiss() } }
+        #endif
         .task { await load() }
         .task(id: query) { await search() }
+    }
+
+    private var doneButton: some View {
+        Button(.commonDone) { if !saving { dismiss() } }
+            .disabled(saving)
     }
 
     private func titleLabel(_ item: BrowseItem) -> some View {
@@ -218,7 +230,9 @@ struct ProfileAllowances: View {
     private func change(_ kind: AllowanceKind, id: String, allow: Bool) {
         guard !busy else { return }
         busy = true
+        saving = true
         Task {
+            defer { saving = false }
             do {
                 try await api.setAllowance(edit, kind: kind, id: id, allow: allow)
                 busy = false

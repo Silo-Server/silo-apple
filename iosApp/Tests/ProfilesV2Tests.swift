@@ -502,6 +502,19 @@ final class ProfilesV2Tests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testStaleTileCannotStartSelectionAfterDeletionOrPINChange() {
+        let tile = UserProfile(id: "p", name: "Sam", avatarEmoji: nil, hasPin: false, isChild: false)
+        let locked = UserProfile(id: "p", name: "Sam", avatarEmoji: nil, hasPin: true, isChild: false)
+        let picker = ProfileSelectionViewModel()
+        picker.profiles = []
+        XCTAssertFalse(picker.beginSelection(tile))
+        picker.profiles = [locked]
+        XCTAssertFalse(picker.beginSelection(tile))
+        picker.profiles = [tile]
+        XCTAssertTrue(picker.beginSelection(tile))
+    }
+
     func testProfileWithoutAPINIsSelectedWithoutARequest() async throws {
         let api = try await api()
         let token = try await api.verifyProfileSelection(profileId: "p-2", pin: nil)
@@ -583,7 +596,7 @@ final class ProfilesV2Tests: XCTestCase {
             errors: #"[{"location":"body.allowed_library_ids","code":"invalid","detail":"unknown library identifier: 9"}]"#))
         let failure = await createFailure(api)
         XCTAssertEqual(failure.message, "unknown library identifier: 9")
-        XCTAssertFalse(failure.closesForm)
+        XCTAssertNil(failure.resultOnDismiss)
     }
 
     func testCreateThatNeverConnectedIsADefiniteFailure() async throws {
@@ -591,7 +604,7 @@ final class ProfilesV2Tests: XCTestCase {
         stub.fail(.cannotConnectToHost)
         let failure = await createFailure(api)
         XCTAssertEqual(failure.title, "Couldn't Create Profile")
-        XCTAssertFalse(failure.closesForm)
+        XCTAssertNil(failure.resultOnDismiss)
     }
 
     /// Sent without an answer: the profile may exist, so the form is closed
@@ -601,7 +614,7 @@ final class ProfilesV2Tests: XCTestCase {
         stub.fail(.networkConnectionLost)
         let failure = await createFailure(api)
         XCTAssertEqual(failure.title, "Profile May Have Been Created")
-        XCTAssertTrue(failure.closesForm)
+        XCTAssertEqual(failure.resultOnDismiss, .reload)
         XCTAssertEqual(stub.requests.count, 1)
     }
 
@@ -619,7 +632,7 @@ final class ProfilesV2Tests: XCTestCase {
 
         let failure = await create.value
         XCTAssertEqual(failure.title, "Profile May Have Been Created")
-        XCTAssertTrue(failure.closesForm)
+        XCTAssertEqual(failure.resultOnDismiss, .reload)
         XCTAssertEqual(stub.requests.count, 1)
     }
 
@@ -628,7 +641,7 @@ final class ProfilesV2Tests: XCTestCase {
     func testCreateAnsweredWithAnUnexpectedSuccessStatusClosesTheForm() {
         let failure = CreateProfileFailure(APIv2Error.httpStatus(200))
         XCTAssertEqual(failure.title, "Profile May Have Been Created")
-        XCTAssertTrue(failure.closesForm)
+        XCTAssertEqual(failure.resultOnDismiss, .reload)
         XCTAssertEqual(MutationDelivery(APIv2Error.httpStatus(204)), .unconfirmed)
         XCTAssertEqual(MutationDelivery(APIv2Error.httpStatus(500)), .definite)
     }
