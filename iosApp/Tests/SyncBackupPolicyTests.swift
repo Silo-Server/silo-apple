@@ -129,14 +129,24 @@ final class SyncBackupPolicyTests: XCTestCase {
         }
         let restarted = try SyncStore(vault: JSONDecoder().decode(SyncVault.self, from: saved), persist: { _ in })
         XCTAssertEqual(restarted.pendingPasskeyRemovals.map(\.id), ["s/two"])
+        XCTAssertTrue(restarted.canTurnOffSync)
+        XCTAssertFalse(restarted.canDeleteSync)
+        XCTAssertTrue(restarted.attention.contains { $0.id == "passkey/s/two" && $0.note != nil })
+        var authorized = try XCTUnwrap(restarted.vault)
+        authorized.sessionEpochs = ["s/two": UUID()]
+        try restarted.save(authorized)
         XCTAssertFalse(restarted.canTurnOffSync)
-        XCTAssertTrue(restarted.attention.contains { $0.id == "passkey/s/two" })
         try await restarted.settlePasskeyRetirements { member, writes in
             XCTAssertEqual(member.id, "s/two")
             let expected = try SyncPasskeyApproval.Binding(member, credential: Data(syncEncoded: credential.id))
             XCTAssertEqual(writes.first?["tag"] as? String, expected.tag)
+            var concurrent = try XCTUnwrap(restarted.vault)
+            concurrent.pendingAdminCredential = "another-registration"
+            try restarted.save(concurrent)
         }
+        XCTAssertEqual(restarted.vault?.pendingAdminCredential, "another-registration")
         XCTAssertTrue(restarted.pendingPasskeyRemovals.isEmpty)
+        XCTAssertTrue(restarted.canDeleteSync)
         XCTAssertTrue(restarted.canTurnOffSync)
         // A lost rekey reply is recovered from the next authenticated read.
         try state.adopt(XCTUnwrap(restarted.vault).list, remote: restarted.vault?.remote)

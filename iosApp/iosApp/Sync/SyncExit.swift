@@ -16,6 +16,12 @@ extension SyncStore {
         enabled && !hasRetryableSyncWork && pendingAppRemovals.isEmpty && vault?.pendingRecovery == nil
     }
 
+    // A different personal device can finish the server work if this
+    // installation has no session. Deleting the whole record ends that route.
+    var canDeleteSync: Bool {
+        canTurnOffSync && vault?.passkeyRetirements?.isEmpty != false
+    }
+
     func turnOffHere() throws {
         guard canTurnOffSync, var state = vault, let remote = state.remote else { throw SyncFailure.changed }
         var list = try state.list
@@ -157,7 +163,7 @@ struct SyncDeleteReview: Identifiable, Equatable {
 
     @MainActor init?(store: SyncStore) {
         guard let state = store.vault, let remote = state.remote, state.uncertainDelete == nil,
-              state.pendingRecovery == nil, store.canTurnOffSync else { return nil }
+              state.pendingRecovery == nil, store.canDeleteSync else { return nil }
         id = remote.record
         version = remote.version
         service = remote.store

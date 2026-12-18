@@ -279,7 +279,8 @@ final class SyncStore {
     var hasRetryableSyncWork: Bool {
         if hasUnpublishedChanges || hasRetryableRemovalWork { return true }
         guard let state = vault, let remote = state.remote, state.uncertainDelete == nil else { return false }
-        if state.skippedOpeners?.isEmpty == false || !pendingNotices.isEmpty || state.passkeyRetirements?.isEmpty == false { return true }
+        if state.skippedOpeners?.isEmpty == false || !pendingNotices.isEmpty { return true }
+        if state.passkeyRetirements?.contains(where: { state.sessionEpochs?[$0.accountID] != nil }) == true { return true }
         if state.tvOffers?.values.contains(where: { !$0.delivered || $0.expiry <= Date() || !$0.matchesApproval }) == true { return true }
         func belongsToRecord(_ data: Data) -> Bool {
             guard let draft = try? data.syncObject else { return false }
@@ -627,14 +628,15 @@ final class SyncStore {
             list["servers"] = servers
         }
         guard expectedVersion == nil || expectedVersion == remote.version,
-              canTurnOffSync else { throw SyncFailure.changed }
+              canDeleteSync else { throw SyncFailure.changed }
         if state.uncertainDelete != nil {
             try await refresh(force: true)
             throw SyncFailure.changed
         }
-        let reviewed = vaultRevision
-        try await revokePasskeyApprovalsForDelete(state)
-        guard reviewed == vaultRevision, canTurnOffSync else { throw SyncFailure.changed }
+        var reviewed = vaultRevision
+        try await revokePasskeyApprovalsForDelete(state, revision: &reviewed)
+        guard reviewed == vaultRevision, canDeleteSync, let current = vault else { throw SyncFailure.changed }
+        state = current
         passkeyApproval = nil
         // Persist the uncertainty before dispatch. A lost 204 and a device
         // losing access both look like a 404. Neither permits a blind retry.

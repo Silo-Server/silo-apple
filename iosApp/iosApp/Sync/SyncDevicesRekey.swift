@@ -245,11 +245,6 @@ extension SyncStore {
                 // A refresh sees the list but only the POST receipt names skipped openers.
                 try save(state)
             }
-            if retiresPasskey {
-                // The record and its outstanding server work are durable.
-                // An offline account cannot keep the missing opener usable.
-                try await settlePasskeyRetirements()
-            }
             if state.skippedOpeners == nil { return }
             removing = nil
             replacing = nil

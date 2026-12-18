@@ -366,9 +366,10 @@ extension SyncStore {
             reply = try await SyncSignIn.request(transport, server: server, purpose: purpose, person: person,
                                                  device: device, code: link?.code, retryingIntroduction: retry != nil,
                                                  approval: {
-                guard let synced, let passkeyApproval else { return nil }
+                guard let synced, synced.role == "admin" else { return nil }
                 let current = try enrollmentState(state, scope: synced.id)
-                return try passkeyApproval.signer(for: synced, in: current)
+                try rememberApprovalSupport(synced, in: current)
+                return try passkeyApproval?.signer(for: synced, in: current)
             }) {
                 guard let local, purpose == "enroll" else { return [:] }
                 guard transport.proof == .matched || transport.proof == .validated else { throw SyncFailure.identity }

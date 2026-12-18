@@ -533,7 +533,7 @@ struct SyncSettings: View {
 
     @ViewBuilder private var exitSections: some View {
         let access = SyncExitAccess(store: store)
-        if !store.canTurnOffSync {
+        if !store.canDeleteSync {
             Text(.siloSyncManageCleanup)
             SyncAttentionSection(store: store, retry: retry)
         }
@@ -550,7 +550,7 @@ struct SyncSettings: View {
             Button(.siloSyncStop) { stopping = true }
             Button(.siloSyncDelete, role: .destructive) { deletion = SyncDeleteReview(store: store) }
         } footer: { Text(.siloSyncManageDeleteScope) }
-        .disabled(!store.canTurnOffSync || store.vault?.uncertainDelete != nil)
+        .disabled(!store.canDeleteSync || store.vault?.uncertainDelete != nil)
     }
 
     private func exitActions(_ content: some View) -> some View {
@@ -913,7 +913,9 @@ struct SyncSettings: View {
                 .disabled(!router.canOpenSyncAccount)
                 if store.canRetryWithPasskey(account) {
                     SyncPasskeyRetryButtons { key in
-                        perform { try await store.retryWithPasskey(account, securityKey: key) }
+                        perform {
+                            if let failure = try await store.retryWithPasskey(account, securityKey: key) { throw failure }
+                        }
                     }
                     .disabled(!router.canOpenSyncAccount)
                 }

@@ -170,7 +170,13 @@ final class SyncPasskeyApprovalTests: XCTestCase {
         for status in [SyncRestoreResult.Status.pending, .manual, .denied, .connected, .offline, .approval] {
             state.restoration?[member.id] = .init(join: member.join, status: status)
             try store.save(state)
-            XCTAssertEqual(store.canRetryWithPasskey(member), status == .offline || status == .approval)
+            XCTAssertEqual(store.canRetryWithPasskey(member), status.canRetry)
+            if status == .pending {
+                store.activeRestore = Task {}
+                XCTAssertFalse(store.canRetryWithPasskey(member))
+                store.endRestore()
+                XCTAssertTrue(store.canRetryWithPasskey(member))
+            }
         }
         let remote = try XCTUnwrap(state.remote)
         store.recordRequest = { _, _, _, _ in XCTFail("Unusable prompt reached the store"); return [:] }
@@ -192,6 +198,21 @@ final class SyncPasskeyApprovalTests: XCTestCase {
         state.sessionEpochs = [member.id: UUID()]
         try store.save(state)
         XCTAssertFalse(store.canRetryWithPasskey(member))
+    }
+
+    @MainActor
+    func testRememberedApprovalSupportSurvivesAnInterruptedOperationAndIsScopedToOnePerson() throws {
+        let (state, member) = try restoring(.syncRandom())
+        var saved = Data()
+        let store = SyncStore(vault: state, persist: { saved = try JSONEncoder().encode($0) })
+        try store.rememberApprovalSupport(member, in: state)
+        var restored = try JSONDecoder().decode(SyncVault.self, from: saved)
+        let scope = try member.id + "/" + XCTUnwrap(member.personKeyID)
+        XCTAssertEqual(restored.approvalServers, [scope])
+        var list = try restored.list
+        list["servers"] = [SyncJSON]()
+        try restored.reconcilePasskeyApprovals(in: list, remote: restored.remote)
+        XCTAssertFalse(restored.approvalServers?.contains(scope) == true)
     }
 
     @MainActor

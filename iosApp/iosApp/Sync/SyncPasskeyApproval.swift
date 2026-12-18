@@ -255,18 +255,20 @@ extension SyncStore {
         guard let state = vault, state.remote != nil, state.uncertainDelete == nil,
               member.role == "admin", member.person != nil, state.sessionEpochs?[member.id] == nil,
               state.departures?[member.id] == nil, !state.registeredPasskeys.isEmpty,
-              let status = restoreStatus(for: member), status == .offline || status == .approval else { return false }
+              let status = restoreStatus(for: member), status.canRetry,
+              status != .pending || activeRestore == nil else { return false }
         return accounts.contains { $0.id == member.id && $0.join == member.join && $0.role == "admin" &&
             $0.personKeyID == member.personKeyID }
     }
 
     /// A retry opens the current device's authenticated copy. Posting to /open
     /// again would enroll another device. Verification here cannot bind a key.
+    @discardableResult
     func retryWithPasskey(_ member: SyncAccount, securityKey: Bool,
                           authenticate: @MainActor (String, Bool) async throws -> SyncPasskeys.Assertion = { base, key in
         let options = try await SyncTransport(base).request("POST", "/v1/open/options", body: [:])
         return try await SyncPasskeys(options, base: base, securityKey: key).assert()
-    }) async throws {
+    }) async throws -> SyncFailure? {
         guard canRetryWithPasskey(member), let remote = vault?.remote else { throw SyncFailure.changed }
         let retry = UUID()
         passkeyRetry = retry
@@ -293,7 +295,19 @@ extension SyncStore {
         try beginPasskeyApproval(record: remote.record, credential: credential.credentialID,
                                  secret: credential.secret, started: started, only: member.id)
         guard let state = vault, try passkeyApproval?.signer(for: member, in: state) != nil else { throw SyncFailure.changed }
-        try await introduce(member)
+        return try await introduce(member)
+    }
+
+    /// Called only after a server identity and its advertised suites have
+    /// been verified over authenticated TLS. Retain this even if a PIN
+    /// prompt is later dismissed or a registration reply is lost.
+    func rememberApprovalSupport(_ account: SyncAccount, in snapshot: SyncVault) throws {
+        guard let kid = account.personKeyID else { return }
+        let scope = account.id + "/" + kid
+        guard snapshot.approvalServers?.contains(scope) != true else { return }
+        var current = snapshot
+        current.approvalServers = (current.approvalServers ?? []).union([scope])
+        try save(current)
     }
 
     /// The opener has already been saved. A failed binding can be retried
@@ -309,50 +323,47 @@ extension SyncStore {
             $0.role == "admin" && $0.person != nil
         }
         var outstanding = Set(members.compactMap { member in member.personKeyID.map { member.id + "/" + $0 } })
-        var supported = snapshot.approvalServers ?? []
         // If the app closes or a profile challenge is dismissed, Verify
         // remains available for every registration we could not confirm.
         func remember() throws {
             guard var state = vault, state.remote?.record == record else { throw SyncFailure.changed }
             var pending = state.pendingPasskeyApprovals ?? [:]
             pending[credential.syncEncoded] = outstanding.isEmpty ? nil : outstanding
-            if pending != (state.pendingPasskeyApprovals ?? [:]) || supported != (state.approvalServers ?? []) {
+            if pending != (state.pendingPasskeyApprovals ?? [:]) {
                 state.pendingPasskeyApprovals = pending.isEmpty ? nil : pending
-                state.approvalServers = supported.isEmpty ? nil : supported
                 try save(state)
             }
         }
         try remember()
-        let revision = vaultRevision
+        var revision = vaultRevision
         for member in members {
             try Task.checkCancellation()
             let binding = try SyncPasskeyApproval.Binding(member, credential: credential)
             let commitment = try SyncPasskeyApproval.Signer(binding: binding, record: record, secret: secret).key.commitment
             do {
-                if try await updateApprovals(member, writes: [binding.body(key: commitment)], registering: true, revision: revision) {
-                    supported.insert(member.id + "/" + binding.personKeyID)
-                }
-                outstanding.remove(member.id + "/" + binding.personKeyID)
+                try await updateApprovals(member, writes: [binding.body(key: commitment)], registering: true, revision: &revision)
             } catch is CancellationError { throw CancellationError() }
             catch { continue }
+            guard revision == vaultRevision else { throw SyncFailure.changed }
+            outstanding.remove(member.id + "/" + binding.personKeyID)
+            try remember()
+            revision = vaultRevision
         }
         guard revision == vaultRevision else { throw SyncFailure.changed }
-        try remember()
         return outstanding.isEmpty
     }
 
-    func revokePasskeyApprovalsForDelete(_ snapshot: SyncVault) async throws {
+    func revokePasskeyApprovalsForDelete(_ snapshot: SyncVault, revision: inout UInt64) async throws {
         let passkeys = try snapshot.list.syncObjects("openers").filter { $0.mergeText("type") == "passkey" }
         guard !passkeys.isEmpty else { return }
         passkeyApproval = nil
-        let revision = vaultRevision
         let members = try SyncAccount.all(snapshot.list.syncObjects("servers"))
         for member in members where member.person != nil && member.role != "user" {
             let writes = try passkeys.map { opener in
                 let binding = try SyncPasskeyApproval.Binding(member, credential: opener.syncBytes("id"))
                 return binding.body(key: nil)
             }
-            _ = try await updateApprovals(member, writes: writes, registering: false, revision: revision)
+            try await updateApprovals(member, writes: writes, registering: false, revision: &revision)
             guard revision == vaultRevision else { throw SyncFailure.changed }
         }
     }
@@ -365,31 +376,38 @@ extension SyncStore {
     func settlePasskeyRetirements(
         send: (@MainActor (SyncAccount, [SyncJSON]) async throws -> Void)? = nil
     ) async throws {
+        guard let remote = vault?.remote else { return }
         for member in pendingPasskeyRemovals {
             try Task.checkCancellation()
-            guard var state = vault, state.uncertainDelete == nil, let work = state.passkeyRetirements else { return }
-            let revision = vaultRevision
+            guard let state = vault, state.uncertainDelete == nil, let work = state.passkeyRetirements,
+                  state.remote?.record == remote.record, state.remote?.token == remote.token,
+                  state.remote?.store == remote.store else { return }
+            var revision = vaultRevision
             let due = work.filter { $0.matches(member) }
             guard !due.isEmpty else { continue }
             let writes: [SyncJSON] = due.map { ["person_key_id": $0.personKeyID, "tag": $0.tag] }
             do {
                 if let send { try await send(member, writes) }
-                else { _ = try await updateApprovals(member, writes: writes, registering: false, revision: revision) }
+                else { try await updateApprovals(member, writes: writes, registering: false, revision: &revision) }
             } catch is CancellationError {
                 // A dismissed PIN prompt leaves the accepted store removal
                 // and every unfinished retirement available in Settings.
                 try Task.checkCancellation()
                 return
             } catch { continue }
-            guard vaultRevision == revision else { throw SyncFailure.changed }
-            let remaining = work.subtracting(due)
-            state.passkeyRetirements = remaining.isEmpty ? nil : remaining
-            try save(state)
+            // Keep concurrent edits and acknowledge only the exact work sent.
+            guard var current = vault, current.id == state.id, current.uncertainDelete == nil,
+                  current.remote?.record == remote.record, current.remote?.store == remote.store,
+                  current.remote?.token == remote.token, let latest = current.passkeyRetirements else { return }
+            let remaining = latest.subtracting(due)
+            if remaining == latest { continue }
+            current.passkeyRetirements = remaining.isEmpty ? nil : remaining
+            try save(current)
         }
     }
 
     private func updateApprovals(_ account: SyncAccount, writes: [SyncJSON], registering: Bool,
-                                 revision: UInt64) async throws -> Bool {
+                                 revision: inout UInt64) async throws {
         try Task.checkCancellation()
         guard vaultRevision == revision, let state = vault, state.unverified?[account.id] != account.join,
               let kid = account.personKeyID, state.departures?[account.id] == nil
@@ -400,6 +418,11 @@ extension SyncStore {
             let capability = try await server.request("GET", "/api/v2/auth/keys/capability")
             guard capability["server_id"] as? String == account.server else { throw SyncFailure.identity }
             guard try SyncPasskeyApproval.requiresBinding(capability, previouslySupported: known) else { return false }
+            if !known {
+                guard revision == vaultRevision, let current = vault else { throw SyncFailure.changed }
+                try rememberApprovalSupport(account, in: current)
+                revision = vaultRevision
+            }
             if registering { try SyncSignIn.requireCapability(capability, server: account.server, purpose: "enroll") }
             return true
         }
@@ -408,7 +431,7 @@ extension SyncStore {
             // even when this installation has not signed in there yet.
             if !known {
                 let server = try await account.connect(key: true)
-                guard try await checkCapability(server) else { return false }
+                guard try await checkCapability(server) else { return }
             }
             throw SyncFailure.changed
         }
@@ -416,8 +439,8 @@ extension SyncStore {
         guard server.proof == .validated || server.proof == .matched else { throw SyncFailure.identity }
         // Promotion revokes the old person key, so a demoted login can
         // never use this binding again. Only trust the live account reply.
-        if role == "user" { return false }
-        guard try await checkCapability(server) else { return false }
+        if role == "user" { return }
+        guard try await checkCapability(server) else { return }
         func write(_ headers: [String: String]) async throws {
             for body in writes {
                 try Task.checkCancellation()
@@ -429,7 +452,7 @@ extension SyncStore {
             }
         }
         if let headers = try await mainProfileHeaders(server: server, session: session, pin: "") {
-            do { try await write(headers); return true }
+            do { return try await write(headers) }
             catch SyncFailure.profilePINRequired {} // A profile token may have expired.
         }
         guard let prompt = SyncPasskeyPINPrompt.current else { throw SyncFailure.profilePINRequired }
@@ -438,7 +461,6 @@ extension SyncStore {
         guard let headers = try await mainProfileHeaders(server: server, session: session, pin: pin)
         else { throw SyncFailure.profilePINRequired }
         try await write(headers)
-        return true
     }
 }
 #endif

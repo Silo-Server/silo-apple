@@ -250,6 +250,9 @@ extension SyncStore {
         if entry.securityKey != true {
             await SyncPasskeys.reportRetired(credential, store: result.store)
         }
+        // This removal is already confirmed. A later failure to save a
+        // server receipt leaves the durable work for the next reconcile.
+        try? await settlePasskeyRetirements()
     }
 }
 #endif

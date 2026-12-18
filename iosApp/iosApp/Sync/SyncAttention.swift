@@ -149,7 +149,9 @@ extension SyncStore {
         }
         for account in pendingPasskeyRemovals {
             items.append(.init(id: "passkey/" + account.id, title: .siloSyncPasskeyRemovalFailed,
-                               subject: account.displayLabel, systemImage: "person.badge.key"))
+                               subject: account.displayLabel,
+                               note: vault?.sessionEpochs?[account.id] == nil ? .accountSignInAgain : nil,
+                               systemImage: "person.badge.key"))
         }
         for account in pendingSignOuts {
             items.append(.init(id: "sign-out/" + account.id, title: .siloSyncSignOutPending, subject: account.displayLabel,
