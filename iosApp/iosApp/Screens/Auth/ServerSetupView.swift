@@ -243,7 +243,8 @@ struct ServerSetupView: View {
                     .buttonStyle(.marquee(.plain))
             } else {
                 Button {
-                    restoreEntry = .passkey
+                    if store.vault?.previousLogins?.isEmpty == false { destination = .settings }
+                    else { restoreEntry = .passkey }
                 } label: {
                     Label(.siloSyncSignInWithSync, systemImage: "person.badge.key")
                 }

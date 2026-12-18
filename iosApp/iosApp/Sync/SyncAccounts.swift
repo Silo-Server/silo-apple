@@ -303,13 +303,21 @@ extension SyncStore {
             else if let local { url = try SyncWireAddress.typed(local.origin) }
             else { throw SyncFailure.malformed }
             let known = accounts.first { $0.contains(url) }
-            let saved = known?.routes?.first(where: { $0.url == url })
+            // Retain the previous TLS pin only for a matching personal login
+            // at its saved address. A join link must prove its own identity.
+            let previous = state.previousLogins?.first { prior in
+                guard known == nil, link == nil, let local, local.tvOwner == nil,
+                      local.serverUserId == prior.account, Self.matchServer(local) == prior.server else { return false }
+                return prior.routes.contains { $0.url == url }
+            }
+            let saved = (known?.routes ?? previous?.routes)?.first(where: { $0.url == url })
             endpoint = SyncAddress.enrollmentRoute(url: url, hasLink: link != nil, localEpoch: local?.epoch,
                                                    saved: saved, sessionEpochs: state.sessionEpochs)
-            (transport, server) = try await endpoint.connect(pin: known?.pin, key: true)
+            (transport, server) = try await endpoint.connect(pin: known?.pin ?? previous?.pin, key: true)
             if let known, known.server != server { throw SyncFailure.identity }
-            held = accounts.first { $0.server == server }?.pin
-            if known == nil, let held {
+            if let previous, previous.server != server { throw SyncFailure.identity }
+            held = accounts.first { $0.server == server }?.pin ?? previous?.pin
+            if known == nil, let held, held != previous?.pin {
                 let checked = try await endpoint.connect(pin: held, key: true)
                 guard checked.1 == server else { throw SyncFailure.identity }
                 transport = checked.0

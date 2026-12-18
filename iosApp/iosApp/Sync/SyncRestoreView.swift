@@ -53,7 +53,7 @@ struct SyncRestoreView: View {
         self.onReviewAccounts = onReviewAccounts
     }
 
-    private var needsUnlock: Bool { !unlocked && (store.hasLocalData || store.enabled) }
+    private var needsUnlock: Bool { !unlocked && (store.hasPrivateData || store.enabled) }
     private var protectedKit: Bool {
         kit.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("silo-recovery-v2.")
     }

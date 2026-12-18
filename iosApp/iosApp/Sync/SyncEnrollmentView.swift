@@ -270,8 +270,9 @@ struct SyncEnrollmentView: View {
     }
 
     @ViewBuilder private func picker(_ plan: SyncEnrollmentPlan) -> some View {
-        let multiple = coordinator.entry == .existingAccounts && plan.rows.count > 1
-        if selecting {
+        let multiple = coordinator.entry == .existingAccounts &&
+            (plan.rows.count > 1 || plan.rows.contains { $0.eligible && !$0.isSelected })
+        if selecting || (coordinator.entry == .existingAccounts && store.vault?.previousLogins != nil) {
             Text(.siloSyncSetupReview).font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(.siloSyncSetupSeparateProfiles).font(.subheadline).foregroundStyle(.secondary)
         } else {
@@ -305,6 +306,7 @@ struct SyncEnrollmentView: View {
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!coordinator.canSubmit)
+            if !coordinator.canSubmit { cancel }
         } else {
             if !store.enabled {
                 Label(.siloSyncSetupPrivacy, systemImage: "lock.fill")
@@ -525,6 +527,9 @@ struct SyncEnrollmentView: View {
             if case .addAccount = coordinator.entry, !store.enabled { throw SyncFailure.changed }
             try coordinator.prepare(accounts: AccountStore.shared.accounts(), servers: ServerRegistry.shared.entries,
                                     activeID: AccountScope.current?.localAccountId)
+            if let plan = coordinator.plan, plan.eligibleCount > 0, !coordinator.canSubmit {
+                selecting = true
+            }
             unlocked = true
             if coordinator.entry.startsImmediately {
                 store.setAccountReviewPresenter(reviewPresenterID, active: true)

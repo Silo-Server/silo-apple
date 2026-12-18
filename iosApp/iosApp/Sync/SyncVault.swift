@@ -136,6 +136,9 @@ struct SyncVault: Codable {
     var skippedOpeners: [String]?
     var departures: [String: SyncDeparture]?
     var sessionEpochs: [String: UUID]?
+    // Suggestions for a fresh enrollment. These never enter listBytes.
+    // An empty array keeps other logins unchecked until activation succeeds.
+    var previousLogins: [SyncPreviousLogin]?
     var enrollmentIssues: [String: SyncEnrollmentIssue]?
     var unverified: [String: String]?
     var replacements: [String: SyncReplacement]?
@@ -176,8 +179,8 @@ struct SyncVault: Codable {
         return key
     }
 
-    // A P-256 scalar and an ML-DSA seed are both 32 bytes. Refuse the
-    // old snapshot before decoding keys and keep it intact for migration.
+    // A P-256 scalar and an ML-DSA seed are both 32 bytes. Only a snapshot
+    // authenticated with this header may be decoded as a current vault.
     private static let snapshotHeader = Data("org.siloserver.silo.sync.local.v2".utf8)
 
     func snapshot(key: Data) throws -> Data {
@@ -216,10 +219,32 @@ struct SyncVault: Codable {
         return RouteIndex.mayRequireRoute(epoch, at: path.appendingPathExtension("routes"))
     }
 
-    static func load() throws -> Self {
-        let path = try file()
-        guard FileManager.default.fileExists(atPath: path.path) else { return try fresh() }
-        let state = try openSnapshot(Data(contentsOf: path), key: localKey(create: false))
+    @MainActor static func load() throws -> Self {
+        try load(at: file(), key: localKey(create: false))
+    }
+
+    @MainActor static func load(at path: URL, key readKey: @autoclosure () throws -> Data) throws -> Self {
+        let bytes: Data
+        do { bytes = try Data(contentsOf: path) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return try fresh() }
+        let key = try readKey()
+        if !bytes.starts(with: snapshotHeader) {
+            let logins = try SyncPreviousLogin.read(bytes, key: key)
+            var state = try fresh()
+            state.previousLogins = logins
+            // Both files live in the backup-excluded vault directory. After
+            // an interrupted migration, only reuse an identical archive.
+            let archive = path.appendingPathExtension("v1")
+            do {
+                guard try Data(contentsOf: archive) == bytes else { throw SyncFailure.storage }
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                try bytes.write(to: archive, options: writeOptions)
+                guard try Data(contentsOf: archive) == bytes else { throw SyncFailure.storage }
+            }
+            try state.save(at: path, key: key)
+            return state
+        }
+        let state = try openSnapshot(bytes, key: key)
         RouteIndex(state).write(to: path.appendingPathExtension("routes"))
         return state
     }
@@ -238,17 +263,25 @@ struct SyncVault: Codable {
 
     func save() throws {
         let path = try Self.file()
-        let bytes = try snapshot(key: Self.localKey(create: !FileManager.default.fileExists(atPath: path.path)))
+        try save(at: path, key: Self.localKey(create: !FileManager.default.fileExists(atPath: path.path)))
+    }
+
+    private static var writeOptions: Data.WritingOptions {
+        #if os(iOS)
+        [.atomic, .completeFileProtection]
+        #else
+        [.atomic]
+        #endif
+    }
+
+    private func save(at path: URL, key: Data) throws {
+        let bytes = try snapshot(key: key)
         // Invalidate first. A failed write or interrupted replacement must
         // never leave an old index authorizing a newly bound session.
         let index = path.appendingPathExtension("routes")
         do { try FileManager.default.removeItem(at: index) }
         catch let error as CocoaError where error.code == .fileNoSuchFile {}
-        #if os(iOS)
-        try bytes.write(to: path, options: [.atomic, .completeFileProtection])
-        #else
-        try bytes.write(to: path, options: [.atomic])
-        #endif
+        try bytes.write(to: path, options: Self.writeOptions)
         RouteIndex(self).write(to: index)
     }
 
@@ -264,6 +297,13 @@ struct SyncVault: Codable {
         }
         reconcileBackupMetadata(in: result, remote: remote)
         try reconcilePasskeyApprovals(in: result, remote: remote)
+        if var previous = previousLogins {
+            let current = try SyncAccount.all(result.syncObjects("servers"))
+            previous.removeAll { login in
+                current.contains { $0.server == login.server && $0.account == login.account }
+            }
+            previousLogins = previous.isEmpty && remote != nil ? nil : previous
+        }
         listBytes = try result.syncData
         self.remote = remote
     }

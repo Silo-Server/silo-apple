@@ -403,11 +403,17 @@ struct SyncSettings: View {
                 overviewSections(overview)
             } else {
                 SyncAttentionSection(store: store, retry: retry)
+                previousLogins
                 Section {
-                    Text(.siloSyncIntro).foregroundStyle(.secondary)
-                    if canCreate {
+                    let upgrading = store.vault?.previousLogins != nil
+                    if !upgrading {
+                        Text(.siloSyncIntro).foregroundStyle(.secondary)
+                    } else if !saved.isEmpty {
+                        Text(.siloSyncSetupSeparateProfiles).foregroundStyle(.secondary)
+                    }
+                    if canCreate && (!upgrading || !saved.isEmpty || !store.verifiedAccounts.isEmpty) {
                         Button(.siloSyncTurnOnSync) { enrollingSheet = true }
-                    } else {
+                    } else if !canCreate {
                         Text(.siloSyncSetupMac)
                     }
                     if store.canReceiveDevice { Button(.siloSyncSignInWithSync) { restoreEntry = .passkey } }
@@ -460,6 +466,53 @@ struct SyncSettings: View {
         SyncDevicesSection(store: store, receive: { restoreEntry = .pair }, protect: { path.append(.page(.lost)) })
     }
 
+    @ViewBuilder private var previousLogins: some View {
+        let missing = (store.vault?.previousLogins ?? []).filter { prior in
+            !saved.contains { $0.serverUserId == prior.account && SyncStore.matchServer($0) == prior.server }
+        }
+        if !missing.isEmpty {
+            Section(.siloSyncRestoreReviewTitle) {
+                ForEach(missing) { prior in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(verbatim: prior.label)
+                        if let address = prior.address {
+                            Text(verbatim: address).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Button(.accountSignInAgain) { resumePreviousLogin(prior) }
+                            .disabled(!router.canOpenSyncAccount)
+                    }
+                }
+            }
+        }
+    }
+
+    private func resumePreviousLogin(_ prior: SyncPreviousLogin) {
+        do {
+            guard deviceAuthenticated, router.canOpenSyncAccount, !router.isSigningOut,
+                  store.vault?.previousLogins?.contains(prior) == true else { throw SyncFailure.changed }
+            let matches = try AccountStore.shared.accounts().filter {
+                $0.serverUserId == prior.account && SyncStore.matchServer($0) == prior.server
+            }
+            guard matches.allSatisfy({ $0.tvOwner == nil && !$0.isSignedIn }) else { throw SyncFailure.changed }
+            if let login = matches.first {
+                dismiss()
+                router.beginSignIn(onServer: login.serverId, renewing: login.id)
+            } else {
+                // Only prefill an address the person previously reached.
+                // The normal setup flow verifies the server before sign-in.
+                if let address = prior.address {
+                    let entry = ServerRegistry.shared.entry(matching: ServerRegistry.serverId(for: address))
+                    if let entry, entry.url != address || (entry.verifiedServerId != nil && entry.verifiedServerId != prior.server) {
+                        throw SyncFailure.identity
+                    }
+                    router.prefillServerSetup(with: address)
+                }
+                dismiss()
+                router.resetToServerSetup()
+            }
+        } catch { store.failure = error as? SyncFailure ?? .storage }
+    }
+
     @ViewBuilder private func overviewSections(_ summary: SyncOverview) -> some View {
         let attention = summary.needsAttention || store.recoveryNeedsAttention || store.lostReview != nil ||
             store.hasUnboundAdminPasskeys || store.passkeyApprovalIncomplete || !store.attention.isEmpty
@@ -495,6 +548,7 @@ struct SyncSettings: View {
             }
         }
         SyncAttentionSection(store: store, retry: retry)
+        previousLogins
         serverSections(summary)
         devices
         SyncBackupView(store: store)

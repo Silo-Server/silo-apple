@@ -114,8 +114,16 @@ final class SyncEnrollmentCoordinator: Identifiable {
             else { throw SyncFailure.changed }
             candidates = [renewed]
         }
-        let choices = SyncEnrollmentPlan(accounts: candidates, servers: servers, activeID: activeID, store: store,
+        var choices = SyncEnrollmentPlan(accounts: candidates, servers: servers, activeID: activeID, store: store,
                                          reviewingLogin: entry.startsImmediately)
+        if entry == .existingAccounts, let previous = vault.previousLogins {
+            for index in choices.rows.indices {
+                let row = choices.rows[index]
+                choices.rows[index].isSelected = row.eligible && previous.contains {
+                    $0.server == row.verifiedServer && $0.account == row.selection.user
+                }
+            }
+        }
         if entry != .existingAccounts && choices.selected.isEmpty { throw SyncFailure.changed }
         record = vault.remote?.record
         localMembers = store.verifiedAccounts.map(SyncJoinReview.init)
@@ -193,7 +201,8 @@ final class SyncEnrollmentCoordinator: Identifiable {
             }
             switch error as? SyncFailure {
             case .profilePINRequired: memberships[row.id] = .requiresPIN
-            case .renewSignIn, .sessionCannotManageKeys, .providerRenewal: memberships[row.id] = .requiresRenewal
+            case .renewSignIn, .sessionCannotManageKeys, .providerRenewal, .server(401):
+                memberships[row.id] = .requiresRenewal
             case .personKeyConflict:
                 if let review = store.keyReview, review.epoch == row.selection.epoch {
                     memberships[row.id] = .keyConflict(review)

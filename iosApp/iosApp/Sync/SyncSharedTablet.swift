@@ -30,7 +30,7 @@ struct SyncSharedTablet: View {
     /// Existing shared sessions can still receive invitations or renew.
     static func canStart(store: SyncStore) -> Bool {
         UIDevice.current.userInterfaceIdiom == .pad && store.canReceiveDevice &&
-            !store.hasLocalData && !SyncPlatformTransfer.available
+            !store.hasPrivateData && !SyncPlatformTransfer.available
     }
 
     var body: some View {

@@ -137,6 +137,10 @@ struct SyncDeviceOffer {
 }
 
 extension SyncStore {
+    // Previous logins are private, but are not part of the list a restore
+    // can merge or send to another device.
+    var hasPrivateData: Bool { hasLocalData || vault?.previousLogins?.isEmpty == false }
+
     var hasLocalData: Bool {
         guard let list = try? vault?.list, let removed = list["removed"] as? SyncJSON,
               let profiles = list["profiles"] as? SyncJSON else { return true }
