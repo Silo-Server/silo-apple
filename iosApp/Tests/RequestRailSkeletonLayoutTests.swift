@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class RequestRailSkeletonLayoutTests: XCTestCase {
     /// A phone's page column is narrower than four placeholder posters. The
-    /// rail must clip them instead of widening the page, which pushed the
+    /// rail must fit the column without widening the page, which pushed the
     /// Requests hub off the leading edge on a cold start.
     func testRailStaysWithinANarrowColumn() {
         let columnWidth: CGFloat = 361

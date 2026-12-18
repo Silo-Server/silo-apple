@@ -50,6 +50,8 @@ enum OpenSourceAcknowledgements {
         Resource(title: "LibDovi packaging — MIT", name: "LibDovi-Packaging-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "libdovi — MIT", name: "libdovi-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "Nuke and NukeUI — MIT", name: "Nuke-MIT"), // i18n-ignore: license title, legal text
+        Resource(title: "Silo Direct — BSD 3-Clause", name: "SiloDirect-BSD-3-Clause"), // i18n-ignore: license title, legal text
+        Resource(title: "Silo Direct's Go runtime and modules", name: "SiloDirect-Third-Party-Notices"), // i18n-ignore: license title, legal text
         Resource(title: "SwiftLibass — MIT", name: "SwiftLibass-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "libass — ISC", name: "libass-ISC"), // i18n-ignore: license title, legal text
         Resource(title: "Fontconfig", name: "Fontconfig"), // i18n-ignore: license title, legal text

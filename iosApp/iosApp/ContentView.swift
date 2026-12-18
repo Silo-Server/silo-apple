@@ -236,11 +236,29 @@ struct ContentView: View {
                 router.expiredSession()
             }
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: .carPlayProfileSelected)) { note in
+            guard let scope = note.object as? AccountScope, scope == AccountScope.current,
+                  scope.profileId != nil else { return }
+            audioStore.dismissFullPlayer()
+            router.resetAfterServerResolution(to: .authenticated)
+        }
+        #endif
         .onReceive(NotificationCenter.default.publisher(for: .siloProfileVerificationRequired)) { notification in
             guard let event = notification.object as? ProfileVerificationRequiredEvent else { return }
             Task { await AuthService.shared.recoverFromProfileVerificationRequired(event) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .siloProfileSelectionRequired)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .siloProfileSelectionRequired)) { note in
+            #if os(iOS)
+            // A CarPlay server switch can complete after its saved account
+            // has been removed. The old server's Home no longer applies.
+            if let destination = note.object as? String, destination == serverRegistry.activeServerId,
+               AuthService.shared.openAccount == nil {
+                audioStore.dismissFullPlayer()
+                router.routeWithoutSignedInAccount()
+                return
+            }
+            #endif
             guard shouldPresentProfileSelectionAfterRecovery(
                 isLoggedIn: AuthService.shared.isLoggedIn,
                 activeProfileID: AuthService.shared.profileId

@@ -181,17 +181,6 @@ ssh mac-builder 'cd ~/silo-apple-deploy/iosApp && /opt/homebrew/bin/xcodegen gen
 Required after any sync that touched `project.yml`, added or removed files, or changed signing
 xcconfigs. Cheap enough to run after every sync.
 
-**Build the Silo Direct bundle on the Mac.** The apps link `iosApp/.silo-direct`, which is
-gitignored and builds only on macOS, so a patch never carries it and a Linux checkout has none to
-rsync. Run this once in the deploy checkout, and again when the commit the script pins changes:
-
-```bash
-ssh mac-builder 'cd ~/silo-apple-deploy && PATH=/opt/homebrew/bin:$PATH scripts/silo-direct-local.sh'
-```
-
-A full sync with `--delete` removes the folder when the Linux checkout has none. Add
-`--exclude 'iosApp/.silo-direct'` to keep it.
-
 ## Session defaults
 
 Set project, scheme, and destination once per session so later calls take no arguments:
