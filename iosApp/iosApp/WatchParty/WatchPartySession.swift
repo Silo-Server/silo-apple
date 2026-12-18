@@ -294,6 +294,7 @@ final class WatchPartySession {
         adapter?.stop()
         adapter = nil
         commands = WatchPartyCommandState()
+        failureNotice = WatchPartyPlaybackFailureNotice()
         state = WatchPartyRoomState()
         votes = WatchPartyVotes()
         selectedItem = nil
@@ -413,6 +414,7 @@ final class WatchPartySession {
         adapter = nil
         playbackContext = nil
         commands = WatchPartyCommandState()
+        failureNotice = WatchPartyPlaybackFailureNotice()
         connection = .ended
         errorMessage = message
         roomToken = ""

@@ -35,8 +35,8 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertFalse(notice.playing(session: "s-2", showing: "Direct unavailable"), "it is withdrawn once")
     }
 
-    /// The session that failed says nothing by still being reported. The
-    /// next one, as after a reconnect, shows that the title plays.
+    /// The session that failed withdraws nothing. Another one playing
+    /// shows that the title plays.
     func testAPlaybackFailureNoticeStandsWhileOnlyTheFailedSessionIsReported() {
         var notice = WatchPartyPlaybackFailureNotice()
         notice.failed("The stream stopped", session: "s-1")
@@ -665,9 +665,10 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertFalse(session.isEngaged)
     }
 
-    /// A playback failure says why in the room. When the player plays the
-    /// title after all, as after Switch to Automatic on a Direct only
-    /// device, the room stops saying it.
+    /// A playback failure says why in the room. When the player then plays
+    /// on a session of its own, the room stops saying it. The failure and
+    /// the snapshots are fed to the adapter directly; the player's own
+    /// retry is not run here.
     @MainActor
     func testTheRoomWithdrawsAPlaybackFailureOnceTheTitlePlays() async throws {
         let handler = StubURLProtocol.Handler()
