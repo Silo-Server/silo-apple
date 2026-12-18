@@ -318,6 +318,92 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertEqual(model.retryButtonTitle, AppLanguage.string(.playerErrorSwitchToAutomatic))
     }
 
+    // MARK: Direct only chosen while a plan plays
+
+    private static let directOnlyHoldMessage = "The device was set to Direct only."
+
+    /// `model` playing a plan as an account of the test's own, whose
+    /// Connection path on this device is `path` until the test ends.
+    @MainActor
+    private func playPlan(
+        on model: PlayerViewModel, gateway: Bool = false, localRoute: LocalRoute? = nil,
+        accountSetTo path: DirectConnectionPath = .directOnly
+    ) throws {
+        let account = AccountSelection(serverId: "server-\(UUID().uuidString)", localAccountId: "local")
+        DirectConnectionPathStore().set(path, for: account)
+        addTeardownBlock { DirectConnectionPathStore().set(.automatic, for: account) }
+        let owner = CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(serverId: account.serverId, serverURL: "https://silo.example",
+                                            credentialGenerationID: UUID(), localAccountId: account.localAccountId),
+            credentialOwner: .persistentServer(serverId: account.serverId), accessToken: "token", profileId: "p",
+            profileToken: nil)
+        var plan = try decision().plan
+        plan.mediaTransport = gateway ? "direct" : "regular"
+        let prepared = PreparedPlaybackV3(
+            playbackAttemptId: "apple:attempt", planAttemptId: "apple-plan:attempt",
+            planAttemptKey: plan.planAttemptKey, outputContextId: nil, serverFeatures: [], plan: plan,
+            route: PlaybackPlanRoute(
+                id: UUID(), planID: plan.planId, usesGateway: gateway, mediaTransport: gateway ? .direct : .regular,
+                requiresHTTP11: false))
+        model.installPlayingProtocolV3(
+            watchDetail: try watchDetail(), prepared: prepared, owner: owner, localRoute: localRoute)
+        model.adoptBufferingPlan(prepared, sessionId: "session", activeQualityId: "auto")
+    }
+
+    /// The device is set to Direct only while a plan from the saved address
+    /// plays. The player hears of it and replans; the bridge holds no
+    /// session in these tests, so that replan ends with its own message.
+    @MainActor
+    func testAPlanFromTheSavedAddressIsReplannedWhenTheDeviceIsSetToDirectOnly() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try playPlan(on: model)
+
+        NotificationCenter.default.post(name: DirectConnections.directOnlyChosen, object: DirectConnections.shared)
+        for _ in 0..<300 where model.error == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.error, Self.directOnlyHoldMessage)
+    }
+
+    /// A Direct-only device may play a plan on the direct path or on its
+    /// Local route, and a choice that was set back holds nothing.
+    @MainActor
+    func testAPlanTheDeviceMayStillPlayIsLeftAloneWhenItIsSetToDirectOnly() async throws {
+        let localRoute = LocalRoute(
+            serverID: "server", savedOrigin: "https://silo.example", localOrigin: "https://192.168.1.10:8096",
+            generation: 1)
+        let cases: [(String, (PlayerViewModel) throws -> Void)] = [
+            ("on the direct path", { try self.playPlan(on: $0, gateway: true) }),
+            ("on the Local route", { try self.playPlan(on: $0, localRoute: localRoute) }),
+            ("on an Automatic device", { try self.playPlan(on: $0, accountSetTo: .automatic) }),
+        ]
+        for (name, play) in cases {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            try play(model)
+            XCTAssertFalse(model.holdPlanToDirectOnly(), name)
+            XCTAssertFalse(model.isLoading, name)
+            XCTAssertNil(model.error, name)
+        }
+    }
+
+    /// While another replan is in flight the hold cannot start, and a replan
+    /// that then keeps the same plan playing, as a lowering the server never
+    /// answers does, would leave the player on the saved address. The plan
+    /// is held when that replan settles.
+    @MainActor
+    func testDirectOnlyChosenDuringAReplanIsHeldWhenThatOneKeepsThePlan() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try playPlan(on: model)
+
+        model.issueBufferingReplan(.init(qualityPreference: "auto", bandwidthEstimateKbps: 5_600))
+        XCTAssertFalse(model.holdPlanToDirectOnly(), "the lowering holds the source")
+        await settled(model)
+        XCTAssertEqual(model.error, Self.directOnlyHoldMessage)
+    }
+
     // MARK: Direct only
 
     func testThePathLabelComesFromThePlansOwnRoute() {

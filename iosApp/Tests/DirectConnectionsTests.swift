@@ -1035,6 +1035,48 @@ extension DirectConnectionsTests {
         XCTAssertTrue(engines[0].calls.contains("path direct_only"))
     }
 
+    /// Adds "said" to the log each time this client says Direct only was
+    /// chosen, until the returned token is removed.
+    private func logsDirectOnlyChosen() -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(
+            forName: DirectConnections.directOnlyChosen, object: direct, queue: nil
+        ) { [log] _ in log?.add("said") }
+    }
+
+    /// A player that hears of the choice asks for its transport at once, so
+    /// the choice is said after the client holds it, and only when the
+    /// account's choice became Direct only.
+    func testChoosingDirectOnlyIsSaidOnceTheClientHoldsIt() async {
+        await direct.refresh(reason: "test")
+        let token = logsDirectOnlyChosen()
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertEqual(Array(log.all.suffix(2)), ["engine1.path direct_only", "said"])
+
+        // The same choice again is no change, and a play on an Automatic
+        // device is held to nothing.
+        await direct.setConnectionPath(.directOnly)
+        await direct.setConnectionPath(.automatic)
+        XCTAssertEqual(log.all.filter { $0 == "said" }.count, 1)
+    }
+
+    /// With no client the choice is the account's all the same, and a play
+    /// from the saved address is one the device may no longer play.
+    func testChoosingDirectOnlyIsSaidWithoutAClient() async {
+        let token = logsDirectOnlyChosen()
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertEqual(log.all, ["said"])
+
+        // With no account selected there is nobody to choose for.
+        storedPath = .automatic
+        accountInUse = nil
+        await direct.setConnectionPath(.directOnly)
+        XCTAssertEqual(log.all, ["said"])
+    }
+
     func testOnlyTheAccountsOwnPlaybackIsHeldToDirectOnly() async {
         await direct.refresh(reason: "test")
         XCTAssertFalse(direct.isDirectOnly(for: auth()))
