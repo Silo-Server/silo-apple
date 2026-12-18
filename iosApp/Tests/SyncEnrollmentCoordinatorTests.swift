@@ -262,6 +262,7 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
         try model.prepare(accounts: fixture.logins, servers: fixture.servers, activeID: "a")
         await model.enroll()
         XCTAssertEqual(model.memberships["a"], .publishing)
+        XCTAssertEqual(model.progress(limit: 3).attention, 0)
         XCTAssertEqual(model.step, .resolving)
         XCTAssertTrue(model.hasUnresolvedIssues)
     }

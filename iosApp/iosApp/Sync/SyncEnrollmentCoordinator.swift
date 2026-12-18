@@ -77,7 +77,7 @@ final class SyncEnrollmentCoordinator: Identifiable {
         let index = currentRow.flatMap { active in rows.firstIndex { $0.selection == active.selection } }
         let issues = rows.filter { row in
             guard row.id != currentRow?.id, let result = memberships[row.id] else { return false }
-            return result != .enrolled && result != .addressOnly
+            return result.issue != nil || result == .skipped
         }
         let visible: [SyncEnrollmentAccountRow]
         if let index {

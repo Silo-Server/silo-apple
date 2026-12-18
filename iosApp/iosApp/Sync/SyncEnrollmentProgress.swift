@@ -33,12 +33,14 @@ struct SyncEnrollmentProgress: View {
                 .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.14)) }
             }
             if progress.attention > 0 {
+                let title = AppLanguage.string(.siloSyncAttention, locale: locale)
+                let count = LocaleFormat.integer(progress.attention, locale: locale)
                 Label {
-                    Text(.siloSyncAttention)
-                    Text(verbatim: LocaleFormat.integer(progress.attention, locale: locale))
-                        .monospacedDigit()
+                    Text(verbatim: title + " · " + count)
                 } icon: { Image(systemName: "exclamationmark.circle.fill") }
+                .font(.footnote.weight(.medium).monospacedDigit())
                 .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityElement(children: .combine)
             } else if !typeSize.isAccessibilitySize || progress.rows.isEmpty {
                 Label(.siloSyncSetupPrivacy, systemImage: "lock.fill")
