@@ -237,6 +237,62 @@ final class SyncPasskeyApprovalTests: XCTestCase {
         XCTAssertNil(state.pendingPasskeyApprovals)
     }
 
+    func testRetirementRequiresConfirmationWhenAnotherPhoneCouldHaveBoundThePasskey() throws {
+        let (state, member) = try restoring(.syncRandom())
+        var list = try state.list
+        let here: SyncJSON = ["id": state.id, "kind": "phone"]
+        let peer: SyncJSON = ["id": "other", "kind": "phone"]
+        list["devices"] = [here]
+        XCTAssertFalse(state.mayHaveApproval(member, in: list))
+        list["devices"] = [here, peer]
+        XCTAssertTrue(state.mayHaveApproval(member, in: list))
+        list["devices"] = [here]
+        var removed = list.mergeMap("removed")
+        removed["devices"] = [peer]
+        list["removed"] = removed
+        XCTAssertTrue(state.mayHaveApproval(member, in: list))
+    }
+
+    func testRetirementFollowsTheOriginalDepartureThroughRestart() throws {
+        for simultaneous in [true, false] {
+            let credential = try Data.syncRandom()
+            var (state, member) = try restoring(credential)
+            let retirement = try SyncPasskeyRetirement(member, credential: credential)
+            let epoch = UUID()
+            var list = try state.list
+            list["openers"] = [SyncJSON]()
+            var removed = list.mergeMap("removed")
+            let at = "2099-01-01T00:00:00.000Z"
+            removed["openers"] = [["id": "passkey/" + credential.syncEncoded, "at": at]]
+            list["removed"] = removed
+            if !simultaneous {
+                try state.adopt(list, remote: state.remote)
+                XCTAssertEqual(state.passkeyRetirements, [retirement])
+            }
+            removed["accounts"] = [["id": member.id, "at": at]]
+            list["removed"] = removed
+            list["servers"] = [SyncJSON]()
+            // Start at the boundary after captureDepartures. The fixture owns
+            // the old session and never consults the system account store.
+            var original = member
+            original.person = nil
+            let job = SyncDeparture(account: original, epoch: epoch, bindings: [], keys: [], own: "")
+            state.departures = [job.id: job]
+            try state.reconcilePasskeyApprovals(in: list, remote: state.remote)
+            state.listBytes = try list.syncData
+            let saved = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+            let work = try XCTUnwrap(saved.departures?.values.first)
+            XCTAssertEqual(work.epoch, epoch)
+            XCTAssertEqual(work.account.personKeyID, retirement.personKeyID)
+            XCTAssertNil(work.account.person)
+            XCTAssertEqual(work.approvalTags, [retirement.tag])
+            XCTAssertNil(saved.passkeyRetirements)
+            var stale = work
+            stale.approvalTags = nil
+            XCTAssertFalse(work.sameWork(as: stale))
+        }
+    }
+
     func testLostRegistrationAndIntroductionRepliesSurviveOnlyMatchingMemberships() throws {
         let credential = try Data.syncRandom()
         var (state, member) = try restoring(credential)

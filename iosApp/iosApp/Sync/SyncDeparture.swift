@@ -9,6 +9,8 @@ struct SyncDeparture: Codable {
     var bindings: Set<String>
     var keys: Set<String>
     var grants: [String: String]?
+    var approvalTags: Set<String>?
+    var confirmApprovals: Bool?
     var scopedTVs: Set<String>?
     var legacyTVs: [String: Set<String>]?
     let own: String
@@ -56,6 +58,7 @@ struct SyncDeparture: Codable {
     func sameWork(as other: Self) -> Bool {
         id == other.id && removedAt == other.removedAt && keys == other.keys &&
             bindings == other.bindings && legacyTVs == other.legacyTVs && grants == other.grants &&
+            approvalTags == other.approvalTags && confirmApprovals == other.confirmApprovals &&
             reopenings == other.reopenings
     }
 
@@ -504,6 +507,24 @@ extension SyncStore {
         }
     }
 
+    private func retireApprovals(_ work: SyncDeparture, server: SyncTransport, session: [String: String]) async throws {
+        guard let tags = work.approvalTags, !tags.isEmpty else { return }
+        guard server.proof == .validated || server.proof == .matched,
+              let kid = work.account.personKeyID else { throw SyncFailure.identity }
+        let capability = try await server.request("GET", "/api/v2/auth/keys/capability")
+        guard capability["server_id"] as? String == work.account.server else { throw SyncFailure.identity }
+        guard try SyncPasskeyApproval.requiresBinding(capability, previouslySupported: work.confirmApprovals != false)
+        else { return }
+        let me = try await server.request("GET", "/api/v2/account/me", headers: session)
+        guard try me.syncString("id") == work.account.account else { throw SyncFailure.identity }
+        if me["role"] as? String == "user" { return }
+        let writes: [SyncJSON] = tags.sorted().map { ["person_key_id": kid, "tag": $0] }
+        try await writeApprovals(work.account, server: server, session: session, writes: writes) {
+            guard let current = self.vault?.departures?[work.id], current.sameWork(as: work),
+                  current.access == work.access, self.vault?.publication == nil else { throw SyncFailure.changed }
+        }
+    }
+
     /// Preserve the credential until each independent server action finishes.
     /// A later rejoin is never an authority for this older join.
     private func settle(_ work: inout SyncDeparture, scope: String) async throws {
@@ -592,6 +613,16 @@ extension SyncStore {
         }
         guard let bearer = work.access else { return }
         let headers = ["Authorization": "Bearer " + bearer]
+        if work.approvalTags?.isEmpty == false {
+            try await retireApprovals(work, server: server, session: headers)
+            guard var state = vault, var latest = state.departures?[scope], latest.sameWork(as: work),
+                  latest.access == bearer, state.publication == nil else { throw SyncFailure.changed }
+            latest.approvalTags = nil
+            latest.confirmApprovals = nil
+            state.departures?[scope] = latest
+            try save(state)
+            work = latest
+        }
         if work.sharedDone != true {
             do {
                 if !work.bindings.isEmpty || work.legacyIDs != nil {

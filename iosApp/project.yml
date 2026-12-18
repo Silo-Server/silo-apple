@@ -407,6 +407,9 @@ targets:
           - "SyncEnrollmentPlanTests.swift"
           - "SyncEnrollmentProfilesTests.swift"
           - "SyncEnrollmentCoordinatorTests.swift"
+          - "SyncPasskeyApprovalTests.swift"
+          - "SyncBackupPolicyTests.swift"
+          - "Fixtures/Sync/AppleSyncVectors.json"
           - "Support/APIv2TestStub.swift"
           - "Support/StubURLProtocol.swift"
     dependencies:
