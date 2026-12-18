@@ -382,9 +382,10 @@ final class DirectConnections {
 
     /// The loopback URL of one speed test download of `bytes` over
     /// `owner`'s direct path. Throws ``DirectSpeedTestUnavailable`` when
-    /// there is none to measure.
+    /// there is none to measure, and ``DirectSpeedTestNotStarted`` when the
+    /// test could not be asked for, as when no client serves `owner` now.
     func openSpeedProbe(bytes: Int, for owner: CapturedOrdinaryRequestAuth) async throws -> URL {
-        guard let coordinator = coordinator(serving: owner) else { throw DirectSpeedTestUnavailable() }
+        guard let coordinator = coordinator(serving: owner) else { throw DirectSpeedTestNotStarted() }
         return try await coordinator.openSpeedProbe(bytes: bytes)
     }
 

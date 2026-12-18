@@ -32,3 +32,10 @@ extension DirectSpeedTestReading {
 /// No direct path was ready for a speed test. Nothing was measured, and a
 /// regular reading is never filed in its place.
 struct DirectSpeedTestUnavailable: Error, Equatable {}
+
+/// The direct leg of a speed test could not be asked for: the account has
+/// no client now or its client is closing, there is no token to authorize
+/// the download with, or the bundle refused for a reason other than
+/// `not_ready`. It never got as far as having or lacking a path, so it says
+/// nothing of one.
+struct DirectSpeedTestNotStarted: Error, Equatable {}

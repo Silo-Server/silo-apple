@@ -633,6 +633,38 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertNil(scheduler.directReading)
     }
 
+    /// A leg that could not be asked for (no token just then, the client
+    /// replaced, a fault in the bundle) never had or lacked a path. The line
+    /// stays as it was, whichever way that was, and nothing is filed.
+    func testADirectLegThatCouldNotBeAskedForLeavesTheLineAsItWas() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        _ = await scheduler.runNow()
+        let earlier = scheduler.directReading
+        XCTAssertEqual(earlier?.kbps, 80_000)
+
+        await advance(seconds: 60)
+        server.directError = DirectSpeedTestNotStarted()
+        let outcome = await scheduler.runNow()
+        if case .measured = outcome {} else { XCTFail("the regular path was measured, not \(outcome)") }
+        XCTAssertEqual(scheduler.directReading, earlier, "the earlier reading and its time")
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directRetryAfterSeconds, "nothing was refused by the server")
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000, 80_000, 115_000])
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct, .regular])
+
+        // And where the last leg that ran found no path, it still says so.
+        server.directError = nil
+        server.directResult = .unavailable(status: 0)
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        server.directError = DirectSpeedTestNotStarted()
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+    }
+
     /// A leg that playback cut short did not run either. The line stays as
     /// the last leg that ran left it, and takes nothing from the one cut.
     func testADirectLegCutShortByPlaybackLeavesTheLineAsItWas() async {
@@ -1536,9 +1568,13 @@ private final class FakeProbeServer: BandwidthProbeServer {
 
     func measuresDirect(_ target: BandwidthProbeTarget) async -> Bool { offersDirect }
 
+    /// What the direct leg throws in place of a result.
+    var directError: Error?
+
     func measureDirect(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult {
         directModes.append(mode)
         duringDirect?()
+        if let directError { throw directError }
         return directResult
     }
 

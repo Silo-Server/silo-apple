@@ -1090,8 +1090,8 @@ final class BandwidthProbeScheduler {
     ///
     /// Settings shows what the last leg that ran found. A leg the server's
     /// rate limit refused did not run, and neither did one that was
-    /// cancelled: both leave ``directReading`` and
-    /// ``directSpeedUnavailable`` as they were.
+    /// cancelled or could not be asked for: they leave ``directReading``
+    /// and ``directSpeedUnavailable`` as they were.
     private func measureDirect(_ run: Run, target: BandwidthProbeTarget, transport: String) async {
         let measuredOn = network
         let measuredOver = currentConnection
@@ -1100,6 +1100,9 @@ final class BandwidthProbeScheduler {
         let result: BandwidthProbeResult
         do {
             result = try await server.measureDirect(target, mode: .compare)
+        } catch is DirectSpeedTestNotStarted {
+            Self.logger.notice("direct speed test not started")
+            return
         } catch {
             if !(error is CancellationError) {
                 Self.logger.notice("direct speed test failed: \(BandwidthProbeDownload.describe(error), privacy: .public)")
