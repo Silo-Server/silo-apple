@@ -319,9 +319,7 @@ struct AccountDetailView: View {
                 .listRowBackground(Color.siloGroupedCell)
 
                 if account.pairedRenewal == nil && !account.needsSignIn {
-                    let member = syncedAccount.flatMap {
-                        syncStatus != .addressOnly && syncStore.restoreStatus(for: $0) != .denied ? $0 : nil
-                    }
+                    let member = accountForSyncActions
                     if !openedFromSync || member != nil {
                         Section {
                             if !openedFromSync { syncEntry }
@@ -378,13 +376,16 @@ struct AccountDetailView: View {
         }
     }
 
-    private var syncedAccount: SyncAccount? {
+    private var accountForSyncActions: SyncAccount? {
         guard let login = savedLogin, login.isSignedIn, login.tvOwner == nil,
               let server = ServerRegistry.shared.entry(with: serverId), server.url == login.origin,
-              let deployment = server.verifiedServerId else { return nil }
-        return syncStore.accounts.first {
-            $0.server == deployment && $0.account == login.serverUserId && $0.contains(login.origin)
-        }
+              let deployment = server.verifiedServerId,
+              let member = syncStore.accounts.first(where: {
+                  $0.server == deployment && $0.account == login.serverUserId && $0.contains(login.origin)
+              }),
+              !syncStore.passwordOnly(member), syncStore.restoreStatus(for: member) != .denied
+        else { return nil }
+        return member
     }
 
     private func canReviewRequests(for member: SyncAccount) -> Bool {
@@ -394,7 +395,6 @@ struct AccountDetailView: View {
                   $0.account.id == member.id && $0.account.join == member.join
               }) != true, member.person != nil,
               let server = syncStore.servers.first(where: { $0["server_id"] as? String == member.server }),
-              server["sign_in"] as? String != "password",
               let login = server.mergeRows("accounts").first(where: { $0["account_id"] as? String == member.account })
         else { return false }
         return login.syncAccountRole == .admin
