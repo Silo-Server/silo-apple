@@ -844,8 +844,9 @@ final class AudioPlayerViewModel {
                 try requireCurrentLoad(generation)
                 // The start is refused on a Direct-only device before it is
                 // sent. The device may have been set to it since: while the
-                // start was out, and again while its stream loads, when
-                // there is no active session yet for the stop to find.
+                // start was out, and again while its stream loads. A first
+                // part, or one after a downloaded part, has no active
+                // session then for the stop to find.
                 func requireStreamable() throws {
                     guard !DirectConnections.shared.isDirectOnly(for: started.authority.owner) else {
                         throw DirectOnlyUnavailable()
