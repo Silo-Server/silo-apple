@@ -1,27 +1,57 @@
 import SwiftUI
+#if os(iOS)
+import PhotosUI
+import ImageIO
+#endif
+
+enum ProfileSaveResult {
+    case reload
+    case updated(UserProfile)
+    case deleted
+}
 
 /// On tvOS this is a full-screen two-column takeover (live preview on the
 /// left, form on the right). On iOS it renders as a sheet-friendly
 /// single-column scroll view.
-struct CreateProfileView: View {
+struct ProfileEditorView: View {
     @Environment(\.locale) private var locale
-    let onCreated: () -> Void
+    let edit: HouseholdProfileEdit?
+    let onSaved: (ProfileSaveResult) -> Void
+    @State private var draft: ProfileDraft
+    @State private var confirmDeletion = false
+    @State private var allowances: ProfileAllowanceCapability?
+    @State private var showsAllowances = false
+    #if os(iOS)
+    @State private var selectedPhoto: PhotosPickerItem?
+    #endif
 
-    @State private var name: String = ""
+    init(edit: HouseholdProfileEdit? = nil, onSaved: @escaping (ProfileSaveResult) -> Void) {
+        self.edit = edit
+        self.onSaved = onSaved
+        _draft = State(initialValue: ProfileDraft(profile: edit?.profile))
+        _farmAvatarsSupported = State(initialValue: edit?.household.farmAvatarsSupported == true)
+        _requestsAllowedSupported = State(initialValue: edit.map { $0.household.requestsAllowedSupported == true })
+    }
+
+    private var title: LocalizedStringResource { edit == nil ? .newProfileTitle : .profilesEditTitle }
+    private var saveLabel: LocalizedStringResource { edit == nil ? .newProfileCreate : .commonSave }
+    private var pinLabel: LocalizedStringResource {
+        edit?.profile.hasPin == true ? .profilesEditPinLabel : .newProfilePin
+    }
+    private var valid: Bool {
+        guard !draft.trimmedName.isEmpty, draft.trimmedName.unicodeScalars.count <= 64,
+              ProfilePIN.isAcceptableForCreate(draft.pin), selectedPhotoReady else { return false }
+        guard let edit else { return true }
+        return draft.photo != nil || draft.patch(for: edit) != nil
+    }
+
     @State private var farmAvatarsSupported = false
     @State private var categories: [ProfileAvatarCatalog.Category] = []
     @State private var selectedCategoryID: String?
-    @State private var activePreset: ProfileAvatarCatalog.Preset?
-    @State private var pin: String = ""
-    @State private var isChild: Bool = false
-    @State private var maxContentRating: String = "PG"
-    @State private var libraryRestrictionsEnabled: Bool = false
-    @State private var allowedLibraryIds: Set<Int> = []
     /// The server accepts `requests_allowed`; until it says so the switch is
     /// hidden and the member is never sent. Nil until the household list has
     /// been read.
     @State private var requestsAllowedSupported: Bool?
-    @State private var requestsAllowed: Bool = true
     /// The manager changed the requests switch by hand, so the Child Profile
     /// preset leaves it alone.
     @State private var requestsTouched: Bool = false
@@ -38,8 +68,6 @@ struct CreateProfileView: View {
 
     private enum Field: Hashable { case name, pin }
 
-    /// Shown under the PIN field while it holds a partial PIN, which also
-    /// keeps Create Profile disabled.
     private static let requestsAllowedTitle: LocalizedStringResource = .newProfileRequestsAllowed
     private static let requestsAllowedHelp: LocalizedStringResource = .newProfileRequestsAllowedHelp
 
@@ -67,6 +95,16 @@ struct CreateProfileView: View {
             iOSLayout
             #endif
         }
+        .interactiveDismissDisabled(isLoading)
+        .allowsHitTesting(!isLoading)
+        .alert(.profilesDeleteConfirmTitle(edit?.profile.name ?? ""), isPresented: $confirmDeletion) {
+            Button(.profilesDeleteOption, role: .destructive) {
+                Task { await submit(deleting: true) }
+            }
+            Button(.commonCancel, role: .cancel) {}
+        } message: {
+            Text(.profilesDeleteBody)
+        }
         .alert(
             formError?.title ?? "",
             isPresented: Binding(
@@ -79,35 +117,50 @@ struct CreateProfileView: View {
                 formError = nil
                 // The server may already have the profile: close the form so
                 // the refreshed list shows whether it exists before any retry.
-                if err.closesForm { onCreated() }
+                if err.closesForm { onSaved(.reload) }
             }
         } message: { err in
             Text(err.message)
         }
         .task {
-            await loadLibraries()
+            if edit?.profile.isPrimary != true { await loadLibraries() }
         }
         .task {
-            await loadProfileSupport()
+            guard let edit, edit.hasMaturityLimit else { return }
+            allowances = try? await SiloAPI.shared.apiV2Client.allowanceCapability(edit)
+        }
+        .sheet(isPresented: $showsAllowances) {
+            if let edit {
+                ProfileAllowances(edit: edit, includesServerCollections: allowances?.serverCollections == true)
+            }
+        }
+        .task {
+            if edit == nil { await loadProfileSupport() }
         }
         .task(id: avatarLanguage) {
             guard let avatarLanguage else { return }
             let catalog = await SiloAPI.shared.profileAvatarCatalog(locale: avatarLanguage)
             guard !Task.isCancelled else { return }
             categories = catalog
+            if selectedCategoryID == nil {
+                selectedCategoryID = catalog.first { $0.presets.contains { $0.ref == draft.avatar } }?.id
+            }
         }
-        .onChange(of: isChild) { _, child in
+        .onChange(of: draft.isChild) { _, child in
             // Matches the web Kids preset: request discovery browses titles
             // outside the library, which parental controls only partly reach.
             if child {
-                if maxContentRating.isEmpty { maxContentRating = "PG" }
-                libraryRestrictionsEnabled = true
-                if !requestsTouched { requestsAllowed = false }
+                if draft.maxContentRating.isEmpty { draft.maxContentRating = "PG" }
+                draft.libraryRestrictionsEnabled = edit?.profile.isPrimary != true
+                if !requestsTouched { draft.requestsAllowed = false }
             } else {
-                maxContentRating = ""
-                libraryRestrictionsEnabled = false
-                allowedLibraryIds.removeAll()
-                requestsAllowed = true
+                draft.maxContentRating = ""
+                draft.maxAdvisoryAge = nil
+                draft.requireAdvisoryAge = false
+                draft.maxPlaybackQuality = ""
+                draft.libraryRestrictionsEnabled = false
+                draft.allowedLibraryIds.removeAll()
+                draft.requestsAllowed = true
                 requestsTouched = false
             }
         }
@@ -150,22 +203,22 @@ struct CreateProfileView: View {
                 .padding(.top, 32)
             }
         }
-        .onExitCommand { dismiss() }
+        .onExitCommand { if !isLoading { dismiss() } }
     }
 
     private var tvOSHeader: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(.newProfileTitle)
+                Text(title)
                     .font(.system(size: 48, weight: .semibold))
                     .tracking(-0.4)
                     .foregroundStyle(.white)
-                Text(.newProfilePickLook)
+                Text(edit == nil ? LocalizedStringResource.newProfilePickLook : .profilesEditSubtitle)
                     .font(.system(size: 20))
                     .foregroundStyle(.white.opacity(0.55))
             }
             Spacer()
-            Button { dismiss() } label: {
+            Button { if !isLoading { dismiss() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "xmark")
                         .font(.system(size: 15, weight: .semibold))
@@ -179,11 +232,9 @@ struct CreateProfileView: View {
 
     private var previewColumn: some View {
         VStack(spacing: 24) {
-            ProfileTile(profile: previewProfile, action: {})
-                .allowsHitTesting(false)
-                .disabled(true)
+            preview
 
-            if name.trimmingCharacters(in: .whitespaces).isEmpty {
+            if draft.name.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text(.newProfilePreview)
                     .font(.system(size: 17))
                     .foregroundStyle(.white.opacity(0.45))
@@ -203,15 +254,17 @@ struct CreateProfileView: View {
                 }
             }
 
+            avatarActions
+
             section(title: .newProfileName) {
                 nameField.submitLabel(.next)
             }
 
-            section(title: .newProfilePin) {
+            section(title: pinLabel) {
                 pinField
                 // Plain text only: it must not join the focus graph.
-                if !ProfilePIN.isAcceptableForCreate(pin) {
-                    Text(Self.incompletePINHint)
+                if !ProfilePIN.isAcceptableForCreate(draft.pin) {
+                    Text(edit == nil ? Self.incompletePINHint : .profilesErrorPinLength)
                         .font(.system(size: 16))
                         .foregroundStyle(.white.opacity(0.55))
                 }
@@ -220,11 +273,11 @@ struct CreateProfileView: View {
             ProfileSwitchRow(
                 title: .newProfileChild,
                 subtitle: .newProfileChildDetail,
-                isOn: $isChild
+                isOn: $draft.isChild
             )
 
-            if isChild {
-                childAccessControls
+            if draft.isChild || edit != nil {
+                accessControls
             }
 
             if requestsAllowedSupported == true {
@@ -235,16 +288,17 @@ struct CreateProfileView: View {
                 )
             }
 
-            Button(.newProfileCreate) {
+            Button(saveLabel) {
                 guard !isLoading else { return }
-                Task { await createProfile() }
+                Task { await submit() }
             }
             .buttonStyle(SiloPrimaryButtonStyle(isLoading: isLoading))
             // Gate validity via .disabled, but not the in-flight state: disabling
             // the focused button mid-create bounces focus to a neighbour. The
             // spinner label signals progress and re-entry is guarded above.
-            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || !ProfilePIN.isAcceptableForCreate(pin))
+            .disabled(!valid)
             .padding(.top, 8)
+            deleteButton
         }
     }
 
@@ -278,9 +332,7 @@ struct CreateProfileView: View {
 
                 ScrollView {
                     VStack(spacing: SiloTheme.largePadding) {
-                        ProfileTile(profile: previewProfile, action: {})
-                            .allowsHitTesting(false)
-                            .disabled(true)
+                        preview
 
                         if !categories.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
@@ -292,6 +344,8 @@ struct CreateProfileView: View {
                             }
                         }
 
+                        avatarActions
+
                         VStack(alignment: .leading, spacing: 6) {
                             Text(.newProfileName)
                                 .font(.siloCaption)
@@ -300,18 +354,18 @@ struct CreateProfileView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(.newProfilePin)
+                            Text(pinLabel)
                                 .font(.siloCaption)
                                 .foregroundColor(.siloSecondaryText)
                             pinField
-                            if !ProfilePIN.isAcceptableForCreate(pin) {
-                                Text(Self.incompletePINHint)
+                            if !ProfilePIN.isAcceptableForCreate(draft.pin) {
+                                Text(edit == nil ? Self.incompletePINHint : .profilesErrorPinLength)
                                     .font(.siloCaption)
                                     .foregroundColor(.siloSecondaryText)
                             }
                         }
 
-                        Toggle(isOn: $isChild) {
+                        Toggle(isOn: $draft.isChild) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(.newProfileChild)
                                     .font(.siloBody)
@@ -323,8 +377,8 @@ struct CreateProfileView: View {
                         }
                         .tint(.siloSwitchOn)
 
-                        if isChild {
-                            childAccessControls
+                        if draft.isChild || edit != nil {
+                            accessControls
                         }
 
                         if requestsAllowedSupported == true {
@@ -342,15 +396,12 @@ struct CreateProfileView: View {
                             .tint(.siloSwitchOn)
                         }
 
-                        Button(.newProfileCreate) {
-                            Task { await createProfile() }
+                        Button(saveLabel) {
+                            Task { await submit() }
                         }
                         .siloPrimaryButton(isLoading: isLoading)
-                        .disabled(
-                            isLoading
-                                || name.trimmingCharacters(in: .whitespaces).isEmpty
-                                || !ProfilePIN.isAcceptableForCreate(pin)
-                        )
+                        .disabled(isLoading || !valid)
+                        deleteButton
                     }
                     .padding(.horizontal, SiloTheme.largePadding)
                     .padding(.vertical, SiloTheme.largePadding)
@@ -359,20 +410,193 @@ struct CreateProfileView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
-                        dismiss()
+                        if !isLoading { dismiss() }
                     } label: {
                         Label(.commonCancel, systemImage: "xmark")
                     }
                     .foregroundColor(.siloPrimary)
                 }
             }
-            .navigationTitle(.newProfileTitle)
+            .navigationTitle(title)
             .siloNavigationTitleDisplayMode(.inline)
             .siloToolbarColorSchemeDark()
         }
     }
 
     #endif
+
+    @ViewBuilder
+    private var preview: some View {
+        #if os(iOS)
+        if let data = draft.photo, let image = UIImage(data: data) {
+            VStack {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: 92, height: 92).clipShape(Circle())
+                Text(verbatim: previewProfile.name).font(.headline)
+            }
+        } else {
+            previewTile
+        }
+        #else
+        previewTile
+        #endif
+    }
+
+    private var previewTile: some View {
+        ProfileTile(profile: previewProfile, action: {})
+            .allowsHitTesting(false)
+            .disabled(true)
+    }
+
+    private var selectedPhotoReady: Bool {
+        #if os(iOS)
+        selectedPhoto == nil
+        #else
+        true
+        #endif
+    }
+
+    @ViewBuilder
+    private var avatarActions: some View {
+        if edit != nil {
+            #if os(iOS)
+            if edit?.household.avatarUploadEnabled == true {
+                PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                    Label(.profilesEditPhoto, systemImage: "photo")
+                }
+                .task(id: selectedPhoto) {
+                    guard let item = selectedPhoto else { return }
+                    let data = try? await item.loadTransferable(type: Data.self)
+                    guard !Task.isCancelled, item == selectedPhoto else { return }
+                    selectedPhoto = nil
+                    guard let data, let jpeg = Self.avatarJPEG(data) else {
+                        formError = CreateProfileFailure(title: AppLanguage.string(.profilesEditTitle),
+                                                         message: AppLanguage.string(.profilesEditPhotoError))
+                        return
+                    }
+                    draft.photo = jpeg
+                }
+                if selectedPhoto != nil { ProgressView() }
+            }
+            #endif
+            if !draft.avatar.isEmpty || draft.avatarURL != nil || draft.photo != nil {
+                Button(.profilesEditInitials) { chooseAvatar(nil) }
+                    .buttonStyle(GhostChipButtonStyle())
+            }
+        }
+    }
+
+    private func chooseAvatar(_ preset: ProfileAvatarCatalog.Preset?) {
+        #if os(iOS)
+        selectedPhoto = nil
+        #endif
+        draft.chooseAvatar(preset)
+    }
+
+    #if os(iOS)
+    /// Downsample before decoding the full image, apply its orientation and
+    /// re-encode just the pixels so camera metadata stays on the device.
+    static func avatarJPEG(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1024
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.9)
+    }
+    #endif
+
+    @ViewBuilder
+    private func limits(_ edit: HouseholdProfileEdit) -> some View {
+        if edit.household.maxAdvisoryAgeSupported == true {
+            Text(.profilesEditAge)
+                .font(.siloCaption)
+                .foregroundStyle(Color.siloSecondaryText)
+            Picker(.profilesEditAge, selection: $draft.maxAdvisoryAge) {
+                Text(.profilesEditNoLimit).tag(nil as Int?)
+                ForEach(1...21, id: \.self) { age in
+                    Text(age, format: .number).tag(Optional(age))
+                }
+            }
+            .pickerStyle(.menu)
+            .onChange(of: draft.maxAdvisoryAge) { _, age in
+                if age == nil { draft.requireAdvisoryAge = false }
+            }
+            if draft.maxAdvisoryAge != nil && edit.household.requireAdvisoryAgeSupported == true {
+                Toggle(.profilesEditRequireAge, isOn: $draft.requireAdvisoryAge)
+                    .tint(.siloSwitchOn)
+            }
+        }
+        Text(.profilesEditQuality)
+            .font(.siloCaption)
+            .foregroundStyle(Color.siloSecondaryText)
+        Picker(.profilesEditQuality, selection: $draft.maxPlaybackQuality) {
+            Text(.profilesEditNoLimit).tag("")
+            Text(verbatim: "1080p").tag("1080p")
+            Text(verbatim: "4K (2160p)").tag("2160p")
+            if !["", "1080p", "2160p"].contains(draft.maxPlaybackQuality) {
+                Text(verbatim: draft.maxPlaybackQuality).tag(draft.maxPlaybackQuality)
+            }
+        }
+        .pickerStyle(.menu)
+    }
+
+    @ViewBuilder
+    private var deleteButton: some View {
+        if edit?.canDelete == true {
+            Button(.profilesDeleteOption, role: .destructive) { confirmDeletion = true }
+                .disabled(isLoading)
+        }
+    }
+
+    private func save(_ edit: HouseholdProfileEdit, deleting: Bool) async {
+        let api = SiloAPI.shared.apiV2Client
+        var saved: APIv2Profile?
+        var uploaded = false
+        do {
+            if deleting {
+                try await api.deleteHouseholdProfile(edit)
+            } else {
+                guard valid else { return }
+                let patch = draft.patch(for: edit)
+                if patch?.libraryRestrictionsEnabled == true && draft.allowedLibraryIds.isEmpty {
+                    formError = CreateProfileFailure(title: AppLanguage.string(.newProfileErrorLibraryTitle),
+                                                     message: AppLanguage.string(.newProfileErrorLibrary))
+                    return
+                }
+                // Replacing the primary PIN can invalidate the acting proof.
+                // Send it last and never repeat a successful photo upload.
+                if let jpeg = draft.photo {
+                    saved = try await api.uploadHouseholdAvatar(edit, jpeg: jpeg)
+                    uploaded = true
+                }
+                if let patch {
+                    saved = try await api.saveHouseholdProfile(edit, patch: patch)
+                }
+            }
+            if deleting {
+                onSaved(.deleted)
+            } else if let saved {
+                onSaved(.updated(saved.asUserProfile))
+            } else {
+                dismiss()
+            }
+        } catch {
+            let title = AppLanguage.string(deleting ? .profilesErrorDeleteFailed : .profilesErrorUpdateFailed)
+            if uploaded {
+                formError = CreateProfileFailure(title: title, message: AppLanguage.string(.profilesEditPhotoOnly),
+                                                 closesForm: true)
+            } else if case .definite = MutationDelivery(error) {
+                let field = CreateProfileFailure(error)
+                formError = CreateProfileFailure(title: title, message: field.message)
+            } else {
+                formError = CreateProfileFailure(title: title, message: AppLanguage.string(.profilesEditUnconfirmed),
+                                                 closesForm: true)
+            }
+        }
+    }
 
     private var category: ProfileAvatarCatalog.Category? {
         categories.first { $0.id == selectedCategoryID } ?? categories.first
@@ -403,11 +627,11 @@ struct CreateProfileView: View {
             spacing: 10
         ) {
             ForEach(category?.presets ?? []) { preset in
-                let selected = preset.id == activePreset?.id
+                let selected = preset.ref == draft.avatar && draft.photo == nil
                 PresetCell(
                     preset: preset,
                     isSelected: selected,
-                    onSelect: { activePreset = selected ? nil : preset }
+                    onSelect: { chooseAvatar(selected ? nil : preset) }
                 )
             }
         }
@@ -415,18 +639,31 @@ struct CreateProfileView: View {
 
     // MARK: - Shared bits
 
+    @ViewBuilder
     private var nameField: some View {
-        TextField(text: $name, prompt: Text(.newProfileNamePlaceholder)) { Text(.newProfileNamePlaceholder) }
+        TextField(text: $draft.name, prompt: Text(.newProfileNamePlaceholder)) { Text(.newProfileNamePlaceholder) }
             .textFieldStyle(SiloTextFieldStyle())
             .focused($focusedField, equals: .name)
             .autocorrectionDisabled()
             #if !os(macOS)
             .textInputAutocapitalization(.words)
             #endif
+        if draft.trimmedName.unicodeScalars.count > 64 {
+            Text(.profilesEditNameLength).foregroundStyle(.red)
+        }
     }
 
+    @ViewBuilder
     private var pinField: some View {
-        TextField(text: $pin, prompt: Text(.newProfilePinPlaceholder)) { Text(.newProfilePinPlaceholder) }
+        if edit?.profile.hasPin == true {
+            Toggle(.profilesEditRemovePin, isOn: $draft.removePin)
+                .tint(.siloSwitchOn)
+                .onChange(of: draft.removePin) { _, remove in
+                    if remove { draft.pin = "" }
+                }
+        }
+        SecureField(text: $draft.pin, prompt: Text(.newProfilePinPlaceholder)) { Text(.newProfilePinPlaceholder) }
+            .disabled(draft.removePin)
             .textFieldStyle(SiloTextFieldStyle())
             .focused($focusedField, equals: .pin)
             #if os(tvOS)
@@ -434,38 +671,52 @@ struct CreateProfileView: View {
             #elseif os(iOS)
             .keyboardType(.numberPad)
             #endif
-            .onChange(of: pin) { _, newValue in
+            .onChange(of: draft.pin) { _, newValue in
                 let filtered = ProfilePIN.sanitized(newValue)
-                if filtered != newValue { pin = filtered }
+                if filtered != newValue { draft.pin = filtered }
             }
     }
 
-    /// `value` is sent to the server; only `label` is shown.
-    private static let contentRatings: [(value: String, label: LocalizedStringResource)] = [
-        ("G", .newProfileRatingG),
-        ("PG", .newProfileRatingPg),
-        ("PG-13", .newProfileRatingPg13),
-        ("R", .newProfileRatingR),
+    /// Interleave the national age thresholds with the equivalent US tiers.
+    private static let contentRatings: [(value: String, label: Text)] = [
+        ("", Text(.profilesAccessAnyRating)),
+        ("G", Text(.newProfileRatingG)),
+        ("6", Text(verbatim: "6 / FSK 6")),
+        ("PG", Text(.newProfileRatingPg)),
+        ("12", Text(verbatim: "12 / 12A / FSK 12")),
+        ("PG-13", Text(.newProfileRatingPg13)),
+        ("15", Text(verbatim: "15 / MA 15+")),
+        ("16", Text(verbatim: "16")),
+        ("R", Text(.newProfileRatingR))
     ]
 
-    private var childAccessControls: some View {
+    private var accessControls: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 7) {
                 Text(.newProfileRating)
                     .font(.siloCaption)
                     .foregroundStyle(Color.siloSecondaryText)
-                Picker(.newProfileRating, selection: $maxContentRating) {
+                Picker(.newProfileRating, selection: $draft.maxContentRating) {
                     ForEach(Self.contentRatings, id: \.value) { option in
-                        Text(option.label).tag(option.value)
+                        option.label.tag(option.value)
+                    }
+                    if !Self.contentRatings.contains(where: { $0.value == draft.maxContentRating }) {
+                        Text(verbatim: draft.maxContentRating).tag(draft.maxContentRating)
                     }
                 }
                 .pickerStyle(.menu)
             }
 
-            Toggle(.newProfileRestrict, isOn: $libraryRestrictionsEnabled)
-                .tint(.siloSwitchOn)
+            if let edit { limits(edit) }
+            if allowances?.state == "available" {
+                Button(.webProfilesAllowedTitlesHeading) { showsAllowances = true }
+            }
+            if edit?.profile.isPrimary != true {
+                Toggle(.newProfileRestrict, isOn: $draft.libraryRestrictionsEnabled)
+                    .tint(.siloSwitchOn)
+            }
 
-            if libraryRestrictionsEnabled {
+            if draft.libraryRestrictionsEnabled && edit?.profile.isPrimary != true {
                 if case .loading = libraryLoad {
                     ProgressView(.newProfileLibrariesLoading)
                         .font(.siloCaption)
@@ -504,12 +755,12 @@ struct CreateProfileView: View {
                             Toggle(
                                 library.name,
                                 isOn: Binding(
-                                    get: { allowedLibraryIds.contains(library.id) },
+                                    get: { draft.allowedLibraryIds.contains(library.id) },
                                     set: { allowed in
                                         if allowed {
-                                            allowedLibraryIds.insert(library.id)
+                                            draft.allowedLibraryIds.insert(library.id)
                                         } else {
-                                            allowedLibraryIds.remove(library.id)
+                                            draft.allowedLibraryIds.remove(library.id)
                                         }
                                     }
                                 )
@@ -527,21 +778,22 @@ struct CreateProfileView: View {
     /// Records a hand-made change so the Child Profile preset keeps it.
     private var requestsAllowedBinding: Binding<Bool> {
         Binding(
-            get: { requestsAllowed },
+            get: { draft.requestsAllowed },
             set: { allowed in
                 requestsTouched = true
-                requestsAllowed = allowed
+                draft.requestsAllowed = allowed
             }
         )
     }
 
     private var previewProfile: UserProfile {
         UserProfile(
-            id: "preview",
-            name: name.isEmpty ? AppLanguage.string(.newProfilePreviewName) : name,
-            avatarEmoji: activePreset?.ref,
-            hasPin: !pin.isEmpty,
-            isChild: isChild
+            id: edit?.profile.id ?? "preview",
+            name: draft.name.isEmpty ? AppLanguage.string(.newProfilePreviewName) : draft.name,
+            avatarEmoji: draft.avatar.isEmpty ? nil : draft.avatar,
+            avatarImageUrl: draft.avatarURL,
+            hasPin: !draft.pin.isEmpty || (edit?.profile.hasPin == true && !draft.removePin),
+            isChild: draft.isChild
         )
     }
 
@@ -557,7 +809,11 @@ struct CreateProfileView: View {
         }
         defer { isRetryingLibraries = false }
         do {
-            libraries = try await SiloAPI.shared.libraries().libraries
+            if let edit {
+                libraries = try await SiloAPI.shared.apiV2Client.assignableLibraries(manager: edit.manager).map(Library.init(v2:))
+            } else {
+                libraries = try await SiloAPI.shared.libraries().libraries
+            }
             libraryLoad = .loaded
         } catch {
             libraryLoad = .failed(ErrorState(error).message)
@@ -572,17 +828,23 @@ struct CreateProfileView: View {
             farmAvatarsSupported = list.farmAvatarsSupported
             if !farmAvatarsSupported {
                 categories = []
-                activePreset = nil
+                draft.chooseAvatar(nil)
             }
         }
     }
 
     // MARK: - Submit
 
-    private func createProfile() async {
+    private func submit(deleting: Bool = false) async {
+        guard !isLoading else { return }
         isLoading = true
         formError = nil
         defer { isLoading = false }
+
+        if let edit {
+            await save(edit, deleting: deleting)
+            return
+        }
 
         // Without the support answer a Kids profile would be created with
         // requests allowed, the server's default. The form stays editable
@@ -598,14 +860,14 @@ struct CreateProfileView: View {
             return
         }
 
-        guard !name.trimmingCharacters(in: .whitespaces).isEmpty else {
+        guard !draft.name.trimmingCharacters(in: .whitespaces).isEmpty else {
             formError = CreateProfileFailure(
                 title: AppLanguage.string(.newProfileErrorNameTitle),
                 message: AppLanguage.string(.newProfileErrorName)
             )
             return
         }
-        guard ProfilePIN.isAcceptableForCreate(pin) else {
+        guard ProfilePIN.isAcceptableForCreate(draft.pin) else {
             formError = CreateProfileFailure(
                 // The catalog text says 4, `ProfilePIN.length`.
                 title: AppLanguage.string(.newProfileErrorPinTitle),
@@ -613,7 +875,7 @@ struct CreateProfileView: View {
             )
             return
         }
-        guard !libraryRestrictionsEnabled || !allowedLibraryIds.isEmpty else {
+        guard !draft.libraryRestrictionsEnabled || !draft.allowedLibraryIds.isEmpty else {
             formError = CreateProfileFailure(
                 title: AppLanguage.string(.newProfileErrorLibraryTitle),
                 message: AppLanguage.string(.newProfileErrorLibrary)
@@ -623,19 +885,19 @@ struct CreateProfileView: View {
 
         do {
             _ = try await AuthService.shared.createProfile(
-                name: name,
-                avatarEmoji: activePreset?.ref,
-                pin: pin.isEmpty ? nil : pin,
-                isChild: isChild,
-                maxContentRating: isChild ? maxContentRating : nil,
-                libraryRestrictionsEnabled: isChild && libraryRestrictionsEnabled,
-                allowedLibraryIds: isChild && libraryRestrictionsEnabled
-                    ? allowedLibraryIds.sorted()
+                name: draft.name,
+                avatarEmoji: draft.avatar.isEmpty ? nil : draft.avatar,
+                pin: draft.pin.isEmpty ? nil : draft.pin,
+                isChild: draft.isChild,
+                maxContentRating: draft.isChild && !draft.maxContentRating.isEmpty ? draft.maxContentRating : nil,
+                libraryRestrictionsEnabled: draft.isChild && draft.libraryRestrictionsEnabled,
+                allowedLibraryIds: draft.isChild && draft.libraryRestrictionsEnabled
+                    ? draft.allowedLibraryIds.sorted()
                     : [],
                 // Omitted means allowed, so only a blocked profile sends it.
-                requestsAllowed: requestsAllowedSupported && !requestsAllowed ? false : nil
+                requestsAllowed: requestsAllowedSupported && !draft.requestsAllowed ? false : nil
             )
-            onCreated()
+            onSaved(.reload)
         } catch {
             formError = CreateProfileFailure(error)
         }

@@ -57,6 +57,7 @@ struct ProfileTile: View {
     @Environment(\.locale) private var locale
     let profile: UserProfile
     var isRemembered: Bool = false
+    var isEditing = false
     /// Avatar diameter. The picker sizes avatars to the household; badges
     /// and text scale with it.
     var size: CGFloat = tileSize
@@ -80,7 +81,7 @@ struct ProfileTile: View {
                 avatar
                     .frame(width: size, height: size)
                     .overlay(alignment: .bottomTrailing) {
-                        if profile.hasPin { lockBadge }
+                        if isEditing || profile.hasPin { lockBadge }
                     }
                     .overlay(alignment: .topTrailing) {
                         if profile.isChild { kidsBadge }
@@ -186,7 +187,7 @@ struct ProfileTile: View {
 
     private var lockBadge: some View {
         let lockSize = lockSize * scale
-        return Image(systemName: "lock.fill")
+        return Image(systemName: isEditing ? "pencil" : "lock.fill")
             .font(.system(size: lockSize * 0.42, weight: .semibold))
             .foregroundStyle(Color.siloOnSurface.opacity(0.75))
             .frame(width: lockSize, height: lockSize)
@@ -211,6 +212,7 @@ struct ProfileTile: View {
 
     private var accessibilityValue: String {
         var values: [String] = []
+        if isEditing { values.append(AppLanguage.string(.profilesEditTitle)) }
         if isRemembered { values.append(rememberedAccessibilityValue) }
         if profile.hasPin { values.append(AppLanguage.string(.profilesPinProtected)) }
         if profile.isChild { values.append(AppLanguage.string(.profilesKidsProfile)) }

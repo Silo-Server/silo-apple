@@ -85,6 +85,30 @@ class ProfileSelectionViewModel {
         }
     }
 
+    /// Use the confirmed response even if the subsequent reload goes offline.
+    /// In particular, the next selection must see a newly added PIN.
+    func apply(_ result: ProfileSaveResult, edit: HouseholdProfileEdit) {
+        guard edit.manager.account.localAccountId == AccountScope.current?.localAccountId,
+              edit.manager.account.serverId == ServerRegistry.shared.activeServerId else { return }
+        switch result {
+        case .reload: return
+        case .deleted:
+            profiles.removeAll { $0.id == edit.profile.id }
+        case .updated(let saved):
+            guard let index = profiles.firstIndex(where: { $0.id == saved.id }) else { return }
+            profiles[index] = saved
+        }
+        pickerGeneration = UUID()
+        isRefreshing = false
+        let cached = profiles.map(AccountProfile.init)
+        Task {
+            if await TokenStore.shared.updateCachedProfiles(cached, maxProfiles: edit.household.maxProfiles,
+                                                            expected: edit.manager.account) {
+                AccountDirectory.shared.reload()
+            }
+        }
+    }
+
     /// The signed-in account's username, shown under the title: the saved
     /// one until `loadAccount` reads it from the server.
     private(set) var accountName: String?
@@ -163,8 +187,8 @@ class ProfileSelectionViewModel {
     }
 
     /// The picker itself has no active profile, but the server requires the
-    /// primary household profile (or admin role) for profile management.
-    /// Borrow that context just long enough to create a profile, then clear it.
+    /// primary household profile for profile management. Borrow it for
+    /// the editor, then clear it when the editor closes.
     func prepareForProfileManagement(pin: String? = nil) async throws {
         guard let primaryProfile else {
             throw ProfileManagementError.primaryProfileUnavailable

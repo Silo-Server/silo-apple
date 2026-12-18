@@ -402,6 +402,11 @@ struct ProfileAvatarMenu: View {
         } label: {
             Label(.menuSettings, systemImage: "gearshape")
         }
+        #if os(iOS)
+        Button(action: router.manageProfiles) {
+            Label(.profilesEditManage, systemImage: "pencil")
+        }
+        #endif
         if let profileRow {
             Button {
                 choose(profileRow)

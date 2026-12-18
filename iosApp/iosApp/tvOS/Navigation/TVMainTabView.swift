@@ -973,6 +973,8 @@ struct TVMainTabView: View {
                     router.beginAddProfile()
                 })
             },
+            onManageProfiles: RemotePlaybackIdentityManager.shared.activeIdentity == nil
+                ? { closePanel(then: router.manageProfiles) } : nil,
             onHistory: { closePanel(then: { navigateFromBar(.history) }) },
             onRequests: { closePanel(then: { navigateFromBar(.requestsHub) }) },
             onWatchParty: { closePanel(then: { navigateFromBar(.watchParty) }) },
