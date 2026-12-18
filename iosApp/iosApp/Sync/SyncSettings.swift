@@ -1087,6 +1087,10 @@ struct SyncSettings: View {
 
     static func error(_ failure: SyncFailure?) -> LocalizedStringResource {
         switch failure {
+        case .rateLimited(let date?):
+            .siloSyncRateLimitedUntil(date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated,
+                                                     time: .standard))
+        case .rateLimited(nil): .siloSyncRateLimitedLater
         case .serverCodeInPairing: .siloSyncCodeUseSignIn
         case .personKeyConflict: .siloSyncReplacePersonKeyTitle
         case .identity, .changed: .siloSyncIdentityError

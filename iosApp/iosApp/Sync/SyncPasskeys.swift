@@ -238,6 +238,9 @@ extension SyncStore {
         } catch let refusal as SyncPasskeyIssue {
             try? clearPendingAdminCredential(id: registration.id, remote: remote)
             throw refusal
+        } catch SyncFailure.rateLimited(let deadline) {
+            try? clearPendingAdminCredential(id: registration.id, remote: remote)
+            throw SyncFailure.rateLimited(until: deadline)
         } catch SyncFailure.server(let status) where (400...499).contains(status) {
             try? clearPendingAdminCredential(id: registration.id, remote: remote)
             throw SyncFailure.server(status)

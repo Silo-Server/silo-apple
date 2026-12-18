@@ -408,7 +408,7 @@ struct SyncEnrollmentView: View {
                 case .needsSignIn: Text(.accountSignInAgain)
                 case .synced: Text(.siloSyncAccounts)
                 case .addressOnly: Text(.siloSyncAddressSaved)
-                case .publishing: Text(.siloSyncPendingChanges)
+                case .publishing: pendingStatus
                 default: Text(.siloSyncAttention)
                 }
             }
@@ -421,7 +421,14 @@ struct SyncEnrollmentView: View {
             .font(.title2.bold())
         if let failure = coordinator.activationFailure {
             Text(SyncSettings.error(failure)).foregroundStyle(.secondary)
-            Button(.commonRetry) { perform { await coordinator.retryActivation() } }
+            if let deadline = coordinator.activationRetryDate {
+                TimelineView(.explicit([Date.now, deadline].sorted())) { context in
+                    Button(.commonRetry) { perform { await coordinator.retryActivation() } }
+                        .disabled(context.date < deadline)
+                }
+            } else {
+                Button(.commonRetry) { perform { await coordinator.retryActivation() } }
+            }
         }
         ForEach(coordinator.trackedRows) { row in
             VStack(alignment: .leading, spacing: 8) {
@@ -473,12 +480,12 @@ struct SyncEnrollmentView: View {
             if store.enabled && coordinator.activationFailure == nil {
                 Label(.siloSyncRestoreReady, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             } else {
-                Text(.siloSyncPendingChanges)
+                pendingStatus
             }
         case .addressOnly:
             Text(.siloSyncAddressSaved)
             Text(.siloSyncManageAddressSignIn).font(.subheadline).foregroundStyle(.secondary)
-        case .publishing: Text(.siloSyncPendingChanges)
+        case .publishing: pendingStatus
         case .awaitingApproval:
             Text(.siloSyncRestoreApproval)
             Text(.siloSyncRestoreApprovalHelp).font(.subheadline).foregroundStyle(.secondary)
@@ -488,6 +495,14 @@ struct SyncEnrollmentView: View {
             Text(SyncSettings.error(coordinator.membershipFailures[row.id] ?? .unavailable))
             Button(.commonRetry) { retry(row) }
         default: Text(.siloSyncRestoreLater)
+        }
+    }
+
+    @ViewBuilder private var pendingStatus: some View {
+        if case .rateLimited = coordinator.activationFailure {
+            Label(.requestsShortPending, systemImage: "clock").foregroundStyle(.secondary)
+        } else {
+            Text(.siloSyncPendingChanges)
         }
     }
 

@@ -12,6 +12,7 @@ enum SyncFailure: Error, Equatable {
     case codeInvalid, codeUnavailable, codeNameTaken, codeKeyConflict, codeTrust
     case codeServerMismatch, codeAccountMismatch, accessCodeInSignIn, serverCodeInPairing
     case server(Int)
+    case rateLimited(until: Date?)
 }
 
 typealias SyncJSON = [String: Any]

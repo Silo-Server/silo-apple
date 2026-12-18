@@ -288,6 +288,33 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.calls.last, "join:a")
     }
 
+    func testStoreRateLimitKeepsEnrollmentAndDelaysAttestation() async throws {
+        let fixture = try Fixture(["a"])
+        let now = Date(timeIntervalSince1970: ceil(Date.now.timeIntervalSince1970))
+        let bytes = Data(#"{"error":{"code":"rate_limited"}}"#.utf8)
+        func refusal(_ path: String, _ delay: String?) -> SyncFailure {
+            SyncTransport.serverFailure(path: path, status: 429, bytes: bytes, retryAfter: delay, now: now)
+        }
+        let failure = refusal("/v1/records/create", "3600")
+        XCTAssertEqual(failure, .rateLimited(until: now.addingTimeInterval(3600)))
+        XCTAssertEqual(refusal("/v1/open", "390"), .rateLimited(until: now.addingTimeInterval(390)))
+        XCTAssertTrue(SyncStore.storeUnavailable(failure))
+        for delay in [nil, "0", "-1", "1.5", "1e300", "999999999999999"] {
+            XCTAssertEqual(refusal("/v1/records", delay), .rateLimited(until: nil))
+        }
+        XCTAssertEqual(refusal("/api/v2/auth/app-codes/redeem", "30"), .server(429))
+        XCTAssertEqual(SyncTransport.serverFailure(path: "/v1/records/id/rekey", status: 429,
+            bytes: Data(#"{"error":{"code":"limit_reached"}}"#.utf8), retryAfter: "60"), .server(429))
+        fixture.activationError = failure
+        let model = try fixture.make()
+        await model.enroll()
+        fixture.activationError = nil
+        await model.retryActivation()
+        XCTAssertEqual(model.step, .resolving)
+        XCTAssertEqual(model.activationFailure, failure)
+        XCTAssertEqual(fixture.calls, ["join:a", "enable"])
+    }
+
     func testExistingLocalListCanActivateEvenIfNewLoginFails() async throws {
         let fixture = try Fixture(["a", "b"])
         let initial = try fixture.make()

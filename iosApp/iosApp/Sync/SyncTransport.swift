@@ -169,7 +169,18 @@ struct SyncTransport {
         return server.session
     }
 
-    static func serverFailure(path: String, status: Int, bytes: Data) -> SyncFailure {
+    static func serverFailure(path: String, status: Int, bytes: Data,
+                              retryAfter: String? = nil, now: Date = .now) -> SyncFailure {
+        if status == 429, path == collection || path.hasPrefix(collection + "/") ||
+            path == "/v1/open" || path == "/v1/open/options",
+           (try? bytes.syncObject["error"] as? SyncJSON)?["code"] as? String == "rate_limited" {
+            // Keep capacity refusals and profile PIN lockouts separate. The
+            // store gives whole seconds. Round up to the displayed second.
+            guard let retryAfter, (1...7).contains(retryAfter.utf8.count),
+                  retryAfter.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let seconds = Int(retryAfter), seconds > 0 else { return .rateLimited(until: nil) }
+            return .rateLimited(until: Date(timeIntervalSince1970: ceil(now.timeIntervalSince1970) + Double(seconds)))
+        }
         guard path.hasPrefix("/api/v2/"), let problem = try? JSONDecoder().decode(APIv2Problem.self, from: bytes),
               problem.status == status else { return .server(status) }
         if path == "/api/v2/auth/app-codes/redeem" {
@@ -240,7 +251,8 @@ struct SyncTransport {
                (try? bytes.syncObject["error"] as? SyncJSON)?["code"] as? String == "app_check_failed" {
                 throw SyncFailure.appCheckRequired
             }
-            throw Self.serverFailure(path: path, status: http.statusCode, bytes: bytes)
+            throw Self.serverFailure(path: path, status: http.statusCode, bytes: bytes,
+                                     retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
         }
         return try bytes.isEmpty ? [:] : bytes.syncObject
     }

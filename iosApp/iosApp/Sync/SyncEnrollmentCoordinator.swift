@@ -260,6 +260,11 @@ final class SyncEnrollmentCoordinator: Identifiable {
         catch { store.failure = .storage }
     }
 
+    var activationRetryDate: Date? {
+        guard case .rateLimited(let date) = activationFailure else { return nil }
+        return date
+    }
+
     func retryActivation() async {
         guard step == .resolving, activationFailure != nil else { return }
         step = .enrolling
@@ -268,6 +273,12 @@ final class SyncEnrollmentCoordinator: Identifiable {
 
     private func activate() async {
         if Task.isCancelled { recoverFromInterruption(); return }
+        // A retry for another account can reach this path too. Avoid
+        // generating a second App Attest key during the same wait.
+        if let deadline = activationRetryDate, deadline > .now {
+            step = .resolving
+            return
+        }
         activationFailure = nil
         guard let vault = store.vault, vault.remote?.record == record, vault.uncertainDelete == nil,
               vault.pendingRecovery == nil else { activationFailure = .changed; step = .resolving; return }

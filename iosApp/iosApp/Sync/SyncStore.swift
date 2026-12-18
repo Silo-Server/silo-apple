@@ -82,6 +82,7 @@ final class SyncStore {
     static func activationCode(_ step: String, error: Error) -> String {
         if let failure = error as? SyncFailure {
             if case let .server(status) = failure { return "SYNC-\(step)-HTTP\(status)" }
+            if case .rateLimited = failure { return "SYNC-\(step)-HTTP429" }
             return "SYNC-\(step)-\(failure)"
         }
         let value = error as NSError
@@ -299,6 +300,7 @@ final class SyncStore {
 
     static func storeUnavailable(_ error: Error) -> Bool {
         if let url = error as? URLError { return url.code != .cancelled }
+        if case .rateLimited = error as? SyncFailure { return true }
         if case .server(let code) = error as? SyncFailure { return code == 429 || code >= 500 }
         return false
     }
