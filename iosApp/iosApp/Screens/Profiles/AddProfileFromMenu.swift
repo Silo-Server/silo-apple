@@ -48,7 +48,7 @@ private struct AddProfileFromMenuView: View {
 
     var body: some View {
         if isUnlocked {
-            CreateProfileView { router.finishAddProfile(request) }
+            ProfileEditorView { _ in router.finishAddProfile(request) }
         } else {
             #if os(iOS)
             NavigationStack {

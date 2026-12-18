@@ -85,6 +85,46 @@ class ProfileSelectionViewModel {
         }
     }
 
+    /// A picker can reopen offline, so its caches must agree with the
+    /// selection rules applied here before the next refresh.
+    func apply(_ result: ProfileSaveResult, edit: HouseholdProfileEdit) {
+        guard edit.manager.account.localAccountId == AccountScope.current?.localAccountId,
+              edit.manager.account.serverId == ServerRegistry.shared.activeServerId else { return }
+        let invalidateSelection: Bool
+        switch result {
+        case .reload: return
+        case .unconfirmedAccess:
+            // A lost reply to a PIN change or deletion makes the old row
+            // unsafe. A partial list could auto-open the one remaining row.
+            // Use the picker's loading and Retry states until a fresh read.
+            profiles = []
+            isLoading = true
+            invalidateSelection = true
+        case .deleted:
+            profiles.removeAll { $0.id == edit.profile.id }
+            invalidateSelection = true
+        case .updated(let saved):
+            guard let index = profiles.firstIndex(where: { $0.id == saved.id }) else { return }
+            invalidateSelection = profiles[index].hasPin != saved.hasPin
+            profiles[index] = saved
+        }
+        if invalidateSelection, let accountID = edit.manager.account.localAccountId,
+           launchPreferences.rememberedProfile(forAccount: accountID)?.profileID == edit.profile.id {
+            launchPreferences.clearRememberedProfile(forAccount: accountID)
+        }
+        pickerGeneration = UUID()
+        isRefreshing = false
+        // A new picker reads this account-wide list before the disk cache.
+        ResponseCache.shared.set(profiles, for: CacheKey.profiles)
+        let cached = profiles.map(AccountProfile.init)
+        Task {
+            if await TokenStore.shared.updateCachedProfiles(cached, maxProfiles: edit.household.maxProfiles,
+                                                            expected: edit.manager.account) {
+                AccountDirectory.shared.reload()
+            }
+        }
+    }
+
     /// The signed-in account's username, shown under the title: the saved
     /// one until `loadAccount` reads it from the server.
     private(set) var accountName: String?
@@ -107,7 +147,8 @@ class ProfileSelectionViewModel {
     private(set) var selectingProfileID: String?
 
     func beginSelection(_ profile: UserProfile) -> Bool {
-        guard selectingProfileID == nil, rememberOffer == nil else { return false }
+        guard selectingProfileID == nil, rememberOffer == nil,
+              profiles.contains(where: { $0.id == profile.id && !$0.hasPin }) else { return false }
         selectingProfileID = profile.id
         return true
     }
@@ -137,6 +178,8 @@ class ProfileSelectionViewModel {
         guard await clearTemporaryManagementContextIfNeeded() else {
             throw ProfileManagementError.temporaryContextCleanupFailed
         }
+        guard let current = profiles.first(where: { $0.id == profile.id }),
+              current.hasPin == profile.hasPin else { throw ProfileTransitionError.identityChanged }
         try await auth.selectProfile(
             profileId: profile.id,
             pin: pin,
@@ -163,8 +206,8 @@ class ProfileSelectionViewModel {
     }
 
     /// The picker itself has no active profile, but the server requires the
-    /// primary household profile (or admin role) for profile management.
-    /// Borrow that context just long enough to create a profile, then clear it.
+    /// primary household profile for profile management. Borrow it for
+    /// the editor, then clear it when the editor closes.
     func prepareForProfileManagement(pin: String? = nil) async throws {
         guard let primaryProfile else {
             throw ProfileManagementError.primaryProfileUnavailable
