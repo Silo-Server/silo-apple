@@ -91,9 +91,10 @@ final class DirectConnectionsCoordinator {
     /// The Connection path of the ticket the engine holds, as far as this
     /// client knows: the one it last took. Nil from a change of the
     /// Connection path, and from this client's answer to the engine's
-    /// asking for another, until the engine takes one. That counts a ticket
-    /// under renewal as gone, though the engine still holds it. The status
-    /// of a Direct-only client does not say whether it is enrolled.
+    /// asking for another, until the engine takes one; a status that
+    /// carries the asking counts as without one already. That counts a
+    /// ticket under renewal as gone, though the engine still holds it. The
+    /// status of a Direct-only client does not say whether it is enrolled.
     private var ticketPath: DirectConnectionPath?
 
     /// The server's capability document says Direct is usable here.
@@ -374,12 +375,23 @@ final class DirectConnectionsCoordinator {
     struct PathSearch {
         /// When the search the engine is on began: it runs, and all it
         /// lacks is the path (``lacksOnlyThePath(_:)``, or the advice of a
-        /// Direct-only client without one). Nil while it is off, has the
-        /// direct path, or advises the regular one for a reason no search
-        /// changes. It runs on through a change of the Connection path: an
-        /// engine on Direct only looks as one on Automatic does. The clock
-        /// stands still while the device sleeps.
+        /// Direct-only client without one), or the bundle holds the path
+        /// unfit for a time. Nil while it is off, has the direct path, or
+        /// advises the regular one for a reason no search changes. It runs
+        /// on through a change of the Connection path: an engine on Direct
+        /// only looks as one on Automatic does. The clock stands still
+        /// while the device sleeps.
         private var began: SuspendingClock.Instant?
+        /// The search the engine is on met a finding of the bundle's that
+        /// rules the path out (``rulesOutThePath(_:)``). Such a search is
+        /// not waited on, whether the finding has lapsed since or not: the
+        /// engine looked on while it held, and has had that time. The next
+        /// search starts clean.
+        private var metFinding = false
+        /// The engine's state at the last status. The stream keeps only the
+        /// newest status, so a stop and the start after it can arrive as
+        /// one: an engine seen active and then starting stopped in between.
+        private var lastEngine: SiloDirect.EngineState?
         /// The engine, as last seen on this search, was enrolled and had
         /// only its path left to confirm. The advice of an Automatic device
         /// says whether it is enrolled. A Direct-only client's does not,
@@ -408,6 +420,7 @@ final class DirectConnectionsCoordinator {
         /// or nil when it has had its time.
         func timeLeft(at now: SuspendingClock.Instant, wall: ContinuousClock.Instant, of limit: Duration) -> Duration? {
             if let foundNothingAt, wall - foundNothingAt < DirectConnectionsCoordinator.findingLifetime { return nil }
+            if metFinding { return nil }
             let left = limit - (began.map { now - $0 } ?? .zero)
             return left > .zero ? left : nil
         }
@@ -421,29 +434,47 @@ final class DirectConnectionsCoordinator {
             offered = isOffered
             if status.facts.contains(.udpBlocked) { foundNothingAt = wall }
             let isRunning = status.engine == .starting || status.engine == .active
+            if lastEngine == .active, status.engine == .starting {
+                end(stopped: true, at: now, wall: wall, limit: limit)
+            }
+            lastEngine = status.engine
             // A Direct-only client is advised the direct path whether or not
             // it has one, and whether or not it is enrolled: the advice
             // alone is no path found, and without the path its engine lacks
             // the path or the ticket, as an Automatic device's can.
             let hasPath = status.advice == .direct && status.path == .direct
             let isDirectOnlyWithoutPath = status.advice == .direct && !hasPath
-            let lacksOnlyPath = isDirectOnlyWithoutPath
+            // The bundle holds a lost or slow path unfit for a time and
+            // advises the regular one meanwhile. The engine looks on.
+            let isHeldUnfit = status.adviceReason == .directUnavailable || status.adviceReason == .udpSlow
+            let isSearching = isDirectOnlyWithoutPath || isHeldUnfit
                 || DirectConnectionsCoordinator.lacksOnlyThePath(status.adviceReason)
             if hasPath {
-                began = nil
-                couldLook = false
+                // A path found ends the search, and the finding with it.
+                end(stopped: false, at: now, wall: wall, limit: limit)
                 foundNothingAt = nil
-            } else if isRunning, lacksOnlyPath {
-                if began == nil { began = now }
-                couldLook = isDirectOnlyWithoutPath ? holdsTicket : status.adviceReason == .pathUnconfirmed
+            } else if isRunning, isSearching {
+                if began == nil {
+                    began = now
+                    metFinding = false
+                }
+                couldLook = isDirectOnlyWithoutPath ? holdsTicket : status.adviceReason != .notEnrolled
+                if DirectConnectionsCoordinator.rulesOutThePath(status.facts) { metFinding = true }
             } else {
-                // The engine stopped, or advises the regular path for a
-                // reason that is not the search's to change. Only an engine
-                // that could look, and did for its whole time, found nothing.
-                if !isRunning, couldLook, let began, now - began >= limit { foundNothingAt = wall }
-                began = nil
-                couldLook = false
+                end(stopped: !isRunning, at: now, wall: wall, limit: limit)
             }
+        }
+
+        /// The search ends: the engine stopped, or advises the regular path
+        /// for a reason that is not the search's to change. Only an engine
+        /// that stopped after it could look, and did for its whole time,
+        /// found nothing.
+        private mutating func end(stopped: Bool, at now: SuspendingClock.Instant, wall: ContinuousClock.Instant,
+                                  limit: Duration) {
+            if stopped, couldLook, let began, now - began >= limit { foundNothingAt = wall }
+            began = nil
+            couldLook = false
+            metFinding = false
         }
 
         /// A start waited out the engine's time.
@@ -453,6 +484,7 @@ final class DirectConnectionsCoordinator {
         /// long it has looked, says nothing of the search from here on.
         mutating func startOver(at now: SuspendingClock.Instant) {
             foundNothingAt = nil
+            metFinding = false
             if began != nil { began = now }
             round += 1
         }
@@ -686,7 +718,11 @@ final class DirectConnectionsCoordinator {
         }
         let hadUse = hasUseForEngine
         self.status = status
-        pathSearch.follow(status, holdsTicket: ticketPath == connectionPath,
+        // An open `enroll` action is the engine asking for a ticket: the
+        // one it has may no longer count, from this status on and not only
+        // from this client's answer.
+        let asksForTicket = status.actions.contains { if case .enroll = $0 { true } else { false } }
+        pathSearch.follow(status, holdsTicket: ticketPath == connectionPath && !asksForTicket,
                           at: now(), wall: wallNow(), limit: startPathWait)
         if !hadUse, hasUseForEngine { Task { await self.bringEngineUp() } }
         let current = Set(status.actions.map(\.id))

@@ -2559,6 +2559,42 @@ final class DirectConnectionsStartTests: XCTestCase {
         XCTAssertEqual(clock.now - again, .seconds(2), "the engine had six of its eight seconds on the new network")
     }
 
+    /// On Automatic a path lost under a play is held unavailable by the
+    /// bundle for a minute, and the engine looks on. A start after that
+    /// minute does not wait: the search met the finding, and has had far
+    /// more than its time.
+    func testAnAutomaticSearchThatMetTheBundlesFindingIsNotWaitedOnAfterIt() async {
+        await lookForThePath()
+        engine.publish(directStatus(3))
+        engine.publish(status(4, reason: "direct_unavailable", engine: "active", facts: ["direct_unavailable"]))
+        await settled({ self.coordinator.status?.generation == 4 }, "the status is read")
+        clock.advance(.seconds(60))
+        engine.publish(status(5, reason: "path_unconfirmed", engine: "active"))
+        await settled({ self.coordinator.status?.generation == 5 }, "the status is read")
+        clock.advance(.seconds(5))
+
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(naps, 0, "the start goes out at once")
+    }
+
+    /// The status stream keeps only the newest status, so a stop and the
+    /// start after it can arrive as one. An engine seen active and then
+    /// starting has begun a new search, with its whole time.
+    func testAnEngineSeenStartingAgainHasBegunANewSearch() async {
+        await lookForThePath()
+        engine.publish(status(3, reason: "path_unconfirmed", engine: "active"))
+        await settled({ self.coordinator.status?.generation == 3 }, "the status is read")
+        clock.advance(.seconds(5))
+        engine.publish(status(4, reason: "path_unconfirmed"))
+        await settled({ self.coordinator.status?.generation == 4 }, "the status is read")
+        clock.advance(.seconds(1))
+
+        let began = clock.now
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(clock.now - began, .seconds(7))
+    }
+
     // MARK: Leaving Direct only
 
     /// The device takes the Automatic path. It enrolls again with it, and
@@ -2662,6 +2698,92 @@ final class DirectConnectionsStartTests: XCTestCase {
         let advice = await coordinator.transportAdvice(.advised)
         XCTAssertEqual(advice, .transport(.regular))
         XCTAssertEqual(naps, 0, "the start goes out at once")
+    }
+
+    /// The engine's tick can show the path gone a second before it lists
+    /// the bundle's finding. The search that began at the loss meets the
+    /// finding all the same.
+    func testAFindingListedAfterThePathWasLostEndsTheWaitToo() async {
+        await lookForThePath()
+        await directOnly(directOnlyStatus(3, path: "direct"))
+        await directOnly(directOnlyStatus(4, path: "regular"))
+        clock.advance(.seconds(1))
+        await directOnly(directOnlyStatus(5, path: "regular", facts: ["direct_unavailable"], actions: [stopAction()]))
+        clock.advance(.seconds(2))
+
+        await leaveDirectOnly(6, facts: ["direct_unavailable"])
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(naps, 0, "the start goes out at once")
+        XCTAssertFalse(engine.calls.contains("intent play"), "and wakes nothing for it")
+    }
+
+    /// A path is lost under a Direct-only play. The viewer leaves the app
+    /// three seconds later and returns before the bundle's minute is over,
+    /// so the engine starts again with the path still held unavailable.
+    /// The minute ends, and Switch to Automatic a second later starts at
+    /// once: that search met the bundle's finding, and is not waited on
+    /// though the finding is gone.
+    func testASearchThatBeganUnderTheBundlesFindingIsNotWaitedOnAfterIt() async {
+        await lookForThePath()
+        await searchOnDirectOnly(3)
+        await directOnly(directOnlyStatus(5, path: "direct"))
+        await directOnly(directOnlyStatus(6, path: "regular", facts: ["direct_unavailable"], actions: [stopAction()]))
+        clock.advance(.seconds(3))
+        await directOnly(directOnlyStatus(7, path: "regular", engine: "off", facts: ["direct_unavailable"]))
+        clock.sleepThrough(.seconds(52))
+        await directOnly(directOnlyStatus(8, path: "regular", facts: ["direct_unavailable"]))
+        clock.advance(.seconds(5))
+        await directOnly(directOnlyStatus(9, path: "regular"))
+        clock.advance(.seconds(1))
+
+        await leaveDirectOnly(10)
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(naps, 0, "the start goes out at once")
+    }
+
+    /// The same, with the return after the bundle's minute: the engine
+    /// starts on a search that never met the finding, and a start waits for
+    /// what that search has left.
+    func testASearchThatBeganAfterTheBundlesFindingHasItsTime() async {
+        await lookForThePath()
+        await searchOnDirectOnly(3)
+        await directOnly(directOnlyStatus(5, path: "direct"))
+        await directOnly(directOnlyStatus(6, path: "regular", facts: ["direct_unavailable"], actions: [stopAction()]))
+        clock.advance(.seconds(3))
+        await directOnly(directOnlyStatus(7, path: "regular", engine: "off", facts: ["direct_unavailable"]))
+        clock.sleepThrough(.seconds(70))
+        await directOnly(directOnlyStatus(8, path: "regular"))
+        clock.advance(.seconds(6))
+
+        await leaveDirectOnly(9)
+        let began = clock.now
+        _ = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(clock.now - began, .seconds(2))
+    }
+
+    /// A status that carries the engine's request for a ticket is one
+    /// without a ticket already, before this client has begun to answer.
+    func testAStatusThatAsksForATicketHoldsNone() async {
+        await lookForThePath()
+        await searchOnDirectOnly(3)
+        clock.advance(.seconds(10))
+        server.holdsEnrollments = true
+        await directOnly(directOnlyStatus(5, path: "regular",
+                                          actions: [enrollAction(id: "a-3", enrollID: "e-3", path: "direct_only")]))
+        await directOnly(directOnlyStatus(6, path: "regular", engine: "off"))
+
+        await leaveDirectOnly(7, engine: "off")
+        onNap = { [unowned self] in
+            guard self.naps == 3 else { return }
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(8))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        server.release()
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(naps, 3)
     }
 
     /// In Low Power Mode nothing holds the engine up, and it stops half a
