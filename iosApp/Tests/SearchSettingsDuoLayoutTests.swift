@@ -120,6 +120,19 @@ final class SearchSettingsDuoLayoutTests: XCTestCase {
         XCTAssertEqual(SearchResultSection.posterWidth(rowWidth: 0), 0)
     }
 
+    func testSettingsRailLeavesRoomForTheFormOnBothInnerDisplayOrientations() throws {
+        for width: CGFloat in [669, 865, 882, 951] {
+            let rail = try XCTUnwrap(SettingsSplitLayout.railWidth(width: width, regular: true, isPad: false))
+            XCTAssertGreaterThanOrEqual(width - rail - 1, 400)
+            XCTAssertGreaterThanOrEqual(rail, 210)
+        }
+        XCTAssertNil(SettingsSplitLayout.railWidth(width: 466, regular: false, isPad: false))
+        XCTAssertNil(SettingsSplitLayout.railWidth(width: 882, regular: false, isPad: false))
+        XCTAssertNil(SettingsSplitLayout.railWidth(width: 580, regular: true, isPad: false))
+        XCTAssertNil(SettingsSplitLayout.railWidth(width: 669, regular: true, isPad: true))
+        XCTAssertEqual(SettingsSplitLayout.railWidth(width: 720, regular: true, isPad: true), 280)
+    }
+
     func testSettingsColumnWidths() {
         // Open portrait: 669pt page, 560pt column.
         XCTAssertEqual(SettingsColumnLayout.sideMargin(pageWidth: 669, isLandscape: false), 54)

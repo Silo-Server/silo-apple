@@ -124,6 +124,67 @@ extension ThemeMusicPreferencesTests {
         transport.heldPut?.resume()
         await store.waitForPendingWrites()
     }
+
+    func testOlderModeFailureDoesNotRollBackANewerSelectionWhenReadFails() async {
+        let store = makeStore()
+        await store.refresh()
+        transport.failNextPut = true
+        transport.failReads = true
+        store.setMode(.once)
+        store.setMode(.loop)
+        await store.waitForPendingWrites()
+        XCTAssertEqual(store.mode, .loop)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(transport.stored[.uiThemeMusicLoop]?.value, true)
+    }
+
+    func testModeReadbackConfirmsOnceDespiteRedundantLoopWriteFailure() async {
+        let store = makeStore()
+        await store.refresh()
+        transport.putErrorByKey[.uiThemeMusicLoop] = SettingsAPIError.transport(description: "offline")
+        store.setMode(.once)
+        await store.waitForPendingWrites()
+        XCTAssertEqual(store.mode, .once)
+        XCTAssertNil(store.errorMessage)
+    }
+
+    func testSetModeFailingEnabledStepSkipsLoopReconcilesServerAndPreservesError() async {
+        let store = makeStore()
+        await store.refresh()
+        let readsBefore = transport.effectiveReads
+        transport.putErrorByKey[.uiThemeMusicEnabled] = SettingsAPIError.server(
+            status: 503, code: "unavailable", message: "busy"
+        )
+
+        store.setMode(.loop)
+        await store.waitForPendingWrites()
+
+        XCTAssertEqual(transport.writes.map(\.key), [.uiThemeMusicEnabled])
+        XCTAssertEqual(store.mode, .off)
+        XCTAssertFalse(store.playsThemeMusic)
+        XCTAssertFalse(store.loops)
+        XCTAssertGreaterThan(transport.effectiveReads, readsBefore, "reconciles effective state from server")
+        XCTAssertNotNil(store.errorMessage, "must not clear the write failure after reconciling")
+    }
+
+    func testSetModeFailingLoopStepReconcilesEffectiveServerStateAndPreservesError() async {
+        let store = makeStore()
+        await store.refresh()
+        let readsBefore = transport.effectiveReads
+        transport.putErrorByKey[.uiThemeMusicLoop] = SettingsAPIError.server(
+            status: 503, code: "unavailable", message: "busy"
+        )
+
+        store.setMode(.loop)
+        await store.waitForPendingWrites()
+
+        XCTAssertEqual(transport.writes.map(\.key), [.uiThemeMusicEnabled, .uiThemeMusicLoop])
+        XCTAssertEqual(store.mode, .once, "UI reflects the server's actual reconciled state (enabled=true, loop=false)")
+        XCTAssertTrue(store.playsThemeMusic)
+        XCTAssertFalse(store.loops)
+        XCTAssertGreaterThan(transport.effectiveReads, readsBefore, "reconciles effective state from server")
+        XCTAssertNotNil(store.errorMessage, "must preserve the failure error when the requested mode did not take effect")
+    }
 }
 
 @MainActor
@@ -136,7 +197,10 @@ final class FakeThemeMusicTransport: ScopedSettingTransport, @unchecked Sendable
 
     var manifestRevision = 18
     var stored: [SettingKey: (value: Bool, source: String)] = [:]
+    var failNextPut = false
+    var failReads = false
     var putError: Error?
+    var putErrorByKey: [SettingKey: Error] = [:]
     /// Holds the next write until opened, so a test can switch profiles meanwhile.
     var holdNextPut = false
     private(set) var heldPut: CheckedContinuation<Void, Never>?
@@ -155,6 +219,7 @@ final class FakeThemeMusicTransport: ScopedSettingTransport, @unchecked Sendable
 
     nonisolated func effectiveValues(keys: [SettingKey], requestIdentity: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse {
         try await MainActor.run {
+            if failReads { throw URLError(.notConnectedToInternet) }
             effectiveReads += 1
             requestedKeys = keys
             let rows: [[String: Any]] = keys.map { key in
@@ -179,7 +244,11 @@ final class FakeThemeMusicTransport: ScopedSettingTransport, @unchecked Sendable
         try await MainActor.run {
             guard case .bool(let flag) = value else { return XCTFail("unexpected value \(value)") }
             writes.append(Write(key: key, scope: scope.scope, value: flag))
-            if let putError { throw putError }
+            if failNextPut {
+                failNextPut = false
+                throw URLError(.timedOut)
+            }
+            if let error = putErrorByKey[key] ?? putError { throw error }
             stored[key] = (flag, scope.scope == .profile ? "profile" : "profile_device")
         }
     }

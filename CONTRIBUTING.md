@@ -1,23 +1,14 @@
 # Contributing to Silo Apple
 
-> [!IMPORTANT]
-> The most helpful way to contribute to Silo right now is a clear, accurate
-> issue. Feature ideas go in
-> [Discussions → Ideas](https://github.com/Silo-Server/silo-apple/discussions/categories/ideas).
-> Check [who can submit a pull request](#pull-requests) before starting work.
-> Every pull request needs evidence.
+We accept pull requests from maintainers and eligible contributors. Contributors
+need a previous pull request merged in a Silo repository or a maintainer’s
+invitation.
 
-## Why we're asking for issues
+Bug fixes do not require a new issue. Describe the problem and how you verified
+the fix in the pull request. Link an existing issue if one covers the bug.
 
-Pull requests now arrive faster than we can review them carefully. Reviewing a
-change properly means reading every line, checking it against work already in
-flight, re-running validation, and owning the result after it merges. Writing
-the change ourselves from a precise issue takes less time, and it keeps every
-change on one workflow with the same tests and the same review.
-
-This is about review capacity, not the quality of anyone's work, and it applies
-whether or not you used AI. We'll revisit it as Silo approaches 1.0. Thank you
-for taking the time to write things up well.
+See [contributor eligibility](#contributor-eligibility) for feature proposals
+and submission rules. Every pull request needs evidence.
 
 ## Write a useful issue
 
@@ -87,23 +78,23 @@ These rules apply to authors without triage or higher access.
   when a maintainer reopens it or someone marks it ready for review.
   Reopening your own PR as a contributor does not reset the clock.
 
-If the workflow closes your pull request, link it from the bug report or
-feature idea. Once you meet the requirements, ask a maintainer to reopen it.
+If the workflow closes your pull request, check the requirements above.
+An inviting maintainer can reopen it. Filing an issue does not grant eligibility.
 
 ## Before you start
 
 For a feature, check [contributor eligibility](#contributor-eligibility)
 if you lack triage access.
 
-Open an [issue](https://github.com/Silo-Server/silo-apple/issues) before implementing a
-navigation or behavior change, large refactor, or work that changes the shared
-server contract. Documentation in this repository, narrow fixes, and
-well-scoped parity corrections can go straight to a pull request. The docs on
-[siloserver.org](https://siloserver.org/docs) don't take pull requests from
-contributors: open a docs issue in
-[`siloserver.org`](https://github.com/Silo-Server/siloserver.org) instead.
-Select **Suggest a change** at the bottom of the page, or use the
-[Suggest a docs change](https://github.com/Silo-Server/siloserver.org/issues/new?template=docs.yml) form.
+Bug fixes can proceed without an issue even when they change navigation,
+behavior or the shared server contract. Check for overlapping work and
+coordinate changes to shared contracts or large refactors with maintainers.
+For new features, follow the submission rules above.
+
+If a fix affects the [user manual](https://siloserver.org/docs), describe the
+correction in the pull request and link any existing work. Website maintainers
+handle the update. Use the [docs form](https://github.com/Silo-Server/siloserver.org/issues/new?template=docs.yml)
+to report a separate documentation problem.
 
 This repository owns the iOS, tvOS, and macOS clients. Server/API work belongs
 in [`silo-server`](https://github.com/Silo-Server/silo-server), and shared client
@@ -226,20 +217,15 @@ and include its disclosure block.
 
 ### Cross-client parity
 
-For behavior users can observe, check Apple, Android, Roku and Web. Explain which
-clients already behave correctly, differ by design or fall outside scope.
-When opening the pull request, search each affected client’s issues.
-Update an existing report or file one for each gap. Use
-`Parity: <behavior> (from Silo-Server/silo-apple#NNN)` and link the pull request
-and implementation. When you can build and verify the change and that
-repository permits it, open a linked pull request there too.
+For behavior users can observe, check Apple, Android, Roku and Web. Record
+each gap on the pull request’s `Other clients:` line. Link existing issues or
+pull requests when available. Explain which clients already work, differ by
+design or fall outside scope. Use `Other clients: N/A (no client-visible change)`
+when appropriate.
 
-For agents, permission to open the original pull request covers parity
-issues unless the developer limits publication. Open additional pull
-requests only when the developer or an authorized workflow covers them.
-
-Record each issue, pull request or reason for exclusion on `Other clients:`.
-Use `Other clients: N/A (no client-visible change)` when appropriate.
+Agents should open a separate issue only when explicitly asked. Open a paired
+pull request only when authorized and after verifying the change there.
+Keep private details and links out of public reports.
 
 ## Licensing of contributions
 
