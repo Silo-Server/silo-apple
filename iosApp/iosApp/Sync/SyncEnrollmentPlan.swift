@@ -92,15 +92,13 @@ struct SyncEnrollmentPlan {
         guard let member = (members ?? store.accounts).first(where: { member in
             member.account == user && (verifiedServer.map { $0 == member.server } ?? member.contains(login.origin))
         }) else { return .notSynced }
-        let restoration = store.vault?.restoration?[member.id]
+        let verified = verifiedServer == member.server && member.contains(login.origin)
         if store.vault?.unverified?[member.id] == member.join || store.vault?.keyChecks?[member.id] == member.join ||
-            (restoration?.join == member.join && restoration?.status != .connected) {
+            store.outstandingSignIn(for: member, verifiedLocalLogin: verified) != nil {
             return .needsAttention
         }
         if store.vault?.publication != nil { return .publishing }
-        if store.servers.contains(where: { $0["server_id"] as? String == member.server && $0["sign_in"] as? String == "password" }) {
-            return .addressOnly
-        }
+        if store.passwordOnly(member) { return verified ? .addressOnly : .needsAttention }
         guard store.vault?.sessionEpochs?[member.id] == login.epoch else { return .needsAttention }
         return .synced
     }

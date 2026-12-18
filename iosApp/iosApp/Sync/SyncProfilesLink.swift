@@ -228,9 +228,9 @@ extension SyncStore {
             $0.id == target.id && $0.join == target.join && $0.person == target.person &&
                 $0.consent == target.consent && $0.displayLabel == target.displayLabel
         }), vault?.keyChecks?[target.id] != target.join, vault?.departures?[target.id] == nil,
-           restoreStatus(for: current).map({ $0 == .connected }) ?? true,
            let login = try AccountStore.shared.accounts().first(where: {
-            SyncProfilesAPI.matches($0, target: current, expectedLogin: nil)
+            SyncProfilesAPI.matches($0, target: current, expectedLogin: nil) &&
+                outstandingSignIn(for: current, verifiedLocalLogin: Self.matchServer($0) == current.server) == nil
         }) else { throw SyncFailure.changed }
         return try await SyncProfilesAPI.connect(current, expectedLogin: SyncLoginSelection(login))
     }

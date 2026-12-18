@@ -45,8 +45,15 @@ struct SyncOverview {
 
     let servers: [Server]
     let local: [Account]
-    var serverCount: Int { servers.filter { !$0.states.isEmpty }.count }
     var readyCount: Int { servers.filter(\.ready).count }
+    var summaryLabel: LocalizedStringResource {
+        if servers.isEmpty { return .siloSyncSetupEmpty }
+        // A saved address without a login is useful, but has no sign-in
+        // to finish. Keep the total consistent with the visible rows.
+        if servers.contains(where: { $0.states.isEmpty }) { return .siloSyncManageServerCount(servers.count) }
+        return .siloSyncManageServersReady(count: servers.count, readyCount)
+    }
+
     /// Keep the locked parent status and the actions on the unlocked page in sync.
     let actions: [SyncAttentionItem]
 
@@ -63,25 +70,20 @@ struct SyncOverview {
             var states = [String: State]()
             for member in group.accounts {
                 let id = member.id
-                if let status = store.restoreStatus(for: member), status != .connected {
+                let hasLogin = byServer[group.id]?.contains { login in
+                    login.serverUserId == member.account && member.contains(login.origin) &&
+                        (group.password || login.epoch == vault?.sessionEpochs?[id])
+                } == true
+                if let status = store.outstandingSignIn(for: member, verifiedLocalLogin: hasLogin) {
                     states[id] = .restore(status)
                 } else if vault?.unverified?[id] == member.join || vault?.keyChecks?[id] == member.join {
                     states[id] = .renew
                 } else if vault?.pending[id] != nil || vault?.publication != nil {
                     states[id] = .publishing
+                } else if group.password {
+                    states[id] = hasLogin ? .signedInHere : .signIn
                 } else {
-                    let matches = byServer[group.id]?.filter {
-                        $0.serverUserId == member.account && member.contains($0.origin)
-                    } ?? []
-                    if group.password {
-                        // A normal server sign-in can replace the device session.
-                        // This displays local access only. It grants no Sync authority.
-                        states[id] = matches.isEmpty ? .signIn : .signedInHere
-                    } else if let epoch = vault?.sessionEpochs?[id], matches.contains(where: { $0.epoch == epoch }) {
-                        states[id] = .ready
-                    } else {
-                        states[id] = .renew
-                    }
+                    states[id] = hasLogin ? .ready : .renew
                 }
             }
             result.append(Server(group: group, states: states))

@@ -233,7 +233,7 @@ private struct AccountRow: View {
     private var syncBadge: (symbol: String, color: Color, label: LocalizedStringResource)? {
         switch syncStatus {
         case .synced: ("lock.icloud.fill", .green, .siloSyncRestoreReady)
-        case .addressOnly: ("globe", .secondary, .siloSyncAddressSaved)
+        case .addressOnly: ("checkmark.circle", .green, .settingsAccountSignedIn)
         case .publishing: ("arrow.triangle.2.circlepath.icloud", .orange, .siloSyncPendingChanges)
         case .needsAttention: ("exclamationmark.icloud.fill", .orange, .siloSyncAttention)
         case .notSynced: ("icloud", .secondary.opacity(0.45), .siloSyncAddLoginAction)
@@ -319,20 +319,21 @@ struct AccountDetailView: View {
                 .listRowBackground(Color.siloGroupedCell)
 
                 if account.pairedRenewal == nil && !account.needsSignIn {
-                    Section {
-                        if !openedFromSync { syncEntry }
-                        if let member = syncedAccount, syncStore.restoreStatus(for: member) != .denied {
-                            // Returning to sign-in from a healthy address-only account
-                            // cannot enable automatic sign-in on another device.
-                            if !openedFromSync || syncStatus != .addressOnly {
+                    let member = syncedAccount.flatMap {
+                        syncStatus != .addressOnly && syncStore.restoreStatus(for: $0) != .denied ? $0 : nil
+                    }
+                    if !openedFromSync || member != nil {
+                        Section {
+                            if !openedFromSync { syncEntry }
+                            if let member {
                                 Button(.siloSyncDirectSignIn) { sync = .directSignIn }
-                            }
-                            if canReviewRequests(for: member) {
-                                Button(.siloSyncPendingSignIns) { sync = .requests }
+                                if canReviewRequests(for: member) {
+                                    Button(.siloSyncPendingSignIns) { sync = .requests }
+                                }
                             }
                         }
+                        .listRowBackground(Color.siloGroupedCell)
                     }
-                    .listRowBackground(Color.siloGroupedCell)
                 }
 
                 if !account.cachedProfiles.isEmpty {
@@ -421,7 +422,7 @@ struct AccountDetailView: View {
                 LabeledContent {
                     switch syncStatus {
                     case .publishing: Text(.siloSyncPendingChanges).foregroundStyle(.orange)
-                    case .addressOnly: Text(.siloSyncAddressSaved).foregroundStyle(.secondary)
+                    case .addressOnly: Text(.settingsAccountSignedIn).foregroundStyle(.secondary)
                     case .needsAttention: Text(.siloSyncAttention).foregroundStyle(.orange)
                     case .synced: Text(.siloSyncRestoreReady).foregroundStyle(.secondary)
                     default: EmptyView()

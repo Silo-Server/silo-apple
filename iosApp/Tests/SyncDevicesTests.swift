@@ -78,7 +78,7 @@ final class SyncDevicesTests: XCTestCase {
             SyncOverview(store: store, saved: saved) { _ in server }
         }
         let signedIn = summary([login])
-        XCTAssertEqual(signedIn.serverCount, 1, "An address without accounts needs no action")
+        XCTAssertEqual(String(localized: signedIn.summaryLabel), String(localized: .siloSyncManageServerCount(2)))
         XCTAssertEqual(signedIn.readyCount, 1)
         XCTAssertEqual(signedIn.servers.first?.states["cabin/sam"], .signedInHere)
         XCTAssertTrue(signedIn.actions.isEmpty)
@@ -119,10 +119,30 @@ final class SyncDevicesTests: XCTestCase {
         }
         XCTAssertEqual(summary([]).servers.first?.states[member.id], .restore(.address))
         XCTAssertEqual(summary([]).actions.first?.route, .account(member.id))
+
+        func assertUsable(_ local: Account) {
+            XCTAssertEqual(summary([local]).servers.first?.states[member.id], .signedInHere)
+            XCTAssertTrue(summary([local]).actions.isEmpty)
+            XCTAssertEqual(SyncEnrollmentPlan.membershipStatus(for: local, in: store, verifiedServer: "cabin"), .addressOnly)
+        }
+        // Normal sign-in, then a sign-in started in Sync before the next unlock.
+        assertUsable(login)
+        XCTAssertNil(store.vault?.sessionEpochs?[member.id])
+        XCTAssertEqual(store.restoreStatus(for: member), .address)
+        XCTAssertEqual(SyncEnrollmentPlan.membershipStatus(for: login, in: store, verifiedServer: nil), .needsAttention)
         try store.beginRestoreSignIn(member, address: url, saved: [])
+        assertUsable(login)
         try store.reconcileRestoreSignIns([login]) { _ in "cabin" }
-        XCTAssertEqual(summary([login]).readyCount, 1)
-        XCTAssertTrue(summary([login]).actions.isEmpty)
+        XCTAssertEqual(store.restoreStatus(for: member), .connected)
+        assertUsable(login)
+
+        var renewed = login
+        renewed.epoch = UUID()
+        try store.reconcileRestoreSignIns([renewed]) { _ in "cabin" }
+        assertUsable(renewed)
+        XCTAssertEqual(store.vault?.sessionEpochs?[member.id], login.epoch)
+        XCTAssertNil(store.restoredLogin(member, saved: [renewed]) { _ in "cabin" })
+        XCTAssertEqual(summary([]).readyCount, 0)
 
         state.unverified = [member.id: member.join]
         try store.save(state)

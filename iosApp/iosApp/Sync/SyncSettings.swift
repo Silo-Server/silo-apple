@@ -311,7 +311,7 @@ struct SyncSettings: View {
             } else if shown == .profiles {
                 SyncProfilesOverview(store: store)
             } else if shown == .requests, let member = linkedAccount, !needsSignIn(member),
-                      store.vault?.keyChecks?[member.id] != member.join, !passwordOnly(member) {
+                      store.vault?.keyChecks?[member.id] != member.join, !store.passwordOnly(member) {
                 SyncApprovalView(store: store, account: member)
             } else {
                 Form {
@@ -532,11 +532,7 @@ struct SyncSettings: View {
                 Label(.siloSyncBackupOn, systemImage: "checkmark.circle.fill")
                     .font(.headline)
                     .foregroundStyle(.green)
-                if summary.serverCount > 0 {
-                    Text(.siloSyncManageServersReady(count: summary.serverCount, summary.readyCount))
-                } else if !summary.servers.isEmpty {
-                    Text(.siloSyncManageServerCount(summary.servers.count))
-                } else { Text(.siloSyncSetupEmpty) }
+                Text(summary.summaryLabel)
             }
             .accessibilityElement(children: .combine)
             if transferNeedsRetry, let remote = store.vault?.remote {
@@ -970,17 +966,13 @@ struct SyncSettings: View {
         }
     }
 
-    private func passwordOnly(_ account: SyncAccount) -> Bool {
-        store.servers.first { $0.mergeText("server_id") == account.server }?.mergeText("sign_in") == "password"
-    }
-
     @ViewBuilder private func accountSections(_ account: SyncAccount) -> some View {
         let valid = !needsSignIn(account) && store.vault?.keyChecks?[account.id] != account.join
         let login = saved.first {
             $0.serverUserId == account.account && account.contains($0.origin) && SyncStore.matchServer($0) == account.server
         }
         let status = store.restoreStatus(for: account)
-        let unfinished = status != nil && status != .connected
+        let issue = store.outstandingSignIn(for: account, verifiedLocalLogin: login != nil)
         let state = overview.servers.first { $0.id == account.server }?.states[account.id]
         let direct = state?.requiresDirectSignIn == true
         Section {
@@ -988,13 +980,13 @@ struct SyncSettings: View {
                 Label(.siloSyncManageSignedInHere(DeviceNoun.current), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                 Text(.siloSyncManageAddressSignIn).foregroundStyle(.secondary)
-            } else if let status, unfinished {
-                Text(status.message).foregroundStyle(.secondary)
+            } else if let issue {
+                Text(issue.message).foregroundStyle(.secondary)
             } else if direct {
                 Text(.siloSyncRestoreManual).foregroundStyle(.secondary)
             }
-            if valid && !passwordOnly(account) && (!unfinished || status?.canRetry == true) {
-                Button(unfinished ? .commonTryAgain : .siloSyncConnect) {
+            if valid && !store.passwordOnly(account) && (issue == nil || status?.canRetry == true) {
+                Button(issue != nil ? .commonTryAgain : .siloSyncConnect) {
                     perform {
                         guard status == store.restoreStatus(for: account) else { throw SyncFailure.changed }
                         if status?.canRetry == true {

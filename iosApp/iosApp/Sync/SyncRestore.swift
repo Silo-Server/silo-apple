@@ -144,6 +144,20 @@ extension SyncStore {
         return result.status
     }
 
+    func passwordOnly(_ account: SyncAccount) -> Bool {
+        servers.first { $0.mergeText("server_id") == account.server }?.mergeText("sign_in") == "password"
+    }
+
+    /// A restored address can coexist with a working login obtained outside
+    /// Sync. That login is usable locally, but never proves a restore or
+    /// changes the session epoch used to sign in, remove or approve devices.
+    func outstandingSignIn(for account: SyncAccount, verifiedLocalLogin: Bool) -> SyncRestoreResult.Status? {
+        guard let status = restoreStatus(for: account), status != .connected else { return nil }
+        if (status == .address || status == .manual), account.person == nil,
+           verifiedLocalLogin, passwordOnly(account) { return nil }
+        return status
+    }
+
     /// Only a new verified session for the requested membership can finish
     /// a manual restoration. An older session can still be cached after a
     /// provider asks the user to renew it.
