@@ -90,18 +90,35 @@ final class ProfilesV2Tests: XCTestCase {
         XCTAssertEqual(try body(request) as? [String: String], ["name": "Sam"])
     }
 
+    func testChildPresetAndItsReversalOnlyChangeTheIntendedFields() async throws {
+        let api = try await api(profileId: "p-owner")
+        let edit = try await household(api)
+        var draft = ProfileDraft(profile: edit.profile)
+        draft.isChild = true
+        let child = try XCTUnwrap(draft.patch(for: edit))
+        XCTAssertEqual(child.isChild, true)
+        XCTAssertEqual(child.libraryRestrictionsEnabled, true)
+        XCTAssertEqual(child.allowedLibraryIds, ["3"])
+
+        draft.name = "Sam"
+        draft.isChild = false
+        var rename = APIv2ProfilePatch()
+        rename.name = "Sam"
+        XCTAssertEqual(draft.patch(for: edit), rename)
+    }
+
     func testExplicitClearsAndRestrictionsUseTheV2WireForms() async throws {
         let api = try await api(profileId: "p-owner")
         let edit = try await household(api)
         var draft = ProfileDraft(profile: edit.profile)
         draft.chooseAvatar(nil)
         draft.removePin = true
-        draft.maxContentRating = ""
-        draft.maxAdvisoryAge = nil
-        draft.maxPlaybackQuality = ""
-        draft.libraryRestrictionsEnabled = true
-        draft.allowedLibraryIds = [7, 2]
-        draft.requestsAllowed = true
+        draft.access.maxContentRating = ""
+        draft.access.maxAdvisoryAge = nil
+        draft.access.maxPlaybackQuality = ""
+        draft.access.libraryRestrictionsEnabled = true
+        draft.access.allowedLibraryIds = [7, 2]
+        draft.access.requestsAllowed = true
         let patch = try XCTUnwrap(draft.patch(for: edit))
         let json = try APIv2FixtureTestSupport.jsonObject(JSONEncoder().encode(patch))
         for field in ["avatar", "pin", "max_content_rating", "max_advisory_age", "max_playback_quality"] {
@@ -117,10 +134,10 @@ final class ProfilesV2Tests: XCTestCase {
         let api = try await api(profileId: "p-owner")
         let edit = try await household(api, target: "p-owner", modern: false)
         var draft = ProfileDraft(profile: edit.profile)
-        draft.libraryRestrictionsEnabled = true
-        draft.maxAdvisoryAge = 15
-        draft.requireAdvisoryAge = true
-        draft.requestsAllowed = false
+        draft.access.libraryRestrictionsEnabled = true
+        draft.access.maxAdvisoryAge = 15
+        draft.access.requireAdvisoryAge = true
+        draft.access.requestsAllowed = false
         XCTAssertNil(draft.patch(for: edit))
         draft.chooseAvatar(.init(id: "farm-cow", label: "Cow", url: "/profile-avatars/farm-cow.png"))
         draft.pin = "4321"
@@ -152,6 +169,28 @@ final class ProfilesV2Tests: XCTestCase {
             XCTFail("A stale editor cannot delete under the new profile")
         } catch is APIv2OwnerChangedBeforeDispatch {}
         XCTAssertEqual(stub.methods, ["GET", "PUT", "DELETE"])
+    }
+
+    func testWrongProfileInSuccessResponseLeavesSaveUnconfirmed() async throws {
+        let api = try await api(profileId: "p-owner")
+        let edit = try await household(api)
+        var draft = ProfileDraft(profile: edit.profile)
+        draft.name = "Sam"
+        let patch = try XCTUnwrap(draft.patch(for: edit))
+        for method in ["PATCH", "PUT"] {
+            stub.reply(200, try profileJSON(id: "p-owner"))
+            do {
+                if method == "PATCH" {
+                    _ = try await api.apiV2Client.saveHouseholdProfile(edit, patch: patch)
+                } else {
+                    _ = try await api.apiV2Client.uploadHouseholdAvatar(edit, jpeg: Data([0xff, 0xd8, 0xff, 0xd9]))
+                }
+                XCTFail("Accepted a response for another profile")
+            } catch {
+                XCTAssertEqual(MutationDelivery(error), .unconfirmed, method)
+            }
+        }
+        XCTAssertEqual(stub.methods, ["GET", "PATCH", "PUT"])
     }
 
     func testMaturityExceptionsKeepCursorAndSeparateCollectionScopes() async throws {
@@ -661,10 +700,13 @@ extension ProfilesV2Tests {
                 XCTAssertLessThanOrEqual(rect.maxX, host.view.bounds.width + 1)
                 #if os(iOS)
                 // A Form can mount rows beyond its visible bounds.
-                var visible = host.view.bounds
+                var visible = host.view.safeAreaLayoutGuide.layoutFrame
                 var ancestor = field.superview
                 while let view = ancestor, view !== host.view {
-                    if view.clipsToBounds {
+                    if let scroll = view as? UIScrollView {
+                        let viewport = scroll.bounds.inset(by: scroll.adjustedContentInset)
+                        visible = visible.intersection(scroll.convert(viewport, to: host.view))
+                    } else if view.clipsToBounds {
                         visible = visible.intersection(view.convert(view.bounds, to: host.view))
                     }
                     ancestor = view.superview

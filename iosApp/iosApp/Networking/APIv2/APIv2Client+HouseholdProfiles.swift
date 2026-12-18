@@ -65,7 +65,7 @@ extension APIv2Client {
     private func updatedProfile(_ raw: HTTPRawResponse, id: String) throws -> APIv2Profile {
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
         let row = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(APIv2Profile.self, from: raw.data)
-        guard row.id == id else { throw APIv2Error.incompleteCatalogRead }
+        guard row.id == id else { throw APIv2Error.unexpectedSettingReceipt }
         return row
     }
 }

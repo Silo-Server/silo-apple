@@ -667621,6 +667621,246 @@
         }
       }
     },
+    "profiles.edit.allowancesError" : {
+      "comment" : "Profile editor error beside the retry button when the server could not confirm support for exceptions to the profile’s rating or age limit.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر على Silo التحقق مما إذا كان بإمكانك السماح بعناوين فردية."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo не можа да провери дали можете да разрешавате отделни заглавия."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo no ha pogut comprovar si pots permetre títols individuals."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplikaci Silo se nepodařilo ověřit, zda můžete povolit jednotlivé tituly."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kunne ikke tjekke, om du kan tillade enkelte titler."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo konnte nicht prüfen, ob du einzelne Titel erlauben kannst."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το Silo δεν μπόρεσε να ελέγξει αν μπορείτε να επιτρέψετε μεμονωμένους τίτλους."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo couldn’t check whether you can allow individual titles."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo no pudo comprobar si puedes permitir títulos concretos."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo ei saanud kontrollida, kas te saate üksikuid pealkirju lubada."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo ei voinut tarkistaa, voitko sallia yksittäisiä nimikkeitä."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo n’a pas pu vérifier si vous pouvez autoriser des titres individuels."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "לא ניתן היה לבדוק ב-Silo אם אפשר להתיר צפייה בתכנים בודדים."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo यह जाँच नहीं कर सका कि अलग-अलग टाइटल को अनुमति दी जा सकती है या नहीं।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo nije mogao provjeriti možete li dopustiti pojedinačne naslove."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Silo nem tudta ellenőrizni, hogy engedélyezhet-e egyes címeket."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo tidak dapat memeriksa apakah Anda dapat mengizinkan judul satu per satu."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo non è riuscito a verificare se puoi consentire singoli titoli."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siloは作品ごとの許可を設定できるかどうかを確認できませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo에서 개별 콘텐츠 허용 기능을 사용할 수 있는지 확인하지 못했어요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Silo“ nepavyko patikrinti, ar galite leisti atskirus kūrinius."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo neizdevās pārbaudīt, vai varat atļaut atsevišķus nosaukumus."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo tidak dapat menyemak sama ada anda boleh membenarkan tajuk individu."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kunne ikke sjekke om du kan tillate enkelttitler."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kan niet controleren of je afzonderlijke titels kunt toestaan."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się sprawdzić, czy możesz zezwalać na oglądanie pojedynczych tytułów."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Silo não conseguiu verificar se você pode permitir títulos individuais."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Silo não conseguiu verificar se pode permitir títulos individuais."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo nu a putut verifica dacă puteți permite titluri individuale."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo не удалось проверить, можно ли разрешать отдельные тайтлы."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo nemohlo overiť, či môžete povoliť jednotlivé tituly."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplikacija Silo ni mogla preveriti, ali lahko dovolite posamezne naslove."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kunde inte kontrollera om du kan tillåta enskilda titlar."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo ตรวจสอบไม่ได้ว่าคุณอนุญาตเรื่องเป็นรายเรื่องได้หรือไม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo, tek tek içeriklere izin verip veremeyeceğinizi kontrol edemedi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo не вдалося перевірити, чи можна дозволяти окремі назви."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo không thể kiểm tra xem bạn có thể cho phép từng nội dung riêng lẻ hay không."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo无法确认你是否可以允许单个内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo 無法確認你是否可以允許個別作品。"
+          }
+        }
+      }
+    },
     "profiles.edit.initials" : {
       "comment" : "Apple profile editor. Button that removes the avatar and shows initials instead.",
       "extractionState" : "manual",
@@ -669297,6 +669537,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "照片已儲存。請檢查其他變更，然後再試一次。"
+          }
+        }
+      }
+    },
+    "profiles.edit.photoUnconfirmed" : {
+      "comment" : "Profile editor alert after the photo upload succeeded but the server did not confirm the following changes to the same profile.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حُفظت الصورة. تعذّر على Silo تأكيد التغييرات الأخرى. تحقق من الملف الشخصي قبل المحاولة مرة أخرى."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снимката е запазена. Silo не можа да потвърди другите промени. Проверете профила, преди да опитате отново."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S’ha desat la foto. Silo no ha pogut confirmar els altres canvis. Revisa el perfil abans de tornar-ho a provar."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotka byla uložena. Aplikaci Silo se nepodařilo potvrdit ostatní změny. Před dalším pokusem zkontrolujte profil."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotoet blev gemt. Silo kunne ikke bekræfte de andre ændringer. Tjek profilen, før du prøver igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Foto wurde gespeichert. Silo konnte die anderen Änderungen nicht bestätigen. Prüfe das Profil, bevor du es erneut versuchst."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Η φωτογραφία αποθηκεύτηκε. Το Silo δεν μπόρεσε να επιβεβαιώσει τις υπόλοιπες αλλαγές. Ελέγξτε το προφίλ πριν δοκιμάσετε ξανά."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The photo was saved. Silo couldn’t confirm the other changes. Check the profile before trying again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se guardó la foto. Silo no pudo confirmar los demás cambios. Revisa el perfil antes de volver a intentarlo."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Foto salvestati. Silo ei saanud teisi muudatusi kinnitada. Enne uuesti proovimist kontrollige profiili."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kuva tallennettiin. Silo ei voinut vahvistaa muita muutoksia. Tarkista profiili ennen kuin yrität uudelleen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La photo a été enregistrée. Silo n’a pas pu confirmer les autres modifications. Vérifiez le profil avant de réessayer."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "התמונה נשמרה. Silo לא הצליח לאשר את השינויים האחרים. יש לבדוק את הפרופיל לפני ניסיון נוסף."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "फ़ोटो सेव हो गई। Silo बाकी बदलावों की पुष्टि नहीं कर सका। फिर से कोशिश करने से पहले प्रोफ़ाइल जाँचें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotografija je spremljena. Silo nije mogao potvrditi ostale promjene. Provjerite profil prije ponovnog pokušaja."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A fotó mentve. A Silo nem tudta megerősíteni a többi módosítást. Az újrapróbálkozás előtt ellenőrizze a profilt."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Foto sudah disimpan. Silo tidak dapat mengonfirmasi perubahan lainnya. Periksa profil sebelum mencoba lagi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La foto è stata salvata. Silo non è riuscito a confermare le altre modifiche. Controlla il profilo prima di riprovare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "写真は保存されました。Siloはほかの変更を確認できませんでした。プロフィールを確認してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사진을 저장했어요. Silo에서 다른 변경 사항을 확인하지 못했어요. 다시 시도하기 전에 프로필을 확인하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuotrauka išsaugota. „Silo“ nepavyko patvirtinti kitų pakeitimų. Prieš bandydami dar kartą, patikrinkite profilį."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotoattēls tika saglabāts. Silo neizdevās apstiprināt pārējās izmaiņas. Pirms mēģināt vēlreiz, pārbaudiet profilu."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Foto telah disimpan. Silo tidak dapat mengesahkan perubahan lain. Semak profil sebelum mencuba lagi."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildet ble lagret. Silo kunne ikke bekrefte de andre endringene. Kontroller profilen før du prøver igjen."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De foto is opgeslagen. Silo kan de andere wijzigingen niet bevestigen. Controleer het profiel voordat je het opnieuw probeert."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zdjęcie zostało zapisane. Nie udało się potwierdzić pozostałych zmian. Sprawdź profil, zanim spróbujesz ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A foto foi salva. O Silo não conseguiu confirmar as outras alterações. Confira o perfil antes de tentar novamente."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A fotografia foi guardada. O Silo não conseguiu confirmar as outras alterações. Verifique o perfil antes de tentar novamente."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotografia a fost salvată. Silo nu a putut confirma celelalte modificări. Verificați profilul înainte de a încerca din nou."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фото сохранено. Silo не удалось подтвердить остальные изменения. Проверьте профиль, прежде чем повторить попытку."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotka sa uložila. Silo nemohlo potvrdiť ostatné zmeny. Pred ďalším pokusom skontrolujte profil."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotografija je bila shranjena. Aplikacija Silo ni mogla potrditi drugih sprememb. Pred ponovnim poskusom preverite profil."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotot sparades. Silo kunde inte bekräfta de andra ändringarna. Kontrollera profilen innan du försöker igen."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บันทึกรูปภาพแล้ว Silo ยืนยันการเปลี่ยนแปลงอื่นไม่ได้ ตรวจสอบโปรไฟล์ก่อนลองอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotoğraf kaydedildi. Silo diğer değişiklikleri doğrulayamadı. Tekrar denemeden önce profili kontrol edin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фото збережено. Silo не вдалося підтвердити інші зміни. Перевірте профіль, перш ніж спробувати ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã lưu ảnh. Silo không thể xác nhận các thay đổi khác. Kiểm tra hồ sơ trước khi thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片已保存。Silo无法确认其他更改。请检查个人资料，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "照片已儲存。Silo 無法確認其他變更。請檢查個人檔案，然後再試一次。"
           }
         }
       }

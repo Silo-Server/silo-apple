@@ -19,7 +19,8 @@ struct ProfileEditorView: View {
     let onSaved: (ProfileSaveResult) -> Void
     @State private var draft: ProfileDraft
     @State private var confirmDeletion = false
-    @State private var allowances: ProfileAllowanceCapability?
+    @State private var allowanceLoad: AllowanceLoad = .hidden
+    @State private var allowanceAttempt = 0
     @State private var showsAllowances = false
     #if os(iOS)
     @State private var selectedPhoto: PhotosPickerItem?
@@ -53,9 +54,6 @@ struct ProfileEditorView: View {
     /// hidden and the member is never sent. Nil until the household list has
     /// been read.
     @State private var requestsAllowedSupported: Bool?
-    /// The manager changed the requests switch by hand, so the Child Profile
-    /// preset leaves it alone.
-    @State private var requestsTouched: Bool = false
     @State private var libraries: [Library] = []
     @State private var libraryLoad: LibraryLoad = .loading
     /// A retry after a failed read runs with the failed state still shown,
@@ -68,6 +66,12 @@ struct ProfileEditorView: View {
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable { case name, pin }
+
+    private enum AllowanceLoad: Equatable {
+        case hidden
+        case available(includesServerCollections: Bool)
+        case failed(retrying: Bool)
+    }
 
     private static let requestsAllowedTitle: LocalizedStringResource = .newProfileRequestsAllowed
     private static let requestsAllowedHelp: LocalizedStringResource = .newProfileRequestsAllowedHelp
@@ -128,13 +132,10 @@ struct ProfileEditorView: View {
         .task {
             if edit?.profile.isPrimary != true { await loadLibraries() }
         }
-        .task {
-            guard let edit, edit.hasMaturityLimit else { return }
-            allowances = try? await SiloAPI.shared.apiV2Client.allowanceCapability(edit)
-        }
+        .task(id: allowanceAttempt) { await loadAllowances() }
         .sheet(isPresented: $showsAllowances) {
-            if let edit {
-                ProfileAllowances(edit: edit, includesServerCollections: allowances?.serverCollections == true)
+            if let edit, case .available(let includesServerCollections) = allowanceLoad {
+                ProfileAllowances(edit: edit, includesServerCollections: includesServerCollections)
             }
         }
         .task {
@@ -147,24 +148,6 @@ struct ProfileEditorView: View {
             categories = catalog
             if selectedCategoryID == nil {
                 selectedCategoryID = catalog.first { $0.presets.contains { $0.ref == draft.avatar } }?.id
-            }
-        }
-        .onChange(of: draft.isChild) { _, child in
-            // Matches the web Kids preset: request discovery browses titles
-            // outside the library, which parental controls only partly reach.
-            if child {
-                if draft.maxContentRating.isEmpty { draft.maxContentRating = "PG" }
-                draft.libraryRestrictionsEnabled = edit?.profile.isPrimary != true
-                if !requestsTouched { draft.requestsAllowed = false }
-            } else {
-                draft.maxContentRating = ""
-                draft.maxAdvisoryAge = nil
-                draft.requireAdvisoryAge = false
-                draft.maxPlaybackQuality = ""
-                draft.libraryRestrictionsEnabled = false
-                draft.allowedLibraryIds.removeAll()
-                draft.requestsAllowed = true
-                requestsTouched = false
             }
         }
     }
@@ -690,18 +673,15 @@ struct ProfileEditorView: View {
                 .font(.siloCaption)
                 .foregroundStyle(Color.siloSecondaryText)
             #endif
-            Picker(.profilesEditAge, selection: $draft.maxAdvisoryAge) {
+            Picker(.profilesEditAge, selection: $draft.access.maxAdvisoryAge) {
                 Text(.profilesEditNoLimit).tag(nil as Int?)
                 ForEach(1...21, id: \.self) { age in
                     Text(age, format: .number).tag(Optional(age))
                 }
             }
             .pickerStyle(.menu)
-            .onChange(of: draft.maxAdvisoryAge) { _, age in
-                if age == nil { draft.requireAdvisoryAge = false }
-            }
-            if draft.maxAdvisoryAge != nil && edit.household.requireAdvisoryAgeSupported == true {
-                Toggle(.profilesEditRequireAge, isOn: $draft.requireAdvisoryAge)
+            if draft.access.maxAdvisoryAge != nil && edit.household.requireAdvisoryAgeSupported == true {
+                Toggle(.profilesEditRequireAge, isOn: $draft.access.requireAdvisoryAge)
                     .tint(.siloSwitchOn)
             }
         }
@@ -710,12 +690,12 @@ struct ProfileEditorView: View {
             .font(.siloCaption)
             .foregroundStyle(Color.siloSecondaryText)
         #endif
-        Picker(.profilesEditQuality, selection: $draft.maxPlaybackQuality) {
+        Picker(.profilesEditQuality, selection: $draft.access.maxPlaybackQuality) {
             Text(.profilesEditNoLimit).tag("")
             Text(verbatim: "1080p").tag("1080p")
             Text(verbatim: "4K (2160p)").tag("2160p")
-            if !["", "1080p", "2160p"].contains(draft.maxPlaybackQuality) {
-                Text(verbatim: draft.maxPlaybackQuality).tag(draft.maxPlaybackQuality)
+            if !["", "1080p", "2160p"].contains(draft.access.maxPlaybackQuality) {
+                Text(verbatim: draft.access.maxPlaybackQuality).tag(draft.access.maxPlaybackQuality)
             }
         }
         .pickerStyle(.menu)
@@ -739,7 +719,7 @@ struct ProfileEditorView: View {
             } else {
                 guard valid else { return }
                 let patch = draft.patch(for: edit)
-                if patch?.libraryRestrictionsEnabled == true && draft.allowedLibraryIds.isEmpty {
+                if patch?.libraryRestrictionsEnabled == true && draft.access.allowedLibraryIds.isEmpty {
                     formError = CreateProfileFailure(title: AppLanguage.string(.newProfileErrorLibraryTitle),
                                                      message: AppLanguage.string(.newProfileErrorLibrary))
                     return
@@ -763,15 +743,16 @@ struct ProfileEditorView: View {
             }
         } catch {
             let title = AppLanguage.string(deleting ? .profilesErrorDeleteFailed : .profilesErrorUpdateFailed)
-            if uploaded {
+            switch MutationDelivery(error) {
+            case .unconfirmed, .ownerChanged:
+                let message: LocalizedStringResource = uploaded ? .profilesEditPhotoUnconfirmed : .profilesEditUnconfirmed
+                formError = CreateProfileFailure(title: AppLanguage.string(.profilesEditTitle),
+                                                 message: AppLanguage.string(message), closesForm: true)
+            case .definite where uploaded:
                 formError = CreateProfileFailure(title: title, message: AppLanguage.string(.profilesEditPhotoOnly),
                                                  closesForm: true)
-            } else if case .definite = MutationDelivery(error) {
-                let field = CreateProfileFailure(error)
-                formError = CreateProfileFailure(title: title, message: field.message)
-            } else {
-                formError = CreateProfileFailure(title: title, message: AppLanguage.string(.profilesEditUnconfirmed),
-                                                 closesForm: true)
+            case .definite:
+                formError = CreateProfileFailure(title: title, message: CreateProfileFailure(error).message)
             }
         }
     }
@@ -915,18 +896,55 @@ struct ProfileEditorView: View {
         }
         #endif
         if let edit { limits(edit) }
-        if allowances?.state == "available" {
-            Button(.webProfilesAllowedTitlesHeading) { showsAllowances = true }
+        if allowanceLoad != .hidden {
+            let retrying = allowanceLoad == .failed(retrying: true)
+            if case .failed = allowanceLoad {
+                Text(.profilesEditAllowancesError)
+                    .font(.siloCaption)
+                    .foregroundStyle(Color.siloSecondaryText)
+            }
+            // Keep the same button focused on tvOS when a retry succeeds.
+            Button {
+                if case .available = allowanceLoad {
+                    showsAllowances = true
+                } else if !retrying {
+                    allowanceLoad = .failed(retrying: true)
+                    allowanceAttempt += 1
+                }
+            } label: {
+                if case .available = allowanceLoad {
+                    Text(.webProfilesAllowedTitlesHeading)
+                } else {
+                    HStack {
+                        if retrying { ProgressView().controlSize(.small) }
+                        Text(.profilesAccessRetry)
+                    }
+                }
+            }
+            .accessibilityValue(retrying ? AppLanguage.string(.commonLoading) : "")
+        }
+    }
+
+    private func loadAllowances() async {
+        guard let edit, edit.hasMaturityLimit else { return }
+        do {
+            let capability = try await SiloAPI.shared.apiV2Client.allowanceCapability(edit)
+            guard !Task.isCancelled else { return }
+            allowanceLoad = capability.state == "available"
+                ? .available(includesServerCollections: capability.serverCollections == true)
+                : .hidden
+        } catch {
+            if !Task.isCancelled { allowanceLoad = .failed(retrying: false) }
         }
     }
 
     private var ratingPicker: some View {
-        Picker(.newProfileRating, selection: $draft.maxContentRating) {
+        Picker(.newProfileRating, selection: $draft.access.maxContentRating) {
             ForEach(Self.contentRatings, id: \.value) { option in
                 option.label.tag(option.value)
             }
-            if !Self.contentRatings.contains(where: { $0.value == draft.maxContentRating }) {
-                Text(verbatim: draft.maxContentRating).tag(draft.maxContentRating)
+            if !Self.contentRatings.contains(where: { $0.value == draft.access.maxContentRating }) {
+                Text(verbatim: draft.access.maxContentRating).tag(draft.access.maxContentRating)
             }
         }
         .pickerStyle(.menu)
@@ -935,11 +953,11 @@ struct ProfileEditorView: View {
     @ViewBuilder
     private var libraryControls: some View {
         if edit?.profile.isPrimary != true {
-            Toggle(.newProfileRestrict, isOn: $draft.libraryRestrictionsEnabled)
+            Toggle(.newProfileRestrict, isOn: $draft.access.libraryRestrictionsEnabled)
                 .tint(.siloSwitchOn)
         }
 
-        if draft.libraryRestrictionsEnabled && edit?.profile.isPrimary != true {
+        if draft.access.libraryRestrictionsEnabled && edit?.profile.isPrimary != true {
             if case .loading = libraryLoad {
                 ProgressView(.newProfileLibrariesLoading)
                     .font(.siloCaption)
@@ -978,12 +996,12 @@ struct ProfileEditorView: View {
                         Toggle(
                             library.name,
                             isOn: Binding(
-                                get: { draft.allowedLibraryIds.contains(library.id) },
+                                get: { draft.access.allowedLibraryIds.contains(library.id) },
                                 set: { allowed in
                                     if allowed {
-                                        draft.allowedLibraryIds.insert(library.id)
+                                        draft.access.allowedLibraryIds.insert(library.id)
                                     } else {
-                                        draft.allowedLibraryIds.remove(library.id)
+                                        draft.access.allowedLibraryIds.remove(library.id)
                                     }
                                 }
                             )
@@ -998,10 +1016,10 @@ struct ProfileEditorView: View {
     /// Records a hand-made change so the Child Profile preset keeps it.
     private var requestsAllowedBinding: Binding<Bool> {
         Binding(
-            get: { draft.requestsAllowed },
+            get: { draft.access.requestsAllowed },
             set: { allowed in
-                requestsTouched = true
-                draft.requestsAllowed = allowed
+                draft.access.requestsTouched = true
+                draft.access.requestsAllowed = allowed
             }
         )
     }
@@ -1095,7 +1113,7 @@ struct ProfileEditorView: View {
             )
             return
         }
-        guard !draft.libraryRestrictionsEnabled || !draft.allowedLibraryIds.isEmpty else {
+        guard !draft.access.libraryRestrictionsEnabled || !draft.access.allowedLibraryIds.isEmpty else {
             formError = CreateProfileFailure(
                 title: AppLanguage.string(.newProfileErrorLibraryTitle),
                 message: AppLanguage.string(.newProfileErrorLibrary)
@@ -1109,13 +1127,13 @@ struct ProfileEditorView: View {
                 avatarEmoji: draft.avatar.isEmpty ? nil : draft.avatar,
                 pin: draft.pin.isEmpty ? nil : draft.pin,
                 isChild: draft.isChild,
-                maxContentRating: draft.isChild && !draft.maxContentRating.isEmpty ? draft.maxContentRating : nil,
-                libraryRestrictionsEnabled: draft.isChild && draft.libraryRestrictionsEnabled,
-                allowedLibraryIds: draft.isChild && draft.libraryRestrictionsEnabled
-                    ? draft.allowedLibraryIds.sorted()
+                maxContentRating: draft.isChild && !draft.access.maxContentRating.isEmpty ? draft.access.maxContentRating : nil,
+                libraryRestrictionsEnabled: draft.isChild && draft.access.libraryRestrictionsEnabled,
+                allowedLibraryIds: draft.isChild && draft.access.libraryRestrictionsEnabled
+                    ? draft.access.allowedLibraryIds.sorted()
                     : [],
                 // Omitted means allowed, so only a blocked profile sends it.
-                requestsAllowed: requestsAllowedSupported && !draft.requestsAllowed ? false : nil
+                requestsAllowed: requestsAllowedSupported && !draft.access.requestsAllowed ? false : nil
             )
             onSaved(.reload)
         } catch {

@@ -738,6 +738,8 @@ struct ProfileSelectionView: View {
 
     private var editor: some View {
         ProfileEditorView(edit: edit) { result in
+            // An older fetch must not overwrite the confirmed profile list.
+            StartupContentPrefetcher.invalidateProfiles()
             if let edit { viewModel.apply(result, edit: edit) }
             refreshAfterDismissal = true
             showsEditor = false
@@ -747,13 +749,12 @@ struct ProfileSelectionView: View {
     private func editorDismissed() {
         let refresh = refreshAfterDismissal
         refreshAfterDismissal = false
-        if refresh {
-            StartupContentPrefetcher.invalidateProfiles()
-            #if os(tvOS)
-            // Back must not reopen a removed profile or reuse its old PIN.
-            if router.profileSwitchReturn?.closed.profileID == editingID { router.forgetProfileSwitchReturn() }
-            #endif
+        #if os(tvOS)
+        // Back must not reopen a removed profile or reuse its old PIN.
+        if refresh, router.profileSwitchReturn?.closed.profileID == editingID {
+            router.forgetProfileSwitchReturn()
         }
+        #endif
         edit = nil
         editingID = nil
         Task {

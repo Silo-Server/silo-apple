@@ -100,6 +100,8 @@ class ProfileSelectionViewModel {
         }
         pickerGeneration = UUID()
         isRefreshing = false
+        // A new picker reads this account-wide list before the disk cache.
+        ResponseCache.shared.set(profiles, for: CacheKey.profiles)
         let cached = profiles.map(AccountProfile.init)
         Task {
             if await TokenStore.shared.updateCachedProfiles(cached, maxProfiles: edit.household.maxProfiles,
