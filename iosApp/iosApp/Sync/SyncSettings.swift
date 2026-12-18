@@ -33,7 +33,7 @@ enum SyncRoute: Hashable {
     case account(String)
     case server(String)
     case details(String, String, UUID)
-    case match
+    case match, pairDevice, passkeys, kit
 }
 
 struct SyncAccountEntries: View {
@@ -141,6 +141,7 @@ struct SyncSettings: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var store = SyncStore.shared
     @State private var base = SyncServices.selected.store
     @State private var services = false
@@ -150,6 +151,7 @@ struct SyncSettings: View {
     @State private var link: String
     @State private var deletion: SyncDeleteReview?
     @State private var removal: SyncRemovalReview?
+    @State private var localSignOut: SyncLocalSignOut?
     @State private var downloads = AccountDownloadSummaries()
     @State private var path = [SyncRoute]()
     @State private var automaticAction = true
@@ -208,6 +210,10 @@ struct SyncSettings: View {
                     case .server(let id): serverPage(id)
                     case .details(let server, let login, let epoch): detailsPage(server, login, epoch)
                     case .match: matchPage
+                    case .pairDevice where unlocked: SyncPairingView(store: store, code: "", expected: .device)
+                    case .passkeys where unlocked: SyncPasskeyManager(store: store)
+                    case .kit where unlocked: SyncKitManager(store: store)
+                    case .pairDevice, .passkeys, .kit: unlockForm.modifier(chrome(route))
                     }
                 }
         })
@@ -238,7 +244,7 @@ struct SyncSettings: View {
                 switch route {
                 case .account(let id): !present.contains(id)
                 case .server(let id): !store.servers.contains { $0.mergeText("server_id") == id }
-                case .details, .page, .match: false
+                case .details, .page, .match, .pairDevice, .passkeys, .kit: false
                 }
             }) {
                 path.removeSubrange(first...)
@@ -252,6 +258,9 @@ struct SyncSettings: View {
         }
         .onChange(of: store.busy) { _, busy in
             if !busy && unlocked { try? reloadLogins() }
+        }
+        .onChange(of: AccountDirectory.shared.accounts.map(\.id)) { _, _ in
+            if unlocked { try? reloadLogins() }
         }
         .onChange(of: store.enabled) { _, enabled in
             if !enabled {
@@ -282,8 +291,11 @@ struct SyncSettings: View {
                 deviceAuthenticated = false
                 deletion = nil
                 removal = nil
+                localSignOut = nil
+                path.removeAll { $0 == .pairDevice || $0 == .passkeys || $0 == .kit }
                 turnOffReview = nil
                 stopping = false
+                relay = nil
                 store.recoveryCode = nil
                 appCode = ""
                 link = ""
@@ -463,7 +475,8 @@ struct SyncSettings: View {
     }
 
     private var devices: some View {
-        SyncDevicesSection(store: store, receive: { restoreEntry = .pair }, protect: { path.append(.page(.lost)) })
+        SyncDevicesSection(store: store, pairTV: { relay = SyncPageLink(code: "", expected: .tv) },
+                           receive: { restoreEntry = .pair }, protect: { path.append(.page(.lost)) })
     }
 
     @ViewBuilder private var previousLogins: some View {
@@ -514,31 +527,16 @@ struct SyncSettings: View {
     }
 
     @ViewBuilder private func overviewSections(_ summary: SyncOverview) -> some View {
-        let attention = summary.needsAttention || store.recoveryNeedsAttention || store.lostReview != nil ||
-            store.hasUnboundAdminPasskeys || store.passkeyApprovalIncomplete || !store.attention.isEmpty
         Section {
             VStack(alignment: .leading, spacing: 6) {
-                Label(.settingsOn, systemImage: attention ? "arrow.triangle.2.circlepath" : "checkmark.circle.fill")
+                Label(.siloSyncBackupOn, systemImage: "checkmark.circle.fill")
                     .font(.headline)
-                    .foregroundStyle(attention ? Color.orange : Color.green)
+                    .foregroundStyle(.green)
                 if !summary.servers.isEmpty {
                     Text(.siloSyncManageServersReady(count: summary.servers.count, summary.readyCount))
                 } else { Text(.siloSyncSetupEmpty) }
             }
             .accessibilityElement(children: .combine)
-            ForEach(summary.servers) { server in
-                ForEach(server.group.accounts) { member in
-                    if let state = server.states[member.id], state != .ready, state != .publishing {
-                        NavigationLink(value: SyncRoute.account(member.id)) {
-                            VStack(alignment: .leading) {
-                                Text(verbatim: member.displayLabel)
-                                Text(state.label).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-            if store.lostReview != nil { linkRow(.lost, "lock.shield") }
             if transferNeedsRetry, let remote = store.vault?.remote {
                 Text(.siloSyncTransferUnavailable)
                 Button(.commonTryAgain) { perform {
@@ -547,17 +545,13 @@ struct SyncSettings: View {
                 } }
             }
         }
-        SyncAttentionSection(store: store, retry: retry)
+        SyncAttentionSection(store: store, actions: summary.actions, retry: retry)
         previousLogins
         serverSections(summary)
         devices
         SyncBackupView(store: store)
         Section(.siloSyncManageOptions) {
-            NavigationLink(value: SyncRoute.page(.profiles)) {
-                LabeledContent {
-                    if summary.profileAttention { Text(.siloSyncAttention).foregroundStyle(.orange) }
-                } label: { Label(.accountProfiles, systemImage: "person.2") }
-            }
+            linkRow(.profiles, "person.2")
             linkRow(.privacy, "lock")
             linkRow(.advanced, "gearshape")
             linkRow(.leaving, "power")
@@ -609,6 +603,14 @@ struct SyncSettings: View {
 
     private func exitActions(_ content: some View) -> some View {
         content
+            .alert(localSignOut?.request.title ?? "", isPresented: Binding(
+                get: { localSignOut != nil }, set: { if !$0 { localSignOut = nil } }
+            ), presenting: localSignOut) { review in
+                Button(review.request.confirmTitle, role: .destructive) { signOut(review) }
+                Button(review.request.cancelTitle, role: .cancel) {}
+            } message: { review in
+                if let message = review.request.message { Text(verbatim: message) }
+            }
             .sheet(isPresented: $stopping) { SyncExitView(store: store) }
             .confirmationDialog(.siloSyncTurnOff, isPresented: Binding(
                 get: { turnOffReview != nil }, set: { if !$0 { turnOffReview = nil } }
@@ -662,7 +664,7 @@ struct SyncSettings: View {
             .sheet(item: $relay, onDismiss: {
                 if reviewingRelay { dismiss() }
             }) { target in
-                SyncPairingView(store: store, code: target.code, expected: nil)
+                SyncPairingView(store: store, code: target.code, expected: target.expected)
             }
             .sheet(item: $access) { request in
                 SyncGrantView(request: request, store: store)
@@ -856,17 +858,56 @@ struct SyncSettings: View {
         } else { Text(.accountSignInAgain) }
     }
 
-    private func addLogin(_ local: Account) -> some View {
+    private func addLogin(_ local: Account, canSignOut: Bool = false) -> some View {
         let name = ServerRegistry.shared.entry(matching: local.serverId)?.displayName ?? local.origin
+        let actions = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 16))
         return VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: SyncAccount.label(username: local.username, server: name))
             if let server = SyncStore.matchServer(local), let user = local.serverUserId,
                store.vault?.pending[server + "/" + user] != nil {
                 Text(.siloSyncPendingChanges).font(.callout).foregroundStyle(.secondary)
+            } else if canSignOut, let server = SyncStore.matchServer(local) {
+                actions {
+                    SyncAddLoginButton(login: local, unlocked: deviceAuthenticated)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    Button(role: .destructive) {
+                        reviewSignOut(SyncLoginSelection(local), server: server)
+                    } label: {
+                        Text(.settingsAccountsSignOut).frame(minHeight: 44)
+                    }
+                    .disabled(!router.canOpenSyncAccount)
+                    .accessibilityHint(Text(verbatim: SyncAccountLabel(login: local).description))
+                }
+                .buttonStyle(.borderless)
             } else {
                 SyncAddLoginButton(login: local, unlocked: deviceAuthenticated)
             }
         }
+    }
+
+    private func reviewSignOut(_ login: SyncLoginSelection, server: String) {
+        perform {
+            let request = await router.signOutRequest(account: login.id, onServer: login.server,
+                                                     originScene: router.settingsScene ?? .main)
+            let review = SyncLocalSignOut(login: login, deployment: server, request: request)
+            guard canSignOut(review) else { throw SyncFailure.changed }
+            localSignOut = review
+        }
+    }
+
+    private func canSignOut(_ review: SyncLocalSignOut) -> Bool {
+        guard unlocked, deviceAuthenticated, phase == .active, router.canOpenSyncAccount,
+              !router.isSigningOut, router.pendingRemoval == nil,
+              let login = try? AccountStore.shared.account(review.login.id, onServer: review.login.server)
+        else { return false }
+        return review.matches(login, store: store, verifiedServer: SyncStore.matchServer(login))
+    }
+
+    private func signOut(_ review: SyncLocalSignOut) {
+        guard !store.busy, canSignOut(review) else { store.failure = .changed; return }
+        router.perform(review.request)
     }
 
     @ViewBuilder private func serverSections(_ summary: SyncOverview) -> some View {
@@ -895,7 +936,7 @@ struct SyncSettings: View {
         }
         if store.enabled && !summary.local.isEmpty {
             Section(.siloSyncManageOnlyHere(DeviceNoun.current)) {
-                ForEach(summary.local) { addLogin($0) }
+                ForEach(summary.local) { addLogin($0, canSignOut: true) }
             }
         }
     }

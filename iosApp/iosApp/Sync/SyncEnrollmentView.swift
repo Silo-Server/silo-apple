@@ -62,6 +62,7 @@ struct SyncEnrollmentView: View {
                         }
                     }
                     .formStyle(.grouped)
+                    .syncBackupDestinations(store: store)
                     .navigationTitle(.siloSyncTitle)
                     #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)

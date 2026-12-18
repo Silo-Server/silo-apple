@@ -11,11 +11,7 @@ struct SyncBackupView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.locale) private var locale
     @Environment(AppRouter.self) private var router: AppRouter?
-    @State private var destination: Destination?
-    private enum Destination: Int, Identifiable {
-        case keys, kit, profiles
-        var id: Int { rawValue }
-    }
+    @State private var showingProfiles = false
 
     var body: some View {
         if onDone != nil {
@@ -37,14 +33,14 @@ struct SyncBackupView: View {
             if onDone != nil && (!store.hasPasskey || store.busy) {
                 SyncPasskeyRegistration(store: store, addPasskey: addPasskey)
             } else {
-                Button { destination = .keys } label: {
-                    HStack {
-                        Label(onDone == nil ? .siloSyncPasskeys : .siloSyncPasskeySaved,
-                              systemImage: "person.badge.key")
-                        Spacer()
+                NavigationLink(value: SyncRoute.passkeys) {
+                    LabeledContent {
                         if onDone != nil { Text(.siloSyncManagePasskeys) }
                         else if store.hasPasskey { Text(LocaleFormat.integer(store.registeredPasskeys.count, locale: locale)) }
                         else { Text(.commonSave) }
+                    } label: {
+                        Label(onDone == nil ? .siloSyncPasskeys : .siloSyncPasskeySaved,
+                              systemImage: "person.badge.key")
                     }
                 }
             }
@@ -52,7 +48,7 @@ struct SyncBackupView: View {
                 Label(.siloSyncPasskeyApprovalIncomplete, systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            Button { destination = .kit } label: {
+            NavigationLink(value: SyncRoute.kit) {
                 HStack {
                     if store.vault?.pendingRecovery != nil {
                         Label(.siloSyncRecoveryKit, systemImage: "clock")
@@ -72,30 +68,21 @@ struct SyncBackupView: View {
             if store.busy { ProgressView() }
         } header: {
             if onDone == nil { Text(.siloSyncBackupSection) }
-        } footer: {
-            if onDone == nil && store.recoveryNeedsAttention {
-                Label(.siloSyncBackupReminder, systemImage: "exclamationmark.triangle")
-            }
         }
         .disabled(store.busy)
-        .sheet(item: $destination) { destination in
-            switch destination {
-            case .keys: SyncPasskeyManager(store: store)
-            case .kit: SyncKitManager(store: store)
-            case .profiles:
-                if let router { SyncSettings(destination: .profiles).environment(router) }
-            }
-        }
         .onChange(of: phase) { _, phase in
             if phase == .background {
-                destination = nil
+                showingProfiles = false
                 store.recoveryCode = nil
             }
         }
         if let onDone {
             Section {
                 if router != nil, SyncProfileSuggestion.candidate(in: store.verifiedAccounts) != nil {
-                    Button(.siloSyncProfileReview, systemImage: "person.2") { destination = .profiles }
+                    Button(.siloSyncProfileReview, systemImage: "person.2") { showingProfiles = true }
+                        .sheet(isPresented: $showingProfiles) {
+                            if let router { SyncSettings(destination: .profiles).environment(router) }
+                        }
                 }
                 if store.recoveryNeedsAttention {
                     Button(.siloSyncRemindLater) {
@@ -118,6 +105,20 @@ struct SyncBackupView: View {
     }
 }
 
+// Enrollment and the reminder have their own stacks. Install destinations on
+// the form itself so a row scrolling out of view cannot dismiss a manager.
+extension View {
+    func syncBackupDestinations(store: SyncStore) -> some View {
+        navigationDestination(for: SyncRoute.self) { route in
+            switch route {
+            case .passkeys: SyncPasskeyManager(store: store)
+            case .kit: SyncKitManager(store: store)
+            default: EmptyView()
+            }
+        }
+    }
+}
+
 struct SyncBackupReminderView: View {
     let store: SyncStore
     @Environment(\.locale) private var locale
@@ -135,6 +136,7 @@ struct SyncBackupReminderView: View {
                 }
             }
             .formStyle(.grouped)
+            .syncBackupDestinations(store: store)
             .navigationTitle(.siloSyncTitle)
             .privacySensitive()
         }

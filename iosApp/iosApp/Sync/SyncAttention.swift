@@ -36,9 +36,8 @@ struct SyncOverview {
     let servers: [Server]
     let local: [Account]
     var readyCount: Int { servers.filter(\.ready).count }
-    let localAttention: Bool
-    let profileAttention: Bool
-    var needsAttention: Bool { localAttention || profileAttention || servers.contains { !$0.ready } }
+    /// Keep the locked parent status and the actions on the unlocked page in sync.
+    let actions: [SyncAttentionItem]
 
     @MainActor
     init(store: SyncStore, saved: [Account], verifiedServer: (Account) -> String?) {
@@ -79,8 +78,58 @@ struct SyncOverview {
                   !accounts.contains(where: { $0.server == server && $0.account == user }) else { return false }
             return seen.insert([server, user]).inserted
         }
-        localAttention = local.contains { store.enrollmentIssue(for: $0) != nil }
-        profileAttention = accounts.contains { SyncProfileAttention.shared.contains($0) }
+        var issues = [SyncAttentionItem]()
+        if store.lostReview != nil {
+            issues.append(.init(id: "lost", title: .siloSyncManageSecure, systemImage: "lock.shield", route: .page(.lost)))
+        }
+        if let pending = vault?.pendingRecovery {
+            issues.append(.init(id: "kit", title: .siloSyncRecoveryKit,
+                                note: pending.id == nil ? .siloSyncKitCheckAgain : pending.explanation,
+                                systemImage: "doc.badge.clock", route: .kit))
+        } else if store.recoveryNeedsAttention {
+            issues.append(.init(id: "backup", title: .siloSyncBackupReminder, systemImage: "key",
+                                route: .page(.recovery)))
+        }
+        if store.hasUnboundAdminPasskeys || store.passkeyApprovalIncomplete {
+            issues.append(.init(id: "verify", title: .siloSyncVerifyPasskey, note: .siloSyncPasskeyApprovalIncomplete,
+                                systemImage: "person.badge.key", route: .passkeys))
+        }
+        for server in servers {
+            if server.states.isEmpty {
+                issues.append(.init(id: "server/" + server.id, title: .siloSyncAddressSaved, subject: server.group.name,
+                                    systemImage: "server.rack", route: .server(server.id)))
+            }
+            for member in server.group.accounts {
+                guard let state = server.states[member.id], state != .ready, state != .publishing else { continue }
+                issues.append(.init(id: "login/" + member.id, title: state.label, subject: member.displayLabel,
+                                    systemImage: "person.crop.circle", route: .account(member.id)))
+            }
+        }
+        for login in local {
+            guard let issue = store.enrollmentIssue(for: login) else { continue }
+            issues.append(.init(id: "local/" + login.id, title: issue, subject: SyncAccountLabel(login: login).description,
+                                systemImage: "person.crop.circle", route: .page(.accounts)))
+        }
+        if accounts.contains(where: { SyncProfileAttention.shared.contains($0) }) {
+            issues.append(.init(id: "profiles", title: .siloSyncProfileReview, note: .siloSyncProfilePending,
+                                systemImage: "person.2", route: .page(.profiles)))
+        }
+        actions = issues
+    }
+}
+
+/// Recheck the exact local session when the user confirms. A new sign-in,
+/// a new server at this address, or an Add to Sync invalidates the review.
+struct SyncLocalSignOut {
+    let login: SyncLoginSelection
+    let deployment: String
+    let request: AccountRemovalRequest
+
+    @MainActor
+    func matches(_ current: Account, store: SyncStore, verifiedServer: String?) -> Bool {
+        store.enabled && login.matches(current) && verifiedServer == deployment &&
+            request.serverId == login.server && request.action == .signOut(localAccountId: login.id) &&
+            SyncEnrollmentPlan.membershipStatus(for: current, in: store, verifiedServer: deployment) == .notSynced
     }
 }
 
@@ -110,20 +159,18 @@ extension SyncStore {
         guard enabled else { return .settingsOff }
         guard let saved = try? SyncSettings.personalLogins() else { return .siloSyncAttention }
         let overview = SyncOverview(store: self, saved: saved, verifiedServer: Self.matchServer)
-        if overview.needsAttention || recoveryNeedsAttention || lostReview != nil ||
-            hasUnboundAdminPasskeys || passkeyApprovalIncomplete { return .siloSyncAttention }
-        return .settingsOn
+        return overview.actions.isEmpty ? .settingsOn : .siloSyncAttention
     }
 }
 
-/// One piece of work Sync still owes. The hub lists them together so nobody
-/// has to look for them on the screen where each began.
+/// Only actions that require a person have a route. Reconcile handles the rest.
 struct SyncAttentionItem: Identifiable {
     let id: String
     let title: LocalizedStringResource
     var subject: String?
     var note: LocalizedStringResource?
     let systemImage: String
+    var route: SyncRoute?
 }
 
 extension SyncStore {
@@ -180,28 +227,35 @@ extension SyncStore {
 
 struct SyncAttentionSection: View {
     let store: SyncStore
+    var actions: [SyncAttentionItem] = []
     let retry: () -> Void
 
     var body: some View {
         let items = store.attention
-        if !items.isEmpty {
-            Section(.siloSyncAttention) {
-                ForEach(items) { item in
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.title)
-                            if let subject = item.subject {
-                                Text(verbatim: subject).foregroundStyle(.secondary)
-                            }
-                            if let note = item.note {
-                                Text(note).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    } icon: { Image(systemName: item.systemImage) }
+        if !actions.isEmpty || !items.isEmpty {
+            Section {
+                ForEach(actions + items) { item in
+                    if let route = item.route {
+                        NavigationLink(value: route) { label(item) }
+                    } else {
+                        label(item)
+                    }
                 }
-                Button(.commonTryAgain, action: retry)
+                if !items.isEmpty { Button(.commonTryAgain, action: retry) }
+            } header: {
+                Label(.siloSyncAttention, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             }
         }
+    }
+
+    private func label(_ item: SyncAttentionItem) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                if let subject = item.subject { Text(verbatim: subject).foregroundStyle(.secondary) }
+                if let note = item.note { Text(note).font(.subheadline).foregroundStyle(.secondary) }
+            }
+        } icon: { Image(systemName: item.systemImage) }
     }
 }
 #endif

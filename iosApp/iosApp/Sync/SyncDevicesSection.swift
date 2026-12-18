@@ -134,15 +134,11 @@ extension SyncStore {
     }
 }
 
-extension SyncPairIntent: Identifiable {
-    var id: Self { self }
-}
-
 struct SyncDevicesSection: View {
     let store: SyncStore
+    let pairTV: () -> Void
     let receive: () -> Void
     let protect: () -> Void
-    @State private var adding: SyncPairIntent?
 
     var body: some View {
         let devices = store.deviceAccess
@@ -161,20 +157,19 @@ struct SyncDevicesSection: View {
                 ForEach(personal.filter { $0.id != store.vault?.id }) { entry in
                     SyncAccessRow(store: store, entry: entry, protect: protect)
                 }
-                Button(.siloSyncAddDevice, systemImage: "plus") { adding = .device }
+                NavigationLink(value: SyncRoute.pairDevice) {
+                    Label(.siloSyncAddDevice, systemImage: "plus")
+                }
             }
         } header: {
             if canAdd { Text(.siloSyncDevices) }
         } footer: {
             if canAdd { Text(.siloSyncPersonalAccess) }
         }
-        .sheet(item: $adding) { intent in
-            SyncPairingView(store: store, code: "", expected: intent)
-        }
         Section(.siloSyncManageTvs) {
             ForEach(tvs) { entry in SyncAccessRow(store: store, entry: entry, protect: protect) }
             #if os(iOS)
-            Button(.siloSyncPairTV, systemImage: "tv") { adding = .tv }
+            Button(.siloSyncPairTV, systemImage: "tv", action: pairTV)
             #endif
         }
     }
@@ -334,8 +329,6 @@ extension SyncStore {
 
 struct SyncLostDeviceSection: View {
     let store: SyncStore
-    @State private var opensKeys = false
-    @State private var opensKit = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -375,9 +368,9 @@ struct SyncLostDeviceSection: View {
                         ForEach(keys.filter { review.exposed.contains($0.id) }) { key in
                             Text(verbatim: key.name).foregroundStyle(.secondary)
                         }
-                        Button(.siloSyncManagePasskeys) { opensKeys = true }
+                        NavigationLink(value: SyncRoute.passkeys) { Text(.siloSyncManagePasskeys) }
                     }
-                    if pendingKit { Button(.siloSyncNewRecovery) { opensKit = true } }
+                    if pendingKit { NavigationLink(value: SyncRoute.kit) { Text(.siloSyncNewRecovery) } }
                 } else if !store.pendingPasskeyRemovals.isEmpty {
                     Text(.siloSyncPasskeyRemovalFailed).foregroundStyle(.orange)
                     ForEach(store.pendingPasskeyRemovals) { Text(verbatim: $0.displayLabel) }
@@ -390,8 +383,6 @@ struct SyncLostDeviceSection: View {
                     }
                 }
             }
-            .sheet(isPresented: $opensKeys) { SyncPasskeyManager(store: store) }
-            .sheet(isPresented: $opensKit) { SyncKitManager(store: store) }
         }
     }
 

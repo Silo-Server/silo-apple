@@ -186,64 +186,63 @@ struct SyncKitManager: View {
     @State private var running: Task<Void, Never>?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let problem { Text(problem).foregroundStyle(.orange) }
-                if store.busy { ProgressView() }
-                if let pending = store.vault?.pendingRecovery {
-                    Text(pending.explanation)
-                    Button(.siloSyncKitCheckAgain) {
-                        perform {
-                            let accepted = try await store.checkKitChange()
-                            if accepted {
-                                outcome = pending.id == nil ? .siloSyncReady :
-                                    pending.previous == nil ? .siloSyncKitSaved : .siloSyncKitReplaced
-                            } else {
-                                outcome = pending.previous == nil ? .siloSyncKitFailed : .siloSyncRecoveryOld
-                            }
+        Form {
+            if let problem { Text(problem).foregroundStyle(.orange) }
+            if store.busy { ProgressView() }
+            if let pending = store.vault?.pendingRecovery {
+                Text(pending.explanation)
+                Button(.siloSyncKitCheckAgain) {
+                    perform {
+                        let accepted = try await store.checkKitChange()
+                        if accepted {
+                            outcome = pending.id == nil ? .siloSyncReady :
+                                pending.previous == nil ? .siloSyncKitSaved : .siloSyncKitReplaced
+                        } else {
+                            outcome = pending.previous == nil ? .siloSyncKitFailed : .siloSyncRecoveryOld
                         }
-                    }
-                } else if let preview {
-                    Section {
-                        SyncKitPreview(item: preview.item)
-                    }
-                    Section {
-                        Toggle(.siloSyncKitVerifiedCopy, isOn: $checked)
-                        Button(.siloSyncSavedCode) {
-                            if previous == nil { activate(preview) } else { confirming = true }
-                        }
-                        .disabled(!checked)
-                        .confirmationDialog(.siloSyncNewRecovery, isPresented: $confirming, titleVisibility: .visible) {
-                            Button(.siloSyncNewRecovery, role: .destructive) { activate(preview) }
-                            Button(.commonCancel, role: .cancel) {}
-                        } message: { Text(.siloSyncReplaceWarning) }
-                        Button(.commonCancel, role: .cancel) { clear() }
-                    }
-                } else {
-                    if let outcome { Text(outcome) }
-                    if store.hasRecovery {
-                        if let date = store.recoveryDate {
-                            LabeledContent { Text(date, style: .date) } label: { Text(.siloSyncKitSaved) }
-                        }
-                        DisclosureGroup(.siloSyncNewRecovery) { createForm }
-                        revoke
-                    } else {
-                        createForm
                     }
                 }
-            }
-            .formStyle(.grouped)
-            .disabled(store.busy)
-            .navigationTitle(.siloSyncRecoveryKit)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(preview != nil || !store.hasRecovery ? .commonCancel : .commonDone) {
-                        clear()
-                        dismiss()
-                    }.disabled(store.busy)
+            } else if let preview {
+                Section {
+                    SyncKitPreview(item: preview.item)
+                }
+                Section {
+                    Toggle(.siloSyncKitVerifiedCopy, isOn: $checked)
+                    Button(.siloSyncSavedCode) {
+                        if previous == nil { activate(preview) } else { confirming = true }
+                    }
+                    .disabled(!checked)
+                    .confirmationDialog(.siloSyncNewRecovery, isPresented: $confirming, titleVisibility: .visible) {
+                        Button(.siloSyncNewRecovery, role: .destructive) { activate(preview) }
+                        Button(.commonCancel, role: .cancel) {}
+                    } message: { Text(.siloSyncReplaceWarning) }
+                    Button(.commonCancel, role: .cancel) { clear() }
+                }
+            } else {
+                if let outcome { Text(outcome) }
+                if store.hasRecovery {
+                    if let date = store.recoveryDate {
+                        LabeledContent { Text(date, style: .date) } label: { Text(.siloSyncKitSaved) }
+                    }
+                    DisclosureGroup(.siloSyncNewRecovery) { createForm }
+                    revoke
+                } else {
+                    createForm
                 }
             }
         }
+        .formStyle(.grouped)
+        .disabled(store.busy)
+        .navigationTitle(.siloSyncRecoveryKit)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(preview != nil || !store.hasRecovery ? .commonCancel : .commonDone) {
+                    clear()
+                    dismiss()
+                }.disabled(store.busy)
+            }
+        }
+        .navigationBarBackButtonHidden(true)
         .privacySensitive()
         .interactiveDismissDisabled(store.busy)
         .onChange(of: phase) { _, phase in

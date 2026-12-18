@@ -91,59 +91,58 @@ struct SyncPasskeyManager: View {
     @State private var removed = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if !store.pendingPasskeyRemovals.isEmpty {
-                    Section {
-                        Text(.siloSyncPasskeyRemovalFailed).foregroundStyle(.orange)
-                        ForEach(store.pendingPasskeyRemovals) { Text(verbatim: $0.displayLabel) }
-                    }
-                } else if removed { Text(.siloSyncPasskeyRemoved) }
-                if store.hasUnboundAdminPasskeys || store.passkeyApprovalIncomplete { Text(.siloSyncPasskeyApprovalIncomplete) }
+        Form {
+            if !store.pendingPasskeyRemovals.isEmpty {
                 Section {
-                    ForEach(store.registeredPasskeys) { entry in
-                        Button { selected = entry.id } label: {
-                            LabeledContent {
-                                if store.needsPasskeyApproval(entry.id) {
-                                    Label(.siloSyncVerifyPasskey, systemImage: "exclamationmark.triangle")
-                                } else {
-                                    Text(entry.verified ? .siloSyncPasskeyVerified : .siloSyncPasskeySavedStatus)
-                                }
-                            } label: { SyncPasskeyName(entry: entry) }
-                        }
-                    }
-                } footer: {
-                    if store.hasPasskey { Text(.siloSyncPasskeyBackupHint) }
+                    Text(.siloSyncPasskeyRemovalFailed).foregroundStyle(.orange)
+                    ForEach(store.pendingPasskeyRemovals) { Text(verbatim: $0.displayLabel) }
                 }
-                Section {
-                    SyncPasskeyRegistration(store: store, created: { entry in
-                        removed = false
-                        selected = entry.id
-                    })
-                    Button(store.hasRecovery ? .siloSyncRecoveryKit : .siloSyncSaveKit, systemImage: "doc") {
-                        showingKit = true
+            } else if removed { Text(.siloSyncPasskeyRemoved) }
+            if store.hasUnboundAdminPasskeys || store.passkeyApprovalIncomplete { Text(.siloSyncPasskeyApprovalIncomplete) }
+            Section {
+                ForEach(store.registeredPasskeys) { entry in
+                    Button { selected = entry.id } label: {
+                        LabeledContent {
+                            if store.needsPasskeyApproval(entry.id) {
+                                Label(.siloSyncVerifyPasskey, systemImage: "exclamationmark.triangle")
+                            } else {
+                                Text(entry.verified ? .siloSyncPasskeyVerified : .siloSyncPasskeySavedStatus)
+                            }
+                        } label: { SyncPasskeyName(entry: entry) }
                     }
-                    if store.busy { ProgressView() }
                 }
+            } footer: {
+                if store.hasPasskey { Text(.siloSyncPasskeyBackupHint) }
             }
-            .formStyle(.grouped)
-            .disabled(store.busy)
-            .navigationTitle(.siloSyncPasskeys)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button(.commonDone) { dismiss() }.disabled(store.busy) }
-            }
-            .navigationDestination(item: $selected) { id in
-                if let entry = store.registeredPasskeys.first(where: { $0.id == id }) {
-                    SyncPasskeyDetail(store: store, entry: entry, showKit: { showingKit = true }) {
-                        removed = true
-                        selected = nil
-                    }
-                } else { Text(.siloSyncReviewAgain) }
+            Section {
+                SyncPasskeyRegistration(store: store, created: { entry in
+                    removed = false
+                    selected = entry.id
+                })
+                Button(store.hasRecovery ? .siloSyncRecoveryKit : .siloSyncSaveKit, systemImage: "doc") {
+                    showingKit = true
+                }
+                if store.busy { ProgressView() }
             }
         }
+        .formStyle(.grouped)
+        .disabled(store.busy)
+        .navigationTitle(.siloSyncPasskeys)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button(.commonDone) { dismiss() }.disabled(store.busy) }
+        }
+        .navigationDestination(item: $selected) { id in
+            if let entry = store.registeredPasskeys.first(where: { $0.id == id }) {
+                SyncPasskeyDetail(store: store, entry: entry, showKit: { showingKit = true }) {
+                    removed = true
+                    selected = nil
+                }
+            } else { Text(.siloSyncReviewAgain) }
+        }
+        .navigationBarBackButtonHidden(true)
         .privacySensitive()
         .interactiveDismissDisabled(store.busy)
-        .sheet(isPresented: $showingKit) { SyncKitManager(store: store) }
+        .sheet(isPresented: $showingKit) { NavigationStack { SyncKitManager(store: store) } }
         .onChange(of: phase) { _, phase in
             if phase == .background { showingKit = false; dismiss() }
         }

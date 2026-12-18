@@ -25,6 +25,57 @@ final class SyncBackupPolicyTests: XCTestCase {
         return (state, openers, secrets)
     }
 
+    func testSettingsExplainsMissingRecoveryAndRoutesUnconfirmedChangesToTheKit() throws {
+        var (state, _, _) = try fixture()
+        let store = SyncStore(vault: state, persist: { _ in })
+        func actions() -> [SyncRoute] {
+            SyncOverview(store: store, saved: [], verifiedServer: { _ in nil }).actions.compactMap(\.route)
+        }
+        XCTAssertEqual(actions(), [.page(.recovery)])
+        let remote = try XCTUnwrap(state.remote)
+        state.pendingRecovery = .init(previous: nil, id: "draft", record: remote.record, version: remote.version)
+        try store.save(state)
+        XCTAssertEqual(actions(), [.kit])
+
+        for method in ["passkey", "recovery"] {
+            let (saved, _, _) = try fixture(methods: [method])
+            try store.save(saved)
+            XCTAssertTrue(actions().isEmpty)
+        }
+        try store.save(fixture(methods: ["passkey"]).0)
+        store.passkeyApprovalIncomplete = true
+        XCTAssertEqual(actions(), [.passkeys])
+    }
+
+    func testOnlyHereSignOutRequiresTheSameUnsyncedPersonalSessionAtConfirmation() throws {
+        var (state, _, _) = try fixture()
+        let store = SyncStore(vault: state, persist: { _ in })
+        let login = Account(serverId: "home", origin: "https://home.example.org", serverUserId: "sam",
+                            accessToken: "sample", refreshToken: nil, epoch: UUID())
+        let request = AccountRemovalRequest(serverId: login.serverId, action: .signOut(localAccountId: login.id),
+                                            title: "", message: nil, confirmTitle: "", cancelTitle: "")
+        let review = SyncLocalSignOut(login: SyncLoginSelection(login), deployment: "main", request: request)
+        XCTAssertTrue(review.matches(login, store: store, verifiedServer: "main"))
+        XCTAssertFalse(review.matches(login, store: store, verifiedServer: "replacement"))
+        var renewed = login
+        renewed.epoch = UUID()
+        XCTAssertFalse(review.matches(renewed, store: store, verifiedServer: "main"))
+        var paired = login
+        paired.tvOwner = TVAccountOwnership(pairing: "tv", server: "main", account: "sam", join: SyncPlatform.now)
+        XCTAssertFalse(review.matches(paired, store: store, verifiedServer: "main"))
+        state.pending["main/sam"] = Data()
+        try store.save(state)
+        XCTAssertFalse(review.matches(login, store: store, verifiedServer: "main"))
+        state.pending = [:]
+        var list = try state.list
+        let row: SyncJSON = ["server_id": "main", "addresses": [["url": login.origin]],
+                             "accounts": [["account_id": "sam", "added_at": SyncPlatform.now]]]
+        list["servers"] = [row]
+        state.listBytes = try list.syncData
+        try store.save(state)
+        XCTAssertFalse(review.matches(login, store: store, verifiedServer: "main"))
+    }
+
     func testOpeningOnePasskeyInIsolationCannotVerifyAnotherOrEnrollADevice() throws {
         let (state, openers, secrets) = try fixture(methods: ["passkey", "passkey"])
         let store = SyncStore(vault: state, persist: { _ in XCTFail("Verification must never attach a device") })

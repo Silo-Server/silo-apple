@@ -42,10 +42,12 @@ final class SyncDevicesTests: XCTestCase {
         XCTAssertEqual(mixed.servers.first?.readyCount, 1)
         XCTAssertEqual(mixed.servers.first?.states["main/admin"], .restore(.approval))
         XCTAssertEqual(mixed.local.map(\.id), [local.id])
+        XCTAssertEqual(mixed.actions.compactMap(\.route), [.account("main/admin")])
 
         state.restoration?["main/admin"] = .init(join: time, status: .connected)
         try store.save(state)
         XCTAssertEqual(summary().readyCount, 2)
+        XCTAssertTrue(summary().actions.isEmpty)
         state.sessionEpochs?["main/admin"] = UUID()
         try store.save(state)
         XCTAssertEqual(summary().servers.first?.states["main/admin"], .renew)

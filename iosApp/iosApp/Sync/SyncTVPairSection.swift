@@ -99,20 +99,26 @@ struct SyncPairingView: View {
         #endif
     }
 
-    private var navigation: some View {
-        NavigationStack {
-            content
-                .navigationTitle(title)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        if case .sent = step {
-                            Button(.commonDone) { dismiss() }
-                        } else {
-                            Button(.commonCancel) { dismiss() }.disabled(sending != nil)
-                        }
+    @ViewBuilder private var navigation: some View {
+        if expected == .device {
+            pairingPage.navigationBarBackButtonHidden(true)
+        } else {
+            NavigationStack { pairingPage }
+        }
+    }
+
+    private var pairingPage: some View {
+        content
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if case .sent = step {
+                        Button(.commonDone) { dismiss() }
+                    } else {
+                        Button(.commonCancel) { dismiss() }.disabled(sending != nil)
                     }
                 }
-        }
+            }
     }
 
     private var title: LocalizedStringResource {
@@ -138,7 +144,7 @@ struct SyncPairingView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button(expected == .tv ? LocalizedStringResource.siloSyncTvPairingLink : .siloSyncManualCode) {
+                    Button(expected == nil ? LocalizedStringResource.siloSyncManualCode : .siloSyncTvPairingLink) {
                         scanning = false
                     }
                 }
@@ -223,9 +229,9 @@ struct SyncPairingView: View {
                     }
                 }
                 #endif
-                SecureField(AppLanguage.string(.siloSyncPairCode), text: $draft)
+                SecureField(AppLanguage.string(expected == .device ? .siloSyncDeviceLink : .siloSyncPairCode), text: $draft)
                     .autocorrectionDisabled()
-                Button(expected == .tv ? LocalizedStringResource.companionContinue : .siloSyncConnect) {
+                Button(expected == nil ? LocalizedStringResource.siloSyncConnect : .companionContinue) {
                     input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft = ""
                 }.disabled(draft.isEmpty || store.busy)
@@ -261,7 +267,7 @@ struct SyncPairingView: View {
             } description: {
                 Text(SyncSettings.error(failure))
             } actions: {
-                if expected == .tv {
+                if expected != nil {
                     Button(.commonTryAgain) {
                         input = ""
                         step = .connecting

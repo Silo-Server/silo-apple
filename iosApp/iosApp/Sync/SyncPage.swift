@@ -165,6 +165,7 @@ enum SyncPage {
 struct SyncPageLink: Identifiable {
     let id = UUID()
     let code: String
+    var expected: SyncPairIntent?
 }
 
 struct SyncPageSession: View {
