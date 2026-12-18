@@ -631,6 +631,7 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         scheduler.networkChanged(Self.otherWifi)
         XCTAssertFalse(scheduler.directSpeedUnavailable)
         XCTAssertNil(scheduler.directReading)
+        XCTAssertNil(scheduler.directRetryAfterSeconds, "the earlier network's retry message must not carry over")
     }
 
     /// A leg that could not be asked for (no token just then, the client
