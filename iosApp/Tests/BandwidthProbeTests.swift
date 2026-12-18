@@ -589,12 +589,41 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.reports.map(\.kbps), [115_000, 80_000, 115_000], "nothing is sent for the refused leg")
         XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct, .regular])
 
-        // The wait belongs to the test that was refused.
+        // The wait belongs to the test that was refused: one that never
+        // reaches its direct leg has none.
+        let regular = server.result
+        server.result = .rateLimited(retryAfterSeconds: 30)
+        let refused = await scheduler.runNow()
+        XCTAssertEqual(refused, .rateLimited(retryAfterSeconds: 30))
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+        XCTAssertEqual(scheduler.directReading, earlier)
+
+        server.result = regular
         server.directResult = .measured(
             .init(kbps: 60_000, lowerBound: false, bytes: 30_000_000, durationMs: 4_000), receipt: "direct-receipt")
         _ = await scheduler.runNow()
         XCTAssertNil(scheduler.directRetryAfterSeconds)
         XCTAssertEqual(scheduler.directReading?.kbps, 60_000)
+    }
+
+    /// A reading from before the path went missing is not what a later,
+    /// refused test leaves on the line.
+    func testARefusedDirectLegAfterAMissingPathBringsNoOldReadingBack() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertEqual(scheduler.directReading?.kbps, 80_000)
+
+        server.directResult = .unavailable(status: 0)
+        _ = await scheduler.runNow()
+        XCTAssertTrue(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
+
+        server.directResult = .rateLimited(retryAfterSeconds: 288)
+        _ = await scheduler.runNow()
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertNil(scheduler.directReading)
     }
 
     /// With no earlier reading there is still none, and no missing path.

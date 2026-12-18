@@ -414,10 +414,11 @@ final class BandwidthProbeScheduler {
     /// The last **Test speed** on this connection found no direct path to
     /// measure. Settings says so in place of a direct speed.
     private(set) var directSpeedUnavailable = false
-    /// The server's rate limit refused the direct leg of the last **Test
-    /// speed**: the seconds it asked to wait. The path is there and
-    /// ``directReading`` stays as it was, so Settings says when to try again.
-    private(set) var directRetryAfterSeconds: Int?
+    /// The seconds the server's rate limit asked to wait when it refused the
+    /// direct leg of the last **Test speed**, nil when it did not.
+    /// ``directReading`` stays as it was. Settings reads this once, when that
+    /// test returns, to say when to try again.
+    @ObservationIgnored private(set) var directRetryAfterSeconds: Int?
 
     /// Whether other media plays, such as audio. The app sets it; video
     /// players report themselves (``playbackStarting(by:)``,
@@ -722,6 +723,7 @@ final class BandwidthProbeScheduler {
         readingsKey = nil
         directReading = nil
         directSpeedUnavailable = false
+        directRetryAfterSeconds = nil
         probeReading = nil
         playbackSample = nil
         lastTarget = nil
@@ -1129,6 +1131,9 @@ final class BandwidthProbeScheduler {
         case .unavailable(status: 0):
             Self.logger.notice("direct speed test: no direct path")
             directSpeedUnavailable = true
+            // What an earlier test measured was a path that is gone. A later
+            // test that fails some other way must not bring it back.
+            directReading = nil
         case .unavailable(let status):
             // The download was refused over a path that is there.
             Self.logger.notice("direct speed test refused: HTTP \(status, privacy: .public)")
