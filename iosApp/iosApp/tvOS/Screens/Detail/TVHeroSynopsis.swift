@@ -40,7 +40,7 @@ struct TVHeroSynopsis: View {
     private func text(_ limit: Int) -> some View {
         Text(overview)
             .font(.system(size: 26))
-            .foregroundStyle(focused ? Color.black : .white.opacity(0.92))
+            .foregroundStyle(.white.opacity(focused ? 1 : 0.92))
             .lineSpacing(4)
             .lineLimit(limit)
             .multilineTextAlignment(.leading)
@@ -55,7 +55,7 @@ struct TVHeroSynopsis: View {
                 text(lines)
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 21, weight: .bold))
-                    .foregroundStyle(focused ? Color.black : .white.opacity(0.75))
+                    .foregroundStyle(.white.opacity(focused ? 1 : 0.75))
                     .accessibilityHidden(true)
             }
         }
@@ -73,8 +73,11 @@ private struct SynopsisButtonStyle: ButtonStyle {
             .padding(.horizontal, 16)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(focused ? Color.white : .clear)
+                    .fill(.black.opacity(0.3))
+                    .strokeBorder(.white.opacity(0.55), lineWidth: 2)
                     .padding(.vertical, -6)
+                    .opacity(focused ? 1 : 0)
+                    .animation(.easeOut(duration: SiloTheme.fastDuration), value: focused)
             }
             .scaleEffect(configuration.isPressed ? 0.99 : 1)
             .focusEffectDisabled()
