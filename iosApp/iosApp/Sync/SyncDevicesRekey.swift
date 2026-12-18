@@ -139,10 +139,13 @@ extension SyncVault.Remote {
 extension SyncStore {
     func rekey(removing target: SyncAccessEntry? = nil, opener: String? = nil,
                reviewed: ((SyncVault) throws -> Void)? = nil,
+               willWrite: () -> Void = {},
                adding: ((SyncVault.Remote, Data) throws -> (SyncJSON, SyncJSON))? = nil) async throws {
         try await performRekey(removing: target, opener: opener, reviewed: reviewed, adding: adding) { remote, body in
-            try await SyncTransport(remote.store).request("POST", remote.path + "/rekey",
-                                                         headers: remote.headerForWrite, body: body)
+            let transport = try SyncTransport(remote.store)
+            try Task.checkCancellation()
+            willWrite()
+            return try await transport.request("POST", remote.path + "/rekey", headers: remote.headerForWrite, body: body)
         }
     }
 
@@ -172,10 +175,9 @@ extension SyncStore {
                 skip.insert(replacing)
             }
             _ = try removing?.confirmedDevice(in: list)
-            if skip.contains(where: { $0.hasPrefix("passkey/") }) {
-                try await revokePasskeyApprovals(in: state, removing: skip)
-                if replacing != nil, let current = vault { try reviewed?(current) }
-            }
+            if replacing?.hasPrefix("passkey/") == true && reviewed == nil { throw SyncFailure.changed }
+            let retiresPasskey = skip.contains { $0.hasPrefix("passkey/") }
+            if retiresPasskey { passkeyApproval = nil }
             try SyncDeviceRemoval.apply(to: &list, own: state.id, removing: removing?.id, openers: skip, now: SyncPlatform.now)
             list["version"] = try list.syncNumber("version") + 1
             var alreadyAdopted = false
@@ -242,6 +244,11 @@ extension SyncStore {
             } else if state.skippedOpeners != vault?.skippedOpeners {
                 // A refresh sees the list but only the POST receipt names skipped openers.
                 try save(state)
+            }
+            if retiresPasskey {
+                // The record and its outstanding server work are durable.
+                // An offline account cannot keep the missing opener usable.
+                try await settlePasskeyRetirements()
             }
             if state.skippedOpeners == nil { return }
             removing = nil

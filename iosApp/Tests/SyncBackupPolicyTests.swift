@@ -101,6 +101,54 @@ final class SyncBackupPolicyTests: XCTestCase {
         XCTAssertNil(store.vault?.passkeyNotes?[first.id])
     }
 
+    func testRetiredPasskeyStopsOpeningBeforeEveryServerCanConfirmCleanup() async throws {
+        var (state, _, _) = try fixture(methods: ["passkey", "recovery"])
+        var list = try state.list
+        let credential = try XCTUnwrap(state.registeredPasskeys.first)
+        let members: [SyncJSON] = try ["one", "two"].map { id in
+            let person = try SyncSigningKey()
+            return ["account_id": id, "added_at": SyncPlatform.now, "role": "admin",
+                    "person_key": person.seed.syncEncoded, "person_public_key": person.commitment.syncEncoded]
+        }
+        list["servers"] = [["server_id": "s", "addresses": [SyncJSON](), "accounts": members] as SyncJSON]
+        try state.adopt(list, remote: state.remote)
+        let review = try XCTUnwrap(SyncBackupReview(state))
+        var saved = Data()
+        let store = SyncStore(vault: state, persist: { saved = try JSONEncoder().encode($0) })
+        try await store.performRekey(removing: nil, opener: "passkey/" + credential.id, reviewed: review.requireCurrent) { next, body in
+            XCTAssertNil(store.vault?.passkeyRetirements)
+            XCTAssertEqual(try body.syncObjects("openers").map { $0.mergeText("type") }, ["recovery"])
+            return ["version": next.version + 1, "key_epoch": next.epoch, "skipped_openers": [SyncJSON]()]
+        }
+        XCTAssertTrue(store.registeredPasskeys.isEmpty)
+        XCTAssertEqual(store.pendingPasskeyRemovals.count, 2)
+        try await store.settlePasskeyRetirements { member, writes in
+            XCTAssertEqual(writes.count, 1)
+            XCTAssertEqual(Set(writes[0].keys), ["tag", "person_key_id"])
+            if member.account == "two" { throw URLError(.notConnectedToInternet) }
+        }
+        let restarted = try SyncStore(vault: JSONDecoder().decode(SyncVault.self, from: saved), persist: { _ in })
+        XCTAssertEqual(restarted.pendingPasskeyRemovals.map(\.id), ["s/two"])
+        XCTAssertFalse(restarted.canTurnOffSync)
+        XCTAssertTrue(restarted.attention.contains { $0.id == "passkey/s/two" })
+        try await restarted.settlePasskeyRetirements { member, writes in
+            XCTAssertEqual(member.id, "s/two")
+            let expected = try SyncPasskeyApproval.Binding(member, credential: Data(syncEncoded: credential.id))
+            XCTAssertEqual(writes.first?["tag"] as? String, expected.tag)
+        }
+        XCTAssertTrue(restarted.pendingPasskeyRemovals.isEmpty)
+        XCTAssertTrue(restarted.canTurnOffSync)
+        // A lost rekey reply is recovered from the next authenticated read.
+        try state.adopt(XCTUnwrap(restarted.vault).list, remote: restarted.vault?.remote)
+        XCTAssertEqual(state.passkeyRetirements?.count, 2)
+        var rejoined = try state.list
+        var next = members
+        next[0]["added_at"] = "2099-01-01T00:00:00.000Z"
+        rejoined["servers"] = [["server_id": "s", "addresses": [SyncJSON](), "accounts": next] as SyncJSON]
+        try state.reconcilePasskeyApprovals(in: rejoined, remote: state.remote)
+        XCTAssertEqual(state.passkeyRetirements?.map(\.accountID), ["s/two"])
+    }
+
     func testConcurrentRetirementOfTheOnlyFallbackStopsARekeyRetry() async throws {
         let (state, _, _) = try fixture(methods: ["passkey", "recovery"])
         let review = try XCTUnwrap(SyncBackupReview(state))

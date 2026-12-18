@@ -210,6 +210,11 @@ extension SyncStore {
     }
 
     func removalSession(_ account: SyncAccount, excluding epoch: UUID? = nil) async throws -> (SyncTransport, [String: String]) {
+        let (server, headers, _) = try await checkedRemovalSession(account, excluding: epoch)
+        return (server, headers)
+    }
+
+    func checkedRemovalSession(_ account: SyncAccount, excluding epoch: UUID? = nil) async throws -> (SyncTransport, [String: String], String?) {
         guard vault?.unverified?[account.id] != account.join,
               let local = try AccountStore.shared.accounts().first(where: {
                   $0.isSignedIn && $0.epoch != epoch && account.contains($0.origin) && $0.serverUserId == account.account
@@ -221,7 +226,7 @@ extension SyncStore {
         let headers = await Self.sessionHeaders(local, token: token)
         let me = try await server.request("GET", "/api/v2/account/me", headers: headers)
         guard try me.syncString("id") == account.account else { throw SyncFailure.identity }
-        return (server, headers)
+        return (server, headers, me["role"] as? String)
     }
 
     private func settle(_ work: SyncDeviceWork) async throws {

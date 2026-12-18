@@ -316,6 +316,11 @@ struct SyncRestoreView: View {
         if status.canRetry && (status != .pending || store.activeRestore == nil) {
             Button(.commonRetry) { perform { try await store.introduce(account) } }
         }
+        if store.canRetryWithPasskey(account) {
+            SyncPasskeyRetryButtons { key in
+                perform { try await store.retryWithPasskey(account, securityKey: key) }
+            }
+        }
         if status.canSignInDirectly {
             Button(.siloSyncDirectSignIn) {
                 perform {
@@ -515,6 +520,17 @@ struct SyncRestoreView: View {
         password = ""
         scanning = false
         unlocked = false
+    }
+}
+
+struct SyncPasskeyRetryButtons: View {
+    let retry: (Bool) -> Void
+
+    var body: some View {
+        Button(.siloSyncTryPasskeyAgain) { retry(false) }
+        if SyncPasskeys.supportsSecurityKeys {
+            Button(.siloSyncUseSecurityKey) { retry(true) }
+        }
     }
 }
 

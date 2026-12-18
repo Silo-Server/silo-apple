@@ -275,6 +275,7 @@ extension SyncStore {
     func endRestore() {
         activeRestore?.cancel()
         activeRestore = nil
+        passkeyRetry = nil
         passkeyApproval = nil
     }
 

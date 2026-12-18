@@ -127,6 +127,8 @@ struct SyncVault: Codable {
     // Kept only in the encrypted local snapshot. Never upload private passkey labels.
     var passkeyNotes: [String: SyncPasskeyNote]?
     var pendingPasskeyApprovals: [String: Set<String>]?
+    var passkeyRetirements: Set<SyncPasskeyRetirement>?
+    var approvalServers: Set<String>?
     var pendingAdminCredential: String?
     var pendingIntroductions: [String: SyncIntroduction]?
     var backupReminder: SyncBackupReminder?

@@ -497,6 +497,30 @@ final class SyncSetupTests: XCTestCase {
     }
 
     @MainActor
+    func testUnsentKitFailureAndCancellationLeaveNoWorkAfterRestart() async throws {
+        let state = try hosted()
+        var saved = Data()
+        let store = SyncStore(vault: state, persist: { saved = try JSONEncoder().encode($0) })
+        store.recordRequest = { _, _, _, _ in XCTFail("Unexpected write"); return [:] }
+        let draft = try store.prepareRecovery(password: "")
+        do {
+            try await store.changeKit(draft, password: "changed", replacing: nil)
+            XCTFail("Accepted a different protection mode")
+        } catch SyncFailure.changed {}
+        XCTAssertNil(try JSONDecoder().decode(SyncVault.self, from: saved).pendingRecovery)
+        let attempt = Task { @MainActor in
+            try await store.changeKit(draft, password: "", replacing: nil)
+        }
+        attempt.cancel()
+        do {
+            try await attempt.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertNil(try JSONDecoder().decode(SyncVault.self, from: saved).pendingRecovery)
+        XCTAssertNil(store.recoveryCode)
+    }
+
+    @MainActor
     func testLostRecoveryResponseIsCheckedAgainstTheAcceptedIDAfterRestart() async throws {
         let state = try hosted()
         let remote = try XCTUnwrap(state.remote)

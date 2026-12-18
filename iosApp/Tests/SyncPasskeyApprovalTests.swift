@@ -20,12 +20,16 @@ final class SyncPasskeyApprovalTests: XCTestCase {
             XCTAssertThrowsError(try SyncSignIn.requireCapability(invalid, server: "server", purpose: "introduce"))
         }
         var advertised = base
+        XCTAssertFalse(try SyncPasskeyApproval.requiresBinding(base, previouslySupported: false))
+        XCTAssertThrowsError(try SyncPasskeyApproval.requiresBinding(base, previouslySupported: true))
         XCTAssertFalse(SyncPasskeyApproval.supported(advertised))
         advertised["signature_suites"] = ["ML-DSA-44-PASSKEY-APPROVAL-V1"]
         XCTAssertFalse(SyncPasskeyApproval.supported(advertised))
         advertised["signature_suites"] = ["ML-DSA-44-SHA256-KID", "ML-DSA-44-PASSKEY-APPROVAL-V1"]
         XCTAssertTrue(SyncPasskeyApproval.supported(advertised))
+        XCTAssertTrue(try SyncPasskeyApproval.requiresBinding(advertised, previouslySupported: true))
         advertised["protocol"] = "silo-sync-v1"
+        XCTAssertThrowsError(try SyncPasskeyApproval.requiresBinding(advertised, previouslySupported: false))
         XCTAssertFalse(SyncPasskeyApproval.supported(advertised))
         XCTAssertThrowsError(try SyncSignIn.requireCapability(advertised, server: "server", purpose: "introduce"))
     }
@@ -139,7 +143,7 @@ final class SyncPasskeyApprovalTests: XCTestCase {
     }
 
     @MainActor
-    func testRecoveryWithoutAdminSessionCannotBindOrSilentlyRemoveAKey() async throws {
+    func testRecoveryWithoutAdminSessionCannotBindOrBypassRemovalReview() async throws {
         let credential = try Data.syncRandom()
         let (state, _) = try restoring(credential)
         let store = SyncStore(vault: state, persist: { _ in })
@@ -150,11 +154,44 @@ final class SyncPasskeyApprovalTests: XCTestCase {
         XCTAssertTrue(store.needsPasskeyApproval(credential.syncEncoded))
         do {
             try await store.performRekey(removing: nil, opener: "passkey/" + credential.syncEncoded) { _, _ in
-                XCTFail("Cannot rotate before server revocation")
+                XCTFail("Cannot rotate without a review")
                 throw SyncFailure.unavailable
             }
-            XCTFail("No eligible session")
+            XCTFail("No review")
         } catch SyncFailure.changed {}
+    }
+
+    @MainActor
+    func testRetryRequiresAnUnfinishedAdminAndRejectsAnotherRecordAndBackgrounding() async throws {
+        let credential = try Data.syncRandom()
+        let (original, member) = try restoring(credential)
+        var state = original
+        let store = SyncStore(vault: state, persist: { _ in })
+        for status in [SyncRestoreResult.Status.pending, .manual, .denied, .connected, .offline, .approval] {
+            state.restoration?[member.id] = .init(join: member.join, status: status)
+            try store.save(state)
+            XCTAssertEqual(store.canRetryWithPasskey(member), status == .offline || status == .approval)
+        }
+        let remote = try XCTUnwrap(state.remote)
+        store.recordRequest = { _, _, _, _ in XCTFail("Unusable prompt reached the store"); return [:] }
+        for background in [false, true] {
+            do {
+                try await store.retryWithPasskey(member, securityKey: true) { service, securityKey in
+                    XCTAssertEqual(service, remote.store)
+                    XCTAssertTrue(securityKey)
+                    if background { store.endRestore() }
+                    return try .init(userID: background ? remote.record : .syncRandom(16), credentialID: credential,
+                                     rawClientDataJSON: Data(), signature: Data(), rawAuthenticatorData: Data(),
+                                     secret: .syncRandom())
+                }
+                XCTFail("Accepted an unrelated or abandoned assertion")
+            } catch SyncFailure.changed {}
+            XCTAssertNil(store.passkeyApproval)
+            XCTAssertEqual(store.restoreStatus(for: member), .approval)
+        }
+        state.sessionEpochs = [member.id: UUID()]
+        try store.save(state)
+        XCTAssertFalse(store.canRetryWithPasskey(member))
     }
 
     @MainActor

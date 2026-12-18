@@ -167,6 +167,7 @@ struct SyncSettings: View {
     @State private var saved = [Account]()
     @State private var logins = [Account]()
     @State private var matchCleanupOwed = false
+    @State private var approvalPIN = SyncPasskeyPINPrompt()
     @State private var profileChoice: SyncAccount?
     @State private var scanning = false
     @State private var access: SyncGrantRequest?
@@ -527,12 +528,15 @@ struct SyncSettings: View {
     }
 
     private func retry() {
-        perform { try await store.reconcile() }
+        perform { try await approvalPIN.perform { try await store.reconcile() } }
     }
 
     @ViewBuilder private var exitSections: some View {
         let access = SyncExitAccess(store: store)
-        if !store.canTurnOffSync { Text(.siloSyncManageCleanup) }
+        if !store.canTurnOffSync {
+            Text(.siloSyncManageCleanup)
+            SyncAttentionSection(store: store, retry: retry)
+        }
         Section {
             if !access.hasOtherDevice {
                 Text(access.canRecover ? LocalizedStringResource.siloSyncManageLastDevice : .siloSyncManageNoBackup)
@@ -616,6 +620,7 @@ struct SyncSettings: View {
 
     var body: some View {
         navigation
+            .syncPasskeyPINPrompt(approvalPIN)
             .alert(.siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
                 Button(.commonDone) { store.failure = nil }
             } message: { Text(errorMessage) }
@@ -906,6 +911,12 @@ struct SyncSettings: View {
                     }
                 }
                 .disabled(!router.canOpenSyncAccount)
+                if store.canRetryWithPasskey(account) {
+                    SyncPasskeyRetryButtons { key in
+                        perform { try await store.retryWithPasskey(account, securityKey: key) }
+                    }
+                    .disabled(!router.canOpenSyncAccount)
+                }
             }
             if let login, let epoch = login.epoch, localID == nil {
                 NavigationLink(value: SyncRoute.details(login.serverId, login.id, epoch)) {

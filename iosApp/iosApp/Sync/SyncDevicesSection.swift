@@ -306,8 +306,9 @@ struct SyncLostDeviceReview: Codable, Equatable {
         replaceKit = kit != nil
     }
 
-    func needsPasskeyWork(active: Set<String>, verified: Set<String>) -> Bool {
-        !active.isDisjoint(with: exposed) || verified.intersection(active).subtracting(passkeys).count < exposed.count
+    func needsPasskeyWork(active: Set<String>, verified: Set<String>, confirmedKit: Bool = false) -> Bool {
+        guard !exposed.isEmpty else { return false }
+        return !active.isDisjoint(with: exposed) || (!confirmedKit && active.isDisjoint(with: verified))
     }
 
     func needsKitWork(current: String?, pending: Bool) -> Bool {
@@ -340,9 +341,12 @@ struct SyncLostDeviceSection: View {
     var body: some View {
         if let review = store.lostReview {
             let keys = store.registeredPasskeys
-            let pendingKeys = review.needsPasskeyWork(active: Set(keys.map(\.id)),
-                verified: Set(keys.filter { $0.verified && !store.needsPasskeyApproval($0.id) }.map(\.id)))
             let pendingKit = review.needsKitWork(current: store.recoveryID, pending: store.vault?.pendingRecovery != nil)
+            let safeKit = store.vault.flatMap(SyncBackupReview.init)?.kitID != nil &&
+                store.vault?.pendingRecovery == nil && !pendingKit
+            let pendingKeys = review.needsPasskeyWork(active: Set(keys.map(\.id)),
+                verified: Set(keys.filter { $0.verified && !store.needsPasskeyApproval($0.id) }.map(\.id)),
+                confirmedKit: safeKit)
             Section {
                 if !review.secured {
                     Text(.siloSyncManageProtect)
@@ -374,6 +378,9 @@ struct SyncLostDeviceSection: View {
                         Button(.siloSyncManagePasskeys) { opensKeys = true }
                     }
                     if pendingKit { Button(.siloSyncNewRecovery) { opensKit = true } }
+                } else if !store.pendingPasskeyRemovals.isEmpty {
+                    Text(.siloSyncPasskeyRemovalFailed).foregroundStyle(.orange)
+                    ForEach(store.pendingPasskeyRemovals) { Text(verbatim: $0.displayLabel) }
                 } else {
                     if !review.exposed.isEmpty || review.replaceKit {
                         Label(.siloSyncManageReplaceDone, systemImage: "checkmark.circle")

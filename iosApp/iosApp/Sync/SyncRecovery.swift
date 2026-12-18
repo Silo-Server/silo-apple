@@ -27,12 +27,27 @@ extension SyncStore {
         let id = try draft.map { _ in try Data.syncRandom(16) }
         state.pendingRecovery = .init(previous: previous, id: id?.syncEncoded, record: remote.record, version: remote.version)
         try save(state)
-        if let draft {
-            try await addRecovery(password: password, replacing: previous != nil, draft: draft,
-                                  id: id, expectedOpener: previous)
-        } else if let previous {
-            try await rekey(opener: "recovery/" + previous, reviewed: reviewed?.requireCurrent)
-            recoveryCode = nil
+        var submitted = false
+        do {
+            try Task.checkCancellation()
+            if let draft {
+                try await addRecovery(password: password, replacing: previous != nil, draft: draft,
+                                      id: id, expectedOpener: previous, willWrite: { submitted = true })
+            } else if let previous {
+                try await rekey(opener: "recovery/" + previous, reviewed: reviewed?.requireCurrent,
+                                willWrite: { submitted = true })
+                recoveryCode = nil
+            }
+        } catch {
+            // A local refusal cannot have changed the store. Preserve a newer
+            // attempt, and keep the marker if a request may have reached it.
+            if !submitted, var current = vault, current.pendingRecovery == state.pendingRecovery,
+               current.remote?.store == remote.store, current.remote?.token == remote.token,
+               current.remote?.record == remote.record {
+                current.pendingRecovery = nil
+                try save(current)
+            }
+            throw error
         }
         guard try finishKitChange() else { throw SyncFailure.changed }
     }

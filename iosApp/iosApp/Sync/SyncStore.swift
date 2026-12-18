@@ -17,6 +17,7 @@ final class SyncStore {
     private let credentialStore: AccountStore?
     @ObservationIgnored private(set) var vaultRevision: UInt64 = 0
     @ObservationIgnored var passkeyApproval: SyncPasskeyApproval?
+    @ObservationIgnored var passkeyRetry: UUID?
     var activeRestore: Task<Void, Never>?
     var passkeyApprovalIncomplete = false
     private(set) var vault: SyncVault? {
@@ -146,7 +147,7 @@ final class SyncStore {
         do {
             try load()
             try await operation()
-            succeeded = !hasUnpublishedChanges && pendingSignOuts.isEmpty
+            succeeded = !hasUnpublishedChanges && pendingSignOuts.isEmpty && pendingPasskeyRemovals.isEmpty
         } catch is CancellationError {
             return
         } catch {
@@ -278,7 +279,7 @@ final class SyncStore {
     var hasRetryableSyncWork: Bool {
         if hasUnpublishedChanges || hasRetryableRemovalWork { return true }
         guard let state = vault, let remote = state.remote, state.uncertainDelete == nil else { return false }
-        if state.skippedOpeners?.isEmpty == false || !pendingNotices.isEmpty { return true }
+        if state.skippedOpeners?.isEmpty == false || !pendingNotices.isEmpty || state.passkeyRetirements?.isEmpty == false { return true }
         if state.tvOffers?.values.contains(where: { !$0.delivered || $0.expiry <= Date() || !$0.matchesApproval }) == true { return true }
         func belongsToRecord(_ data: Data) -> Bool {
             guard let draft = try? data.syncObject else { return false }
@@ -330,6 +331,7 @@ final class SyncStore {
         try await attempt { try await flushPending() }
         try await attempt { try await settleDepartures() }
         if vault?.publication == nil && vault?.uncertainDelete == nil {
+            try await attempt { try await settlePasskeyRetirements() }
             try await attempt { try await settleRemovedDevices() }
             try await attempt { try await deliverTVUpdates() }
             try await attempt { try await syncProfiles() }
@@ -492,7 +494,7 @@ final class SyncStore {
     }
 
     func addRecovery(password: String, replacing: Bool = false, draft: RecoveryDraft? = nil,
-                     id: Data? = nil, expectedOpener: String? = nil) async throws {
+                     id: Data? = nil, expectedOpener: String? = nil, willWrite: () -> Void = {}) async throws {
         let preview = try draft ?? prepareRecovery(password: password)
         guard let remote = vault?.remote, hasRecovery == replacing, preview.belongs(to: remote),
               preview.protected == !password.isEmpty else { throw SyncFailure.changed }
@@ -510,13 +512,13 @@ final class SyncStore {
                 $0["type"] as? String == "recovery"
             }) else { throw SyncFailure.changed }
             if let expectedOpener, previous["id"] as? String != expectedOpener { throw SyncFailure.changed }
-            try await rekey(opener: "recovery/" + previous.syncString("id"), adding: { rotated, wrapping in
+            try await rekey(opener: "recovery/" + previous.syncString("id"), willWrite: willWrite, adding: { rotated, wrapping in
                 guard preview.belongs(to: rotated) else { throw SyncFailure.changed }
                 return try rotated.makeOpener(type: "recovery", id: id.syncEncoded, secret: secret, wrapSecret: wrapping,
                                               proof: ["token_hash": token.syncHash.syncEncoded])
             })
         } else {
-            try await edit { list, state in
+            try await edit(willWrite: willWrite) { list, state in
                 var openers = try list.syncObjects("openers")
                 guard let current = state.remote, preview.belongs(to: current),
                       !openers.contains(where: { $0["type"] as? String == "recovery" })

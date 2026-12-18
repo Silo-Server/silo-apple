@@ -93,7 +93,12 @@ struct SyncPasskeyManager: View {
     var body: some View {
         NavigationStack {
             Form {
-                if removed { Text(.siloSyncPasskeyRemoved) }
+                if !store.pendingPasskeyRemovals.isEmpty {
+                    Section {
+                        Text(.siloSyncPasskeyRemovalFailed).foregroundStyle(.orange)
+                        ForEach(store.pendingPasskeyRemovals) { Text(verbatim: $0.displayLabel) }
+                    }
+                } else if removed { Text(.siloSyncPasskeyRemoved) }
                 if store.hasUnboundAdminPasskeys || store.passkeyApprovalIncomplete { Text(.siloSyncPasskeyApprovalIncomplete) }
                 Section {
                     ForEach(store.registeredPasskeys) { entry in

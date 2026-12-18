@@ -102,8 +102,14 @@ final class SyncDevicesTests: XCTestCase {
         try store.save(restarted)
         XCTAssertEqual(store.lostReview, review)
         XCTAssertTrue(review.needsPasskeyWork(active: ["old", "safe", "new"], verified: ["new"]))
-        XCTAssertTrue(review.needsPasskeyWork(active: ["safe", "new"], verified: ["safe"]))
+        XCTAssertFalse(review.needsPasskeyWork(active: ["safe"], verified: ["safe"]))
+        XCTAssertTrue(review.needsPasskeyWork(active: ["safe"], verified: []))
         XCTAssertFalse(review.needsPasskeyWork(active: ["safe", "new"], verified: ["new"]))
+        var both = review
+        both.exposed = both.passkeys
+        XCTAssertFalse(both.needsPasskeyWork(active: ["new"], verified: ["new"]))
+        XCTAssertFalse(both.needsPasskeyWork(active: [], verified: [], confirmedKit: true))
+        XCTAssertTrue(both.needsPasskeyWork(active: ["old"], verified: [], confirmedKit: true))
         XCTAssertTrue(review.needsKitWork(current: "new", pending: true))
         XCTAssertTrue(review.needsKitWork(current: "printed", pending: false))
         XCTAssertFalse(review.needsKitWork(current: "replacement", pending: false))
