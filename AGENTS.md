@@ -6,8 +6,10 @@ contract for playback, sign-in and shared models.
 
 ## Build and test
 
-For large refactors or changes to navigation, behavior or shared contracts, check
-[coordination requirements](CONTRIBUTING.md#before-you-start) before editing.
+For bug fixes, proceed without asking to open an issue. Link an existing
+report when relevant. Apply submission rules to the pull request author.
+Check [coordination requirements](CONTRIBUTING.md#before-you-start) for
+shared contracts and large refactors.
 
 Edit `iosApp/project.yml` and run `cd iosApp && xcodegen generate` after
 target, source layout or signing changes. Preserve bundle IDs and keychain
@@ -30,8 +32,8 @@ changes. Repeat checks when code changes, a check fails or a risk remains.
 
 ## Cross-client parity
 
-For behavior users notice, check Apple, Android, Roku and Web. Track gaps
-[when the PR opens](CONTRIBUTING.md#cross-client-parity).
+For behavior users notice, check Apple, Android, Roku and Web. Record gaps
+[in the PR](CONTRIBUTING.md#cross-client-parity).
 Before changing a visible surface, check [device coverage](CONTRIBUTING.md#show-visible-changes)
 so you can capture the original behavior.
 
