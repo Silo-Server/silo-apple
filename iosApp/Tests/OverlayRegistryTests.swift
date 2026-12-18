@@ -53,6 +53,15 @@ final class OverlayRegistryTests: XCTestCase {
         XCTAssertNil(badge.getIcon?(OverlayData(hdr: "HDR10", audio: "Atmos")))
     }
 
+    func testCompactFormatsKeepMultiwordAudioTogether() {
+        let data = OverlayData(resolution: "2160p", hdr: "HDR10+", audio: "TrueHD Atmos")
+        XCTAssertEqual(OverlayRegistry.formatLines(for: .resolutionHdrAudio, data: data), ["4K HDR10+", "TrueHD Atmos"])
+        XCTAssertEqual(OverlayRegistry.formatLines(for: .resolutionHdr, data: data), ["4K", "HDR10+"])
+        let audioOnly = OverlayData(audio: "TrueHD Atmos")
+        XCTAssertEqual(OverlayRegistry.formatLines(for: .resolutionHdrAudio, data: audioOnly), ["TrueHD Atmos"])
+        XCTAssertTrue(OverlayRegistry.formatLines(for: .studio, data: OverlayData(studio: "Studio One")).isEmpty)
+    }
+
     func testNoBadgeDefaultsToTheWatchStatusCorner() throws {
         // Ratings sit on the left rail and ribbons on the right, as on web;
         // a stored `top-right` reads as the right rail.
