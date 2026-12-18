@@ -26,8 +26,8 @@ struct PlaybackV2SessionAuthority: Sendable {
     /// The media transport is read once, when the body is about to be
     /// encoded, and the resend carries the same one. `transport` is
     /// `.advised` for a start that may take the direct path, and
-    /// `.fixed(.regular)` for one that never does (an audiobook, a Watch
-    /// Party, a start for a receiver).
+    /// `.fixed(.regular)` for one that never does (an audiobook, and on an
+    /// Automatic device a Watch Party or a start for a receiver).
     func start(_ request: PlaybackV3StartRequest,
                transport: PlaybackTransportChoice,
                advice: @Sendable (CapturedOrdinaryRequestAuth, PlaybackTransportChoice) async -> PlaybackTransportAdvice

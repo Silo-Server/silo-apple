@@ -970,8 +970,8 @@ actor PlaybackSessionBridge {
         pinsVersion: Bool = false,
         startsAtFirstPart: Bool = false,
         prefetchedWatchDetail: WatchDetail? = nil,
-        // `.fixed(.regular)` for a start that never takes the direct path: a
-        // Watch Party, or one for a receiver.
+        // `.fixed(.regular)` for a start that never takes the direct path: on
+        // an Automatic device a Watch Party, or one for a receiver.
         mediaTransport: PlaybackTransportChoice = .advised
     ) async throws -> PreparedPlayback {
         let watchDetail: WatchDetail

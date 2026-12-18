@@ -5302,19 +5302,22 @@ class PlayerViewModel {
                     delivery: v3.plan.delivery,
                     hasVideo: v3.plan.effectiveRecipe.videoCodec != nil
                 )
+            let directOnly = streamRequest.capturedAuth.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
             // The media takes the local route only where each request's
             // credentials are refreshed and scoped to the origin it is on (the
             // authorization below), which is also what lets the engine reach a
-            // pinned origin. A Watch Party stays on the saved address, which it
-            // can always remount from.
-            let streamRequest = takesLocalRoute && resolvesRequestCredentials && !isWatchPartyPlayback
+            // pinned origin. A Watch Party stays on the saved address unless
+            // the device is set to Direct only.
+            let streamRequest = PlaybackTransportChoice.streamTakesLocalRoute(
+                offered: takesLocalRoute, credentialsPerRequest: resolvesRequestCredentials,
+                watchParty: isWatchPartyPlayback, directOnly: directOnly)
                 ? streamRequest.routed(over: LocalRoute.active)
                 : streamRequest
             // A Direct-only device plays a regular plan only over its Local
-            // route (contract v1, step 7.5). This is the load that would
-            // fetch it from the saved address instead.
-            let directOnly = streamRequest.capturedAuth.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
-            if !streamRequest.isGateway, streamRequest.localRoute == nil, directOnly {
+            // route (contract v1, step 7.5).
+            if DirectOnlyUnavailable.refuses(
+                gatewayPlan: streamRequest.isGateway, onLocalRoute: streamRequest.localRoute != nil,
+                directOnly: directOnly) {
                 throw DirectOnlyUnavailable()
             }
             streamLocalRoute = streamRequest.localRoute
