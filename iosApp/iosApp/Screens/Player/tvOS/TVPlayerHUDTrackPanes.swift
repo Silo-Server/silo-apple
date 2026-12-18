@@ -443,7 +443,7 @@ struct HUDSubtitlesPane: View {
             .id(Option.appearance)
             HUDToggleRow(
                 label: .playerHudOnlyOnThisAppleTv,
-                isOn: viewModel.settings.subtitleUsesDeviceAppearanceOverride
+                isOn: viewModel.settings.subtitleUsesDeviceOverride
             ) { enabled in
                 Task {
                     await viewModel.setSubtitleDeviceOverrideEnabled(enabled)

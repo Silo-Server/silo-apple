@@ -287,7 +287,10 @@ enum DownloadFilePaths {
     }
 
     /// Total bytes of the regular files under a directory.
-    static func bytes(under directory: URL) -> Int64 {
+    /// For the device cap, also count bytes retained by URLSession for inactive
+    /// profiles. The manager uses live records for the loaded profile, excluding
+    /// the transfer it is about to resume. Other storage reports use disk only.
+    static func bytes(under directory: URL, countingPartialsOutside loaded: URL? = nil) -> Int64 {
         guard let enumerator = FileManager.default.enumerator(
             at: directory,
             includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]
@@ -297,6 +300,14 @@ enum DownloadFilePaths {
             let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
             if values?.isRegularFile == true, let size = values?.fileSize {
                 total += Int64(size)
+                if let loaded, url.lastPathComponent == storeFileName,
+                   url.deletingLastPathComponent().standardizedFileURL.path != loaded.standardizedFileURL.path,
+                   let data = try? Data(contentsOf: url),
+                   let store = try? JSONDecoder().decode(DownloadStoreFile.self, from: data) {
+                    for record in store.records.values {
+                        total += record.retainedPartialBytes
+                    }
+                }
             }
         }
         return total

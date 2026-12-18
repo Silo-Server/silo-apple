@@ -256,7 +256,7 @@ struct PlayerSettingsSheet: View {
                 .tint(.siloSwitchOn)
 
                 Toggle(isOn: Binding(
-                    get: { viewModel.settings.subtitleUsesDeviceAppearanceOverride },
+                    get: { viewModel.settings.subtitleUsesDeviceOverride },
                     set: { enabled in
                         Task { await viewModel.setSubtitleDeviceOverrideEnabled(enabled) }
                     }
@@ -300,7 +300,7 @@ struct PlayerSettingsSheet: View {
                     textOpacityRow
                 }
 
-                Toggle(isOn: appearanceBoolBinding(\.textOutline)) {
+                Toggle(isOn: appearanceBoolBinding(\.hasOutline)) {
                     Text(.playerSubtitlesStyleTextOutline)
                 }
                 .tint(.siloSwitchOn)
@@ -312,7 +312,7 @@ struct PlayerSettingsSheet: View {
                 } label: {
                     Text(.playerSubtitlesStyleOutlineColor)
                 }
-                .disabled(!viewModel.settings.subtitleAppearance.textOutline)
+                .disabled(!viewModel.settings.subtitleAppearance.hasOutline)
             } header: {
                 Text(.playerSubtitlesStyleTextSection)
             }
@@ -379,9 +379,9 @@ struct PlayerSettingsSheet: View {
 
             Section {
                 Toggle(isOn: Binding(
-                    get: { viewModel.settings.subtitleUsesDeviceBrightnessOverride },
+                    get: { viewModel.settings.subtitleUsesDeviceOverride },
                     set: { enabled in
-                        Task { await viewModel.setSubtitleBrightnessDeviceOverrideEnabled(enabled) }
+                        Task { await viewModel.setSubtitleDeviceOverrideEnabled(enabled) }
                     }
                 )) {
                     Text(.playerSubtitlesOnlyOnThisDevice)
@@ -391,7 +391,7 @@ struct PlayerSettingsSheet: View {
             } footer: {
                 Text(matchesSystem
                      ? LocalizedStringResource.playerSubtitlesDeviceStyleNote
-                     : (viewModel.settings.subtitleUsesDeviceBrightnessOverride
+                     : (viewModel.settings.subtitleUsesDeviceOverride
                         ? .settingsSubtitlesBrightnessScopeDeviceOnly
                         : .settingsSubtitlesBrightnessScopeProfile))
             }
