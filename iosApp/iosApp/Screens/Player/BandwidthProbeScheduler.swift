@@ -547,7 +547,8 @@ final class BandwidthProbeScheduler {
     }
 
     /// Captures the active session and connection (pass `overLocalRoute: false`
-    /// when a plan plays over the saved remote address, such as Watch Party).
+    /// when a plan plays over the saved remote address, such as an Automatic
+    /// device's Watch Party).
     func recoveryScope(overLocalRoute: Bool? = nil) -> RecoveryScope? {
         guard let session else { return nil }
         return RecoveryScope(
