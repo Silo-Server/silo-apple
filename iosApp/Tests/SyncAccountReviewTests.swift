@@ -1,5 +1,4 @@
 #if !os(tvOS)
-import CryptoKit
 import XCTest
 @testable import Silo
 
@@ -19,7 +18,7 @@ final class SyncAccountReviewTests: XCTestCase {
     private func hosted() throws -> SyncVault {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://example.org", record: .syncRandom(16),
-            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            token: .syncRandom(), wrappingKey: SyncKEMKey().seed,
             listKey: .syncRandom(), epoch: 1, version: 1)
         var list = try state.list
         list["devices"] = [try remote.device(state.id)]
@@ -341,24 +340,24 @@ final class SyncAccountReviewTests: XCTestCase {
     func testConfirmedPersonReplacementRetiresPriorKeyWithoutChangingJoin() async throws {
         var state = try SyncVault.fresh()
         var list = try state.list
-        let original = P256.Signing.PrivateKey()
-        let replacement = P256.Signing.PrivateKey()
+        let original = try SyncSigningKey()
+        let replacement = try SyncSigningKey()
         let time = "2026-01-02T03:04:05.000Z"
         let entry: SyncJSON = ["account_id": "a", "added_at": time, "uses_profiles": true,
-            "person_key": original.rawRepresentation.syncEncoded,
-            "person_public_key": original.publicKey.x963Representation.syncEncoded]
+            "person_key": original.seed.syncEncoded,
+            "person_public_key": original.commitment.syncEncoded]
         let server: SyncJSON = ["server_id": "s", "added_at": time, "accounts": [entry], "addresses": [SyncJSON]()]
         list["servers"] = [server]
         try state.adopt(list, remote: nil)
         let account = try SyncAccount(server: server, account: entry)
-        let fields = ["account_id": "a", "person_key": replacement.rawRepresentation.syncEncoded,
-                      "person_public_key": replacement.publicKey.x963Representation.syncEncoded]
+        let fields = ["account_id": "a", "person_key": replacement.seed.syncEncoded,
+                      "person_public_key": replacement.commitment.syncEncoded]
         let legacy: SyncJSON = ["server_id": "s", "address": "https://example.org", "prior": time,
             "at": "2026-01-02T03:05:05.000Z", "fields": fields, "kid": "new"]
         XCTAssertThrowsError(try SyncStore.verifiedReplacement(legacy, prior: account, held: "another-key"))
         var rejoined = legacy
         rejoined["prior"] = "2026-01-02T03:04:06.000Z"
-        let held = replacement.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
+        let held = replacement.commitment.syncHash.prefix(16).syncEncoded
         XCTAssertThrowsError(try SyncStore.verifiedReplacement(rejoined, prior: account, held: held))
         let patch = try SyncStore.verifiedReplacement(legacy, prior: account, held: held)
         state.pending[account.id] = try patch.syncData
@@ -366,11 +365,11 @@ final class SyncAccountReviewTests: XCTestCase {
         let store = SyncStore(vault: state, persist: { _ in })
         do { try await store.flushPending(); XCTFail("An unrelated corrupt patch must be reported") } catch {}
         XCTAssertNil(store.vault?.pending[account.id])
-        XCTAssertEqual(store.accounts.first?.person, replacement.rawRepresentation)
+        XCTAssertEqual(store.accounts.first?.person, replacement.seed)
         XCTAssertEqual(store.accounts.first?.join, time)
         XCTAssertEqual(store.accounts.first?.consent, true)
         let row = try XCTUnwrap(store.servers.first?.mergeRows("accounts").first)
-        XCTAssertEqual(row.mergeStrings("retired_person_key_ids"), [original.publicKey.x963Representation.syncHash.prefix(16).syncEncoded])
+        XCTAssertEqual(row.mergeStrings("retired_person_key_ids"), [original.commitment.syncHash.prefix(16).syncEncoded])
     }
 
     @MainActor
@@ -659,9 +658,9 @@ final class SyncAccountReviewTests: XCTestCase {
         var state = try SyncVault.fresh()
         var list = try state.list
         let time = "2026-01-01T00:00:00.000Z"
-        let person = P256.Signing.PrivateKey()
-        let member = ["account_id": "a", "added_at": time, "person_key": person.rawRepresentation.syncEncoded,
-                      "person_public_key": person.publicKey.x963Representation.syncEncoded]
+        let person = try SyncSigningKey()
+        let member = ["account_id": "a", "added_at": time, "person_key": person.seed.syncEncoded,
+                      "person_public_key": person.commitment.syncEncoded]
         let server: SyncJSON = ["server_id": "s", "accounts": [member], "addresses": [SyncJSON]()]
         list["servers"] = [server]
         let account = try SyncAccount(server: server, account: member)
@@ -1003,20 +1002,20 @@ final class SyncAccountReviewTests: XCTestCase {
     func testReplacementExcludesStaleProfileChoiceAndRetiresPersonKey() throws {
         let old = "2026-01-02T03:04:05.000Z"
         let now = "2026-01-02T03:05:05.000Z"
-        let key = P256.Signing.PrivateKey()
+        let key = try SyncSigningKey()
         let account: SyncJSON = [
             "account_id": "a", "added_at": old, "uses_profiles": true, "profile_selection": ["p"],
-            "person_key": key.rawRepresentation.syncEncoded, "person_public_key": key.publicKey.x963Representation.syncEncoded
+            "person_key": key.seed.syncEncoded, "person_public_key": key.commitment.syncEncoded
         ]
         let server: SyncJSON = ["server_id": "s", "added_at": old, "addresses": [SyncJSON](), "accounts": [account]]
         let prior = try SyncAccount(server: server, account: account)
         var stale = try SyncVault.fresh().list
         stale["servers"] = [server]
         var updated = stale
-        let fresh = P256.Signing.PrivateKey()
+        let fresh = try SyncSigningKey()
         let fields: SyncJSON = [
-            "account_id": "a", "name": "New member", "person_key": fresh.rawRepresentation.syncEncoded,
-            "person_public_key": fresh.publicKey.x963Representation.syncEncoded
+            "account_id": "a", "name": "New member", "person_key": fresh.seed.syncEncoded,
+            "person_public_key": fresh.commitment.syncEncoded
         ]
         let patch: SyncJSON = [
             "server_id": "s", "address": "https://example.org", "at": now, "prior": old, "replace": true,
@@ -1029,9 +1028,9 @@ final class SyncAccountReviewTests: XCTestCase {
         XCTAssertEqual(row["added_at"] as? String, now)
         XCTAssertNil(row["uses_profiles"])
         XCTAssertNil(row["profile_selection"])
-        XCTAssertEqual(row["person_key"] as? String, fresh.rawRepresentation.syncEncoded)
+        XCTAssertEqual(row["person_key"] as? String, fresh.seed.syncEncoded)
         XCTAssertEqual(row["name"] as? String, "New member")
-        XCTAssertEqual(row.mergeStrings("retired_person_key_ids"), [key.publicKey.x963Representation.syncHash.prefix(16).syncEncoded])
+        XCTAssertEqual(row.mergeStrings("retired_person_key_ids"), [key.commitment.syncHash.prefix(16).syncEncoded])
         XCTAssertThrowsError(try SyncStore.replaceMembership(prior, in: &updated, at: now))
 
         var same = stale

@@ -6,6 +6,138 @@ import XCTest
 final class SyncDevicesTests: XCTestCase {
     private let time = "2026-12-13T10:00:00.000Z"
 
+    @MainActor
+    func testSettingsCountsVerifiedSessionsByServerAndExcludesLocalAliases() throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let home: SyncJSON = ["server_id": "main", "name": "Home", "sign_in": "key",
+            "addresses": [["url": "https://home.example.org"]],
+            "accounts": [["account_id": "sam", "added_at": time], ["account_id": "admin", "added_at": time]]]
+        let other: SyncJSON = ["server_id": "other", "name": "Home", "sign_in": "key",
+            "addresses": [["url": "https://other.example.org"]],
+            "accounts": [["account_id": "sam", "added_at": time]]]
+        list["servers"] = [home, other]
+        state.listBytes = try list.syncData
+        func login(_ server: String, _ user: String) -> Account {
+            Account(serverId: server, origin: "https://\(server).example.org", serverUserId: user,
+                    accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        }
+        let sam = login("home", "sam")
+        let admin = login("home", "admin")
+        let second = login("other", "sam")
+        let local = login("home", "guest")
+        var shared = login("home", "family")
+        shared.tvOwner = TVAccountOwnership(pairing: "tv", server: "main", account: "family", join: time)
+        let saved = [sam, admin, second, local, login("alias", "guest"), login("alias", "sam"), shared]
+        state.sessionEpochs = try ["main/sam": XCTUnwrap(sam.epoch), "main/admin": XCTUnwrap(admin.epoch),
+                                   "other/sam": XCTUnwrap(second.epoch)]
+        state.restoration = ["main/admin": .init(join: time, status: .approval)]
+        let store = SyncStore(vault: state, persist: { _ in })
+        func summary() -> SyncOverview {
+            SyncOverview(store: store, saved: saved) { $0.serverId == "other" ? "other" : "main" }
+        }
+        let mixed = summary()
+        XCTAssertEqual(mixed.servers.count, 2)
+        XCTAssertEqual(mixed.readyCount, 1)
+        XCTAssertEqual(mixed.servers.first?.readyCount, 1)
+        XCTAssertEqual(mixed.servers.first?.states["main/admin"], .restore(.approval))
+        XCTAssertEqual(mixed.local.map(\.id), [local.id])
+
+        state.restoration?["main/admin"] = .init(join: time, status: .connected)
+        try store.save(state)
+        XCTAssertEqual(summary().readyCount, 2)
+        state.sessionEpochs?["main/admin"] = UUID()
+        try store.save(state)
+        XCTAssertEqual(summary().servers.first?.states["main/admin"], .renew)
+        state.restoration?["main/admin"] = .init(join: time, status: .denied)
+        state.publication = .ordinary
+        try store.save(state)
+        XCTAssertEqual(summary().servers.first?.states["main/admin"], .restore(.denied))
+        XCTAssertEqual(summary().readyCount, 0)
+    }
+
+    @MainActor
+    func testRemovalPreviewScopesTVAndAppToTheSelectedMembershipAndRejectsChangedList() throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](),
+            "accounts": [["account_id": "a", "added_at": time], ["account_id": "b", "added_at": time]]]
+        list["servers"] = [server]
+        let current = ["server_id": "s", "account_id": "a", "join_id": time]
+        let previous = ["server_id": "s", "account_id": "b", "join_id": "older"]
+        let tv: SyncJSON = ["id": "tv", "kind": "tv", "tv_bindings": [current, previous]]
+        list["devices"] = [tv]
+        list["apps"] = [["id": "app", "account_id": "b", "servers": ["s"]] as SyncJSON]
+        state.listBytes = try list.syncData
+        let store = SyncStore(vault: state, persist: { _ in })
+        let accounts = try SyncAccount.all([server])
+        let entry = try XCTUnwrap(store.deviceAccess.first)
+        XCTAssertTrue(entry.includes(accounts[0]))
+        XCTAssertFalse(entry.includes(accounts[1]))
+        XCTAssertEqual(entry.serverCount, 1)
+        XCTAssertFalse(try XCTUnwrap(store.connectedApps.first).includes(accounts[0]))
+        let review = SyncRemovalReview(store: store, members: [accounts[0]], server: nil)
+        XCTAssertTrue(review.matches(store))
+        XCTAssertEqual(review.keeping.map(\.id), ["s/b"])
+        XCTAssertFalse(SyncRemovalReview(store: store, members: [accounts[0]], server: "s").matches(store))
+        list["devices"] = [tv, ["id": "another", "kind": "tablet"]]
+        state.listBytes = try list.syncData
+        try store.save(state)
+        XCTAssertFalse(review.matches(store))
+    }
+
+    @MainActor
+    func testLostDeviceReviewSurvivesRestartAndRequiresVerifiedReplacements() throws {
+        var (state, _, _) = try rekeyFixture()
+        let record = try XCTUnwrap(state.remote?.record)
+        var review = SyncLostDeviceReview(record: record, device: "peer", passkeys: ["old", "safe"], kit: "printed")
+        review.exposed.remove("safe")
+        state.lostDeviceReviews = [review.device: review]
+        let store = SyncStore(vault: state, persist: { _ in })
+        XCTAssertNil(store.lostReview)
+        var list = try state.list
+        list["devices"] = list.mergeRows("devices").filter { $0.mergeText("id") != "peer" }
+        state.listBytes = try list.syncData
+        let restarted = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+        try store.save(restarted)
+        XCTAssertEqual(store.lostReview, review)
+        XCTAssertTrue(review.needsPasskeyWork(active: ["old", "safe", "new"], verified: ["new"]))
+        XCTAssertTrue(review.needsPasskeyWork(active: ["safe", "new"], verified: ["safe"]))
+        XCTAssertFalse(review.needsPasskeyWork(active: ["safe", "new"], verified: ["new"]))
+        XCTAssertTrue(review.needsKitWork(current: "new", pending: true))
+        XCTAssertTrue(review.needsKitWork(current: "printed", pending: false))
+        XCTAssertFalse(review.needsKitWork(current: "replacement", pending: false))
+        try store.updateLostReview(review, nil)
+        XCTAssertNil(store.lostReview)
+        XCTAssertThrowsError(try store.updateLostReview(review, review))
+    }
+
+    @MainActor
+    func testExitCannotCountSharedScreensOrIncompleteRemovalsAsRecovery() throws {
+        var (state, _, _) = try rekeyFixture()
+        var list = try state.list
+        let tv: SyncJSON = ["kind": "tv", "id": "screen", "token_hash": "legacy", "wrap_key": "legacy"]
+        let own = try XCTUnwrap(list.mergeRows("devices").first)
+        list["devices"] = [own, tv]
+        state.listBytes = try list.syncData
+        let store = SyncStore(vault: state, persist: { _ in })
+        XCTAssertFalse(SyncExitAccess(store: store).canRecover)
+        let review = try XCTUnwrap(SyncDeleteReview(store: store))
+        let peer: SyncJSON = ["kind": "tablet", "id": "ipad", "token_hash": try Data.syncRandom().syncEncoded,
+                              "wrap_key": try SyncKEMKey().publicKey.syncEncoded]
+        list["devices"] = [own, tv, peer]
+        state.listBytes = try list.syncData
+        try store.save(state)
+        XCTAssertTrue(SyncExitAccess(store: store).hasOtherDevice)
+        XCTAssertNotEqual(SyncDeleteReview(store: store), review)
+        let remote = try XCTUnwrap(state.remote)
+        let reservation: SyncJSON = ["record": remote.record.syncEncoded, "store": remote.store]
+        state.tvReservations = ["pending": try reservation.syncData]
+        try store.save(state)
+        XCTAssertFalse(store.canTurnOffSync)
+        XCTAssertNil(SyncDeleteReview(store: store))
+    }
+
     private func departure(epoch: UUID?) throws -> (SyncVault, SyncDeparture) {
         var state = try SyncVault.fresh()
         let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON]()]
@@ -176,24 +308,24 @@ final class SyncDevicesTests: XCTestCase {
         let fresh = try SyncVault.fresh()
         var list = try fresh.list
         var remote = try SyncVault.Remote(store: "https://example.org", record: .syncRandom(16), token: .syncRandom(),
-            wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation, listKey: .syncRandom(), epoch: 1, version: 1)
+            wrappingKey: .syncRandom(64), listKey: .syncRandom(), epoch: 1, version: 1)
         let old = remote
         let token = try Data.syncRandom()
-        let pair = P256.KeyAgreement.PrivateKey()
+        let pair = try SyncKEMKey()
         let secret = try list.syncBytes("wrap_secret", 32)
         list["devices"] = [try remote.device(fresh.id)]
         var message: SyncJSON = ["name": "Second", "ack": 1, "kind": "tv", "tokenHash": token.syncHash.syncEncoded,
-                                 "wrapKey": pair.publicKey.x963Representation.syncEncoded]
+                                 "wrapKey": pair.publicKey.syncEncoded]
         XCTAssertThrowsError(try SyncDevicePeer(message))
         message["kind"] = "tablet"
         let peer = try SyncDevicePeer(message)
         let add = try peer.register(id: "second", in: &list, remote: remote)
         XCTAssertThrowsError(try peer.register(id: "duplicate", in: &list, remote: remote))
-        let copy = try add.syncObjects("add_devices")[0].syncBytes("wrapped", 125)
+        let copy = try add.syncObjects("add_devices")[0].syncBytes("wrapped", 1148)
         let unwrapped = try SyncCrypto.unseal(copy, with: pair, salt: remote.record, wrap: (secret, 1))
         XCTAssertTrue(unwrapped == remote.listKey)
         let provisional = SyncVault.Remote(store: remote.store, record: remote.record, token: token,
-            wrappingKey: pair.rawRepresentation, listKey: remote.listKey, epoch: 1, version: 0)
+            wrappingKey: pair.seed, listKey: remote.listKey, epoch: 1, version: 0)
         let body = try remote.rotate(&list)
         let devices = try body.syncObjects("devices")
         let entry = try XCTUnwrap(devices.first { $0["token_hash"] as? String == token.syncHash.syncEncoded })
@@ -212,9 +344,9 @@ final class SyncDevicesTests: XCTestCase {
 
     func testRemovalPreservesPastKeysAndReopensRevivedKeys() throws {
         var list = try SyncVault.fresh().list
-        let person = P256.Signing.PrivateKey()
-        let entry: SyncJSON = ["account_id": "a", "added_at": time, "person_key": person.rawRepresentation.syncEncoded,
-                               "person_public_key": person.publicKey.x963Representation.syncEncoded]
+        let person = try SyncSigningKey()
+        let entry: SyncJSON = ["account_id": "a", "added_at": time, "person_key": person.seed.syncEncoded,
+                               "person_public_key": person.commitment.syncEncoded]
         let row: SyncJSON = ["server_id": "s", "accounts": [entry], "addresses": [SyncJSON]()]
         let account = try SyncAccount(server: row, account: entry)
         list["servers"] = [row]
@@ -230,7 +362,7 @@ final class SyncDevicesTests: XCTestCase {
         let work = try SyncDeviceWork(account, list: list)
         XCTAssertEqual(work.keys, ["now", "past"])
         XCTAssertTrue(work.rotate)
-        let next = P256.Signing.PrivateKey()
+        let next = try SyncSigningKey()
         try work.finishRotation(next, in: &list)
         XCTAssertTrue(try work.updateMarks(in: &list, ids: ["now"], done: true))
         let current = try XCTUnwrap(SyncAccount.all(list.syncObjects("servers")).first)
@@ -260,40 +392,79 @@ final class SyncDevicesTests: XCTestCase {
     }
 
     @MainActor
-    func testOversizedGrantLeavesNoApprovalsAndSamePlayerCanRetry() async throws {
+    func testGrantLimitUsesFinalRouteBeforeApprovalAndRelayPreservesKeyOrder() async throws {
         var state = try SyncVault.fresh()
         var list = try state.list
-        let keys = (0..<32).map { _ in P256.Signing.PrivateKey().publicKey.x963Representation.syncEncoded }
-        let people = (0..<32).map { index -> SyncJSON in
-            let key = P256.Signing.PrivateKey()
-            return ["account_id": String(index), "role": "user", "person_key": key.rawRepresentation.syncEncoded,
-                    "person_public_key": key.publicKey.x963Representation.syncEncoded]
+        let keys = try (0..<5).map { _ in try Data.syncRandom().syncEncoded }
+        let people = try (0..<keys.count).map { index -> SyncJSON in
+            let key = try SyncSigningKey()
+            return ["account_id": String(index), "role": "user", "person_key": key.seed.syncEncoded,
+                    "person_public_key": key.commitment.syncEncoded]
         }
         let server: SyncJSON = ["server_id": "s", "sign_in": "key", "accounts": people,
                                 "addresses": [["url": "https://example.org", "source": "reached", "seen_at": time]]]
         list["servers"] = [server]
         state.listBytes = try list.syncData
         let store = SyncStore(vault: state, persist: { _ in })
-        let player = try SyncGrantRequest(frame: ["appName": "Example", "appKey": keys[0], "appKeys": Array(keys.dropFirst())])
+        var request: SyncJSON = ["appName": "Example", "appKey": keys[0], "appKeys": Array(keys.dropFirst())]
         let targets = try SyncGrantTarget.choices([server])
         do {
-            _ = try await store.grantList(player, targets: targets)
-            XCTFail("A reply too large for the relay must fail before recording any grants")
+            _ = try await store.grantList(SyncGrantRequest(frame: request), targets: targets)
+            XCTFail("A response too large for the callback must fail before recording any grants")
         } catch SyncFailure.tooLarge {}
         XCTAssertEqual(store.vault?.listBytes, state.listBytes)
-        let reply = try await store.grantList(player, targets: Array(targets.prefix(2)))
-        XCTAssertEqual(reply.compactMap { $0["accountId"] as? String }, ["0", "1"])
-        XCTAssertEqual(try store.vault?.list.syncObjects("apps").count, 2)
+        request["viaRelay"] = 1
+        XCTAssertThrowsError(try SyncGrantRequest(frame: request))
+        request["viaRelay"] = true
+        let reply = try await store.grantList(SyncGrantRequest(frame: request), targets: targets)
+        XCTAssertEqual(try store.vault?.list.syncObjects("apps").count, keys.count)
+        let frames = reply.frames(id: "scan")
+        XCTAssertGreaterThan(frames.count, 3)
+        var recovered = Data()
+        for (index, frame) in frames.enumerated() {
+            XCTAssertNil(frame["servers"])
+            XCTAssertEqual(try frame.syncString("id"), "scan")
+            XCTAssertEqual(try frame.syncNumber("index"), index)
+            XCTAssertEqual(try frame.syncNumber("count"), frames.count)
+            let part = try frame.syncBytes("data")
+            if index + 1 < frames.count { XCTAssertEqual(part.count, 8_192) }
+            recovered.append(part)
+        }
+        XCTAssertEqual(recovered, reply.document)
+        let rows = try recovered.syncObject.syncObjects("servers")
+        XCTAssertEqual(rows.count, keys.count)
+        for (index, row) in rows.enumerated() {
+            let grant = try XCTUnwrap(row["grant"] as? SyncJSON)
+            let payload = try grant.syncBytes("payload").syncObject
+            XCTAssertEqual(try payload.syncString("account_id"), String(index))
+            XCTAssertEqual(try payload.syncString("app_key"), keys[index])
+        }
+    }
+
+    func testGrantReplyBudgetsUseSerializedBytes() throws {
+        func reply(_ size: Int, relay: Bool) throws -> SyncGrantReply {
+            let base = try SyncGrantReply([["name": "é"]], viaRelay: relay).document.count
+            return try SyncGrantReply([["name": "é" + String(repeating: "x", count: size - base)]], viaRelay: relay)
+        }
+        let single = try reply(8_192, relay: true).frames()
+        XCTAssertEqual(single.count, 1)
+        XCTAssertNil(single[0]["id"])
+        XCTAssertNotNil(single[0]["servers"])
+        XCTAssertEqual(try reply(8_193, relay: true).frames().last?.syncBytes("data").count, 1)
+        XCTAssertEqual(try reply(24_576, relay: false).document.syncEncoded.count, 32_768)
+        XCTAssertThrowsError(try reply(24_577, relay: false))
+        XCTAssertEqual(try reply(23 * 8_192, relay: true).frames().count, 23)
+        XCTAssertThrowsError(try reply(23 * 8_192 + 1, relay: true))
     }
 
     @MainActor
     func testRejectedCallbackLeavesApprovalAvailableForDisconnectAndFreshRequest() async throws {
         var state = try SyncVault.fresh()
         var list = try state.list
-        let person = P256.Signing.PrivateKey()
+        let person = try SyncSigningKey()
         let account: SyncJSON = ["account_id": "one", "role": "user", "added_at": time,
-                                 "person_key": person.rawRepresentation.syncEncoded,
-                                 "person_public_key": person.publicKey.x963Representation.syncEncoded]
+                                 "person_key": person.seed.syncEncoded,
+                                 "person_public_key": person.commitment.syncEncoded]
         let server: SyncJSON = ["server_id": "s", "sign_in": "key", "accounts": [account],
                                 "addresses": [["url": "https://example.org", "source": "reached", "seen_at": time]]]
         list["servers"] = [server]
@@ -302,7 +473,7 @@ final class SyncDevicesTests: XCTestCase {
         let targets = try SyncGrantTarget.choices([server])
         func player() throws -> SyncGrantRequest {
             let payload: SyncJSON = ["name": "Example", "return": "example://player",
-                                     "key": P256.Signing.PrivateKey().publicKey.x963Representation.syncEncoded]
+                                     "key": try Data.syncRandom().syncEncoded]
             return try SyncGrantRequest(SyncServices.defaults.page + "/allow#v1." + payload.syncData.syncEncoded,
                                         services: .defaults)
         }
@@ -339,10 +510,10 @@ final class SyncDevicesTests: XCTestCase {
     func testUnansweredGrantDeliveryRepeatsOneSealedFrameAndOneApproval() async throws {
         var state = try SyncVault.fresh()
         var list = try state.list
-        let person = P256.Signing.PrivateKey()
+        let person = try SyncSigningKey()
         let account: SyncJSON = ["account_id": "one", "role": "user", "added_at": time,
-                                 "person_key": person.rawRepresentation.syncEncoded,
-                                 "person_public_key": person.publicKey.x963Representation.syncEncoded]
+                                 "person_key": person.seed.syncEncoded,
+                                 "person_public_key": person.commitment.syncEncoded]
         let server: SyncJSON = ["server_id": "s", "sign_in": "key", "accounts": [account],
                                 "addresses": [["url": "https://example.org", "source": "reached", "seen_at": time]]]
         list["servers"] = [server]
@@ -351,7 +522,7 @@ final class SyncDevicesTests: XCTestCase {
         let store = SyncStore(vault: state, persist: { _ in writes += 1 })
         let targets = try SyncGrantTarget.choices([server])
         func player() throws -> SyncGrantRequest {
-            try SyncGrantRequest(frame: ["appName": "Example", "appKey": P256.Signing.PrivateKey().publicKey.x963Representation.syncEncoded])
+            try SyncGrantRequest(frame: ["appName": "Example", "appKey": Data.syncRandom().syncEncoded])
         }
         let request = try player()
         let grants = try await store.grantList(request, targets: targets)
@@ -359,7 +530,7 @@ final class SyncDevicesTests: XCTestCase {
         let key = try Data.syncRandom(32)
         let relay = try SyncRelay(scanned: SyncRelay.prefix + id.syncEncoded + "." + key.syncEncoded + ".")
         var attempts = [String]()
-        try await relay.send("grants", ["servers": grants]) { frame in
+        try await relay.send("grants", XCTUnwrap(grants.frames().first)) { frame in
             attempts.append(frame)
             if attempts.count == 1 { throw URLError(.networkConnectionLost) }
             if attempts.count == 2 { throw URLError(.timedOut) }
@@ -369,7 +540,7 @@ final class SyncDevicesTests: XCTestCase {
         let codec = SyncFrame(key: key, salt: id, label: "s2r")
         let (sequence, delivered) = try codec.open(Data(syncEncoded: XCTUnwrap(attempts.first)))
         XCTAssertEqual(sequence, 1)
-        XCTAssertTrue(try delivered.syncObjects("servers").first?.syncData == grants.first?.syncData)
+        XCTAssertTrue(try delivered.syncObjects("servers").first?.syncData == grants.servers.first?.syncData)
         XCTAssertEqual(writes, 1)
 
         // An expired conversation cannot authorize replay through a new channel.
@@ -415,7 +586,7 @@ final class SyncDevicesTests: XCTestCase {
     func testTVRemovalStopsWhenConflictAddsBinding() async throws {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
-            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            token: .syncRandom(), wrappingKey: .syncRandom(64),
             listKey: .syncRandom(), epoch: 1, version: 4)
         var list = try state.list
         let own = try remote.device(state.id)
@@ -451,7 +622,7 @@ final class SyncDevicesTests: XCTestCase {
     private func rekeyFixture() throws -> (SyncVault, SyncAccessEntry, SyncAccount) {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
-            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            token: .syncRandom(), wrappingKey: .syncRandom(64),
             listKey: .syncRandom(), epoch: 1, version: 4)
         let member: SyncJSON = ["account_id": "a", "added_at": time]
         let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](), "accounts": [member]]

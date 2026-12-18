@@ -1,7 +1,7 @@
 #if !os(tvOS)
 import SwiftUI
 
-struct SyncProfilesView: View {
+struct SyncProfilesEditor: View {
     let store: SyncStore
     let account: SyncAccount
     @Environment(\.dismiss) private var dismiss
@@ -11,6 +11,7 @@ struct SyncProfilesView: View {
     @State private var detach = false
     @State private var deletion: SyncProfilesDeletion?
     @State private var typed = ""
+    @State private var retryAt: Date?
     @State private var failure: LocalizedStringResource?
 
     private var current: SyncAccount {
@@ -30,7 +31,15 @@ struct SyncProfilesView: View {
         NavigationStack {
             Form {
                 VStack(alignment: .leading, spacing: 4) {
-                    if deletion == nil { Text(.siloSyncProfileChoice).font(.headline) }
+                    if deletion == nil {
+                        Text(current.consent == true ? LocalizedStringResource.siloSyncProfilesShared : .siloSyncProfileChoice)
+                            .font(.headline)
+                        if current.consent == true {
+                            ForEach(store.accounts.filter { $0.id != current.id && $0.consent == true }) { other in
+                                Text(verbatim: other.displayLabel).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                     Text(verbatim: account.displayLabel).foregroundStyle(.secondary)
                 }
                 if let deletion {
@@ -42,6 +51,9 @@ struct SyncProfilesView: View {
                                 Text(verbatim: target.displayLabel)
                             }
                         }
+                    }
+                    if SyncProfileAttention.shared.contains(current) {
+                        Text(.siloSyncProfilePending).foregroundStyle(.secondary)
                     }
                     if pendingAccounts.contains(where: { $0.id == current.id }) {
                         mainPIN
@@ -59,21 +71,25 @@ struct SyncProfilesView: View {
                         actions(draft.wrappedValue)
                     } else {
                         Button {
-                            perform { review = try await store.profileReview(current) }
+                            perform {
+                                var choice = try await store.profileReview(current)
+                                choice.preparePersonalReview()
+                                review = choice
+                            }
                         } label: {
                             if current.consent == true { Text(.siloSyncProfileReview) }
                             else { Text(.siloSyncProfileUse) }
                         }
                     }
-                    Button(.siloSyncProfileSeparate) {
-                        if current.consent == true { detach = true }
-                        else { separate() }
-                    }
+                    if current.consent == true {
+                        if review == nil && !pendingAccounts.contains(where: { $0.id == current.id }) { mainPIN }
+                        Button(.siloSyncProfileSeparateThat) { detach = true }
+                    } else { Button(.siloSyncProfileSeparate) { separate() } }
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
                 if store.busy { ProgressView() }
             }
-            .disabled(store.busy)
+            .disabled(store.busy || retryAt != nil)
             .formStyle(.grouped)
             .navigationTitle(.accountProfiles)
             .toolbar {
@@ -92,6 +108,11 @@ struct SyncProfilesView: View {
             }
         }
         .privacySensitive()
+        .task(id: retryAt) {
+            guard let until = retryAt else { return }
+            do { try await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow))) } catch { return }
+            if retryAt == until { retryAt = nil; failure = nil }
+        }
         .interactiveDismissDisabled(store.busy)
         .onChange(of: phase) { _, phase in
             if phase == .background { pin = ""; review = nil; deletion = nil; dismiss() }
@@ -102,7 +123,10 @@ struct SyncProfilesView: View {
     }
 
     private var mainPIN: some View {
-        SecureField(AppLanguage.string(.siloSyncProfileMainPIN), text: $pin)
+        VStack(alignment: .leading) {
+            SecureField(AppLanguage.string(.siloSyncProfileMainPIN), text: $pin)
+            Text(.pinForgot).font(.footnote).foregroundStyle(.secondary)
+        }
     }
 
     private func separate() {
@@ -116,11 +140,11 @@ struct SyncProfilesView: View {
         if draft.disconnect || !draft.pending.isEmpty {
             Text(.siloSyncProfilePending)
             Button(.siloSyncRefresh) { perform { try await store.retryProfiles(current, pin: pin); dismiss() } }
-        } else if draft.sensitive {
+        } else if draft.needsEditDecision {
             if draft.deleted.isEmpty {
-                Button(.siloSyncProfileApply) { save(draft, accept: true) }
+                Button(.siloSyncProfileUseEverywhere) { save(draft, accept: true) }
             }
-            Button(.siloSyncProfileRestore) { save(draft, accept: false) }
+            Button(.siloSyncProfileUndoHere) { save(draft, accept: false) }
         } else {
             Button(.siloSyncProfileUse) { save(draft, accept: false) }
         }
@@ -146,6 +170,13 @@ struct SyncProfilesView: View {
                     case .profilePINRequired where review?.items.contains(where: { $0.requiresPINRecovery }) == true:
                         failure = .siloSyncProfileRecoverPIN
                     default: failure = SyncSettings.error(error as? SyncFailure)
+                    }
+                    if let error = error as? ProfileTransitionError, case .pinLockedOut(let delay) = error {
+                        if let delay, delay > 0, delay <= 86_400 {
+                            retryAt = Date().addingTimeInterval(delay)
+                            let minutes = Int((delay / 60).rounded(.up))
+                            failure = .pinLockoutMinutes(count: minutes, LocaleFormat.integer(minutes))
+                        } else { failure = .pinLockoutLater }
                     }
                     review = nil
                     deletion = nil
@@ -253,6 +284,30 @@ struct SyncProfilesForm: View {
             if let member, !member.profileChanges.isEmpty {
                 Text(.siloSyncProfileChanges)
                 Text(verbatim: member.profileName)
+                if member.profileChanges.contains("picture") {
+                    HStack {
+                        ForEach([draft.items[i], member].indices, id: \.self) { position in
+                            let row = position == 0 ? draft.items[i] : member
+                            let picture = row.mergeText("picture")
+                            ProfileAvatarView(avatar: picture.hasPrefix("preset:") ? picture : nil,
+                                              name: row.profileName, size: 38)
+                            if position == 0 { Image(systemName: "arrow.right") }
+                        }
+                    }
+                    .accessibilityLabel(Text(.siloSyncProfilePhoto))
+                }
+                ForEach(member.profileChanges.filter { $0.hasPrefix("settings.") }, id: \.self) { change in
+                    let key = String(change.dropFirst(9))
+                    if !draft.excluded.contains(key) {
+                        let before = draft.items[i].mergeMap("settings").mergeText(key)
+                        let after = member.mergeMap("_setting_texts").mergeText(key)
+                        LabeledContent {
+                            Text(verbatim: before + " → " + after)
+                        } label: {
+                            Text(verbatim: AppLanguage.serverText(key, key: "settingsManifest.\(key).label"))
+                        }
+                    }
+                }
                 if member.profileChanges.contains("pin") {
                     if member["has_pin"] as? Bool == true { Text(.siloSyncProfileNewPIN) }
                     else { Text(.siloSyncProfileClearPIN) }

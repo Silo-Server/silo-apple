@@ -16,6 +16,10 @@ struct SyncPairingView: View {
     @State private var pending: SyncRelay?
     @State private var sending: Task<Void, Never>?
     @State private var answered = false
+    #if os(iOS)
+    @Environment(TVPairingBrowser.self) private var browser: TVPairingBrowser?
+    @State private var nearby: DiscoveredTV?
+    #endif
 
     private enum Step {
         case grant(SyncGrantRequest)
@@ -30,7 +34,7 @@ struct SyncPairingView: View {
         self.expected = expected
         _input = State(initialValue: code)
         #if os(iOS)
-        _scanning = State(initialValue: code.isEmpty && DataScannerViewController.isSupported &&
+        _scanning = State(initialValue: expected != .tv && code.isEmpty && DataScannerViewController.isSupported &&
                          DataScannerViewController.isAvailable)
         #endif
     }
@@ -85,6 +89,8 @@ struct SyncPairingView: View {
         #if os(iOS)
         if case let .tv(name, coordinator) = step {
             CompanionPairingCard(name: name, coordinator: coordinator) { dismiss() }
+        } else if let nearby {
+            CompanionPairingCard(tv: nearby, alreadyChosen: true, onDismiss: { dismiss() })
         } else {
             navigation
         }
@@ -132,7 +138,9 @@ struct SyncPairingView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button(.siloSyncManualCode) { scanning = false }
+                    Button(expected == .tv ? LocalizedStringResource.siloSyncTvPairingLink : .siloSyncManualCode) {
+                        scanning = false
+                    }
                 }
             }
         } else {
@@ -185,13 +193,39 @@ struct SyncPairingView: View {
         case .connecting where input.isEmpty:
             Form {
                 #if os(iOS)
+                if expected == .tv {
+                    Text(.siloSyncTvNearbyHelp).foregroundStyle(.secondary)
+                    // Sign-in adverts require a verified matching server.
+                    // Only setup adverts can accept the general chooser.
+                    if let browser {
+                        let choices = browser.found.filter { $0.state == .setup }
+                        if !choices.isEmpty {
+                            Section(.setupFoundNearby) {
+                                ForEach(choices) { tv in
+                                    Button {
+                                        browser.consumeOffer(for: tv)
+                                        nearby = tv
+                                    } label: {
+                                        Label {
+                                            Text(verbatim: SyncDevicePeer.display(tv.name))
+                                        } icon: { Image(systemName: "tv") }
+                                    }
+                                    .disabled(store.busy)
+                                }
+                            }
+                        }
+                    }
+                }
                 if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                    Button(.siloSyncScan, systemImage: "qrcode.viewfinder") { scanning = true }
+                    Button(.siloSyncScan, systemImage: "qrcode.viewfinder") {
+                        draft = ""
+                        scanning = true
+                    }
                 }
                 #endif
                 SecureField(AppLanguage.string(.siloSyncPairCode), text: $draft)
                     .autocorrectionDisabled()
-                Button(.siloSyncConnect) {
+                Button(expected == .tv ? LocalizedStringResource.companionContinue : .siloSyncConnect) {
                     input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft = ""
                 }.disabled(draft.isEmpty || store.busy)
@@ -226,6 +260,13 @@ struct SyncPairingView: View {
                 Label(.siloSyncTitle, systemImage: "exclamationmark.triangle")
             } description: {
                 Text(SyncSettings.error(failure))
+            } actions: {
+                if expected == .tv {
+                    Button(.commonTryAgain) {
+                        input = ""
+                        step = .connecting
+                    }
+                }
             }
         default:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -297,6 +338,7 @@ struct SyncPairingView: View {
 struct SyncTVInviteMenu: View {
     let store: SyncStore
     let account: SyncAccount
+    var destination: SyncPairedTV? = nil
     @State private var selected: SyncPairedTV?
     @State private var pin = ""
     @State private var invited: Set<String> = []
@@ -310,23 +352,21 @@ struct SyncTVInviteMenu: View {
     }
 
     var body: some View {
-        Menu {
-            ForEach(store.pairedTVs) { tv in
-                let key = inviteKey(for: tv)
-                Button { invite(tv) } label: {
-                    if invited.contains(key) {
-                        Label(tv.name, systemImage: "checkmark")
+        Group {
+            if let destination {
+                invitationButton(destination, title: account.displayLabel)
+            } else {
+                Menu {
+                    ForEach(store.pairedTVs) { tv in
+                        invitationButton(tv, title: tv.name)
+                    }
+                } label: {
+                    if !hasInvitedForAccount {
+                        Text(.siloSyncInviteTV)
                     } else {
-                        Text(verbatim: tv.name)
+                        Label(.siloSyncInviteTV, systemImage: "checkmark.circle.fill")
                     }
                 }
-                .disabled(invited.contains(key))
-            }
-        } label: {
-            if !hasInvitedForAccount {
-                Text(.siloSyncInviteTV)
-            } else {
-                Label(.siloSyncInviteTV, systemImage: "checkmark.circle.fill")
             }
         }
         .disabled(store.busy)
@@ -336,6 +376,18 @@ struct SyncTVInviteMenu: View {
             Button(.siloSyncInviteTV) { invite(tv, entered: pin) }
             Button(.commonCancel, role: .cancel) { pin = "" }
         }
+    }
+
+    private func invitationButton(_ tv: SyncPairedTV, title: String) -> some View {
+        let sent = invited.contains(inviteKey(for: tv))
+        return Button { invite(tv) } label: {
+            if sent {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(verbatim: title)
+            }
+        }
+        .disabled(sent)
     }
 
     private func invite(_ tv: SyncPairedTV, entered: String = "") {

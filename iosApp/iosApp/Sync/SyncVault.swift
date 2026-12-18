@@ -1,5 +1,4 @@
 #if !os(tvOS)
-import CryptoKit
 import Foundation
 
 /// The keychain holds an installation key. The file is one atomic encrypted
@@ -7,6 +6,11 @@ import Foundation
 /// No device signing key or session is included in the uploaded list.
 struct SyncVault: Codable {
     struct Remote: Codable {
+        // Record URLs and list format remain unchanged for v2. Sizes here
+        // are the ML-KEM-768 ciphertext or seed + public key, plus AEAD.
+        static let wrappedLength = 1088 + 12 + 32 + 16
+        static let openerLength = 12 + 64 + 1184 + 32 + 16
+
         var store: String
         let record: Data
         let token: Data
@@ -19,8 +23,8 @@ struct SyncVault: Codable {
         var path: String { "/v1/records/" + record.syncEncoded }
         var headers: [String: String] { ["Sync-Device-Token": token.syncEncoded] }
         var headerForWrite: [String: String] { headers.merging(["If-Match": "\"\(version)\""]) { _, new in new } }
-        var wrapping: P256.KeyAgreement.PrivateKey {
-            get throws { try .init(rawRepresentation: wrappingKey) }
+        var wrapping: SyncKEMKey {
+            get throws { try .init(seed: wrappingKey) }
         }
 
         func seal(_ list: SyncJSON, revoking: Bool = false) throws -> String {
@@ -31,13 +35,13 @@ struct SyncVault: Codable {
             try SyncCrypto.seal(padded, key: listKey, aad: SyncCrypto.aad("list", record, epoch)).syncEncoded
         }
 
-        func open(_ response: SyncJSON, secret: Data, opener: P256.KeyAgreement.PrivateKey? = nil,
+        func open(_ response: SyncJSON, secret: Data, opener: SyncKEMKey? = nil,
                   wrapped: Data? = nil) throws -> (Remote, SyncJSON) {
             let number = try response.syncNumber("version")
             let next = try response.syncNumber("key_epoch")
             guard number > 0, next > 0, try response.syncBytes("record_id", 16) == record,
                   number >= version, next >= epoch else { throw SyncFailure.changed }
-            let key = try SyncCrypto.unseal(wrapped ?? response.syncBytes("device_wrapped", 125), with: opener ?? wrapping,
+            let key = try SyncCrypto.unseal(wrapped ?? response.syncBytes("device_wrapped", Self.wrappedLength), with: opener ?? wrapping,
                                             salt: record, wrap: (secret, next))
             guard key.count == 32, next != epoch || key == listKey else { throw SyncFailure.identity }
             let body = try response.syncBytes("sealed_list")
@@ -55,27 +59,50 @@ struct SyncVault: Codable {
             return (updated, list)
         }
 
-        func device(_ id: String, current: SyncJSON? = nil) throws -> SyncJSON {
+        /// A passkey check and a restore both have to open the authenticated
+        /// list through this exact opener. Neither step registers a device.
+        func openWithOpener(_ response: SyncJSON, secret: Data, type: String,
+                            credential: String? = nil) throws -> (Remote, SyncJSON) {
+            let matches = try response.syncObjects("openers").filter {
+                $0["type"] as? String == type && (credential == nil || $0["id"] as? String == credential)
+            }
+            guard matches.count == 1, let opener = matches.first,
+                  credential != nil || type == "recovery" else { throw SyncFailure.identity }
+            let openerID = try opener.syncString("id")
+            let boxKey = SyncCrypto.derive(secret, record, "silo-sync-v2.opener." + type)
+            let box = try SyncCrypto.open(opener.syncBytes("box", Self.openerLength), key: boxKey,
+                                          aad: Data("silo-sync-v1.opener-key".utf8))
+            let pair = try SyncKEMKey(seed: Data(box.prefix(64)))
+            guard pair.publicKey == box.dropFirst(64).prefix(1184) else { throw SyncFailure.identity }
+            let (remote, list) = try open(response, secret: Data(box.suffix(32)), opener: pair,
+                                          wrapped: opener.syncBytes("wrapped", Self.wrappedLength))
+            guard try list.syncObjects("openers").contains(where: {
+                $0["type"] as? String == type && $0["id"] as? String == openerID &&
+                    $0["public_key"] as? String == pair.publicKey.syncEncoded
+            }) else { throw SyncFailure.identity }
+            return (remote, list)
+        }
+
+        func device(_ id: String, current: SyncJSON? = nil, kind: String = "phone") throws -> SyncJSON {
             var object = current ?? ["id": id, "name": SyncPlatform.name, "added_at": SyncPlatform.now,
-                                     "kind": SyncPlatform.id == "macos" ? "computer" : "phone",
-                                     "platform": SyncPlatform.id, "keys": [SyncJSON]()]
+                                     "kind": kind, "platform": SyncPlatform.id, "keys": [SyncJSON]()]
             object["token_hash"] = token.syncHash.syncEncoded
-            object["wrap_key"] = try wrapping.publicKey.x963Representation.syncEncoded
+            object["wrap_key"] = try wrapping.publicKey.syncEncoded
             return object
         }
 
         func deviceCopy(_ secret: Data) throws -> SyncJSON {
-            let box = try SyncCrypto.wrap(listKey, for: wrapping.publicKey.x963Representation,
+            let box = try SyncCrypto.wrap(listKey, for: wrapping.publicKey,
                                           record: record, epoch: epoch, secret: secret)
             return ["token_hash": token.syncHash.syncEncoded, "wrapped": box.syncEncoded]
         }
 
         func makeOpener(type: String, id: String, secret: Data, wrapSecret: Data,
                         proof: SyncJSON, device: String? = nil) throws -> (SyncJSON, SyncJSON) {
-            let pair = P256.KeyAgreement.PrivateKey()
-            let point = pair.publicKey.x963Representation
-            let wrapping = SyncCrypto.derive(secret, record, "silo-sync-v1.opener.\(type)")
-            let box = try SyncCrypto.seal(pair.rawRepresentation + point + wrapSecret, key: wrapping,
+            let pair = try SyncKEMKey()
+            let point = pair.publicKey
+            let wrapping = SyncCrypto.derive(secret, record, "silo-sync-v2.opener.\(type)")
+            let box = try SyncCrypto.seal(pair.seed + point + wrapSecret, key: wrapping,
                                           aad: Data("silo-sync-v1.opener-key".utf8))
             let wrapped = try SyncCrypto.wrap(listKey, for: point, record: record, epoch: epoch, secret: wrapSecret)
             var entry: SyncJSON = ["type": type, "id": id, "added_at": SyncPlatform.now, "public_key": point.syncEncoded]
@@ -97,10 +124,17 @@ struct SyncVault: Codable {
     var publication: Publication?
     var uncertainDelete: Int?
     var pendingRecovery: SyncPendingRecovery?
+    // Kept only in the encrypted local snapshot. Never upload private passkey labels.
+    var passkeyNotes: [String: SyncPasskeyNote]?
+    var pendingPasskeyApprovals: [String: Set<String>]?
+    var pendingAdminCredential: String?
+    var pendingIntroductions: [String: SyncIntroduction]?
+    var backupReminder: SyncBackupReminder?
     var restoration: [String: SyncRestoreResult]?
     var skippedOpeners: [String]?
     var departures: [String: SyncDeparture]?
     var sessionEpochs: [String: UUID]?
+    var enrollmentIssues: [String: SyncEnrollmentIssue]?
     var unverified: [String: String]?
     var replacements: [String: SyncReplacement]?
     var revocationChecks: [String: String]?
@@ -112,6 +146,7 @@ struct SyncVault: Codable {
 
     var pendingPersonKeys: [String: Data]?
     var legacyTVReviews: Set<String>?
+    var lostDeviceReviews: [String: SyncLostDeviceReview]?
     var tvOffers: [String: SyncTVOffer]?
     var tvPendingReaders: [String: Data]?
     var tvReservations: [String: Data]?
@@ -139,7 +174,19 @@ struct SyncVault: Codable {
         return key
     }
 
-    private static let aad = Data("org.siloserver.silo.sync.local.v1".utf8)
+    // A P-256 scalar and an ML-DSA seed are both 32 bytes. Refuse the
+    // old snapshot before decoding keys and keep it intact for migration.
+    private static let snapshotHeader = Data("org.siloserver.silo.sync.local.v2".utf8)
+
+    func snapshot(key: Data) throws -> Data {
+        try Self.snapshotHeader + SyncCrypto.seal(JSONEncoder().encode(self), key: key, aad: Self.snapshotHeader)
+    }
+
+    static func openSnapshot(_ bytes: Data, key: Data) throws -> Self {
+        guard bytes.starts(with: snapshotHeader) else { throw SyncFailure.legacySync }
+        let data = try SyncCrypto.open(Data(bytes.dropFirst(snapshotHeader.count)), key: key, aad: snapshotHeader)
+        return try JSONDecoder().decode(Self.self, from: data)
+    }
 
     // A cold HTTP request may arrive while the encrypted snapshot is locked.
     // Only a known absence from this local index can bypass the vault. It
@@ -170,8 +217,7 @@ struct SyncVault: Codable {
     static func load() throws -> Self {
         let path = try file()
         guard FileManager.default.fileExists(atPath: path.path) else { return try fresh() }
-        let data = try SyncCrypto.open(Data(contentsOf: path), key: localKey(create: false), aad: aad)
-        let state = try JSONDecoder().decode(Self.self, from: data)
+        let state = try openSnapshot(Data(contentsOf: path), key: localKey(create: false))
         RouteIndex(state).write(to: path.appendingPathExtension("routes"))
         return state
     }
@@ -190,9 +236,7 @@ struct SyncVault: Codable {
 
     func save() throws {
         let path = try Self.file()
-        let bytes = try SyncCrypto.seal(JSONEncoder().encode(self),
-                                        key: Self.localKey(create: !FileManager.default.fileExists(atPath: path.path)),
-                                        aad: Self.aad)
+        let bytes = try snapshot(key: Self.localKey(create: !FileManager.default.fileExists(atPath: path.path)))
         // Invalidate first. A failed write or interrupted replacement must
         // never leave an old index authorizing a newly bound session.
         let index = path.appendingPathExtension("routes")
@@ -213,6 +257,11 @@ struct SyncVault: Codable {
             if remote != nil { publication = .removal }
         }
         try completePendingNotices(&result)
+        if remote == nil || self.remote?.record != remote?.record || self.remote?.store != remote?.store {
+            lostDeviceReviews = nil
+        }
+        reconcileBackupMetadata(in: result, remote: remote)
+        try reconcilePasskeyApprovals(in: result, remote: remote)
         listBytes = try result.syncData
         self.remote = remote
     }

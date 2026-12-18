@@ -27,7 +27,9 @@ final class SyncEnrollmentPlanTests: XCTestCase {
         XCTAssertNil(plan.groups.last?.host)
         XCTAssertEqual(plan.groups.first?.rows.map(\.username), ["Zed", "Ana", "Bea"])
         XCTAssertEqual(plan.selected.first?.id, active.id)
-        XCTAssertEqual(plan.selected.count, 4)
+        XCTAssertEqual(plan.selected.count, 3)
+        XCTAssertEqual(plan.groups.last?.rows.first?.status, .needsAttention)
+        XCTAssertFalse(plan.groups.last?.rows.first?.eligible ?? true)
         let shuffled = SyncEnrollmentPlan(accounts: accounts.reversed(), servers: [alias, home, other],
                                           activeID: active.id, store: store)
         XCTAssertEqual(plan.rows.map(\.id), shuffled.rows.map(\.id))
@@ -58,14 +60,22 @@ final class SyncEnrollmentPlanTests: XCTestCase {
                             "accounts": [["account_id": "Sam", "added_at": "new"]]] as SyncJSON]
         vault.listBytes = try list.syncData
         vault.keyChecks = ["one/Sam": "old"]
+        vault.sessionEpochs = ["one/Sam": try XCTUnwrap(account.epoch)]
         let store = SyncStore(vault: vault, persist: { _ in })
         XCTAssertEqual(SyncEnrollmentPlan.membershipStatus(for: account, in: store, verifiedServer: "one"), .synced)
+        var renewed = account
+        renewed.epoch = UUID()
+        XCTAssertEqual(SyncEnrollmentPlan.membershipStatus(for: renewed, in: store, verifiedServer: "one"), .needsAttention)
         XCTAssertEqual(SyncEnrollmentPlan.membershipStatus(for: account, in: store, verifiedServer: nil), .notSynced)
         XCTAssertEqual(SyncEnrollmentPlan.membershipStatus(for: login("Sam", on: home), in: store,
                                                             verifiedServer: "other"), .notSynced)
         vault.keyChecks = ["one/Sam": "new"]
         try store.save(vault)
         XCTAssertEqual(SyncEnrollmentPlan.membershipStatus(for: account, in: store, verifiedServer: "one"), .needsAttention)
+        XCTAssertTrue(SyncEnrollmentPlan(accounts: [account], servers: [remote], activeID: account.id,
+                                         store: store).selected.isEmpty)
+        XCTAssertEqual(SyncEnrollmentPlan(accounts: [account], servers: [remote], activeID: account.id,
+                                          store: store, reviewingLogin: true).selected.map(\.id), [account.id])
         vault.keyChecks = nil
         vault.unverified = ["one/Sam": "new"]
         try store.save(vault)
@@ -74,6 +84,43 @@ final class SyncEnrollmentPlanTests: XCTestCase {
         vault.restoration = ["one/Sam": .init(join: "new", status: .manual)]
         try store.save(vault)
         XCTAssertEqual(SyncEnrollmentPlan.membershipStatus(for: account, in: store, verifiedServer: "one"), .needsAttention)
+    }
+
+    @MainActor func testEnrollmentDoesNotOverrideAnOutstandingServerDecision() throws {
+        let home = server("home", name: "Home", deployment: "one")
+        let account = login("Sam", on: home)
+        var vault = try SyncVault.fresh()
+        var list = try vault.list
+        list["servers"] = [["server_id": "one", "addresses": [["url": home.url]],
+                            "accounts": [["account_id": "Sam", "added_at": "current"]]] as SyncJSON]
+        vault.listBytes = try list.syncData
+        let store = SyncStore(vault: vault, persist: { _ in })
+        for status in [SyncRestoreResult.Status.approval, .denied] {
+            vault.restoration = ["one/Sam": .init(join: "current", status: status)]
+            try store.save(vault)
+            let choices = SyncEnrollmentPlan(accounts: [account], servers: [home], activeID: account.id,
+                                             store: store, reviewingLogin: true)
+            XCTAssertTrue(choices.selected.isEmpty)
+            XCTAssertEqual(choices.rows.first?.status, .needsAttention)
+        }
+        vault.restoration = nil
+        vault.publication = .ordinary
+        try store.save(vault)
+        XCTAssertEqual(SyncEnrollmentPlan.membershipStatus(for: account, in: store, verifiedServer: "one"), .publishing)
+    }
+
+    @MainActor func testLaunchWaitsForHomeAndYieldsToOtherPresentations() {
+        let router = AppRouter()
+        XCTAssertFalse(router.canPresentSyncOffer)
+        router.authState = .authenticated
+        XCTAssertTrue(router.canPresentSyncOffer)
+        router.watchPartySheetWillPresent()
+        XCTAssertFalse(router.canPresentSyncOffer)
+        router.watchPartySheetDidDismiss()
+        router.isReceivingCompanionSetup = true
+        XCTAssertFalse(router.canPresentSyncOffer)
+        router.isReceivingCompanionSetup = false
+        XCTAssertTrue(router.canPresentSyncOffer)
     }
 
     func testLaunchOfferRequiresAllConditionsAndKnownAdult() {

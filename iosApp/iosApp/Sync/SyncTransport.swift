@@ -56,7 +56,7 @@ private final class SyncUpload: SyncRedirectGuard, URLSessionDataDelegate, @unch
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
-        guard chunk.count <= SyncTransport.responseLimit - data.count else {
+        guard chunk.count <= SyncTransport.storeResponseLimit - data.count else {
             result.continuation.finish(throwing: SyncFailure.tooLarge)
             dataTask.cancel()
             return
@@ -74,6 +74,9 @@ private final class SyncUpload: SyncRedirectGuard, URLSessionDataDelegate, @unch
 }
 
 struct SyncTransport {
+    // A store record, including all of its openers, has a 256 KiB read
+    // limit. Server API responses and a full batch of relay frames can be larger.
+    static let storeResponseLimit = 256 * 1024
     static let responseLimit = 1_048_576
     let base: String
     let origin: String
@@ -124,11 +127,12 @@ struct SyncTransport {
         return explicitCreation
     }
 
-    func send(_ request: URLRequest, bounded: Bool = true) async throws -> (Data, URLResponse) {
+    func send(_ request: URLRequest, bounded: Bool = true,
+              limit: Int = SyncTransport.responseLimit) async throws -> (Data, URLResponse) {
         let session = server?.session ?? Self.session
         do {
             guard bounded else { return try await session.data(for: request) }
-            return try await Self.receive(request, on: session)
+            return try await Self.receive(request, on: session, limit: limit)
         } catch {
             if server?.trust.mismatch == true { throw SyncFailure.serverKeyChanged }
             throw error
@@ -140,15 +144,16 @@ struct SyncTransport {
         try await SyncUpload().send(request, payload: payload, configuration: configuration)
     }
 
-    static func receive(_ request: URLRequest, on session: URLSession) async throws -> (Data, URLResponse) {
+    static func receive(_ request: URLRequest, on session: URLSession,
+                        limit: Int = SyncTransport.responseLimit) async throws -> (Data, URLResponse) {
         // The streaming API may deliver trust and redirect challenges to
         // the task delegate. Keep the same policy as the owning session.
         let (bytes, response) = try await session.bytes(for: request, delegate: session.delegate as? URLSessionTaskDelegate)
         defer { bytes.task.cancel() }
-        guard response.expectedContentLength <= responseLimit else { throw SyncFailure.tooLarge }
+        guard response.expectedContentLength <= limit else { throw SyncFailure.tooLarge }
         var data = Data()
         for try await byte in bytes {
-            guard data.count < responseLimit else { throw SyncFailure.tooLarge }
+            guard data.count < limit else { throw SyncFailure.tooLarge }
             data.append(byte)
         }
         return (data, response)
@@ -208,11 +213,16 @@ struct SyncTransport {
             (bytes, response) = try await Self.upload(request, payload: payload)
         } else {
             request.httpBody = payload
-            (bytes, response) = try await send(request)
+            let limit = server == nil && path != "/v1/receive" ? Self.storeResponseLimit : Self.responseLimit
+            (bytes, response) = try await send(request, limit: limit)
         }
         guard let http = response as? HTTPURLResponse, http.url == url else { throw SyncFailure.identity }
         if http.statusCode == 304 { return [:] }
         guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 429, path.hasPrefix("/api/v2/profiles/"), path.hasSuffix("/verify-pin") {
+                let delay = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                throw ProfileTransitionError.pinLockedOut(retryAfter: delay)
+            }
             if (path == Self.collection || path == Self.explicitCreation), http.statusCode == 403,
                (try? bytes.syncObject["error"] as? SyncJSON)?["code"] as? String == "app_check_failed" {
                 throw SyncFailure.appCheckRequired

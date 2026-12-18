@@ -404,7 +404,7 @@ extension SyncStore {
         records[i]["at"] = max(time, records[i].mergeText("at"))
         var ids = Set(records[i]["person_key_ids"] as? [String] ?? [])
         ids.formUnion(old["retired_person_key_ids"] as? [String] ?? [])
-        if let point = try? old.syncBytes("person_public_key", 65) { ids.insert(point.syncHash.prefix(16).syncEncoded) }
+        if let point = try? old.syncBytes("person_public_key", 32) { ids.insert(point.syncHash.prefix(16).syncEncoded) }
         if !ids.isEmpty { records[i]["person_key_ids"] = ids.sorted() }
         try SyncDeparture.queueNotices(for: account, at: time, mark: &records[i],
                                        tvs: list.mergeRows("devices").compactMap(SyncPairedTV.init))

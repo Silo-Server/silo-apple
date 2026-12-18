@@ -7,9 +7,12 @@ struct ServerSetupView: View {
     var router: AppRouter
     @State private var viewModel = ServerSetupViewModel()
     @State private var discovery = ServerDiscovery()
-    @State private var connecting = false
     @State private var destination: SyncDestination?
-    @State private var showsSyncRestore = false
+    @State private var restoreEntry: SyncRestoreView.Entry?
+    @State private var reviewAfterRestore = false
+    #if os(iOS)
+    @State private var settingUpSharedTablet = false
+    #endif
     @State private var transferLabel: LocalizedStringResource?
     @State private var store = SyncStore.shared
     @FocusState private var focusedField: Field?
@@ -41,7 +44,6 @@ struct ServerSetupView: View {
         .serverInsecurePromptAlert(viewModel, router: router)
         .onAppear {
             MarqueeScene.shared.showGeneric()
-            connecting = router.canReturnToPicker
             try? store.load()
             transferLabel = nil
             if store.canReceiveDevice, SyncPlatformTransfer.available {
@@ -56,20 +58,28 @@ struct ServerSetupView: View {
             // A TV sign-in link for a server this app lacks lands here with
             // that server's address filled in.
             consumePrefill()
-            if connecting { discovery.start() }
+            discovery.start()
         }
         .sheet(item: $destination, onDismiss: consumePrefill) { target in
             SyncSettings(destination: target)
         }
-        .sheet(isPresented: $showsSyncRestore, onDismiss: consumePrefill) {
-            SyncRestoreView(onConnectServer: {
-                showsSyncRestore = false
-                connecting = true
-            })
+        .sheet(item: $restoreEntry, onDismiss: {
+            consumePrefill()
+            if reviewAfterRestore {
+                reviewAfterRestore = false
+                destination = .settings
+            }
+        }) { entry in
+            SyncRestoreView(entry: entry, onConnectServer: { restoreEntry = nil },
+                            onReviewAccounts: { reviewAfterRestore = true })
         }
-        .onChange(of: connecting) { _, active in
-            if active { discovery.start() } else { discovery.stop() }
+        #if os(iOS)
+        .sheet(isPresented: $settingUpSharedTablet) {
+            NavigationStack {
+                SyncTabletReceiver(router: router) { settingUpSharedTablet = false }
+            }
         }
+        #endif
         .onDisappear {
             discovery.stop()
             viewModel.cancelConnect()
@@ -143,48 +153,12 @@ struct ServerSetupView: View {
 
     @ViewBuilder
     private var setupContent: some View {
-        if connecting {
-            serverFields
-            if !router.canReturnToPicker && !viewModel.isLoading {
-                Button(.commonBack) { connecting = false }
-                    .buttonStyle(.marquee(.plain))
-            }
-        } else {
-            let transferred = transferLabel != nil && store.canReceiveDevice
-            let resuming = store.enabled || !store.restoringAccounts.isEmpty
-            MarqueeHeadline(
-                title: AppLanguage.string(transferred ? .siloSyncWelcomeBack : .siloSyncWelcomeTitle),
-                lead: AppLanguage.string(transferred ? .siloSyncTransferredHelp : .siloSyncWelcomeBody)
-            )
-            VStack(spacing: 12) {
-                if let transferLabel, store.canReceiveDevice {
-                    Button(transferLabel) { destination = .transfer }
-                        .buttonStyle(.marquee(.primary))
-                }
-                if resuming {
-                    Button(.siloSyncRestoreAccounts) { showsSyncRestore = true }
-                        .buttonStyle(.marquee(.primary))
-                    Button(.siloSyncConnectServer) { connecting = true }
-                        .buttonStyle(.marquee(.glass))
-                    Button(.siloSyncMoreOptions) { destination = store.enabled ? .settings : .options }
-                        .buttonStyle(.marquee(.plain))
-                } else {
-                    Button(.siloSyncConnectServer) { connecting = true }
-                        .buttonStyle(.marquee(transferred ? .glass : .primary))
-                    Button {
-                        showsSyncRestore = true
-                    } label: {
-                        Label(.siloSyncSignIn, systemImage: "person.badge.key")
-                    }
-                    .buttonStyle(.marquee(.glass))
-                }
-            }
-            .padding(.top, 22)
+        if let transferLabel, store.canReceiveDevice, focusedField == nil {
+            Button(transferLabel) { restoreEntry = .transfer }
+                .buttonStyle(.marquee(.glass))
+                .disabled(viewModel.isLoading)
+                .padding(.bottom, 16)
         }
-    }
-
-    @ViewBuilder
-    private var serverFields: some View {
         MarqueeHeadline(title: AppLanguage.string(.setupConnectHeadline), lead: AppLanguage.string(.setupBody))
 
         MarqueeTextField(
@@ -211,13 +185,6 @@ struct ServerSetupView: View {
 
         advancedOptions
             .padding(.top, 12)
-
-        if focusedField == nil {
-            Button(.siloSyncJoin, systemImage: "qrcode.viewfinder") { destination = .join }
-                .buttonStyle(.marquee(.plain, fullWidth: false))
-                .padding(.top, 10)
-                .disabled(viewModel.isLoading)
-        }
 
         // Found servers and recents are for picking before typing; while
         // the address field has the keyboard, the field and Continue need
@@ -259,6 +226,41 @@ struct ServerSetupView: View {
         .disabled(viewModel.isLoading)
         .keyboardShortcut(.defaultAction)
         .padding(.top, 22)
+
+        if focusedField == nil, !(viewModel.isLoading && submittedWithKeyboard) {
+            syncActions
+                .disabled(viewModel.isLoading)
+                .padding(.top, 12)
+        }
+    }
+
+    private var syncActions: some View {
+        VStack(spacing: 12) {
+            if store.enabled || !store.restoringAccounts.isEmpty {
+                Button(.siloSyncRestoreAccounts) { restoreEntry = .options }
+                    .buttonStyle(.marquee(.glass))
+                Button(.siloSyncMoreOptions) { destination = store.enabled ? .settings : .options }
+                    .buttonStyle(.marquee(.plain))
+            } else {
+                Button {
+                    restoreEntry = .passkey
+                } label: {
+                    Label(.siloSyncSignInWithSync, systemImage: "person.badge.key")
+                }
+                .buttonStyle(.marquee(.glass))
+                if store.vault != nil && store.hasLocalData {
+                    Text(.siloSyncRestoreLocalNotice)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                #if os(iOS)
+                if SyncSharedTablet.canStart(store: store) {
+                    Button(.siloSyncSharedTablet, systemImage: "ipad") { settingUpSharedTablet = true }
+                        .buttonStyle(.marquee(.plain))
+                }
+                #endif
+            }
+        }
     }
 
     /// The keyboard stays up while connecting: dismissing it would shift the
@@ -339,6 +341,20 @@ struct ServerSetupView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Color.siloOnSurface.opacity(0.4))
                     .padding(.leading, 4)
+                Button(.siloSyncJoin, systemImage: "qrcode.viewfinder") {
+                    focusedField = nil
+                    destination = .join
+                }
+                .buttonStyle(.marquee(.plain, fullWidth: false))
+                .disabled(viewModel.isLoading)
+                if store.canReceiveDevice {
+                    Button(.siloSyncServices, systemImage: "gearshape") {
+                        focusedField = nil
+                        restoreEntry = .service
+                    }
+                    .buttonStyle(.marquee(.plain, fullWidth: false))
+                    .disabled(viewModel.isLoading)
+                }
             }
             .padding(.top, 8)
             .transition(.opacity.combined(with: .move(edge: .top)))
@@ -364,7 +380,6 @@ struct ServerSetupView: View {
     private func consumePrefill() {
         if let prefill = router.consumeServerSetupPrefill() {
             viewModel.host = prefill
-            connecting = true
         }
     }
 }

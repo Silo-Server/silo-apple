@@ -8,7 +8,7 @@ final class SyncDeviceRotationTests: XCTestCase {
     private func fixture() throws -> (SyncVault, SyncAccessEntry) {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
-            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            token: .syncRandom(), wrappingKey: .syncRandom(64),
             listKey: .syncRandom(), epoch: 1, version: 4)
         // The TV holds list material, so removing it requires a key rotation.
         let tv: SyncJSON = [
@@ -69,9 +69,9 @@ final class SyncDeviceRotationTests: XCTestCase {
             let (initial, tv) = try fixture()
             var state = initial
             var list = try state.list
-            list["openers"] = ["retired", "survivor", "unrelated"].map { id in
+            list["openers"] = try ["retired", "survivor", "unrelated"].map { id in
                 ["type": "passkey", "id": id, "added_at": SyncPlatform.now,
-                 "public_key": P256.KeyAgreement.PrivateKey().publicKey.x963Representation.syncEncoded]
+                 "public_key": try SyncKEMKey().publicKey.syncEncoded]
             }
             try state.adopt(list, remote: state.remote)
             var queued = [[String]]()

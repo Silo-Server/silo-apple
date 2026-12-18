@@ -13,9 +13,11 @@ struct SyncEnrollmentView: View {
     private struct Conflict {
         let row: SyncEnrollmentAccountRow
         let review: SyncReplacement.Review
+        let pin: String
     }
     @State private var conflict: Conflict?
-    @State private var review: SyncEnrollmentAccountRow?
+    @State private var selecting = false
+    @State private var showingPrivacy = false
     @State private var running: Task<Void, Never>?
     @State private var reviewPresenterID = UUID()
     @State private var promptHeight: CGFloat = 420
@@ -36,6 +38,9 @@ struct SyncEnrollmentView: View {
     init(coordinator: SyncEnrollmentCoordinator,
          onRequestRenewal: ((SyncEnrollmentResume) -> Void)? = nil, onComplete: (() -> Void)? = nil) {
         _coordinator = State(initialValue: coordinator)
+        // An in-place Add has already completed device authentication.
+        // Returning from a child sheet must not undo a subsequent lock.
+        _unlocked = State(initialValue: coordinator.step == .resolving)
         self.onRequestRenewal = onRequestRenewal
         self.onComplete = onComplete
     }
@@ -46,6 +51,7 @@ struct SyncEnrollmentView: View {
                 NavigationStack {
                     Form {
                         if unlocked {
+                            backupIssues
                             SyncBackupView(
                                 store: store,
                                 addPasskey: coordinator.addPasskey,
@@ -56,7 +62,7 @@ struct SyncEnrollmentView: View {
                         }
                     }
                     .formStyle(.grouped)
-                    .navigationTitle(.siloSyncSecurity)
+                    .navigationTitle(.siloSyncTitle)
                     #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
                     #endif
@@ -88,7 +94,7 @@ struct SyncEnrollmentView: View {
         .interactiveDismissDisabled(store.busy || coordinator.enabledHere)
         .task { await prepare() }
         .task(id: coordinator.step) {
-            if coordinator.step == .completed && tvInviteTargets.isEmpty {
+            if coordinator.step == .completed {
                 do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
                 complete()
             }
@@ -121,18 +127,28 @@ struct SyncEnrollmentView: View {
             }
             clear()
         }
-        .sheet(item: $review) { row in
-            if let target = coordinator.member(for: row) {
-                SyncEnrollmentProfileReview(store: store, target: target, login: row.selection) { outcome in
-                    coordinator.reviewed(row, outcome: outcome)
-                }
+        .sheet(isPresented: $showingPrivacy) {
+            NavigationStack {
+                Form { SyncPrivacySection(store: store) }
+                    .formStyle(.grouped)
+                    .navigationTitle(.siloSyncManagePrivacy)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(.commonDone) { showingPrivacy = false }
+                        }
+                    }
             }
+            #if os(macOS)
+            .frame(width: 480, height: 480)
+            #endif
         }
         .confirmationDialog(.siloSyncReplacePersonKeyTitle, isPresented: Binding(
             get: { conflict != nil }, set: { if !$0 { conflict = nil } }
         ), titleVisibility: .visible, presenting: conflict) { shown in
-            Button(.siloSyncReplacePersonKeyTitle, role: .destructive) { retry(shown.row, replacing: shown.review) }
-            Button(.commonCancel, role: .cancel) { pins[shown.row.id] = nil }
+            Button(.siloSyncReplacePersonKeyTitle, role: .destructive) {
+                retry(shown.row, replacing: shown.review, approvedPIN: shown.pin)
+            }
+            Button(.commonCancel, role: .cancel) {}
         } message: { shown in
             Text(verbatim: SyncAccount.label(username: shown.row.username, server: shown.row.serverName))
             Text(.siloSyncReplacePersonKeyPrompt)
@@ -146,7 +162,7 @@ struct SyncEnrollmentView: View {
         VStack(spacing: 18) {
             switch coordinator.step {
             case .preparing:
-                header(multiple: coordinator.entry == .existingAccounts)
+                header(multiple: !store.enabled)
                 if store.busy {
                     ProgressView()
                 } else if store.failure == nil {
@@ -171,7 +187,7 @@ struct SyncEnrollmentView: View {
                 if let plan = coordinator.plan { picker(plan) }
             case .enrolling:
                 ProgressView()
-                Text(.siloSyncTitle).font(.headline)
+                Text(.siloSyncAddingLogin).font(.headline)
                 if let active = coordinator.currentRow {
                     Text(verbatim: SyncAccount.label(username: active.username, server: active.serverName))
                         .font(.subheadline)
@@ -185,7 +201,7 @@ struct SyncEnrollmentView: View {
                 }
             case .resolving:
                 if coordinator.enabledHere && !unlocked {
-                    header(multiple: coordinator.entry == .existingAccounts && (coordinator.plan?.rows.count ?? 0) > 1)
+                    header(multiple: !store.enabled)
                     Button {
                         reauthenticate()
                     } label: {
@@ -202,42 +218,37 @@ struct SyncEnrollmentView: View {
             case .completed:
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 48)).foregroundStyle(.green)
                     .accessibilityHidden(true)
-                Text(.siloSyncAccountAdded).font(.headline)
-                #if os(iOS)
-                if !tvInviteTargets.isEmpty {
-                    Text(.siloSyncAlsoInvite)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    ForEach(tvInviteTargets) { member in
-                        HStack {
-                            if tvInviteTargets.count > 1 {
-                                Text(verbatim: member.displayLabel)
-                                    .font(.subheadline)
-                                    .lineLimit(1)
-                                Spacer(minLength: 8)
-                            }
-                            SyncTVInviteMenu(store: store, account: member)
-                                .buttonStyle(.bordered)
-                        }
-                    }
-                    Button {
-                        complete()
-                    } label: {
-                        Text(.commonDone)
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 28)
-                    }
-                    .siloPrimaryButton()
-                    .controlSize(.large)
-                    .keyboardShortcut(.defaultAction)
-                }
-                #endif
+                Text(.siloSyncAddedLogin).font(.headline)
             case .backup, .dismissed: EmptyView()
             }
         }
         .frame(maxWidth: .infinity)
         .disabled(store.busy && coordinator.step != .preparing)
+    }
+
+    @ViewBuilder private var backupIssues: some View {
+        let rows = coordinator.trackedRows.filter { coordinator.memberships[$0.id] != .enrolled }
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: SyncAccount.label(username: row.username, server: row.serverName))
+                        Group {
+                            if let issue = coordinator.memberships[row.id]?.issue {
+                                Text(issue.label)
+                            } else if coordinator.memberships[row.id] == .addressOnly {
+                                Text(.siloSyncRestoreManual)
+                            } else if coordinator.memberships[row.id] == .publishing {
+                                Text(.siloSyncPendingChanges)
+                            } else {
+                                Text(.siloSyncRestoreLater)
+                            }
+                        }
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
     }
 
     private func header(multiple: Bool) -> some View {
@@ -247,62 +258,108 @@ struct SyncEnrollmentView: View {
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
-            Text(multiple ? LocalizedStringResource.siloSyncSetupOffer : .siloSyncAddLoginQuestion)
+            Text(multiple ? LocalizedStringResource.siloSyncSetupTitle : .siloSyncAddLoginQuestion)
                 .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text(.siloSyncIntro).font(.subheadline).foregroundStyle(.secondary)
+            if multiple {
+                Text(.siloSyncSetupBenefit).font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Text(.siloSyncAddLoginDetail).font(.subheadline).foregroundStyle(.secondary)
+            }
         }
         .multilineTextAlignment(.center)
     }
 
     @ViewBuilder private func picker(_ plan: SyncEnrollmentPlan) -> some View {
-        @Bindable var model = coordinator
         let multiple = coordinator.entry == .existingAccounts && plan.rows.count > 1
-        header(multiple: multiple)
+        if selecting {
+            Text(.siloSyncSetupReview).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(.siloSyncSetupSeparateProfiles).font(.subheadline).foregroundStyle(.secondary)
+        } else {
+            header(multiple: !store.enabled)
+        }
+
+        if !store.enabled {
+            ForEach(store.verifiedAccounts) { account in
+                Label { Text(verbatim: account.displayLabel) } icon: { Image(systemName: "checkmark.circle.fill") }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        if multiple {
+            HStack {
+                LabeledContent { Text(verbatim: LocaleFormat.integer(plan.selected.count, locale: locale)) }
+                    label: { Text(.siloSyncSetupIncluded) }
+                if !selecting {
+                    Button(.siloSyncChangeSelection) { selecting = true }
+                }
+            }
+        }
         ForEach(plan.groups) { group in
-            VStack(alignment: .leading, spacing: 10) {
+            let visible = group.rows.filter { selecting || ($0.isSelected && $0.eligible) || !multiple }
+            if !visible.isEmpty {
+                serverGroup(group, rows: visible)
+            }
+        }
+        if selecting {
+            Button(.commonDone) { selecting = false }
+                .siloPrimaryButton()
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!coordinator.canSubmit)
+        } else {
+            if !store.enabled {
+                Label(.siloSyncSetupPrivacy, systemImage: "lock.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button {
+                perform { await coordinator.enroll() }
+            } label: {
+                Text(store.enabled ? LocalizedStringResource.siloSyncAddLoginAction : .siloSyncTurnOnSync)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }
+            .siloPrimaryButton()
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!coordinator.canSubmit)
+            cancel
+            if !store.enabled {
+                Button(.siloSyncManagePrivacy) { showingPrivacy = true }
+                    .font(.footnote)
+            }
+        }
+    }
+
+    private func serverGroup(_ group: SyncEnrollmentServerGroup, rows: [SyncEnrollmentAccountRow]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            let eligible = rows.filter(\.eligible)
+            if selecting && eligible.count > 1 {
+                Toggle(isOn: Binding(get: { eligible.allSatisfy(\.isSelected) }, set: { included in
+                    for row in eligible { coordinator.select(row.id, included: included) }
+                })) { Text(verbatim: group.displayName).font(.headline) }
+            } else {
                 Text(verbatim: group.displayName).font(.headline)
-                if let host = group.host { Text(verbatim: host).font(.caption).foregroundStyle(.secondary) }
-                ForEach(group.rows) { row in
-                    if multiple && row.eligible {
-                        Toggle(isOn: Binding(get: { row.isSelected }, set: { coordinator.select(row.id, included: $0) })) {
-                            account(row)
-                        }
-                    } else {
-                        HStack(spacing: 10) {
-                            account(row)
-                            Spacer(minLength: 8)
-                            if !row.eligible {
-                                statusBadge(for: row.status)
-                            }
-                        }
+            }
+            if let host = group.host { Text(verbatim: host).font(.caption).foregroundStyle(.secondary) }
+            ForEach(rows) { row in
+                let duplicate = group.rows.contains { $0.id != row.id && $0.username == row.username }
+                if selecting && row.eligible {
+                    Toggle(isOn: Binding(get: { row.isSelected }, set: { coordinator.select(row.id, included: $0) })) {
+                        account(row, disambiguate: duplicate)
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        account(row, disambiguate: duplicate)
+                        Spacer(minLength: 8)
+                        if !row.eligible { statusBadge(for: row.status) }
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16))
         }
-        if multiple {
-            LabeledContent { Text(verbatim: LocaleFormat.integer(plan.selected.count, locale: locale)) }
-                label: { Text(.siloSyncSetupIncluded) }
-        }
-        Toggle(.siloSyncProfileUse, isOn: $model.syncProfiles)
-        Text(multiple ? LocalizedStringResource.siloSyncSetupDetails : .siloSyncAddLoginDetail)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        Button {
-            perform { await coordinator.enroll() }
-        } label: {
-            Text(store.enabled ? LocalizedStringResource.siloSyncAddLoginAction : .siloSyncEnable)
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 28)
-        }
-        .siloPrimaryButton()
-        .controlSize(.large)
-        .keyboardShortcut(.defaultAction)
-        .disabled(plan.selected.isEmpty && (store.enabled || store.accounts.isEmpty))
-        cancel
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var cancel: some View {
@@ -318,11 +375,11 @@ struct SyncEnrollmentView: View {
 
     @ViewBuilder private func statusBadge(for status: SyncAccountMembershipStatus) -> some View {
         switch status {
-        case .synced:
+        case .synced, .addressOnly:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.green)
                 .accessibilityHidden(true)
-        case .needsSignIn, .needsAttention:
+        case .needsSignIn, .needsAttention, .publishing:
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
@@ -335,14 +392,19 @@ struct SyncEnrollmentView: View {
         }
     }
 
-    private func account(_ row: SyncEnrollmentAccountRow) -> some View {
+    private func account(_ row: SyncEnrollmentAccountRow, disambiguate: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if !row.username.isEmpty { Text(verbatim: row.username).font(.body.weight(.medium)) }
+            if disambiguate, let id = row.selection.user {
+                Text(verbatim: id).font(.caption).foregroundStyle(.secondary)
+            }
             if !row.eligible {
                 switch row.status {
                 case .paired: Text(.siloSyncMatchShared)
                 case .needsSignIn: Text(.accountSignInAgain)
                 case .synced: Text(.siloSyncAccounts)
+                case .addressOnly: Text(.siloSyncAddressSaved)
+                case .publishing: Text(.siloSyncPendingChanges)
                 default: Text(.siloSyncAttention)
                 }
             }
@@ -351,8 +413,7 @@ struct SyncEnrollmentView: View {
     }
 
     @ViewBuilder private var resolutions: some View {
-        Text(coordinator.allMembershipsEnrolled && coordinator.enabledHere
-             ? LocalizedStringResource.siloSyncProfileReview : .siloSyncAttention)
+        Text(.siloSyncAttention)
             .font(.title2.bold())
         if let failure = coordinator.activationFailure {
             Text(SyncSettings.error(failure)).foregroundStyle(.secondary)
@@ -401,20 +462,23 @@ struct SyncEnrollmentView: View {
             }
             .disabled(onRequestRenewal == nil && router?.canOpenSyncAccount != true)
         case .keyConflict(let replacement):
-            Button(.siloSyncReplacePersonKeyTitle, role: .destructive) { conflict = Conflict(row: row, review: replacement) }
-        case .enrolled:
-            Label(.siloSyncAccountAdded, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            switch coordinator.profiles[row.id] {
-            case .requiresPIN: pinField(row)
-            case .reviewRequired: Button(.siloSyncProfileReview) { review = row }
-            case .awaitingLibraries: Text(.siloSyncProfileWaitingLibraries)
-            case .unsupported: Text(.siloSyncUnsupported)
-            case .unavailable:
-                Text(.siloSyncProfilePending)
-                Button(.commonRetry) { retry(row) }
-            default: EmptyView()
+            Button(.siloSyncReplacePersonKeyTitle, role: .destructive) {
+                conflict = Conflict(row: row, review: replacement, pin: pins.removeValue(forKey: row.id) ?? "")
             }
-        case .denied: Text(.errorPermissionDenied)
+        case .enrolled:
+            if store.enabled && coordinator.activationFailure == nil {
+                Label(.siloSyncRestoreReady, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            } else {
+                Text(.siloSyncPendingChanges)
+            }
+        case .addressOnly:
+            Text(.siloSyncAddressSaved)
+            Text(.siloSyncRestoreManual).font(.subheadline).foregroundStyle(.secondary)
+        case .publishing: Text(.siloSyncPendingChanges)
+        case .awaitingApproval:
+            Text(.siloSyncRestoreApproval)
+            Text(.siloSyncRestoreApprovalHelp).font(.subheadline).foregroundStyle(.secondary)
+        case .denied: Text(.siloSyncAccessDeclined)
         case .changed: Text(.siloSyncIdentityError)
         case .unavailable:
             Text(SyncSettings.error(coordinator.membershipFailures[row.id] ?? .unavailable))
@@ -424,6 +488,7 @@ struct SyncEnrollmentView: View {
     }
 
     @ViewBuilder private func pinField(_ row: SyncEnrollmentAccountRow) -> some View {
+        Text(.siloSyncNeedsPIN)
         SecureField(AppLanguage.string(.siloSyncProfileMainPIN, locale: locale), text: Binding(
             get: { pins[row.id] ?? "" }, set: { pins[row.id] = $0 }
         ))
@@ -431,21 +496,24 @@ struct SyncEnrollmentView: View {
         .keyboardType(.numberPad)
         #endif
         Button(.commonRetry) { retry(row) }.disabled(!SyncProfiles.validPIN(pins[row.id] ?? ""))
+        Text(.pinForgot).font(.footnote).foregroundStyle(.secondary)
     }
 
-    private func retry(_ row: SyncEnrollmentAccountRow, replacing replacement: SyncReplacement.Review? = nil) {
+    private func retry(_ row: SyncEnrollmentAccountRow, replacing replacement: SyncReplacement.Review? = nil,
+                       approvedPIN: String? = nil) {
         perform {
-            let pin = pins.removeValue(forKey: row.id) ?? ""
+            let pin = approvedPIN ?? pins.removeValue(forKey: row.id) ?? ""
             await coordinator.retry(row, pin: pin, replacement: replacement)
             if case .keyConflict = coordinator.memberships[row.id], phase != .background, !Task.isCancelled { pins[row.id] = pin }
         }
     }
 
     private func prepare() async {
-        guard coordinator.step == .preparing else { unlocked = true; return }
+        guard coordinator.step == .preparing else { return }
         await store.runWhenIdle {
             let deferUnlock: Bool = switch coordinator.entry {
-            case .firstLogin, .addAccount: true
+            case .firstLogin: store.enabled || SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store)
+            case .addAccount: false
             case .existingAccounts: SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store)
             case .resume: SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store)
             }
@@ -458,7 +526,7 @@ struct SyncEnrollmentView: View {
             try coordinator.prepare(accounts: AccountStore.shared.accounts(), servers: ServerRegistry.shared.entries,
                                     activeID: AccountScope.current?.localAccountId)
             unlocked = true
-            if case .resume = coordinator.entry {
+            if coordinator.entry.startsImmediately {
                 store.setAccountReviewPresenter(reviewPresenterID, active: true)
                 await coordinator.enroll()
             }
@@ -491,18 +559,6 @@ struct SyncEnrollmentView: View {
         }
     }
 
-    private var tvInviteTargets: [SyncAccount] {
-        #if os(iOS)
-        guard !store.pairedTVs.isEmpty else { return [] }
-        return coordinator.trackedRows.compactMap { row in
-            guard coordinator.memberships[row.id] == .enrolled else { return nil }
-            return coordinator.member(for: row)
-        }
-        #else
-        return []
-        #endif
-    }
-
     private func complete() {
         onComplete?()
         coordinator.dismiss()
@@ -513,100 +569,10 @@ struct SyncEnrollmentView: View {
         store.setAccountReviewPresenter(reviewPresenterID, active: false)
         pins.removeAll()
         conflict = nil
-        review = nil
+        showingPrivacy = false
         unlocked = false
         authenticated = false
     }
 }
 
-/// The ordinary Settings form can select any current account session. Here the
-/// selection and epoch from enrollment must survive through the final write.
-private struct SyncEnrollmentProfileReview: View {
-    let store: SyncStore
-    let target: SyncAccount
-    let login: SyncLoginSelection
-    let completed: (SyncEnrollmentProfileOutcome) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var locale
-    @Environment(\.scenePhase) private var phase
-    @State private var draft: SyncProfiles?
-    @State private var pin = ""
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Text(verbatim: target.displayLabel)
-                if let choice = Binding($draft) {
-                    SyncProfilesForm(draft: choice) { _ in store.failure = .changed }
-                    SecureField(AppLanguage.string(.siloSyncProfileMainPIN, locale: locale), text: $pin)
-                    if choice.wrappedValue.sensitive {
-                        if choice.wrappedValue.deleted.isEmpty {
-                            Button(.siloSyncProfileApply) { save(choice.wrappedValue, accept: true) }
-                        }
-                        Button(.siloSyncProfileRestore) { save(choice.wrappedValue, accept: false) }
-                    } else { Button(.siloSyncProfileUse) { save(choice.wrappedValue, accept: false) } }
-                    Button(.siloSyncProfileSeparate) {
-                        Task { await store.run {
-                            try await store.chooseSeparate(target, pin: "", expectedLogin: login)
-                            completed(.separate)
-                            dismiss()
-                        } }
-                    }
-                }
-                if let error = store.failure { Text(SyncSettings.error(error)).foregroundStyle(.red) }
-                if store.busy { ProgressView() }
-            }
-            .formStyle(.grouped)
-            .disabled(store.busy)
-            .navigationTitle(.siloSyncProfileReview)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(.commonCancel) { dismiss() }.disabled(store.busy)
-                }
-            }
-        }
-        .interactiveDismissDisabled(store.busy)
-        .privacySensitive()
-        .task {
-            await store.runWhenIdle {
-                let current = try await store.profileReview(target, expectedLogin: login)
-                guard current.account.consent == nil else { throw SyncFailure.changed }
-                switch SyncEnrollmentProfiles.prepareDefault(from: current) {
-                case .review(let proposed, _), .ready(let proposed): draft = proposed
-                case .unsupported: draft = current
-                }
-            }
-        }
-        .onChange(of: phase) { _, phase in
-            if phase == .background { draft = nil; pin = ""; dismiss() }
-        }
-        #if os(macOS)
-        .frame(width: 480, height: 560)
-        #endif
-    }
-
-    private func save(_ choice: SyncProfiles, accept: Bool) {
-        Task { await store.run {
-            do {
-                let result = try await store.applyEnrollmentProfiles(choice, pin: pin, expectedLogin: login, accept: accept)
-                completed(result)
-                dismiss()
-            } catch {
-                // Once consent is committed, reopening review would fail with `.changed`.
-                // Surface the delivery failure on the coordinator row so Retry stays available.
-                if store.verifiedAccounts.contains(where: {
-                    $0.id == target.id && $0.join == target.join && $0.consent == true
-                }) {
-                    #if DEBUG
-                    store.recordActivationDiagnostic(error)
-                    #endif
-                    completed(error as? SyncFailure == .profilePINRequired ? .requiresPIN : .unavailable)
-                    dismiss()
-                    return
-                }
-                throw error
-            }
-        } }
-    }
-}
 #endif

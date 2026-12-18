@@ -1,0 +1,212 @@
+#if !os(tvOS)
+import XCTest
+@testable import Silo
+
+final class SyncPasskeyApprovalTests: XCTestCase {
+    func testV2AndPasskeySupportAreCheckedIndependently() throws {
+        let base: SyncJSON = [
+            "state": "available", "server_id": "server", "protocol": "silo-sync-v2",
+            "sign_in": true, "app_codes": true, "introduce": true,
+            "signature_suites": ["ML-DSA-44-SHA256-KID"],
+            "sealed_reply_suites": ["MLKEM768-HKDF-SHA256-AES256GCM"]
+        ]
+        for purpose in ["introduce", "sign-in", "redeem"] {
+            try SyncSignIn.requireCapability(base, server: "server", purpose: purpose)
+        }
+        XCTAssertThrowsError(try SyncSignIn.requireCapability(base, server: "other", purpose: "introduce"))
+        for key in ["protocol", "signature_suites", "sealed_reply_suites", "introduce"] {
+            var invalid = base
+            invalid[key] = nil
+            XCTAssertThrowsError(try SyncSignIn.requireCapability(invalid, server: "server", purpose: "introduce"))
+        }
+        var advertised = base
+        XCTAssertFalse(SyncPasskeyApproval.supported(advertised))
+        advertised["signature_suites"] = ["ML-DSA-44-PASSKEY-APPROVAL-V1"]
+        XCTAssertFalse(SyncPasskeyApproval.supported(advertised))
+        advertised["signature_suites"] = ["ML-DSA-44-SHA256-KID", "ML-DSA-44-PASSKEY-APPROVAL-V1"]
+        XCTAssertTrue(SyncPasskeyApproval.supported(advertised))
+        advertised["protocol"] = "silo-sync-v1"
+        XCTAssertFalse(SyncPasskeyApproval.supported(advertised))
+        XCTAssertThrowsError(try SyncSignIn.requireCapability(advertised, server: "server", purpose: "introduce"))
+    }
+
+    func testSharedApprovalVectors() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "AppleSyncVectors", withExtension: "json"))
+        let cases = try Data(contentsOf: url).syncObject.syncObjects("passkey-approval")
+        XCTAssertFalse(cases.isEmpty)
+        for v in cases {
+            let binding = try SyncPasskeyApproval.Binding(server: v.syncString("server_id"), account: v.syncString("account_id"),
+                personKeyID: v.syncString("person_key_id"), credential: v.syncBytes("credential_id"))
+            let signer = try SyncPasskeyApproval.Signer(binding: binding, record: v.syncBytes("record_id"), secret: v.syncBytes("prf"))
+            XCTAssertEqual(binding.tag, try v.syncString("tag"))
+            XCTAssertEqual(signer.key.seed, try v.syncBytes("seed"))
+            XCTAssertEqual(signer.key.commitment, try v.syncBytes("key"))
+            let input = try binding.input(purpose: v.syncString("purpose"), device: v.syncBytes("device_key"),
+                                          challenge: v.syncBytes("challenge"), reply: v.syncBytes("reply_key"))
+            XCTAssertEqual(input, try Data(v.syncString("input").utf8))
+            XCTAssertEqual(SyncSigningKey.verify(try v.syncBytes("sig"), for: input, commitment: signer.key.commitment),
+                           try XCTUnwrap(v["valid"] as? Bool))
+            let revocation = binding.body(key: nil)
+            XCTAssertEqual(Set(revocation.keys), ["person_key_id", "tag"])
+        }
+    }
+
+    func testApprovalIsInsideBothSignaturesAndBoundToOneChallenge() throws {
+        let person = try SyncSigningKey()
+        let device = try SyncDeviceKey()
+        let reply = try SyncKEMKey()
+        let challenge = try Data.syncRandom()
+        let credential = try Data.syncRandom()
+        let binding = try SyncPasskeyApproval.Binding(server: "s", account: "4",
+            personKeyID: person.commitment.syncHash.prefix(16).syncEncoded, credential: credential)
+        let signer = try SyncPasskeyApproval.Signer(binding: binding, record: .syncRandom(16), secret: .syncRandom())
+        func body(_ purpose: String, approving: Bool) throws -> SyncJSON {
+            try SyncSignIn.signedBody(server: "s", origin: "https://home.example", purpose: purpose, timestamp: 12,
+                                      challenge: challenge, reply: reply, person: person, device: device, code: nil,
+                                      approval: approving ? signer : nil)
+        }
+        for purpose in ["introduce", "sign-in"] {
+            let envelope = try body(purpose, approving: true)
+            XCTAssertLessThanOrEqual(try envelope.syncData.count, 32 * 1024)
+            let input = try Data(("silo-sync-v2." + purpose + "." + envelope.syncString("payload")).utf8)
+            let point = try device.point
+            let payload = try envelope.syncBytes("payload").syncObject
+            XCTAssertEqual(try payload.syncBytes("reply_key"), reply.publicKey)
+            let proof = try XCTUnwrap(payload["passkey_approval"] as? SyncJSON)
+            XCTAssertEqual(Set(proof.keys), ["tag", "sig"])
+            XCTAssertEqual(try proof.syncString("tag"), binding.tag)
+            XCTAssertNotEqual(try proof.syncString("tag"), credential.syncEncoded)
+            let sig = try proof.syncBytes("sig")
+            func verify(_ challenge: Data) throws -> Bool {
+                let bytes = try binding.input(purpose: purpose, device: point, challenge: challenge, reply: reply.publicKey)
+                return SyncSigningKey.verify(sig, for: bytes, commitment: signer.key.commitment)
+            }
+            XCTAssertTrue(try verify(challenge))
+            XCTAssertFalse(try verify(.syncRandom()))
+            if purpose == "introduce" {
+                XCTAssertTrue(SyncSigningKey.verify(try envelope.syncBytes("sig"), for: input, commitment: person.commitment))
+                XCTAssertTrue(SyncSigningKey.verify(try envelope.syncBytes("device_sig"), for: input, commitment: point))
+            } else {
+                XCTAssertTrue(SyncSigningKey.verify(try envelope.syncBytes("sig"), for: input, commitment: point))
+                XCTAssertNil(envelope["device_sig"])
+            }
+            XCTAssertNil(try body(purpose, approving: false).syncBytes("payload").syncObject["passkey_approval"])
+        }
+        XCTAssertThrowsError(try body("enroll", approving: true))
+    }
+
+    private func restoring(_ credential: Data) throws -> (SyncVault, SyncAccount) {
+        var state = try SyncVault.fresh()
+        state.remote = try .init(store: "https://sync.example", record: .syncRandom(16), token: .syncRandom(),
+                                 wrappingKey: .syncRandom(64), listKey: .syncRandom(), epoch: 1, version: 1)
+        let person = try SyncSigningKey()
+        let entry: SyncJSON = ["account_id": "4", "added_at": SyncPlatform.now, "role": "admin",
+                               "person_key": person.seed.syncEncoded, "person_public_key": person.commitment.syncEncoded]
+        let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](), "accounts": [entry]]
+        var list = try state.list
+        list["servers"] = [server]
+        list["openers"] = [["type": "passkey", "id": credential.syncEncoded, "added_at": SyncPlatform.now]]
+        state.listBytes = try list.syncData
+        try state.queueIntroductions()
+        return (state, try SyncAccount(server: server, account: entry))
+    }
+
+    @MainActor
+    func testTemporaryProofExpiresAndDoesNotSurviveARevocationOrRestart() throws {
+        let credential = try Data.syncRandom()
+        let (state, member) = try restoring(credential)
+        let store = SyncStore(vault: state, persist: { _ in })
+        let record = try XCTUnwrap(state.remote?.record)
+        let start = ContinuousClock.now
+        try store.beginPasskeyApproval(record: record, credential: credential, secret: .syncRandom(), started: start)
+        let proof = try XCTUnwrap(store.passkeyApproval)
+        XCTAssertNotNil(try proof.signer(for: member, in: state, now: start))
+        XCTAssertNil(try proof.signer(for: member, in: state, now: start.advanced(by: .seconds(300))))
+        var stale = state
+        stale.restoration?[member.id] = .init(join: member.join, status: .denied)
+        XCTAssertNil(try proof.signer(for: member, in: stale))
+        stale = state
+        stale.skippedOpeners = ["passkey/" + credential.syncEncoded]
+        XCTAssertNil(try proof.signer(for: member, in: stale))
+        stale = state
+        var list = try state.list
+        list["openers"] = [SyncJSON]()
+        stale.listBytes = try list.syncData
+        XCTAssertNil(try proof.signer(for: member, in: stale))
+        let saved = try JSONEncoder().encode(XCTUnwrap(store.vault))
+        let restarted = try SyncStore(vault: JSONDecoder().decode(SyncVault.self, from: saved), persist: { _ in })
+        XCTAssertNil(restarted.passkeyApproval)
+    }
+
+    @MainActor
+    func testRecoveryWithoutAdminSessionCannotBindOrSilentlyRemoveAKey() async throws {
+        let credential = try Data.syncRandom()
+        let (state, _) = try restoring(credential)
+        let store = SyncStore(vault: state, persist: { _ in })
+        let registered = try await store.registerPasskeyApproval(record: XCTUnwrap(state.remote?.record),
+                                                               credential: credential, secret: .syncRandom())
+        XCTAssertFalse(registered)
+        XCTAssertNil(store.passkeyApproval)
+        XCTAssertTrue(store.needsPasskeyApproval(credential.syncEncoded))
+        do {
+            try await store.performRekey(removing: nil, opener: "passkey/" + credential.syncEncoded) { _, _ in
+                XCTFail("Cannot rotate before server revocation")
+                throw SyncFailure.unavailable
+            }
+            XCTFail("No eligible session")
+        } catch SyncFailure.changed {}
+    }
+
+    @MainActor
+    func testAddingAnAdminToAnExistingListRetainsVerificationReminderUntilRemoval() throws {
+        let credential = try Data.syncRandom()
+        var (state, _) = try restoring(credential)
+        let withAdmin = try state.list
+        var before = withAdmin
+        before["servers"] = [SyncJSON]()
+        state.listBytes = try before.syncData
+        try state.adopt(withAdmin, remote: state.remote)
+        XCTAssertNotNil(state.pendingPasskeyApprovals?[credential.syncEncoded])
+        let bytes = try JSONEncoder().encode(state)
+        let persisted = try JSONDecoder().decode(SyncVault.self, from: bytes)
+        let store = SyncStore(vault: persisted, persist: { _ in })
+        XCTAssertTrue(store.hasUnboundAdminPasskeys)
+        XCTAssertTrue(store.needsPasskeyApproval(credential.syncEncoded))
+        XCTAssertFalse(store.needsPasskeyApproval("different-credential"))
+        var after = withAdmin
+        after["openers"] = [SyncJSON]()
+        try state.adopt(after, remote: state.remote)
+        XCTAssertNil(state.pendingPasskeyApprovals)
+    }
+
+    func testLostRegistrationAndIntroductionRepliesSurviveOnlyMatchingMemberships() throws {
+        let credential = try Data.syncRandom()
+        var (state, member) = try restoring(credential)
+        let accepted = try state.list
+        var prior = accepted
+        prior["openers"] = [SyncJSON]()
+        state.listBytes = try prior.syncData
+        state.pendingAdminCredential = credential.syncEncoded
+        let device = try SyncDeviceKey()
+        state.pendingIntroductions = [member.id: try SyncIntroduction(account: member, device: device)]
+        let restarted = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+        state = restarted
+        try state.adopt(accepted, remote: state.remote)
+        XCTAssertNil(state.pendingAdminCredential)
+        XCTAssertNotNil(state.pendingPasskeyApprovals?[credential.syncEncoded])
+        let retry = try XCTUnwrap(state.pendingIntroductions?[member.id])
+        XCTAssertTrue(retry.matches(member))
+        XCTAssertEqual(try retry.device.point, try device.point)
+
+        var changed = accepted
+        var servers = try changed.syncObjects("servers")
+        var entries = try servers[0].syncObjects("accounts")
+        entries[0]["role"] = "user"
+        servers[0]["accounts"] = entries
+        changed["servers"] = servers
+        try state.adopt(changed, remote: state.remote)
+        XCTAssertNil(state.pendingIntroductions?[member.id])
+        XCTAssertNil(state.pendingPasskeyApprovals)
+    }
+}
+#endif

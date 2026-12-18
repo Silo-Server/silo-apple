@@ -128,15 +128,14 @@ struct CompanionAccountChooser: Equatable, Sendable {
         return listed
     }
 
-    /// Pre-selected eligible accounts in priority order (active account first),
-    /// respecting the TV's mode and account limit so the user only opts out.
+    /// A shared screen starts with the one login the person is using.
+    /// If that login cannot approve, the person chooses another explicitly.
     func defaultSelection(
         in sections: [CompanionServerSection],
         activeServerId: String?
     ) -> Set<CompanionAccountChoice> {
-        let eligible = Set(sections.flatMap { section in
-            section.accounts.filter { !$0.needsSignIn }.map(\.id)
-        })
-        return Set(sendingOrder(eligible, in: sections, activeServerId: activeServerId).map(\.account.id))
+        guard let active = sections.first(where: { $0.id == activeServerId }),
+              let login = active.accounts.first(where: { $0.isInUse && !$0.needsSignIn }) else { return [] }
+        return [login.id]
     }
 }

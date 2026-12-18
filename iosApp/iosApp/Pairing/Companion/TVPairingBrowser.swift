@@ -43,6 +43,18 @@ struct DiscoveredTV: Identifiable, Equatable {
 @Observable
 final class TVPairingBrowser {
     private(set) var found: [DiscoveredTV] = []
+    /// Settings and the automatic offer share one browser. Choosing an
+    /// advert in Settings also consumes the automatic offer for that session.
+    private(set) var dismissed = Set<String>()
+
+    func consumeOffer(for tv: DiscoveredTV) {
+        dismissed.insert(CompanionPairingDismissal.key(id: tv.id, sid: tv.sid))
+    }
+
+    func hasConsumedOffer(for tv: DiscoveredTV) -> Bool {
+        dismissed.contains(CompanionPairingDismissal.key(id: tv.id, sid: tv.sid))
+    }
+
     private var browsers: [NWBrowser] = []
     private var foundByType: [String: [DiscoveredTV]] = [:]
     private nonisolated static let serviceTypes = [PairingProtocol.serviceType, PairingProtocol.rokuServiceType]

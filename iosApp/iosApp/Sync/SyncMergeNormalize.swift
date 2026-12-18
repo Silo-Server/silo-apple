@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 extension SyncMerge {
@@ -93,7 +92,7 @@ extension SyncMerge {
         var row = try clean(entry, sets: sets, extraMarks: removed ? ["settled", "reopened"] : [])
         guard row["tv_device_id"] == nil else { throw SyncFailure.malformed }
         if !removed, row["wrap_key"] != nil {
-            _ = try P256.KeyAgreement.PublicKey(x963Representation: row.syncBytes("wrap_key", 65))
+            try SyncKEMKey.validate(publicKey: row.syncBytes("wrap_key", 1184))
         }
         for hash in row.mergeStrings(removed ? "reader_token_hashes" : "past_reader_token_hashes") {
             _ = try Data(syncEncoded: hash, length: 32)
@@ -188,7 +187,7 @@ extension SyncMerge {
             _ = try opener.syncString("id")
             try checkEntry(opener, strings: ["device"])
             _ = try opener.syncString("added_at")
-            _ = try P256.KeyAgreement.PublicKey(x963Representation: opener.syncBytes("public_key", 65))
+            try SyncKEMKey.validate(publicKey: opener.syncBytes("public_key", 1184))
             return try clean(opener)
         }
         out["servers"] = try sortedRows(list, "servers", id: "server_id").map { server -> Row in
@@ -255,7 +254,7 @@ extension SyncMerge {
         if account["server_joined_at"] != nil { try checkTime(account.mergeText("server_joined_at")) }
         if account["person_key"] != nil || account["person_public_key"] != nil {
             _ = try account.syncBytes("person_key", 32)
-            _ = try P256.KeyAgreement.PublicKey(x963Representation: account.syncBytes("person_public_key", 65))
+            _ = try account.syncBytes("person_public_key", 32)
         }
         for field in ["profile_detach", "uses_profiles"] where account[field] != nil {
             guard ["true", "false"].contains(canonical(account[field])) else { throw SyncFailure.malformed }

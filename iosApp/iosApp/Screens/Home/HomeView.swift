@@ -159,6 +159,7 @@ struct HomeView: View {
                         title: AppLanguage.string(.homeEmpty, locale: locale),
                         subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
                     ) {
+                        SyncProfileReviewEntry()
                         customizeHomeButton
                             .padding(.top, 4)
                     }
@@ -305,6 +306,9 @@ struct HomeView: View {
                     feedSection(section, leadsPage: section.id == sections.first?.id)
                         .onAppear { warmRows(after: section) }
                 }
+
+                SyncProfileReviewEntry()
+                    .frame(maxWidth: .infinity)
 
                 // Quiet bottom-of-feed entry point (like Apple Today View / Safari Start Page)
                 // so customizing Home stays discoverable without cluttering the top bar.

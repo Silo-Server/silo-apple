@@ -198,8 +198,16 @@ final class ReceiverPairingCoordinator {
     private var scopedAccounts: [(CommittedAccount, SyncTVSlot.Scope)] = []
     private let registerGroup: @MainActor (String, [SyncTVSlot.Saved]) throws -> Void
     private(set) var registrationPending = false
-    var inboxPending: Bool { proposedStore != nil && !receivedDone && !inboxInstalled && !scopedAccounts.isEmpty }
+    var invitationsUnavailable: Bool { proposedStore != nil && !inboxInstalled && !scopedAccounts.isEmpty }
+    var inboxPending: Bool { !receivedDone && invitationsUnavailable }
     var completionPending: Bool { registrationPending || inboxPending }
+    // A phone can deliberately finish without a reader if Sync is offline.
+    // The sign-ins succeeded. Leave their status visible before advancing.
+    var needsCompletionReview: Bool { registrationPending || invitationsUnavailable }
+    var awaitingPhoneAfterFailure: Bool {
+        guard case .failed = state, !mode.isSignIn, requiredServer == nil else { return false }
+        return (activeSession as? SyncLANFound)?.v2 == true
+    }
     private var receivedDone = false
     private var inboxInstalled = false
     private var awaitingResult = false
@@ -484,7 +492,7 @@ final class ReceiverPairingCoordinator {
         if let session {
             await session.closeGracefully(goodbye: .cancel(reason: "receiver_cancelled"))
         }
-        state = .idle
+        state = signedInNames.isEmpty ? .idle : .completed(serverNames: signedInNames)
     }
 
     /// Cancel any in-flight poll, close the session, and (optionally) return

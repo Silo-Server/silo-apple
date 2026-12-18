@@ -1,5 +1,4 @@
 #if !os(tvOS)
-import CryptoKit
 import Foundation
 
 extension Dictionary where Key == String, Value == Any {
@@ -32,7 +31,7 @@ struct SyncProfilesAPI {
     }
 
     static func matches(_ local: Account, target: SyncAccount, expectedLogin: SyncLoginSelection?) -> Bool {
-        local.isSignedIn && target.contains(local.origin) && local.serverUserId == target.account &&
+        local.isSignedIn && local.tvOwner == nil && target.contains(local.origin) && local.serverUserId == target.account &&
             (expectedLogin?.matches(local) ?? true)
     }
 
@@ -49,7 +48,7 @@ struct SyncProfilesAPI {
         }) else { throw expectedLogin == nil ? SyncFailure.identity : SyncFailure.changed }
         func revalidate(token: String? = nil) throws {
             let current = try AccountStore.shared.account(local.localAccountId, onServer: local.serverId)
-            guard sameLogin(local, current), expectedLogin == nil || current?.tvOwner == nil, token == nil || current?.accessToken == token,
+            guard sameLogin(local, current), current?.tvOwner == nil, token == nil || current?.accessToken == token,
                   SyncStore.shared.vault?.unverified?[target.id] != target.join else { throw SyncFailure.changed }
         }
         let transport = try await target.connect(key: false, preferred: local.origin, credentialOrigin: local.origin)
@@ -66,6 +65,7 @@ struct SyncProfilesAPI {
         guard me["id"] as? String == target.account else { throw SyncFailure.identity }
         let signed = target.person != nil && me.syncAccountRole == .user &&
             info["state"] as? String == "available" && info["profile_set"] as? Bool == true
+        if signed { try SyncSignIn.requireCapability(info, server: target.server, purpose: "profile-set") }
         return Self(target: target, transport: transport, headers: headers, signed: signed, loginEpoch: local.epoch,
                     expectedLogin: expectedLogin)
     }
@@ -132,11 +132,11 @@ struct SyncProfilesAPI {
             body["challenge"] = try challenge.syncBytes("challenge", 32).syncEncoded
             body["iat"] = now
             body["exp"] = now + 120
-            let key = try P256.Signing.PrivateKey(rawRepresentation: person)
+            let key = try SyncSigningKey(seed: person)
             let payload = try body.syncData.syncEncoded
-            let message = Data("silo-sync-v1.profile-set.\(payload)".utf8)
-            body = ["payload": payload, "kid": key.publicKey.x963Representation.syncHash.prefix(16).syncEncoded,
-                    "sig": try key.signature(for: message).rawRepresentation.syncEncoded]
+            let message = Data("silo-sync-v2.profile-set.\(payload)".utf8)
+            body = ["payload": payload, "kid": key.commitment.syncHash.prefix(16).syncEncoded,
+                    "sig": try key.sign(message).syncEncoded]
             auth = [:]
         } else if verified == nil {
             auth = try await verifyMain(draft, pin: "")
@@ -184,11 +184,13 @@ extension SyncStore {
             return [:]
         }
         if target.consent == true {
-            guard let current = accounts.first(where: { $0.id == target.id }) else { throw SyncFailure.changed }
+            guard let current = accounts.first(where: { $0.id == target.id && $0.join == target.join && $0.person == target.person })
+            else { throw SyncFailure.changed }
             let api = try await SyncProfilesAPI.connect(current)
             let draft = try await api.read(profileList())
             let verified = api.signed ? nil : try await api.verifyMain(draft, pin: pin)
             try await deliver(api, draft, verified: verified)
+            SyncProfileAttention.shared.set(current, pending: false)
         }
     }
 
@@ -212,29 +214,6 @@ extension SyncStore {
                                localClears: draft.approvedLocalClears, expectedLogin: expectedLogin)
     }
 
-    /// Enrollment reports only this destination. Other participants receive
-    /// the committed list through the usual reconciliation pass.
-    func applyEnrollmentProfiles(_ review: SyncProfiles, pin: String, expectedLogin: SyncLoginSelection,
-                                 accept: Bool = false) async throws -> SyncEnrollmentProfileOutcome {
-        let (draft, verified) = try await commitProfiles(review, pin: pin, accept: accept, expectedLogin: expectedLogin)
-        try await syncProfiles(verifiedFor: draft.account.id, verified: verified, approved: draft.edits,
-                               localClears: draft.approvedLocalClears, expectedLogin: expectedLogin, only: draft.account)
-        return SyncLibraryReminders.shared.contains(draft.account) ? .awaitingLibraries : .synced
-    }
-
-    func retryEnrollmentProfiles(_ account: SyncAccount, pin: String,
-                                 expectedLogin: SyncLoginSelection) async throws -> SyncEnrollmentProfileOutcome {
-        try await refreshIfAvailable()
-        guard let current = try Self.profileDestinations(in: verifiedAccounts, only: account).first else {
-            throw SyncFailure.changed
-        }
-        let api = try await SyncProfilesAPI.connect(current, expectedLogin: expectedLogin)
-        let draft = try await api.read(profileList())
-        let verified = try await api.verifyMain(draft, pin: pin)
-        try await syncProfiles(verifiedFor: current.id, verified: verified, expectedLogin: expectedLogin, only: current)
-        return SyncLibraryReminders.shared.contains(current) ? .awaitingLibraries : .synced
-    }
-
     private func commitProfiles(_ review: SyncProfiles, pin: String, accept: Bool,
                                 expectedLogin: SyncLoginSelection?) async throws -> (SyncProfiles, [String: String]) {
         try await refreshIfAvailable()
@@ -245,8 +224,7 @@ extension SyncStore {
         guard expectedLogin == nil || draft.loginEpoch == expectedLogin?.epoch else { throw SyncFailure.changed }
         let api = try await SyncProfilesAPI.connect(draft.account, expectedLogin: expectedLogin)
         let read = try await api.read(profileList())
-        guard try read.held.syncData == draft.held.syncData, read.excluded == draft.excluded,
-              read.revision == draft.revision else { throw SyncFailure.changed }
+        guard try read.isSameRead(as: draft) else { throw SyncFailure.changed }
         let mainWasEdited = read.members.first?.profileChanges.contains("pin") == true
         let recoveringMain = draft.items.first?.requiresPINRecovery == true && draft.recoverySource(draft.main) != nil
         let currentPIN = ((accept && mainWasEdited) || recoveringMain) && pin.isEmpty ? draft.newPIN[draft.main] ?? "" : pin
@@ -291,8 +269,8 @@ extension SyncStore {
         return (draft, verified)
     }
 
-    /// Fold ordinary edits on every participating source before the first upload.
-    /// A new edits token or a stale base always requires a fresh read.
+    /// An account edit awaits a decision on the device that reviewed it.
+    /// A fresh token cannot authorize an older review, even after a retry.
     func syncProfiles(verifiedFor id: String? = nil, verified: [String: String]? = nil, approved: String? = nil,
                       localClears: [String: String] = [:], expectedLogin: SyncLoginSelection? = nil,
                       only destination: SyncAccount? = nil) async throws {
@@ -310,34 +288,35 @@ extension SyncStore {
                     continue
                 }
                 let api = try await SyncProfilesAPI.connect(target, expectedLogin: target.id == id ? expectedLogin : nil)
-                var draft = try await api.read(list)
-                if !draft.disconnect && !draft.edits.isEmpty && !(target.id == id && approved == draft.edits) {
-                    guard draft.active, !draft.sensitive || draft.deleted.isSubset(of: Set(draft.pending.keys)) &&
-                            draft.members.allSatisfy({ $0.profileChanges.isEmpty }) else { throw SyncFailure.changed }
-                    guard draft.base <= (try draft.profiles.syncNumber("version")) else { throw SyncFailure.changed }
-                    try draft.fold(accept: false)
-                    try Task.checkCancellation()
-                    try await edit(offline: true) { list, _ in
-                        try api.checkLogin()
-                        try draft.commit(to: &list)
-                        return [:]
-                    }
+                let draft = try await api.read(list)
+                guard draft.canDeliver(approved: target.id == id ? approved : nil) else {
+                    SyncProfileAttention.shared.set(target, pending: true)
+                    if target.id == id { throw SyncFailure.changed }
+                    continue
                 }
                 ready.append((api, draft))
-            } catch { failed = error }
+            } catch {
+                SyncProfileAttention.shared.set(target, pending: true)
+                failed = error
+            }
         }
         for (api, read) in ready {
             do {
                 try Task.checkCancellation()
                 try await refreshIfAvailable()
                 let list = try profileList()
-                guard try list.profileAccount(read.account).syncData == read.entry.syncData else { throw SyncFailure.changed }
+                guard try list.profileAccount(read.account).syncData == read.entry.syncData,
+                      try list.mergeMap("profiles").syncData == read.profiles.syncData else { throw SyncFailure.changed }
                 var draft = try SyncProfiles(account: read.account, list: list, held: read.held, excluded: read.excluded, review: false)
                 draft.skippedSettings = read.skippedSettings
                 if read.account.id == id { draft.approvedLocalClears = localClears }
                 try api.checkLogin()
                 try await deliver(api, draft, verified: read.account.id == id ? verified : nil)
-            } catch { failed = error }
+                SyncProfileAttention.shared.set(read.account, pending: false)
+            } catch {
+                SyncProfileAttention.shared.set(read.account, pending: true)
+                failed = error
+            }
         }
         if let failed { throw failed }
     }

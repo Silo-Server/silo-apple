@@ -59,14 +59,16 @@ struct TVAccountsSettingsView: View {
                         .accessibilityAddTraits(.isHeader)
                     ForEach(invitations) { item in
                         row(.verbatim(item.offer.label), id: .offer(item.id)) {
+                            guard !inboxes.deciding(item.slotID, offer: item.offer) else { return }
                             invitation = item
                         }
-                        .disabled(inboxes.deciding(item.slotID, offer: item.offer))
                     }
                 }
-                if inboxes.failed {
-                    Text(.siloSyncError)
+                if inboxes.failed || SyncTVSyncStatus.hasClosedPairing(in: inboxes.slots) {
+                    Label(.siloSyncTvInvitationsUnavailable, systemImage: "exclamationmark.triangle")
                         .padding(.horizontal, 24)
+                }
+                if inboxes.failed {
                     row(.commonTryAgain, id: .check) { Task { await inboxes.refresh() } }
                 }
                 if inboxes.offerEnded {

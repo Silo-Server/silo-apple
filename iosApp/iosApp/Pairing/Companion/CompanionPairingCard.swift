@@ -9,10 +9,13 @@ import SwiftUI
 struct CompanionPairingCard: View {
     private let nearby: DiscoveredTV?
     private let name: String
+    private let alreadyChosen: Bool
 
-    init(tv: DiscoveredTV, server: ServerEntry? = nil, onDismiss: @escaping () -> Void, offerWithdrawn: Bool = false) {
+    init(tv: DiscoveredTV, server: ServerEntry? = nil, alreadyChosen: Bool = false,
+         onDismiss: @escaping () -> Void, offerWithdrawn: Bool = false) {
         nearby = tv
-        name = tv.name
+        name = SyncDevicePeer.display(tv.name)
+        self.alreadyChosen = alreadyChosen
         self.server = server
         self.onDismiss = onDismiss
         self.offerWithdrawn = offerWithdrawn
@@ -20,7 +23,8 @@ struct CompanionPairingCard: View {
 
     init(name: String, coordinator: CompanionPairingCoordinator, onDismiss: @escaping () -> Void) {
         nearby = nil
-        self.name = name
+        alreadyChosen = true
+        self.name = SyncDevicePeer.display(name)
         self.onDismiss = onDismiss
         _coordinator = State(initialValue: coordinator)
         _started = State(initialValue: true)
@@ -47,6 +51,7 @@ struct CompanionPairingCard: View {
     @State private var signInChoice: CompanionAccountChoice?
     @State private var started = false
     @State private var appeared = false
+    @State private var finishingReview = false
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -66,6 +71,7 @@ struct CompanionPairingCard: View {
                 .offset(y: appeared ? 0 : 700)
         }
         .onAppear {
+            if alreadyChosen, !started, server == nil { setUp() }
             withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { appeared = true }
         }
         .onChange(of: offerWithdrawn) { _, withdrawn in
@@ -104,6 +110,10 @@ struct CompanionPairingCard: View {
         )
         .animation(.spring(response: 0.35, dampingFraction: 0.9), value: coordinator?.state)
         .onChange(of: coordinator?.state, initial: true) { _, state in
+            if case .finished = state, finishingReview, coordinator?.missingInbox != true {
+                dismiss()
+                return
+            }
             if case let .pickAccounts(_, sections) = state, !seededSelection {
                 let chooser = coordinator?.chooser ?? CompanionAccountChooser(
                     isRoku: nearby?.isRoku == true,
@@ -150,6 +160,8 @@ struct CompanionPairingCard: View {
                         code: code, step: step)
             case let .working(progress):
                 progressStep(title: server == nil ? LocalizedStringResource.companionSetupProgressTitle : .companionSigninProgressTitle, subtitle: progress)
+            case let .reviewFailures(signedIn, failed):
+                finished(signedIn: signedIn, failed: failed, reviewing: true)
             case let .finished(signedIn, failed):
                 finished(signedIn: signedIn, failed: failed)
             case let .error(message):
@@ -233,6 +245,7 @@ struct CompanionPairingCard: View {
                               subtitle: .companionSignInAsLead(name, only.server.displayName))
                 Text(verbatim: only.account.username ?? AppLanguage.string(.companionAccountUnnamed))
                     .font(.siloHeadline)
+                sharingNote
                 primaryButton(.commonSignIn) {
                     Task { await coordinator?.pushSelected([only.account.id]) }
                 }.padding(.top, 18)
@@ -261,6 +274,7 @@ struct CompanionPairingCard: View {
                         .multilineTextAlignment(.center)
                         .padding(.top, 10)
                 }
+                sharingNote
                 primaryButton(Self.continueTitleResource(count: count)) {
                     let chosen = selection
                     Task { await coordinator?.pushSelected(chosen) }
@@ -271,6 +285,15 @@ struct CompanionPairingCard: View {
                 cancelButton().padding(.top, 4)
             }
         }
+    }
+
+    private var sharingNote: some View {
+        Text(.siloSyncSharedAccountsHelp)
+            .font(.siloCaption)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 10)
     }
 
     private func serverSection(_ section: CompanionServerSection, chooser: CompanionAccountChooser,
@@ -284,7 +307,7 @@ struct CompanionPairingCard: View {
                     .foregroundStyle(.white)
                 Text(section.server.displayName)
                     .font(.siloBody.weight(.semibold))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -324,7 +347,7 @@ struct CompanionPairingCard: View {
                     Text(isActiveAccount ? AppLanguage.string(.companionAccountThisDevice(name, UIDevice.current.model)) : name)
                         .font(.siloBody)
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     if unavailable == .needsSignIn {
                         Text(.companionAccountSignInAgainOn(UIDevice.current.model))
                             .font(.siloCaption)
@@ -388,6 +411,7 @@ struct CompanionPairingCard: View {
                 .foregroundStyle(.secondary)
             Text(DeviceUserCode.display(code))
                 .font(.siloPIN)
+                .privacySensitive()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.top, 8)
@@ -416,7 +440,8 @@ struct CompanionPairingCard: View {
         }
     }
 
-    private func finished(signedIn: [String], failed: [CompanionPairingCoordinator.FailedServer]) -> some View {
+    private func finished(signedIn: [String], failed: [CompanionPairingCoordinator.FailedServer],
+                          reviewing: Bool = false) -> some View {
         VStack(spacing: 0) {
             let complete = signedIn.isEmpty == false && failed.isEmpty
             Image(systemName: complete ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -430,25 +455,51 @@ struct CompanionPairingCard: View {
                     : .companionSigninDoneTitle(name)))
                 .font(.siloHeadline)
                 .multilineTextAlignment(.center)
-            // One line per server: "Home — alex, sam".
             ForEach(signedIn.indices, id: \.self) { index in
-                Text(signedIn[index])
-                    .font(.siloBody)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 4)
+                HStack(spacing: 12) {
+                    Text(verbatim: signedIn[index])
+                        .font(.siloBody)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Label(.siloSyncTvConnected, systemImage: "checkmark.circle.fill")
+                        .font(.siloCaption)
+                        .foregroundStyle(.green)
+                }
+                .multilineTextAlignment(.leading)
+                .accessibilityElement(children: .combine)
+                .padding(.top, 12)
             }
             ForEach(failed.indices, id: \.self) { index in
                 let failure = failed[index]
-                Text(failure.summary)
-                    .font(.siloCaption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 4)
+                HStack(spacing: 12) {
+                    Text(verbatim: failure.summary)
+                        .font(.siloCaption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if reviewing, failure.retry != nil {
+                        Button(.commonRetry) { Task { await coordinator?.retry(failure) } }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel(Text(.commonRetry) + Text(verbatim: " · " + failure.name))
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .padding(.top, 12)
             }
             if coordinator?.missingInbox == true {
-                Text(.siloSyncTvInboxPending).font(.siloCaption).padding(.top, 8)
+                Label(.siloSyncTvInvitationsUnavailable, systemImage: "exclamationmark.triangle")
+                    .font(.siloCaption)
+                    .padding(.top, 12)
+            } else if coordinator?.invitationsReady == true, coordinator?.isAppleTV == true {
+                Text(.siloSyncTvInvitationsHelp)
+                    .font(.siloCaption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 12)
             }
-            if signedIn.isEmpty {
+            if reviewing {
+                primaryButton(.commonDone) {
+                    finishingReview = true
+                    Task { await coordinator?.finishReview() }
+                }.padding(.top, 22)
+            } else if signedIn.isEmpty {
                 if nearby != nil { primaryButton(.companionTryAgain) { retry() }.padding(.top, 22) }
                 tertiaryButton(.companionClose) { dismiss() }.padding(.top, 4)
             } else {
@@ -482,7 +533,8 @@ struct CompanionPairingCard: View {
 
     private func compactHeader(title: LocalizedStringResource, subtitle: LocalizedStringResource) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "tv").font(.system(size: 22)).frame(width: 40, height: 40)
+            Image(systemName: coordinator?.isSharedTablet == true ? "ipad" : "tv")
+                .font(.system(size: 22)).frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.siloHeadline)
                 Text(subtitle).font(.siloCaption).foregroundStyle(.secondary)
@@ -552,6 +604,7 @@ struct CompanionPairingCard: View {
         coordinator = nil
         selection = []
         seededSelection = false
+        finishingReview = false
         setUp()
     }
 
