@@ -11229,23 +11229,29 @@ class PlayerViewModel {
     /// (``answerDeferredDirectPlanAction()``). A running reconnect replaces
     /// the plan itself, and its next request asks as a start does.
     ///
-    /// A title that has ended is left on its end screen. Where its source
-    /// ended it comes back through a load (Keep Watching, the next title, a
-    /// party's remount), which is checked. Where the player ended it itself,
-    /// by a credits skip, its stream is only paused, and Play or a remote
-    /// command can still resume it from the saved address: that is not held
-    /// here. False when nothing started. Internal for tests.
+    /// A title that has ended is not replanned: it stays on its end screen,
+    /// and its stream is closed. One the player ended itself, by a credits
+    /// skip, keeps a paused stream that Play, a media key or a remote
+    /// command would resume from the saved address. Closed, the title comes
+    /// back only through a load (Keep Watching, the next title, a seek that
+    /// finds no stream), which is checked. False when nothing started.
+    /// Internal for tests.
     @discardableResult
     func holdPlanToDirectOnly() -> Bool {
         // What holds the source decides which plan is left to look at.
         owesDirectOnlyHold = freshLoadTask != nil || protocolV3ReplanTask != nil
-        guard !owesDirectOnlyHold, !isDisposed, !reconnectCycle.isActive, !hasReachedEndOfFile,
+        guard !owesDirectOnlyHold, !isDisposed, !reconnectCycle.isActive,
               let protocolV3 = activePreparedProtocolV3 else { return false }
         // The check its load made, made again for the choice as it is now.
         let directOnly = streamOwner.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
         guard DirectOnlyUnavailable.refuses(
             gatewayPlan: protocolV3.route?.usesGateway == true, onLocalRoute: streamLocalRoute != nil,
             directOnly: directOnly) else { return false }
+        if hasReachedEndOfFile {
+            Self.logger.info("Direct only chosen: the ended title's stream from the saved address is closed")
+            disposeAetherPlayback()
+            return false
+        }
         Self.logger.info("Direct only chosen: the plan from the saved address is replanned")
         return attemptProtocolV3Replan(
             position: sourcePlayhead,

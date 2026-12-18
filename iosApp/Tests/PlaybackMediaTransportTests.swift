@@ -376,8 +376,7 @@ final class PlaybackMediaTransportTests: XCTestCase {
     }
 
     /// A Direct-only device may play a plan on the direct path or on its
-    /// Local route, and a choice that was set back holds nothing. A title
-    /// that has ended fetches nothing, and stays on its end screen.
+    /// Local route, and a choice that was set back holds nothing.
     @MainActor
     func testAPlanTheDeviceMayStillPlayIsLeftAloneWhenItIsSetToDirectOnly() async throws {
         let localRoute = LocalRoute(
@@ -387,10 +386,6 @@ final class PlaybackMediaTransportTests: XCTestCase {
             ("on the direct path", { try self.playPlan(on: $0, gateway: true) }),
             ("on the Local route", { try self.playPlan(on: $0, localRoute: localRoute) }),
             ("on an Automatic device", { try self.playPlan(on: $0, accountSetTo: .automatic) }),
-            ("after its end", {
-                try self.playPlan(on: $0)
-                $0.hasReachedEndOfFile = true
-            }),
         ]
         for (name, play) in cases {
             let model = PlayerViewModel()
@@ -400,6 +395,34 @@ final class PlaybackMediaTransportTests: XCTestCase {
             XCTAssertFalse(model.isLoading, name)
             XCTAssertNil(model.error, name)
         }
+    }
+
+    /// A title that has ended is not replanned, but one the player ended
+    /// itself, by a credits skip, keeps a paused stream that Play, a media
+    /// key or a remote command would resume from the saved address. The
+    /// stream is closed, so the title comes back only through a load, which
+    /// is checked. A title the device may still play keeps its stream.
+    @MainActor
+    func testAnEndedTitlesStreamIsClosedWhenTheDeviceIsSetToDirectOnly() async throws {
+        func endedTitle(gateway: Bool) throws -> PlayerViewModel {
+            let model = PlayerViewModel()
+            try playPlan(on: model, gateway: gateway)
+            model.aetherPlaybackController.beginLoad(
+                try AetherLoadSpec(offlineURL: URL(fileURLWithPath: "/tmp/ended.mkv"), startPosition: 0, audioOnly: false),
+                shouldPlayWhenReady: false)
+            model.hasReachedEndOfFile = true
+            return model
+        }
+        let fromTheSavedAddress = try endedTitle(gateway: false)
+        defer { fromTheSavedAddress.cleanup() }
+        XCTAssertFalse(fromTheSavedAddress.holdPlanToDirectOnly(), "a title that has ended is not replanned")
+        XCTAssertFalse(fromTheSavedAddress.isLoading)
+        XCTAssertNil(fromTheSavedAddress.aetherPlaybackController.activeSpec, "nothing is left for Play to resume")
+
+        let onTheDirectPath = try endedTitle(gateway: true)
+        defer { onTheDirectPath.cleanup() }
+        XCTAssertFalse(onTheDirectPath.holdPlanToDirectOnly())
+        XCTAssertNotNil(onTheDirectPath.aetherPlaybackController.activeSpec)
     }
 
     /// While another replan is in flight the hold cannot start, and a replan
