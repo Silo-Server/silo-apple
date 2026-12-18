@@ -384,13 +384,13 @@ final class DirectConnectionsCoordinator {
         private var began: SuspendingClock.Instant?
         /// The search the engine is on met a finding of the bundle's that
         /// rules the path out (``rulesOutThePath(_:)``). Such a search is
-        /// not waited on, whether the finding has lapsed since or not: the
-        /// engine looked on while it held, and has had that time. The next
-        /// search starts clean.
+        /// not waited on, whether the finding has lapsed since or not. The
+        /// next search starts clean.
         private var metFinding = false
         /// The engine's state at the last status. The stream keeps only the
         /// newest status, so a stop and the start after it can arrive as
-        /// one: an engine seen active and then starting stopped in between.
+        /// one: an engine seen active and then starting stopped in between,
+        /// at a time this search cannot know.
         private var lastEngine: SiloDirect.EngineState?
         /// The engine, as last seen on this search, was enrolled and had
         /// only its path left to confirm. The advice of an Automatic device
@@ -435,7 +435,9 @@ final class DirectConnectionsCoordinator {
             if status.facts.contains(.udpBlocked) { foundNothingAt = wall }
             let isRunning = status.engine == .starting || status.engine == .active
             if lastEngine == .active, status.engine == .starting {
-                end(stopped: true, at: now, wall: wall, limit: limit)
+                // How long the old search ran is not known, so it leaves no
+                // finding.
+                end(stopped: false, at: now, wall: wall, limit: limit)
             }
             lastEngine = status.engine
             // A Direct-only client is advised the direct path whether or not
@@ -445,7 +447,8 @@ final class DirectConnectionsCoordinator {
             let hasPath = status.advice == .direct && status.path == .direct
             let isDirectOnlyWithoutPath = status.advice == .direct && !hasPath
             // The bundle holds a lost or slow path unfit for a time and
-            // advises the regular one meanwhile. The engine looks on.
+            // advises the regular one meanwhile. That time is the search's:
+            // it does not begin again when the hold ends.
             let isHeldUnfit = status.adviceReason == .directUnavailable || status.adviceReason == .udpSlow
             let isSearching = isDirectOnlyWithoutPath || isHeldUnfit
                 || DirectConnectionsCoordinator.lacksOnlyThePath(status.adviceReason)
@@ -458,7 +461,9 @@ final class DirectConnectionsCoordinator {
                     began = now
                     metFinding = false
                 }
-                couldLook = isDirectOnlyWithoutPath ? holdsTicket : status.adviceReason != .notEnrolled
+                // Under a hold the engine may well have its path, so a stop
+                // there says nothing of a search that found none.
+                couldLook = isDirectOnlyWithoutPath ? holdsTicket : status.adviceReason == .pathUnconfirmed
                 if DirectConnectionsCoordinator.rulesOutThePath(status.facts) { metFinding = true }
             } else {
                 end(stopped: !isRunning, at: now, wall: wall, limit: limit)
@@ -512,6 +517,7 @@ final class DirectConnectionsCoordinator {
     /// now advises it. The wait ends ``startPathWait`` after the engine
     /// began to look, and at once when the advice turns regular for another
     /// reason or the bundle finds the path unfit (``rulesOutThePath(_:)``).
+    /// A search that met such a finding earlier is not waited on at all.
     /// Cancelling the caller's task ends it with that error.
     ///
     /// Nothing is waited for with the app in the background, where the

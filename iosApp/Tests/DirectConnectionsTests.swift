@@ -2580,19 +2580,58 @@ final class DirectConnectionsStartTests: XCTestCase {
 
     /// The status stream keeps only the newest status, so a stop and the
     /// start after it can arrive as one. An engine seen active and then
-    /// starting has begun a new search, with its whole time.
+    /// starting has begun a new search, with its whole time. When the old
+    /// one stopped is not known, so however long ago it began it leaves no
+    /// finding.
     func testAnEngineSeenStartingAgainHasBegunANewSearch() async {
         await lookForThePath()
-        engine.publish(status(3, reason: "path_unconfirmed", engine: "active"))
-        await settled({ self.coordinator.status?.generation == 3 }, "the status is read")
-        clock.advance(.seconds(5))
-        engine.publish(status(4, reason: "path_unconfirmed"))
-        await settled({ self.coordinator.status?.generation == 4 }, "the status is read")
-        clock.advance(.seconds(1))
+        for (generation, away) in [(3, Duration.seconds(5)), (5, .seconds(70))] {
+            engine.publish(status(generation, reason: "path_unconfirmed", engine: "active"))
+            await settled({ self.coordinator.status?.generation == Int64(generation) }, "the status is read")
+            clock.advance(away)
+            engine.publish(status(generation + 1, reason: "path_unconfirmed"))
+            await settled({ self.coordinator.status?.generation == Int64(generation + 1) }, "the status is read")
+            clock.advance(.seconds(1))
 
-        let began = clock.now
-        _ = await coordinator.transportAdvice(.advised)
-        XCTAssertEqual(clock.now - began, .seconds(7))
+            let began = clock.now
+            engine.advice = regularAdvice()
+            onNap = { [unowned self] in
+                // The path comes up when the new search has had its time but for a tenth of a second.
+                guard self.clock.now - began == .milliseconds(6900) else { return }
+                self.engine.advice = directAdvice
+                self.engine.raise(directStatus(100 + generation))
+            }
+            let advice = await coordinator.transportAdvice(.advised)
+            XCTAssertEqual(advice, .transport(.direct), "\(away)")
+            XCTAssertEqual(clock.now - began, .milliseconds(6900), "\(away)")
+            onNap = nil
+        }
+    }
+
+    /// While the bundle holds a path unfit the engine may have the path
+    /// all along, as after a server's 421. An engine that stops then has
+    /// not looked and found nothing, and the next start has its wait.
+    func testAStopWhileThePathIsHeldUnfitLeavesNoFinding() async {
+        await lookForThePath()
+        engine.publish(directStatus(3))
+        engine.publish(status(4, reason: "direct_unavailable", engine: "active", facts: ["direct_unavailable"],
+                              path: "direct"))
+        await settled({ self.coordinator.status?.generation == 4 }, "the status is read")
+        clock.advance(.seconds(30))
+        engine.publish(status(5, reason: "direct_unavailable", engine: "off", facts: ["direct_unavailable"]))
+        await settled({ self.coordinator.status?.generation == 5 }, "the status is read")
+        clock.advance(.seconds(150))
+        engine.publish(status(6, reason: "path_unconfirmed"))
+        await settled({ self.coordinator.status?.generation == 6 }, "the status is read")
+
+        onNap = { [unowned self] in
+            guard self.naps == 3 else { return }
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(7))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(naps, 3)
     }
 
     // MARK: Leaving Direct only
@@ -2731,7 +2770,7 @@ final class DirectConnectionsStartTests: XCTestCase {
         await directOnly(directOnlyStatus(6, path: "regular", facts: ["direct_unavailable"], actions: [stopAction()]))
         clock.advance(.seconds(3))
         await directOnly(directOnlyStatus(7, path: "regular", engine: "off", facts: ["direct_unavailable"]))
-        clock.sleepThrough(.seconds(52))
+        clock.advance(.seconds(52))
         await directOnly(directOnlyStatus(8, path: "regular", facts: ["direct_unavailable"]))
         clock.advance(.seconds(5))
         await directOnly(directOnlyStatus(9, path: "regular"))
@@ -2753,7 +2792,7 @@ final class DirectConnectionsStartTests: XCTestCase {
         await directOnly(directOnlyStatus(6, path: "regular", facts: ["direct_unavailable"], actions: [stopAction()]))
         clock.advance(.seconds(3))
         await directOnly(directOnlyStatus(7, path: "regular", engine: "off", facts: ["direct_unavailable"]))
-        clock.sleepThrough(.seconds(70))
+        clock.advance(.seconds(70))
         await directOnly(directOnlyStatus(8, path: "regular"))
         clock.advance(.seconds(6))
 
@@ -2770,9 +2809,9 @@ final class DirectConnectionsStartTests: XCTestCase {
         await searchOnDirectOnly(3)
         clock.advance(.seconds(10))
         server.holdsEnrollments = true
-        await directOnly(directOnlyStatus(5, path: "regular",
-                                          actions: [enrollAction(id: "a-3", enrollID: "e-3", path: "direct_only")]))
-        await directOnly(directOnlyStatus(6, path: "regular", engine: "off"))
+        let asks = [enrollAction(id: "a-3", enrollID: "e-3", path: "direct_only")]
+        await directOnly(directOnlyStatus(5, path: "regular", actions: asks))
+        await directOnly(directOnlyStatus(6, path: "regular", engine: "off", actions: asks))
 
         await leaveDirectOnly(7, engine: "off")
         onNap = { [unowned self] in
