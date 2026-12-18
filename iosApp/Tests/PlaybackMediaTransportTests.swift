@@ -357,6 +357,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
         model.installPlayingProtocolV3(
             watchDetail: try watchDetail(), prepared: prepared, owner: owner, localRoute: localRoute)
         model.adoptBufferingPlan(prepared, sessionId: "session", activeQualityId: "auto")
+        // This fixture skips the first frame that normally clears the loading indicator.
+        model.isLoading = false
     }
 
     /// The device is set to Direct only while a plan from the saved address
