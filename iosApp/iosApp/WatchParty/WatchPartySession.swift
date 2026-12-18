@@ -34,6 +34,7 @@ final class WatchPartySession {
     @ObservationIgnored private var seenActivity: [String] = []
     @ObservationIgnored private var activityTask: Task<Void, Never>?
     @ObservationIgnored private var startNotice = WatchPartyStartNotice()
+    @ObservationIgnored private var failureNotice = WatchPartyPlaybackFailureNotice()
     var hasUpgrades: Bool { capabilities?.partyUpgrades == true }
     func secondsRemaining(_ advance: WatchPartyUpNext, at date: Date) -> Int {
         advance.secondsRemaining(serverNow: date.addingTimeInterval(serverOffset))
@@ -685,6 +686,7 @@ final class WatchPartySession {
         adapter.onSnapshot = { [weak self, weak adapter] _ in
             guard let self, self.adapter === adapter else { return }
             self.applyPendingCommand()
+            if let adapter { self.withdrawFailureNoticeIfPlaying(adapter.snapshot) }
             if let adapter, !adapter.awaitsFirstFrame, self.room?.upNext == nil {
                 self.countdown = nil
                 self.notifyStartedIfNeeded(adapter)
@@ -1475,8 +1477,19 @@ final class WatchPartySession {
         }
     }
 
+    /// The room stops saying why a title cannot play once the player plays
+    /// it (``WatchPartyPlaybackFailureNotice``).
+    private func withdrawFailureNoticeIfPlaying(_ snapshot: WatchPartyPlaybackSnapshot) {
+        guard let session = snapshot.sessionId, snapshot.isReady, snapshot.isPlaying,
+              !snapshot.isBuffering, !snapshot.isSeeking, !snapshot.isEnded,
+              failureNotice.playing(session: session, showing: errorMessage) else { return }
+        errorMessage = nil
+    }
+
     private func handlePlaybackFailure(reason: String?, message: String, context: WatchPartyPlaybackContext) {
-        errorMessage = selectedItemUnavailable ? AppLanguage.string(.watchPartyErrorTitleUnavailable) : message
+        let shown = selectedItemUnavailable ? AppLanguage.string(.watchPartyErrorTitleUnavailable) : message
+        errorMessage = shown
+        failureNotice.failed(shown, session: adapter?.snapshot.sessionId)
         guard supportsFallback, let reason, let fallback = WatchPartySourceFallbackReason(rawValue: reason),
               let auth, let room, room.selectionRevision == context.selectionRevision else { return }
         let owner = engagement

@@ -25,6 +25,36 @@ final class WatchPartyStateTests: XCTestCase {
             contentId: "movie:123", contentType: "movie", title: "Movie", voteCount: count, votedByMe: voted, createdAt: now)
     }
 
+    /// A Direct only device with no direct path is stopped before its play
+    /// has a session, and the room says so. Once the viewer has switched to
+    /// Automatic and the title plays, the room stops saying it.
+    func testAPlaybackFailureNoticeGoesWhenThePlayStartsAfterAll() {
+        var notice = WatchPartyPlaybackFailureNotice()
+        notice.failed("Direct unavailable", session: nil)
+        XCTAssertTrue(notice.playing(session: "s-1", showing: "Direct unavailable"))
+        XCTAssertFalse(notice.playing(session: "s-2", showing: "Direct unavailable"), "it is withdrawn once")
+    }
+
+    /// The session that failed says nothing by still being reported. The
+    /// next one, as after a reconnect, shows that the title plays.
+    func testAPlaybackFailureNoticeStandsWhileOnlyTheFailedSessionIsReported() {
+        var notice = WatchPartyPlaybackFailureNotice()
+        notice.failed("The stream stopped", session: "s-1")
+        XCTAssertFalse(notice.playing(session: "s-1", showing: "The stream stopped"))
+        XCTAssertTrue(notice.playing(session: "s-2", showing: "The stream stopped"))
+    }
+
+    /// What the room has said since is not the failure's to withdraw.
+    func testAPlaybackFailureNoticeLeavesALaterMessageAlone() {
+        var notice = WatchPartyPlaybackFailureNotice()
+        notice.failed("Direct unavailable", session: nil)
+        XCTAssertFalse(notice.playing(session: "s-1", showing: "The party ended"))
+        XCTAssertFalse(notice.playing(session: "s-2", showing: "Direct unavailable"), "and the failure is done with")
+
+        var none = WatchPartyPlaybackFailureNotice()
+        XCTAssertFalse(none.playing(session: "s-1", showing: "Direct unavailable"), "no failure, nothing to withdraw")
+    }
+
     func testPreparationStartRetriesFailureAndReconnectWithoutDuplicatingFrames() throws {
         var notice = WatchPartyStartNotice()
         let first = UUID(), replacement = UUID()
@@ -633,6 +663,57 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertFalse(entered)
         XCTAssertTrue(stub.requests.allSatisfy { $0.method == "GET" })
         XCTAssertFalse(session.isEngaged)
+    }
+
+    /// A playback failure says why in the room. When the player plays the
+    /// title after all, as after Switch to Automatic on a Direct only
+    /// device, the room stops saying it.
+    @MainActor
+    func testTheRoomWithdrawsAPlaybackFailureOnceTheTitlePlays() async throws {
+        let handler = StubURLProtocol.Handler()
+        let socketGate = StubURLProtocol.Gate()
+        let caps = sessionCapabilities
+        handler.route(StubURLProtocol.pathSuffix("/capabilities")) { _ in .json(caps) }
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.dateEncodingStrategy = .iso8601
+        let receipt = String(decoding: try encoder.encode(WatchPartyRoomResponse(room: room(), roomAccessToken: "room-proof")), as: UTF8.self)
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in
+            await socketGate.wait()
+            return .status(503)
+        }
+        // The selected title's details are optional to the room.
+        handler.route({ $0.path.contains("/catalog/") }) { _ in .status(500) }
+        let session = try await sessionClient(urlSession: handler.makeSession())
+        defer { session.leave() }
+        let entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        let context = try XCTUnwrap(session.playbackContext)
+        let player = PlayerViewModel()
+        let adapter = WatchPartyPlaybackAdapter(player: player)
+        defer { adapter.stop() }
+        adapter.prepare(context)
+        session.bind(adapter, context: context)
+
+        adapter.onFailure?(nil, "Direct unavailable")
+        XCTAssertEqual(session.errorMessage, "Direct unavailable")
+        var snapshot = WatchPartyPlaybackSnapshot()
+        snapshot.fileId = context.fileId
+        snapshot.sessionId = "session-one"
+        snapshot.sourceTime = 100
+        snapshot.isReady = true
+        snapshot.isBuffering = true
+        adapter.update(snapshot)
+        XCTAssertEqual(session.errorMessage, "Direct unavailable", "a session that only buffers plays nothing yet")
+
+        snapshot.isBuffering = false
+        snapshot.isPlaying = true
+        adapter.update(snapshot)
+        XCTAssertNil(session.errorMessage)
+        session.leave()
+        await socketGate.open()
     }
 
     @MainActor

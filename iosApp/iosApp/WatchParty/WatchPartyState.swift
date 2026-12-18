@@ -53,6 +53,36 @@ struct WatchPartyStartNotice {
     }
 }
 
+/// What a playback failure said in the room, until the play it stopped is
+/// running after all: the viewer took the player's own way out, as Switch
+/// to Automatic on a Direct only device, or the room fell back to another
+/// file. The room would otherwise go on saying why a playing title cannot
+/// play.
+struct WatchPartyPlaybackFailureNotice {
+    private struct Failure {
+        let message: String
+        /// The playback session that failed, or nil when the play never
+        /// got one.
+        let session: String?
+    }
+
+    private var failure: Failure?
+
+    mutating func failed(_ message: String, session: String?) {
+        failure = Failure(message: message, session: session)
+    }
+
+    /// The player is playing `session`. Returns whether `shown`, what the
+    /// room says now, is the failure's own message and is to be withdrawn.
+    /// The session that failed says nothing by still being reported, and a
+    /// message that came since is not the failure's to withdraw.
+    mutating func playing(session: String, showing shown: String?) -> Bool {
+        guard let failure, failure.session != session else { return false }
+        self.failure = nil
+        return shown == failure.message
+    }
+}
+
 struct WatchPartyCommandState {
     private(set) var pending: WatchPartyTransportCommand?
     private(set) var completed: WatchPartyTransportCommand?
