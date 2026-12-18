@@ -269,6 +269,9 @@ final class WatchPartySession {
             votes = WatchPartyVotes()
             selectedItem = nil
             selectedItemUnavailable = false
+            // A failure belongs to the room it happened in, however that
+            // room was left.
+            failureNotice = WatchPartyPlaybackFailureNotice()
             picker = nil
             wasReplaced = false
             roomToken = response.roomAccessToken
@@ -294,7 +297,6 @@ final class WatchPartySession {
         adapter?.stop()
         adapter = nil
         commands = WatchPartyCommandState()
-        failureNotice = WatchPartyPlaybackFailureNotice()
         state = WatchPartyRoomState()
         votes = WatchPartyVotes()
         selectedItem = nil
@@ -414,7 +416,6 @@ final class WatchPartySession {
         adapter = nil
         playbackContext = nil
         commands = WatchPartyCommandState()
-        failureNotice = WatchPartyPlaybackFailureNotice()
         connection = .ended
         errorMessage = message
         roomToken = ""

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 @testable import Silo
 
@@ -713,6 +714,75 @@ final class WatchPartyStateTests: XCTestCase {
         snapshot.isPlaying = true
         adapter.update(snapshot)
         XCTAssertNil(session.errorMessage)
+        session.leave()
+        await socketGate.open()
+    }
+
+    /// A playback failure belongs to the room it happened in. In the next
+    /// room the same words, shown for another reason, are not withdrawn by
+    /// a title that plays.
+    @MainActor
+    func testAPlaybackFailureIsForgottenWithItsRoom() async throws {
+        let handler = StubURLProtocol.Handler()
+        let socketGate = StubURLProtocol.Gate()
+        let caps = sessionCapabilities
+        let supportIsDown = OSAllocatedUnfairLock(initialState: false)
+        handler.route(StubURLProtocol.pathSuffix("/capabilities")) { _ in
+            if supportIsDown.withLock({ $0 }) { throw URLError(.notConnectedToInternet) }
+            return .json(caps)
+        }
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.dateEncodingStrategy = .iso8601
+        let receipt = String(decoding: try encoder.encode(WatchPartyRoomResponse(room: room(), roomAccessToken: "room-proof")), as: UTF8.self)
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in
+            await socketGate.wait()
+            return .status(503)
+        }
+        handler.route({ $0.path.contains("/catalog/") }) { _ in .status(500) }
+        let session = try await sessionClient(urlSession: handler.makeSession())
+        defer { session.leave() }
+
+        // What the room says when its support check fails, to use as the
+        // failure's words.
+        supportIsDown.withLock { $0 = true }
+        await session.refreshCapabilities()
+        let words = try XCTUnwrap(session.errorMessage)
+        supportIsDown.withLock { $0 = false }
+
+        var entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        var context = try XCTUnwrap(session.playbackContext)
+        let player = PlayerViewModel()
+        let first = WatchPartyPlaybackAdapter(player: player)
+        defer { first.stop() }
+        first.prepare(context)
+        session.bind(first, context: context)
+        first.onFailure?(nil, words)
+        XCTAssertEqual(session.errorMessage, words)
+        session.leave()
+
+        entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        context = try XCTUnwrap(session.playbackContext)
+        let second = WatchPartyPlaybackAdapter(player: player)
+        defer { second.stop() }
+        second.prepare(context)
+        session.bind(second, context: context)
+        supportIsDown.withLock { $0 = true }
+        await session.refreshCapabilities()
+        XCTAssertEqual(session.errorMessage, words, "the same words, for another reason")
+
+        var snapshot = WatchPartyPlaybackSnapshot()
+        snapshot.fileId = context.fileId
+        snapshot.sessionId = "session-two"
+        snapshot.sourceTime = 100
+        snapshot.isReady = true
+        snapshot.isPlaying = true
+        second.update(snapshot)
+        XCTAssertEqual(session.errorMessage, words)
         session.leave()
         await socketGate.open()
     }
