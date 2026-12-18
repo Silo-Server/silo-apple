@@ -186,14 +186,16 @@ Silo Media L.L.C. and contributors. Its Swift package carries
 `4245db2a9ac7b8da4e2631b9e569c9b18c9aee4d`; the tagged commit adds only the
 root `Package.swift`.
 
-The library links the Go runtime and 26 Go modules, among them its engine
+The library links the Go runtime and Go modules, among them its engine
 `github.com/darthShadow/shunpike` v0.2.2 and patched forks of quic-go and
-Tailscale. Each is under a BSD, MIT, ISC or Apache-2.0 license; none asks for
-its source to be offered. Their license and notice texts are bundled as the
-release ships them.
+Tailscale. The release's notices list 26 modules for its Apple and Android
+libraries together. Each is under a BSD, MIT, ISC or Apache-2.0 license; none
+asks for its source to be offered. Their license and notice texts are bundled
+as the release ships them.
 
 - Exact source and rebuild script (`scripts/build-xcframework.sh`; `go.mod`
-  and `go.sum` pin every module by version and checksum):
+  and `go.sum` pin every module by version and checksum, and name Go 1.27.5 as
+  the least toolchain):
   <https://github.com/Silo-Server/silo-direct/tree/59da316819d69d5604f9aa3537d8e168a5d11d9d>
 - Bundled texts: `SiloDirect-BSD-3-Clause.txt`,
   `SiloDirect-Third-Party-Notices.txt`

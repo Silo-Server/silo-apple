@@ -65,7 +65,6 @@ playback setting also lets guests seek and skip intros and recaps.
 
 - Xcode 26+
 - `xcodegen`
-- Go, to build the Silo Direct bundle (see Build)
 - Ruby 3.2 with Bundler for release automation
 - A running Silo server for local auth, browsing, and playback validation
 
