@@ -5301,19 +5301,22 @@ class PlayerViewModel {
                     delivery: v3.plan.delivery,
                     hasVideo: v3.plan.effectiveRecipe.videoCodec != nil
                 )
+            let directOnly = streamRequest.capturedAuth.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
             // The media takes the local route only where each request's
             // credentials are refreshed and scoped to the origin it is on (the
             // authorization below), which is also what lets the engine reach a
-            // pinned origin. A Watch Party stays on the saved address, which it
-            // can always remount from.
-            let streamRequest = takesLocalRoute && resolvesRequestCredentials && !isWatchPartyPlayback
+            // pinned origin. A Watch Party stays on the saved address unless
+            // the device is set to Direct only.
+            let streamRequest = PlaybackTransportChoice.streamTakesLocalRoute(
+                offered: takesLocalRoute, credentialsPerRequest: resolvesRequestCredentials,
+                watchParty: isWatchPartyPlayback, directOnly: directOnly)
                 ? streamRequest.routed(over: LocalRoute.active)
                 : streamRequest
             // A Direct-only device plays a regular plan only over its Local
-            // route (contract v1, step 7.5). This is the load that would
-            // fetch it from the saved address instead.
-            let directOnly = streamRequest.capturedAuth.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
-            if !streamRequest.isGateway, streamRequest.localRoute == nil, directOnly {
+            // route (contract v1, step 7.5).
+            if DirectOnlyUnavailable.refuses(
+                gatewayPlan: streamRequest.isGateway, onLocalRoute: streamRequest.localRoute != nil,
+                directOnly: directOnly) {
                 throw DirectOnlyUnavailable()
             }
             streamLocalRoute = streamRequest.localRoute
@@ -7058,18 +7061,18 @@ class PlayerViewModel {
                     // running probe stops so it cannot slow the start.
                     // Only a reading of the server this start goes to (a TV
                     // can start for another one), taken over the route its
-                    // media takes: a Watch Party's media keeps the saved
-                    // address.
+                    // media takes: an Automatic device's Watch Party keeps
+                    // the saved address.
                     let startServerId = await TokenStore.shared.captureOrdinaryRequestAuth()?.account.serverId
                     probeEstimateKbps = BandwidthProbeScheduler.shared.freshEstimateKbps(
                         forServer: startServerId,
-                        overLocalRoute: !self.isWatchPartyPlayback && startServerId != nil
+                        overLocalRoute: !self.isRegularOnlyParty && startServerId != nil
                             && LocalRoute.active?.serverID == startServerId
                     )
                     BandwidthProbeScheduler.shared.playbackStarting(by: self)
-                    // A Watch Party's media stays on the regular path, so it
-                    // reports no play.
-                    if origin.isCommittedPlay, !self.isWatchPartyPlayback {
+                    // An Automatic device's Watch Party stays on the regular
+                    // path, so it reports no play.
+                    if origin.isCommittedPlay, !self.isRegularOnlyParty {
                         DirectConnections.shared.notePlayCommitted()
                     }
                     prepared = try await self.runStartSession(
@@ -7782,6 +7785,14 @@ class PlayerViewModel {
     /// at once.
     @discardableResult
     private func beginReconnect(position: Double, resume: Bool, freshBudget: Bool = false) -> Bool {
+        if !isDisposed, isWatchPartyPlayback, let streamLocalRoute {
+            // A Watch Party has no reconnect: the caller's recovery replans
+            // or loads again. The route its stream lost is reported all the
+            // same, as below, so that recovery is not advised back onto it.
+            // Only a Direct-only member's party is ever on the route, and it
+            // is then asked afresh: the direct path, or the stop.
+            LocalRouteController.reportFailure(of: streamLocalRoute)
+        }
         guard !isDisposed,
               !isWatchPartyPlayback,
               offlinePlaybackContext == nil,
@@ -11057,6 +11068,13 @@ class PlayerViewModel {
         AetherLoadSpec.ValidationError.invalidStreamURL(route?.usesGateway == true ? "" : session.streamUrl)
     }
 
+    /// A Watch Party on an Automatic device: its media stays on the regular
+    /// path and on the saved address. A Direct-only device's party plays as
+    /// its other plays do.
+    private var isRegularOnlyParty: Bool {
+        isWatchPartyPlayback && DirectConnections.shared.connectionPath != .directOnly
+    }
+
     /// The transport a start, or a replan the viewer asked for, may take
     /// (``PlaybackTransportChoice/forStart(watchParty:airPlayRoute:directOnly:)``).
     private var mediaTransportChoice: PlaybackTransportChoice {
@@ -11148,8 +11166,12 @@ class PlayerViewModel {
             // Whatever is loading for the plan stops with it.
             streamLoadGeneration &+= 1
             progressTask?.cancel()
+            // A party's room says why this member stopped, as it does for a
+            // stop at the start, and sees that it no longer plays.
+            watchPartyAdapter?.onFailure?(nil, DirectOnlyUnavailable().localizedDescription)
             finalizeTerminalPlaybackError(
                 Self.diagnosticMessage(for: DirectOnlyUnavailable()), offersAutomatic: true)
+            publishWatchPartySnapshot()
             return true
         }
     }
@@ -13023,7 +13045,7 @@ extension PlayerViewModel {
             sessionId: sessionId,
             usesRelayHLS: aetherPlaybackController.activeSpec?.options.nativeRemoteHLS == true,
             recoveryScope: BandwidthProbeScheduler.shared.recoveryScope(
-                overLocalRoute: isWatchPartyPlayback ? false : streamLocalRoute != nil
+                overLocalRoute: streamLocalRoute != nil
             )
         )
         if v3.plan.bandwidthLimit != nil {

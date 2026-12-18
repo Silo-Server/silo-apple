@@ -1494,6 +1494,63 @@ extension DirectConnectionsTests {
         XCTAssertFalse(engines[0].calls.contains("transport"))
     }
 
+    // MARK: A Watch Party
+
+    /// What a party's player asks for with the Connection path the test
+    /// has stored, worked out as the player does.
+    private var partyStart: PlaybackTransportChoice {
+        .forStart(watchParty: true, airPlayRoute: false, directOnly: storedPath == .directOnly)
+    }
+
+    /// A party on a Direct-only device starts as any play of that device
+    /// does: over the direct path when there is one.
+    func testADirectOnlyDevicesPartyStartsOverTheDirectPath() async {
+        storedPath = .directOnly
+        engineAdvice = directAdvice
+        await direct.refresh(reason: "session_hydrate")
+        let advice = await direct.transportAdvice(for: auth(), choice: partyStart)
+        XCTAssertEqual(advice, .transport(.direct))
+        XCTAssertEqual(engines[0].calls.last, "transport", "the client is asked, as for its other starts")
+    }
+
+    /// With no direct path and no Local route it is told to stop, and a
+    /// stop sends no start (`PlaybackSessionTransportTests`).
+    func testADirectOnlyDevicesPartyStartWithNoPathIsToldToStop() async {
+        storedPath = .directOnly
+        engineAdvice = #"{"media_transport":"regular","reason":"direct_unavailable","stop":true}"#
+        await direct.refresh(reason: "session_hydrate")
+        let advice = await direct.transportAdvice(for: auth(), choice: partyStart)
+        XCTAssertEqual(advice, .stop)
+    }
+
+    /// On the Local route the bundle advises the regular path (Silo rule
+    /// 4): the start names no direct transport and is not stopped. The
+    /// party's stream then takes the route, where a regular plan plays.
+    func testADirectOnlyDevicesPartyOnTheLocalRoutePlaysARegularPlanThere() async {
+        storedPath = .directOnly
+        engineAdvice = regularAdvice("local_route")
+        await direct.refresh(reason: "session_hydrate")
+        localRoute = true
+        let advice = await direct.transportAdvice(for: auth(), choice: partyStart)
+        XCTAssertEqual(advice, .unspecified, "planned as regular")
+        XCTAssertEqual(Array(engines[0].calls.suffix(2)), ["local true", "transport"])
+        XCTAssertTrue(PlaybackTransportChoice.streamTakesLocalRoute(
+            offered: true, credentialsPerRequest: true, watchParty: true, directOnly: true))
+        XCTAssertFalse(DirectOnlyUnavailable.refuses(gatewayPlan: false, onLocalRoute: true, directOnly: true))
+    }
+
+    /// An Automatic device's party is as it was: the regular path, named
+    /// without asking the client, whatever path is up.
+    func testAnAutomaticDevicesPartyAsksNoClient() async {
+        engineAdvice = directAdvice
+        await direct.refresh(reason: "session_hydrate")
+        XCTAssertEqual(partyStart, .fixed(.regular))
+        let advice = await direct.transportAdvice(for: auth(), choice: partyStart)
+        XCTAssertNotEqual(advice, .transport(.direct))
+        XCTAssertNotEqual(advice, .stop)
+        XCTAssertFalse(engines[0].calls.contains("transport"))
+    }
+
     func testThePathStoreKeepsOneChoicePerSavedAccount() throws {
         let name = "DirectConnectionPathStoreTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -1689,6 +1746,36 @@ final class DirectConnectionsPlanTests: XCTestCase {
         let actioned = await coordinator.transportAdvice(regular, onlyDirect: true)
         XCTAssertEqual(actioned, .transport(.regular))
         XCTAssertEqual(engine.calls.filter { $0 == "transport" }.count, asked)
+    }
+
+    // MARK: A Watch Party on a Direct-only device
+
+    /// A room's seek, a resync or a recovery replans a party member that
+    /// plays over the direct path onto the direct path again, and a track
+    /// or quality the viewer picks is asked afresh. None names the regular
+    /// path outright, which would stop the member at the first one.
+    func testADirectOnlyPartyMembersReplansStayOnTheDirectPath() async {
+        await enroll()
+        await coordinator.setConnectionPath(.directOnly)
+        engine.advice = directAdvice
+        let partyStart = PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: true)
+
+        XCTAssertNil(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: true, start: partyStart))
+        // A replan with no transport of its own is sent as the playing
+        // plan's recovery.
+        let own = await coordinator.transportAdvice(.recovery(planID: "plan-1", current: .direct), onlyDirect: true)
+        XCTAssertEqual(own, .transport(.direct))
+
+        let asked = PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: true, start: partyStart)
+        XCTAssertEqual(asked, .advisedNow)
+        let viewers = await coordinator.transportAdvice(.advisedNow, onlyDirect: true)
+        XCTAssertEqual(viewers, .transport(.direct))
+
+        // The path went: the viewer's replan stops the member, as outside a
+        // party, and so does the room's once the client lists the stop.
+        engine.advice = #"{"media_transport":"regular","reason":"direct_unavailable","stop":true}"#
+        let withoutAPath = await coordinator.transportAdvice(.advisedNow, onlyDirect: true)
+        XCTAssertEqual(withoutAPath, .stop)
     }
 
     /// Two tasks tell the engine of the Local route, and the first one's
