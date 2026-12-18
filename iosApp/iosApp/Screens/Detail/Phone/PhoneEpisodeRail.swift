@@ -485,7 +485,7 @@ enum PhoneEpisodeRailLayout {
     }
 }
 
-private struct PhoneEpisodeCard: View {
+struct PhoneEpisodeCard: View {
     #if os(iOS)
     @Environment(\.metadataSeries) private var metadataSeries
     @Environment(\.browseLibraryId) private var metadataLibrary
@@ -816,8 +816,17 @@ private struct PhoneEpisodeCard: View {
                 Color.black.opacity(0.32)
                     .frame(width: cardWidth, height: stillHeight)
                     .overlay(alignment: .topTrailing) {
-                        watchedBadge.padding(8)
+                        CardWatchStatus(
+                            played: true,
+                            episodesLeft: nil,
+                            metrics: WatchStatusMetrics(
+                                artwork: CGSize(width: cardWidth, height: stillHeight),
+                                variant: .wide,
+                                dynamicTypeSize: dynamicTypeSize
+                            )
+                        )
                     }
+                    .environment(\.layoutDirection, .leftToRight)
             }
 
             if let progress = progressFraction {
@@ -839,18 +848,6 @@ private struct PhoneEpisodeCard: View {
 
     private var borderWidth: CGFloat {
         isCurrent ? 2 : 0
-    }
-
-    private var watchedBadge: some View {
-        ZStack {
-            Circle()
-                .fill(Color.white)
-                .frame(width: 22, height: 22)
-                .shadow(color: .black.opacity(0.3), radius: 2)
-            Image(systemName: "checkmark")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundColor(.black)
-        }
     }
 
     private var progressFraction: Double? {
