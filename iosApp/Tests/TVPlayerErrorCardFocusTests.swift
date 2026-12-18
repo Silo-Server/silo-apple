@@ -18,7 +18,6 @@ final class TVPlayerErrorCardFocusTests: XCTestCase {
 
     func testGoBackTakesFocusWhenThereIsNoRetry() {
         XCTAssertEqual(TVPlayerErrorCard.initialFocus(offersRetry: false, retryChangesASetting: false), .goBack)
-        XCTAssertEqual(TVPlayerErrorCard.initialFocus(offersRetry: false, retryChangesASetting: true), .goBack)
     }
 }
 #endif

@@ -1053,6 +1053,10 @@ struct PlayerView: View {
             onRetry: { viewModel.retry() },
             onGoBack: { dismissPlayer() }
         )
+        // A card whose Retry comes to change a setting while it is on screen
+        // is another card: it mounts anew and takes its own first focus, so
+        // the button under the viewer's finger is never renamed in place.
+        .id(viewModel.errorOffersAutomatic)
         #else
         VStack(spacing: 16) {
             Image(systemName: "exclamationmark.triangle.fill")
