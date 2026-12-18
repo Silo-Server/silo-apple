@@ -1326,22 +1326,31 @@ actor PlaybackSessionBridge {
     }
 
     /// Whether a recovery's answer is a plan that already failed. A recovery
-    /// that leaves the direct path for the regular one is the exception: the
-    /// path failed, not the recipe, so the server keeps the plan that was
-    /// playing eligible and may send it again on the regular path
-    /// (`docs/direct-connections-api.md` in silo-server, client rule 9).
+    /// that moves the media between the direct path and the regular one is
+    /// the exception: the path failed, not the recipe, so the server keeps
+    /// the plan that was playing eligible and may send it again on the other
+    /// path (`docs/direct-connections-api.md` in silo-server, Media
+    /// Transport and client rule 9).
     static func isReplanLoop(
-        _ nextKey: String, attemptedKeys: [String], failedKey: String, leavesDirectPath: Bool
+        _ nextKey: String, attemptedKeys: [String], failedKey: String, movesPath: Bool
     ) -> Bool {
-        if leavesDirectPath, nextKey == failedKey { return false }
+        if movesPath, nextKey == failedKey { return false }
         return attemptedKeys.contains(nextKey)
     }
 
-    /// Whether a recovery of a plan that played on `failed` and names
-    /// `requested` leaves the direct path. A request that names no transport
-    /// is planned as regular.
-    static func leavesDirectPath(failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?) -> Bool {
-        failed == .direct && requested != .direct
+    /// Whether a recovery of a plan that played on `failed`, which names
+    /// `requested` and is answered with a plan on `answered`, moves the media
+    /// to the other path. A request that names no transport is planned as
+    /// regular. Onto the direct path the answer decides: the server may
+    /// serve a recovery that asked for that path on the regular one, and has
+    /// then excluded the recipe that failed there.
+    static func movesPath(
+        failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?, answered: PlaybackMediaTransport
+    ) -> Bool {
+        switch failed {
+        case .direct: requested != .direct
+        case .regular: requested == .direct && answered == .direct
+        }
     }
 
     /// The plan to play for a decision, and its route. The Direct
@@ -2130,8 +2139,9 @@ actor PlaybackSessionBridge {
             let nextKey = serverPlan.planAttemptKey
             guard isSeekReanchor || !Self.isReplanLoop(
                 nextKey, attemptedKeys: attemptedKeys, failedKey: active.planAttemptKey,
-                leavesDirectPath: !invalidatesIntent && Self.leavesDirectPath(
-                    failed: active.plan.transport, requested: transport.mediaTransport)
+                movesPath: !invalidatesIntent && Self.movesPath(
+                    failed: active.plan.transport, requested: transport.mediaTransport,
+                    answered: serverPlan.transport)
             ) else {
                 throw await failReplan(
                     active: active,

@@ -170,39 +170,46 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertEqual(PlaybackGatewayURL.tokens(inPlan: Data(#"{"stream":{"url":"/api/v2/stream/s"}}"#.utf8)), [])
     }
 
-    // MARK: Leaving the direct path
+    // MARK: Moving between the direct path and the regular one
 
     /// The server keeps the plan that was playing eligible when a recovery
-    /// leaves the direct path: the same recipe on the regular path is not a
+    /// moves the media to the other path: the same recipe there is not a
     /// loop. Every other repeat still is.
-    func testTheSamePlanOnTheRegularPathIsNotALoop() {
+    func testTheSamePlanOnTheOtherPathIsNotALoop() {
         let attempted = ["key-old", "key-failed"]
         XCTAssertFalse(PlaybackSessionBridge.isReplanLoop(
-            "key-failed", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: true))
+            "key-failed", attemptedKeys: attempted, failedKey: "key-failed", movesPath: true))
         XCTAssertTrue(PlaybackSessionBridge.isReplanLoop(
-            "key-failed", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: false))
+            "key-failed", attemptedKeys: attempted, failedKey: "key-failed", movesPath: false))
         XCTAssertTrue(PlaybackSessionBridge.isReplanLoop(
-            "key-old", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: true),
+            "key-old", attemptedKeys: attempted, failedKey: "key-failed", movesPath: true),
                       "an earlier failed plan stays excluded")
         XCTAssertFalse(PlaybackSessionBridge.isReplanLoop(
-            "key-new", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: false))
+            "key-new", attemptedKeys: attempted, failedKey: "key-failed", movesPath: false))
     }
 
     /// The server answers a replan that changes only the transport under
     /// the failed plan's own `plan_attempt_key`: the key carries no
-    /// transport. The fallback plan is taken; the same key from a recovery
-    /// that stays where it was is still a loop.
-    func testTheFallbackPlanComesBackUnderTheFailedPlansKey() {
-        func isLoop(failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?) -> Bool {
+    /// transport. The plan on the other path is taken; the same key from a
+    /// recovery that stays where it was is still a loop. So is one that
+    /// asked for the direct path and was answered on the regular one, where
+    /// the plan failed.
+    func testThePlanOnTheOtherPathComesBackUnderTheFailedPlansKey() {
+        func isLoop(
+            failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?, answered: PlaybackMediaTransport
+        ) -> Bool {
             PlaybackSessionBridge.isReplanLoop(
                 "key", attemptedKeys: ["key"], failedKey: "key",
-                leavesDirectPath: PlaybackSessionBridge.leavesDirectPath(failed: failed, requested: requested))
+                movesPath: PlaybackSessionBridge.movesPath(failed: failed, requested: requested, answered: answered))
         }
-        XCTAssertFalse(isLoop(failed: .direct, requested: .regular))
-        XCTAssertFalse(isLoop(failed: .direct, requested: nil), "a request that names no transport plans as regular")
-        XCTAssertTrue(isLoop(failed: .direct, requested: .direct))
-        XCTAssertTrue(isLoop(failed: .regular, requested: .regular))
-        XCTAssertTrue(isLoop(failed: .regular, requested: .direct))
+        XCTAssertFalse(isLoop(failed: .direct, requested: .regular, answered: .regular))
+        XCTAssertFalse(isLoop(failed: .direct, requested: nil, answered: .regular),
+                       "a request that names no transport plans as regular")
+        XCTAssertTrue(isLoop(failed: .direct, requested: .direct, answered: .direct))
+        XCTAssertTrue(isLoop(failed: .regular, requested: .regular, answered: .regular))
+        XCTAssertFalse(isLoop(failed: .regular, requested: .direct, answered: .direct),
+                       "a regular plan a Direct-only device may no longer play moves onto the direct path")
+        XCTAssertTrue(isLoop(failed: .regular, requested: .direct, answered: .regular))
     }
 
     // MARK: A replan the client asks for
