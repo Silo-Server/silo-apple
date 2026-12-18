@@ -566,6 +566,51 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.reports.count, 1)
     }
 
+    /// A direct leg the server's rate limit refused says nothing about the
+    /// path. The earlier reading stays, nothing is filed or recorded for the
+    /// leg, and the scheduler keeps the wait for Settings to show.
+    func testARateLimitedDirectLegKeepsTheEarlierReadingAndFilesNothingForIt() async {
+        server.automatic = false
+        server.offersDirect = true
+        await signIn()
+        _ = await scheduler.runNow()
+        let earlier = scheduler.directReading
+        XCTAssertEqual(earlier?.kbps, 80_000)
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+
+        await advance(seconds: 60)
+        server.directResult = .rateLimited(retryAfterSeconds: 288)
+        let outcome = await scheduler.runNow()
+
+        if case .measured = outcome {} else { XCTFail("the regular path was measured, not \(outcome)") }
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 288)
+        XCTAssertFalse(scheduler.directSpeedUnavailable, "a refused test is not a missing path")
+        XCTAssertEqual(scheduler.directReading, earlier, "the earlier reading and its time")
+        XCTAssertEqual(server.reports.map(\.kbps), [115_000, 80_000, 115_000], "nothing is sent for the refused leg")
+        XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct, .regular])
+
+        // The wait belongs to the test that was refused.
+        server.directResult = .measured(
+            .init(kbps: 60_000, lowerBound: false, bytes: 30_000_000, durationMs: 4_000), receipt: "direct-receipt")
+        _ = await scheduler.runNow()
+        XCTAssertNil(scheduler.directRetryAfterSeconds)
+        XCTAssertEqual(scheduler.directReading?.kbps, 60_000)
+    }
+
+    /// With no earlier reading there is still none, and no missing path.
+    func testARateLimitedFirstDirectLegLeavesNoReading() async {
+        server.automatic = false
+        server.offersDirect = true
+        server.directResult = .rateLimited(retryAfterSeconds: 288)
+        await signIn()
+        _ = await scheduler.runNow()
+        XCTAssertNil(scheduler.directReading)
+        XCTAssertFalse(scheduler.directSpeedUnavailable)
+        XCTAssertEqual(scheduler.directRetryAfterSeconds, 288)
+        XCTAssertEqual(server.reports.count, 1)
+        XCTAssertEqual(server.recorded.map(\.path), [.regular])
+    }
+
     /// Over the Local route the direct path carries nothing and its probe is
     /// refused, so Test speed stays the one accurate test.
     func testOverTheLocalRouteTestSpeedMeasuresOnePath() async {

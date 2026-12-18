@@ -742,6 +742,11 @@ final class SettingsViewModel {
         switch await BandwidthProbeScheduler.shared.runNow() {
         case .measured:
             unsavedMeasurementAt = nil
+            // The direct leg alone was refused: the Direct line keeps its
+            // earlier reading, and this says why it did not move.
+            if let seconds = BandwidthProbeScheduler.shared.directRetryAfterSeconds {
+                setConnectionSpeedMessage(Self.tryAgainMessage(seconds: seconds), for: .seconds(seconds))
+            }
             await loadPlaybackConnection()
         case .notSaved(let measurement):
             unsavedMeasurementAt = measurement.reading.measuredAt

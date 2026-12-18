@@ -414,6 +414,10 @@ final class BandwidthProbeScheduler {
     /// The last **Test speed** on this connection found no direct path to
     /// measure. Settings says so in place of a direct speed.
     private(set) var directSpeedUnavailable = false
+    /// The server's rate limit refused the direct leg of the last **Test
+    /// speed**: the seconds it asked to wait. The path is there and
+    /// ``directReading`` stays as it was, so Settings says when to try again.
+    private(set) var directRetryAfterSeconds: Int?
 
     /// Whether other media plays, such as audio. The app sets it; video
     /// players report themselves (``playbackStarting(by:)``,
@@ -955,6 +959,7 @@ final class BandwidthProbeScheduler {
             if interruption.count != waitedFrom { return interruption.reason }
         }
         let run = Run(isTestSpeed: testSpeed)
+        if testSpeed { directRetryAfterSeconds = nil }
         inFlight = run
         isProbing = true
         let task = Task { [weak self] () -> Outcome in
@@ -1130,6 +1135,7 @@ final class BandwidthProbeScheduler {
         case .rateLimited(let seconds):
             Self.logger.notice("direct speed test rate limited: retry after \(seconds, privacy: .public) s")
             rateLimits[target.serverId] = clock.now.addingTimeInterval(TimeInterval(seconds))
+            directRetryAfterSeconds = seconds
         case .tooLittleData:
             Self.logger.notice("direct speed test measured nothing")
         case .networkError(let reason):
