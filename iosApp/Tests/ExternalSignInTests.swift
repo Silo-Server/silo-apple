@@ -390,6 +390,54 @@ final class ExternalSignInTests: XCTestCase {
         XCTAssertEqual(LoginViewModel.message(for: problem("invalid_token", 401)), "Incorrect username or password.")
     }
 
+    func testNormalizedLoginIdentifierAcceptsUsernameAndEmailAndTrimsWhitespace() {
+        XCTAssertEqual(LoginViewModel.normalizedIdentifier("laura"), "laura")
+        XCTAssertEqual(LoginViewModel.normalizedIdentifier("laura@example.com"), "laura@example.com")
+        XCTAssertEqual(LoginViewModel.normalizedIdentifier("  laura@example.com\n"), "laura@example.com")
+        XCTAssertNil(LoginViewModel.normalizedIdentifier(""))
+        XCTAssertNil(LoginViewModel.normalizedIdentifier("   "))
+        XCTAssertNil(LoginViewModel.normalizedIdentifier("\n\t "))
+    }
+
+    /// The sign-in form sends the identifier trimmed and the password as
+    /// typed. A blank identifier sends nothing and marks the field.
+    @MainActor
+    func testPasswordSignInSendsTheTrimmedIdentifierAndRefusesABlankOne() async throws {
+        let name = "ExternalSignInTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil), defaults: defaults)
+        addTeardownBlock {
+            _ = await tokens.clearTokens()
+            UserDefaults().removePersistentDomain(forName: name)
+        }
+        await tokens.switchActiveServer(serverId: "server")
+        await tokens.setServerUrl(Self.origin)
+        let http = HTTPClient(session: stub.makeSession(), tokenStore: tokens)
+        let auth = AuthService(launchPreferences: ProfileLaunchPreferences(defaults: defaults),
+            apiV2Client: APIv2Client(http: http, tokenStore: tokens, isUpdateRequired: { false }),
+            httpClient: http, tokenStore: tokens)
+        let router = AppRouter()
+        router.resetToLogin()
+        let model = LoginViewModel(auth: auth)
+
+        model.username = " \n\t "
+        model.password = "pass"
+        let blank = await model.login(router: router)
+        XCTAssertFalse(blank)
+        XCTAssertEqual(model.error?.message, "Enter your username or email.")
+        XCTAssertEqual(model.error?.field, .username)
+        XCTAssertTrue(stub.requests.isEmpty)
+
+        stub.reply(path: "/api/v2/auth/login", 200, Support.text(named: "login_ok", bundleClass: Self.self))
+        model.username = "  laura@example.com\n"
+        model.password = " pass "
+        let signedIn = await model.login(router: router)
+        XCTAssertTrue(signedIn)
+        XCTAssertEqual(stub.requestedPaths, ["/api/v2/auth/login"])
+        XCTAssertEqual(try body(stub.requests.first), ["username": "laura@example.com", "password": " pass "])
+    }
+
     // MARK: The handshake end to end
 
     private final class FakeRunner: WebAuthenticationRunning, @unchecked Sendable {
