@@ -404,25 +404,35 @@ final class PlaybackMediaTransportTests: XCTestCase {
     /// is checked. A title the device may still play keeps its stream.
     @MainActor
     func testAnEndedTitlesStreamIsClosedWhenTheDeviceIsSetToDirectOnly() async throws {
-        func endedTitle(gateway: Bool) throws -> PlayerViewModel {
+        func endedTitle(_ play: (PlayerViewModel) throws -> Void) throws -> PlayerViewModel {
             let model = PlayerViewModel()
-            try playPlan(on: model, gateway: gateway)
+            try play(model)
             model.aetherPlaybackController.beginLoad(
                 try AetherLoadSpec(offlineURL: URL(fileURLWithPath: "/tmp/ended.mkv"), startPosition: 0, audioOnly: false),
                 shouldPlayWhenReady: false)
             model.hasReachedEndOfFile = true
             return model
         }
-        let fromTheSavedAddress = try endedTitle(gateway: false)
+        let fromTheSavedAddress = try endedTitle { try self.playPlan(on: $0) }
         defer { fromTheSavedAddress.cleanup() }
         XCTAssertFalse(fromTheSavedAddress.holdPlanToDirectOnly(), "a title that has ended is not replanned")
         XCTAssertFalse(fromTheSavedAddress.isLoading)
         XCTAssertNil(fromTheSavedAddress.aetherPlaybackController.activeSpec, "nothing is left for Play to resume")
 
-        let onTheDirectPath = try endedTitle(gateway: true)
-        defer { onTheDirectPath.cleanup() }
-        XCTAssertFalse(onTheDirectPath.holdPlanToDirectOnly())
-        XCTAssertNotNil(onTheDirectPath.aetherPlaybackController.activeSpec)
+        let localRoute = LocalRoute(
+            serverID: "server", savedOrigin: "https://silo.example", localOrigin: "https://192.168.1.10:8096",
+            generation: 1)
+        let kept: [(String, (PlayerViewModel) throws -> Void)] = [
+            ("on the direct path", { try self.playPlan(on: $0, gateway: true) }),
+            ("on the Local route", { try self.playPlan(on: $0, localRoute: localRoute) }),
+            ("on an Automatic device", { try self.playPlan(on: $0, accountSetTo: .automatic) }),
+        ]
+        for (name, play) in kept {
+            let model = try endedTitle(play)
+            defer { model.cleanup() }
+            XCTAssertFalse(model.holdPlanToDirectOnly(), name)
+            XCTAssertNotNil(model.aetherPlaybackController.activeSpec, name)
+        }
     }
 
     /// While another replan is in flight the hold cannot start, and a replan

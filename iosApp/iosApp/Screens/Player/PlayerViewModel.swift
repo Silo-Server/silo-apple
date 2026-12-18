@@ -11229,12 +11229,13 @@ class PlayerViewModel {
     /// (``answerDeferredDirectPlanAction()``). A running reconnect replaces
     /// the plan itself, and its next request asks as a start does.
     ///
-    /// A title that has ended is not replanned: it stays on its end screen,
-    /// and its stream is closed. One the player ended itself, by a credits
-    /// skip, keeps a paused stream that Play, a media key or a remote
-    /// command would resume from the saved address. Closed, the title comes
-    /// back only through a load (Keep Watching, the next title, a seek that
-    /// finds no stream), which is checked. False when nothing started.
+    /// A title that has ended is not replanned. Where its plan is one the
+    /// device may no longer play, its stream is closed instead: a title the
+    /// player ended itself, by a credits skip, keeps a paused stream that
+    /// Play, a media key or a remote command would resume from the saved
+    /// address. Closed, the title comes back only through a load (Keep
+    /// Watching, the next title, the replan of a remote seek that finds no
+    /// stream), and every load is checked. False when nothing started.
     /// Internal for tests.
     @discardableResult
     func holdPlanToDirectOnly() -> Bool {
