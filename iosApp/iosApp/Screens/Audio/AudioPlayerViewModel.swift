@@ -843,11 +843,15 @@ final class AudioPlayerViewModel {
             do {
                 try requireCurrentLoad(generation)
                 // The start is refused on a Direct-only device before it is
-                // sent. The device may have been set to it while this one
-                // was out.
-                guard !DirectConnections.shared.isDirectOnly(for: started.authority.owner) else {
-                    throw DirectOnlyUnavailable()
+                // sent. The device may have been set to it since: while the
+                // start was out, and again while its stream loads, when
+                // there is no active session yet for the stop to find.
+                func requireStreamable() throws {
+                    guard !DirectConnections.shared.isDirectOnly(for: started.authority.owner) else {
+                        throw DirectOnlyUnavailable()
+                    }
                 }
+                try requireStreamable()
                 guard let streamRequest = await makeStreamRequest(
                     session: started.session,
                     additionalHeaders: started.streamHeaders
@@ -869,6 +873,7 @@ final class AudioPlayerViewModel {
                       engine.activeLoadEpoch == engineEpoch else {
                     throw CancellationError()
                 }
+                try requireStreamable()
 
                 // Promote the candidate only after Aether has accepted the
                 // source. A failed or superseded load therefore cannot leave
