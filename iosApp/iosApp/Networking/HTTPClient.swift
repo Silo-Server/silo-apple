@@ -6,7 +6,7 @@ import Synchronization
 /// mutable active server/profile. Settings outbox work captures this before it
 /// enters a queue; ``TokenStore`` then verifies and snapshots matching auth in
 /// one actor turn before any bytes are sent.
-struct HTTPRequestIdentity: Equatable, Sendable {
+struct HTTPRequestIdentity: Hashable, Sendable {
     let serverId: String
     let serverURL: String
     let profileId: String

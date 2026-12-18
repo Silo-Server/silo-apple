@@ -28,23 +28,33 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
 
     // MARK: Queue
 
-    func testOnlyRunningPipelinesHoldQueueSlots() {
+    func testOneDownloadAtATimeIncludingPreparationAndResumedTransfers() {
         var owners = DownloadRestartOwners()
-        _ = owners.claimPipeline("a")
-        _ = owners.claimPipeline("b")
-        // A retry waiting out its back-off doesn't keep the queue from moving.
-        owners.retryScheduled("c", firesAt: Date())
-        XCTAssertEqual(owners.pipelineCount, 2)
-        XCTAssertEqual(DownloadManager.queueSlots(runningPipelines: owners.pipelineCount, transferring: 0, limit: 6).pipelines, 1)
-        XCTAssertEqual(DownloadManager.queueSlots(runningPipelines: 5, transferring: 0, limit: 6).pipelines, 0)
+        owners.retryScheduled("waiting", firesAt: Date())
+        XCTAssertTrue(DownloadManager.canStartDownload(runningPipelines: owners.pipelineCount, transferring: 0))
+        _ = owners.claimPipeline("preparing")
+        XCTAssertFalse(DownloadManager.canStartDownload(runningPipelines: owners.pipelineCount, transferring: 0))
+        XCTAssertFalse(DownloadManager.canStartDownload(runningPipelines: 0, transferring: 1))
+        XCTAssertFalse(DownloadManager.canStartDownload(runningPipelines: 0, transferring: 3))
     }
 
-    func testTransfersStayWithinTheSimultaneousDownloadsLimit() {
-        // Two transferring and two about to: the next waits for one to finish.
-        XCTAssertEqual(DownloadManager.queueSlots(runningPipelines: 2, transferring: 2, limit: 4).transfers, 0)
-        XCTAssertEqual(DownloadManager.queueSlots(runningPipelines: 0, transferring: 1, limit: 4).transfers, 3)
-        // A whole series handed over at once is what this prevents.
-        XCTAssertEqual(DownloadManager.queueSlots(runningPipelines: 0, transferring: 53, limit: 4).transfers, 0)
+    func testOtherProfilesRetainedBytesExcludeLoadedProfileAndCompletedFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func store(_ profile: String) -> URL {
+            DownloadFilePaths.storeFileURL(serverId: "server", localAccountId: "account", profileId: profile, root: root)
+        }
+        var file = DownloadStoreFile.empty
+        file.records["paused"] = record(.paused, id: "paused", bytes: 800)
+        file.records["queued"] = record(.queued, id: "queued", bytes: 250)
+        file.records["queued"]?.resumeDataFilename = "resume.bin"
+        file.records["other"] = record(.completed, id: "other", bytes: 50)
+        let data = try JSONEncoder().encode(file)
+        try data.write(to: store("a"))
+        try data.write(to: store("b"))
+        let loaded = store("b").deletingLastPathComponent()
+        let disk = DownloadFilePaths.bytes(under: root)
+        XCTAssertEqual(DownloadFilePaths.bytes(under: root, countingPartialsOutside: loaded), disk + 1_050)
     }
 
     private func record(

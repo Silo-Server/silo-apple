@@ -61,6 +61,8 @@ enum DownloadSessionEvent: Sendable {
     /// All background events for this launch have been delivered; the app
     /// may call the system-provided completion handler.
     case allEventsDelivered
+    /// The shared transfer slot can be used again, including after cancellation.
+    case transferEnded
 }
 
 /// Why a transfer ended without a file, where that changes what happens next.
@@ -238,6 +240,12 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
         return await task.cancelByProducingResumeData()
     }
 
+    /// Background tasks from all profiles share a single transfer slot.
+    func hasActiveTransfer() async -> Bool {
+        let tasks = await session.allTasks
+        return tasks.contains { $0.state != .completed }
+    }
+
     /// Tasks still live in the (possibly relaunched) session, of every
     /// scope. `retired` holds the live tasks that request anything other
     /// than a v2 download file route; the caller cancels them and restarts
@@ -380,6 +388,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
         lastProgressYield[task.taskIdentifier] = nil
         // Success path is handled in didFinishDownloadingTo. Only act on a
         // real transport error / cancellation here.
+        defer { continuation.yield(.transferEnded) }
         guard let error else { return }
         let nsError = error as NSError
         let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
