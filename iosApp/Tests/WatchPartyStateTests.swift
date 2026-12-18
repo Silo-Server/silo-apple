@@ -27,7 +27,7 @@ final class WatchPartyStateTests: XCTestCase {
 
     /// A Direct only device with no direct path is stopped before its play
     /// has a session, and the room says so. Once the viewer has switched to
-    /// Automatic and the title plays, the room stops saying it.
+    /// Automatic and the title is ready, the room stops saying it.
     func testAPlaybackFailureNoticeGoesWhenThePlayStartsAfterAll() {
         var notice = WatchPartyPlaybackFailureNotice()
         notice.failed("Direct unavailable", session: nil)
@@ -35,8 +35,8 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertFalse(notice.ready(session: "s-2", showing: "Direct unavailable"), "it is withdrawn once")
     }
 
-    /// The session that failed withdraws nothing. Another one playing
-    /// shows that the title plays.
+    /// The session that failed withdraws nothing. Another one that is
+    /// ready shows that the title loads.
     func testAPlaybackFailureNoticeStandsWhileOnlyTheFailedSessionIsReported() {
         var notice = WatchPartyPlaybackFailureNotice()
         notice.failed("The stream stopped", session: "s-1")
@@ -665,10 +665,10 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertFalse(session.isEngaged)
     }
 
-    /// A playback failure says why in the room. When the player then plays
-    /// on a session of its own, the room stops saying it. The failure and
-    /// the snapshots are fed to the adapter directly; the player's own
-    /// retry is not run here.
+    /// A playback failure says why in the room. When the player then has a
+    /// session of its own ready, here in a room that plays, the room stops
+    /// saying it. The failure and the snapshots are fed to the adapter
+    /// directly; the player's own retry is not run here.
     @MainActor
     func testTheRoomWithdrawsAPlaybackFailureOnceTheTitlePlays() async throws {
         let handler = StubURLProtocol.Handler()
@@ -758,12 +758,13 @@ final class WatchPartyStateTests: XCTestCase {
         adapter.update(snapshot)
         XCTAssertEqual(session.errorMessage, "The stream stopped", "the session that failed says nothing by being ready")
 
-        // The session that replaces it loads, and waits for the room.
+        // The session that replaces it loads, and waits for the room. While
+        // it loads or seeks the player reports it as not ready.
         snapshot.sessionId = "session-two"
-        snapshot.isSeeking = true
+        snapshot.isReady = false
         adapter.update(snapshot)
-        XCTAssertEqual(session.errorMessage, "The stream stopped", "not ready yet: the room is still moving it")
-        snapshot.isSeeking = false
+        XCTAssertEqual(session.errorMessage, "The stream stopped", "not ready yet")
+        snapshot.isReady = true
         adapter.update(snapshot)
         XCTAssertNil(session.errorMessage, "ready, and paused as the room is")
         session.leave()
