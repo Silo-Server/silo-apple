@@ -206,6 +206,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertFalse(isLoop(failed: .direct, requested: nil, answered: .regular),
                        "a request that names no transport plans as regular")
         XCTAssertTrue(isLoop(failed: .direct, requested: .direct, answered: .direct))
+        XCTAssertTrue(isLoop(failed: .direct, requested: .direct, answered: .regular),
+                      "an unrequested fallback cannot reuse the failed plan's key")
         XCTAssertTrue(isLoop(failed: .regular, requested: .regular, answered: .regular))
         XCTAssertFalse(isLoop(failed: .regular, requested: .direct, answered: .direct),
                        "a regular plan a Direct-only device may no longer play moves onto the direct path")
