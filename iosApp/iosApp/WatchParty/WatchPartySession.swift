@@ -688,7 +688,7 @@ final class WatchPartySession {
         adapter.onSnapshot = { [weak self, weak adapter] _ in
             guard let self, self.adapter === adapter else { return }
             self.applyPendingCommand()
-            if let adapter { self.withdrawFailureNoticeIfPlaying(adapter.snapshot) }
+            if let adapter { self.withdrawFailureNoticeIfReady(adapter.snapshot) }
             if let adapter, !adapter.awaitsFirstFrame, self.room?.upNext == nil {
                 self.countdown = nil
                 self.notifyStartedIfNeeded(adapter)
@@ -1479,12 +1479,13 @@ final class WatchPartySession {
         }
     }
 
-    /// The room stops saying why a title cannot play once the player plays
-    /// it (``WatchPartyPlaybackFailureNotice``).
-    private func withdrawFailureNoticeIfPlaying(_ snapshot: WatchPartyPlaybackSnapshot) {
-        guard let session = snapshot.sessionId, snapshot.isReady, snapshot.isPlaying,
+    /// The room stops saying why a title cannot play once the player has it
+    /// ready, playing or paused as the room is
+    /// (``WatchPartyPlaybackFailureNotice``).
+    private func withdrawFailureNoticeIfReady(_ snapshot: WatchPartyPlaybackSnapshot) {
+        guard let session = snapshot.sessionId, snapshot.isReady,
               !snapshot.isBuffering, !snapshot.isSeeking, !snapshot.isEnded,
-              failureNotice.playing(session: session, showing: errorMessage) else { return }
+              failureNotice.ready(session: session, showing: errorMessage) else { return }
         errorMessage = nil
     }
 

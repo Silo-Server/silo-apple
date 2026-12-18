@@ -53,14 +53,15 @@ struct WatchPartyStartNotice {
     }
 }
 
-/// What a playback failure said in the room, until the player plays on
-/// another playback session: the viewer took the player's own way out, as
+/// What a playback failure said in the room, until the player has another
+/// playback session ready: the viewer took the player's own way out, as
 /// Switch to Automatic on a Direct only device, or the room fell back to
-/// another file. The room would otherwise go on saying why a playing title
-/// cannot play.
+/// another file. The room would otherwise go on saying why a title that
+/// loaded cannot play. A room that is paused has the session ready and
+/// not playing, and that is enough.
 ///
-/// A failure that leaves its own session playing, as a refused change of
-/// quality can, is not withdrawn: the same session playing is also what a
+/// A failure that leaves its own session ready, as a refused change of
+/// quality can, is not withdrawn: the same session ready is also what a
 /// failure looks like in the moment before the player stops.
 struct WatchPartyPlaybackFailureNotice {
     private struct Failure {
@@ -76,11 +77,11 @@ struct WatchPartyPlaybackFailureNotice {
         failure = Failure(message: message, session: session)
     }
 
-    /// The player is playing `session`. Returns whether `shown`, what the
+    /// The player has `session` ready. Returns whether `shown`, what the
     /// room says now, is the failure's own message and is to be withdrawn.
     /// The session that failed withdraws nothing, and a message that came
     /// since is not the failure's to withdraw.
-    mutating func playing(session: String, showing shown: String?) -> Bool {
+    mutating func ready(session: String, showing shown: String?) -> Bool {
         guard let failure, failure.session != session else { return false }
         self.failure = nil
         return shown == failure.message
