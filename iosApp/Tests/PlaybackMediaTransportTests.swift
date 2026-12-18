@@ -170,39 +170,50 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertEqual(PlaybackGatewayURL.tokens(inPlan: Data(#"{"stream":{"url":"/api/v2/stream/s"}}"#.utf8)), [])
     }
 
-    // MARK: Leaving the direct path
+    // MARK: Moving between the direct path and the regular one
 
     /// The server keeps the plan that was playing eligible when a recovery
-    /// leaves the direct path: the same recipe on the regular path is not a
+    /// moves the media to the other path: the same recipe there is not a
     /// loop. Every other repeat still is.
-    func testTheSamePlanOnTheRegularPathIsNotALoop() {
+    func testTheSamePlanOnTheOtherPathIsNotALoop() {
         let attempted = ["key-old", "key-failed"]
         XCTAssertFalse(PlaybackSessionBridge.isReplanLoop(
-            "key-failed", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: true))
+            "key-failed", attemptedKeys: attempted, failedKey: "key-failed", movesPath: true))
         XCTAssertTrue(PlaybackSessionBridge.isReplanLoop(
-            "key-failed", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: false))
+            "key-failed", attemptedKeys: attempted, failedKey: "key-failed", movesPath: false))
         XCTAssertTrue(PlaybackSessionBridge.isReplanLoop(
-            "key-old", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: true),
+            "key-old", attemptedKeys: attempted, failedKey: "key-failed", movesPath: true),
                       "an earlier failed plan stays excluded")
         XCTAssertFalse(PlaybackSessionBridge.isReplanLoop(
-            "key-new", attemptedKeys: attempted, failedKey: "key-failed", leavesDirectPath: false))
+            "key-new", attemptedKeys: attempted, failedKey: "key-failed", movesPath: false))
     }
 
     /// The server answers a replan that changes only the transport under
     /// the failed plan's own `plan_attempt_key`: the key carries no
-    /// transport. The fallback plan is taken; the same key from a recovery
-    /// that stays where it was is still a loop.
-    func testTheFallbackPlanComesBackUnderTheFailedPlansKey() {
-        func isLoop(failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?) -> Bool {
+    /// transport. The plan on the other path is taken; the same key from a
+    /// recovery that stays where it was is still a loop. So is one that
+    /// asked for the other path and was answered on the one the plan failed
+    /// on.
+    func testThePlanOnTheOtherPathComesBackUnderTheFailedPlansKey() {
+        func isLoop(
+            failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?, answered: PlaybackMediaTransport
+        ) -> Bool {
             PlaybackSessionBridge.isReplanLoop(
                 "key", attemptedKeys: ["key"], failedKey: "key",
-                leavesDirectPath: PlaybackSessionBridge.leavesDirectPath(failed: failed, requested: requested))
+                movesPath: PlaybackSessionBridge.movesPath(failed: failed, requested: requested, answered: answered))
         }
-        XCTAssertFalse(isLoop(failed: .direct, requested: .regular))
-        XCTAssertFalse(isLoop(failed: .direct, requested: nil), "a request that names no transport plans as regular")
-        XCTAssertTrue(isLoop(failed: .direct, requested: .direct))
-        XCTAssertTrue(isLoop(failed: .regular, requested: .regular))
-        XCTAssertTrue(isLoop(failed: .regular, requested: .direct))
+        XCTAssertFalse(isLoop(failed: .direct, requested: .regular, answered: .regular))
+        XCTAssertFalse(isLoop(failed: .direct, requested: nil, answered: .regular),
+                       "a request that names no transport plans as regular")
+        XCTAssertTrue(isLoop(failed: .direct, requested: .direct, answered: .direct))
+        XCTAssertTrue(isLoop(failed: .direct, requested: .direct, answered: .regular),
+                      "an unrequested fallback cannot reuse the failed plan's key")
+        XCTAssertTrue(isLoop(failed: .regular, requested: .regular, answered: .regular))
+        XCTAssertFalse(isLoop(failed: .regular, requested: .direct, answered: .direct),
+                       "a regular plan a Direct-only device may no longer play moves onto the direct path")
+        XCTAssertTrue(isLoop(failed: .regular, requested: .direct, answered: .regular))
+        XCTAssertTrue(isLoop(failed: .direct, requested: .regular, answered: .direct),
+                      "an answer on the path the recovery asked to leave moved nothing")
     }
 
     // MARK: A replan the client asks for
@@ -316,6 +327,132 @@ final class PlaybackMediaTransportTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(model.error, unavailable)
         XCTAssertEqual(model.retryButtonTitle, AppLanguage.string(.playerErrorSwitchToAutomatic))
+    }
+
+    // MARK: Direct only chosen while a plan plays
+
+    private static let directOnlyHoldMessage = "The device was set to Direct only."
+
+    /// `model` playing a plan as an account of the test's own, whose
+    /// Connection path on this device is `path` until the test ends.
+    @MainActor
+    private func playPlan(
+        on model: PlayerViewModel, gateway: Bool = false, localRoute: LocalRoute? = nil,
+        accountSetTo path: DirectConnectionPath = .directOnly
+    ) throws {
+        let account = AccountSelection(serverId: "server-\(UUID().uuidString)", localAccountId: "local")
+        DirectConnectionPathStore().set(path, for: account)
+        addTeardownBlock { DirectConnectionPathStore().set(.automatic, for: account) }
+        let owner = CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(serverId: account.serverId, serverURL: "https://silo.example",
+                                            credentialGenerationID: UUID(), localAccountId: account.localAccountId),
+            credentialOwner: .persistentServer(serverId: account.serverId), accessToken: "token", profileId: "p",
+            profileToken: nil)
+        var plan = try decision().plan
+        plan.mediaTransport = gateway ? "direct" : "regular"
+        let prepared = PreparedPlaybackV3(
+            playbackAttemptId: "apple:attempt", planAttemptId: "apple-plan:attempt",
+            planAttemptKey: plan.planAttemptKey, outputContextId: nil, serverFeatures: [], plan: plan,
+            route: PlaybackPlanRoute(
+                id: UUID(), planID: plan.planId, usesGateway: gateway, mediaTransport: gateway ? .direct : .regular,
+                requiresHTTP11: false))
+        model.installPlayingProtocolV3(
+            watchDetail: try watchDetail(), prepared: prepared, owner: owner, localRoute: localRoute)
+        model.adoptBufferingPlan(prepared, sessionId: "session", activeQualityId: "auto")
+        // This fixture skips the first frame that normally clears the loading indicator.
+        model.isLoading = false
+    }
+
+    /// The device is set to Direct only while a plan from the saved address
+    /// plays. The player hears of it and replans; the bridge holds no
+    /// session in these tests, so that replan ends with its own message.
+    @MainActor
+    func testAPlanFromTheSavedAddressIsReplannedWhenTheDeviceIsSetToDirectOnly() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try playPlan(on: model)
+
+        NotificationCenter.default.post(name: DirectConnections.directOnlyChosen, object: DirectConnections.shared)
+        for _ in 0..<300 where model.error == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.error, Self.directOnlyHoldMessage)
+    }
+
+    /// A Direct-only device may play a plan on the direct path or on its
+    /// Local route, and a choice that was set back holds nothing.
+    @MainActor
+    func testAPlanTheDeviceMayStillPlayIsLeftAloneWhenItIsSetToDirectOnly() async throws {
+        let localRoute = LocalRoute(
+            serverID: "server", savedOrigin: "https://silo.example", localOrigin: "https://192.168.1.10:8096",
+            generation: 1)
+        let cases: [(String, (PlayerViewModel) throws -> Void)] = [
+            ("on the direct path", { try self.playPlan(on: $0, gateway: true) }),
+            ("on the Local route", { try self.playPlan(on: $0, localRoute: localRoute) }),
+            ("on an Automatic device", { try self.playPlan(on: $0, accountSetTo: .automatic) }),
+        ]
+        for (name, play) in cases {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            try play(model)
+            XCTAssertFalse(model.holdPlanToDirectOnly(), name)
+            XCTAssertFalse(model.isLoading, name)
+            XCTAssertNil(model.error, name)
+        }
+    }
+
+    /// A title that has ended is not replanned, but one the player ended
+    /// itself, by a credits skip, keeps a paused stream that Play, a media
+    /// key or a remote command would resume from the saved address. The
+    /// stream is closed, so the title comes back only through a load, which
+    /// is checked. A title the device may still play keeps its stream.
+    @MainActor
+    func testAnEndedTitlesStreamIsClosedWhenTheDeviceIsSetToDirectOnly() async throws {
+        func endedTitle(_ play: (PlayerViewModel) throws -> Void) throws -> PlayerViewModel {
+            let model = PlayerViewModel()
+            try play(model)
+            model.aetherPlaybackController.beginLoad(
+                try AetherLoadSpec(offlineURL: URL(fileURLWithPath: "/tmp/ended.mkv"), startPosition: 0, audioOnly: false),
+                shouldPlayWhenReady: false)
+            model.hasReachedEndOfFile = true
+            return model
+        }
+        let fromTheSavedAddress = try endedTitle { try self.playPlan(on: $0) }
+        defer { fromTheSavedAddress.cleanup() }
+        XCTAssertFalse(fromTheSavedAddress.holdPlanToDirectOnly(), "a title that has ended is not replanned")
+        XCTAssertFalse(fromTheSavedAddress.isLoading)
+        XCTAssertNil(fromTheSavedAddress.aetherPlaybackController.activeSpec, "nothing is left for Play to resume")
+
+        let localRoute = LocalRoute(
+            serverID: "server", savedOrigin: "https://silo.example", localOrigin: "https://192.168.1.10:8096",
+            generation: 1)
+        let kept: [(String, (PlayerViewModel) throws -> Void)] = [
+            ("on the direct path", { try self.playPlan(on: $0, gateway: true) }),
+            ("on the Local route", { try self.playPlan(on: $0, localRoute: localRoute) }),
+            ("on an Automatic device", { try self.playPlan(on: $0, accountSetTo: .automatic) }),
+        ]
+        for (name, play) in kept {
+            let model = try endedTitle(play)
+            defer { model.cleanup() }
+            XCTAssertFalse(model.holdPlanToDirectOnly(), name)
+            XCTAssertNotNil(model.aetherPlaybackController.activeSpec, name)
+        }
+    }
+
+    /// While another replan is in flight the hold cannot start, and a replan
+    /// that then keeps the same plan playing, as a lowering the server never
+    /// answers does, would leave the player on the saved address. The plan
+    /// is held when that replan settles.
+    @MainActor
+    func testDirectOnlyChosenDuringAReplanIsHeldWhenThatOneKeepsThePlan() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try playPlan(on: model)
+
+        model.issueBufferingReplan(.init(qualityPreference: "auto", bandwidthEstimateKbps: 5_600))
+        XCTAssertFalse(model.holdPlanToDirectOnly(), "the lowering holds the source")
+        await settled(model)
+        XCTAssertEqual(model.error, Self.directOnlyHoldMessage)
     }
 
     // MARK: Direct only

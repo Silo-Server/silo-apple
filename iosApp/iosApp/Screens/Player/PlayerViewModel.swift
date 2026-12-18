@@ -1494,6 +1494,10 @@ class PlayerViewModel {
     /// client tells a player once, so the action waits here for that work
     /// (``answerDeferredDirectPlanAction()``). The latest one wins.
     private var deferredDirectPlanAction: (route: UUID, action: PlaybackPlanAction)?
+    /// The device was set to Direct only while a replan, a reload or a start
+    /// held the source. The plan that work leaves is held to the choice when
+    /// it ends (``holdPlanToDirectOnly()``).
+    private var owesDirectOnlyHold = false
     private var activePlaybackSessionId: String?
     var watchPartyAdapter: WatchPartyPlaybackAdapter?
     private var watchPartyLocalPreparation = false
@@ -1761,6 +1765,9 @@ class PlayerViewModel {
     /// The local route the stream on screen was loaded over (`LocalRoute`),
     /// or nil when it came from the saved address.
     private var streamLocalRoute: LocalRoute?
+    /// Whose stream that is: the account its load was held to Direct only
+    /// for, and is held again when the choice is made while it plays.
+    private var streamOwner: CapturedOrdinaryRequestAuth?
     /// Whether the load the engine just abandoned was to play when ready, as
     /// it stood then: Play or Pause may have changed it during the load, and
     /// tearing the load down clears it from the controller.
@@ -1855,6 +1862,9 @@ class PlayerViewModel {
     /// Re-applies subtitle styling when the user edits the system's
     /// Subtitles & Captioning preferences mid-playback.
     private var systemCaptionObserverToken: NSObjectProtocol?
+    /// Holds the playing plan to Direct only when the device is set to it
+    /// (``holdPlanToDirectOnly()``).
+    private var directOnlyObserverToken: NSObjectProtocol?
     /// Triggers a V3 replan when the audio route the session was planned
     /// against changes. iOS/tvOS only — macOS has no `AVAudioSession`.
     private var outputRouteObserverToken: NSObjectProtocol?
@@ -2000,6 +2010,13 @@ class PlayerViewModel {
                 self.prefsResolvedForCurrentItem = false
                 self.applyAutoSubtitlePreferencesIfNeeded(forceReevaluation: true)
             }
+        }
+        directOnlyObserverToken = NotificationCenter.default.addObserver(
+            forName: DirectConnections.directOnlyChosen,
+            object: DirectConnections.shared,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.holdPlanToDirectOnly() }
         }
         #if !os(macOS)
         outputRouteObserverToken = NotificationCenter.default.addObserver(
@@ -3450,6 +3467,8 @@ class PlayerViewModel {
             let priorPrefsForCurrentItem = self.prefsForCurrentItem
             let priorPrefsResolvedForCurrentItem = self.prefsResolvedForCurrentItem
             let priorDeferredAutoSubtitlePick = self.deferredAutoSubtitlePick
+            let priorStreamLocalRoute = self.streamLocalRoute
+            let priorStreamOwner = self.streamOwner
             // Captured when the replan replaces them, not here: a
             // markers_updated event can land while the replan is in flight.
             var replacedMarkers: PlayerMarkerTimeline?
@@ -3491,6 +3510,12 @@ class PlayerViewModel {
                 // A pick held for this replan was resolved against its plan
                 // and audio, which no longer apply.
                 self.deferredAutoSubtitlePick = priorDeferredAutoSubtitlePick
+                // A load that failed before the engine took it cleared
+                // these, and the prior stream still plays.
+                if self.activeAetherLoadEpoch == priorAetherLoadEpoch {
+                    self.streamLocalRoute = priorStreamLocalRoute
+                    self.streamOwner = priorStreamOwner
+                }
             }
             var uncommittedPrepared: PreparedPlayback?
             var chainedLoadFailureRecovery: (position: Double, classification: String, message: String)?
@@ -5252,6 +5277,7 @@ class PlayerViewModel {
     ) async throws {
         try requireCurrentStreamLoad(expectedStreamLoadGeneration)
         streamLocalRoute = nil
+        streamOwner = nil
         abandonedLoadPlayIntent = nil
         let preferredSubtitles = subtitleOrderingLanguage.map { [$0] } ?? []
         let preferredAudio = AetherInitialAudioPreference.languages(
@@ -5320,6 +5346,7 @@ class PlayerViewModel {
                 throw DirectOnlyUnavailable()
             }
             streamLocalRoute = streamRequest.localRoute
+            streamOwner = streamRequest.capturedAuth
             // Its subtitle files and font bundles are the plan's media too,
             // so there they follow the stream onto the Local route.
             let subtitles = streamRequest.subtitleSource(directOnly: directOnly)
@@ -10581,6 +10608,10 @@ class PlayerViewModel {
             NotificationCenter.default.removeObserver(systemCaptionObserverToken)
             self.systemCaptionObserverToken = nil
         }
+        if let directOnlyObserverToken {
+            NotificationCenter.default.removeObserver(directOnlyObserverToken)
+            self.directOnlyObserverToken = nil
+        }
         if let foregroundExitObserverToken {
             NotificationCenter.default.removeObserver(foregroundExitObserverToken)
             self.foregroundExitObserverToken = nil
@@ -10698,6 +10729,9 @@ class PlayerViewModel {
             isDisposed = true
             if let systemCaptionObserverToken {
                 NotificationCenter.default.removeObserver(systemCaptionObserverToken)
+            }
+            if let directOnlyObserverToken {
+                NotificationCenter.default.removeObserver(directOnlyObserverToken)
             }
             if let outputRouteObserverToken {
                 NotificationCenter.default.removeObserver(outputRouteObserverToken)
@@ -11176,17 +11210,65 @@ class PlayerViewModel {
         }
     }
 
-    /// Answers the action the Direct connections client raised while other
-    /// work held the source, once that work has ended. False when nothing
-    /// was owed, something still holds the source, nothing started, or the
-    /// open the client named no longer plays: a plan that replaced it, or a
-    /// reopen of it, ended that open, and the client retired the action
-    /// with it. A running reconnect replaces the plan itself, and its next
-    /// request asks the client for its transport.
+    /// The device was set to Direct only
+    /// (``DirectConnections/directOnlyChosen``). A plan loaded from the saved
+    /// address before that is one the device may no longer play (contract
+    /// v1, step 7.5), and nothing else ends it: a load is checked when it is
+    /// made, and the client raises no action for a regular plan. So it is
+    /// replanned as after a failure, and that request asks as a Direct-only
+    /// start does: for the direct path, or to stop and offer the switch to
+    /// Automatic. A plan on the direct path or the Local route plays on.
+    ///
+    /// While a replan, a reload or a start holds the source, the plan that
+    /// work leaves is looked at when it ends
+    /// (``answerDeferredDirectPlanAction()``). A running reconnect replaces
+    /// the plan itself, and its next request asks as a start does.
+    ///
+    /// A title that has ended is not replanned. Where its plan is one the
+    /// device may no longer play, its stream is closed instead: a title the
+    /// player ended itself, by a credits skip, keeps a paused stream that
+    /// Play, a media key or a remote command would resume from the saved
+    /// address. Closed, the title comes back only through a load (Keep
+    /// Watching, the next title, the replan of a remote seek that finds no
+    /// stream), and every load is checked. False when nothing started.
+    /// Internal for tests.
+    @discardableResult
+    func holdPlanToDirectOnly() -> Bool {
+        // What holds the source decides which plan is left to look at.
+        owesDirectOnlyHold = freshLoadTask != nil || protocolV3ReplanTask != nil
+        guard !owesDirectOnlyHold, !isDisposed, !reconnectCycle.isActive,
+              let protocolV3 = activePreparedProtocolV3 else { return false }
+        // The check its load made, made again for the choice as it is now.
+        let directOnly = streamOwner.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
+        guard DirectOnlyUnavailable.refuses(
+            gatewayPlan: protocolV3.route?.usesGateway == true, onLocalRoute: streamLocalRoute != nil,
+            directOnly: directOnly) else { return false }
+        if hasReachedEndOfFile {
+            Self.logger.info("Direct only chosen: the ended title's stream from the saved address is closed")
+            disposeAetherPlayback()
+            return false
+        }
+        Self.logger.info("Direct only chosen: the plan from the saved address is replanned")
+        return attemptProtocolV3Replan(
+            position: sourcePlayhead,
+            classification: "network_degraded",
+            message: "The device was set to Direct only." // i18n-ignore: English data: logged or sent to the server (D44)
+        )
+    }
+
+    /// Answers what Direct connections asked of the playing plan while other
+    /// work held the source, once that work has ended: the hold to Direct
+    /// only (``holdPlanToDirectOnly()``), or the action the client raised.
+    /// False when nothing was owed, something still holds the source,
+    /// nothing started, or the open the client named no longer plays: a
+    /// plan that replaced it, or a reopen of it, ended that open, and the
+    /// client retired the action with it. A running reconnect replaces the
+    /// plan itself, and its next request asks the client for its transport.
     @discardableResult
     private func answerDeferredDirectPlanAction() -> Bool {
-        guard let deferred = deferredDirectPlanAction,
-              freshLoadTask == nil, protocolV3ReplanTask == nil else { return false }
+        guard freshLoadTask == nil, protocolV3ReplanTask == nil else { return false }
+        if owesDirectOnlyHold, holdPlanToDirectOnly() { return true }
+        guard let deferred = deferredDirectPlanAction else { return false }
         deferredDirectPlanAction = nil
         guard !isDisposed, !reconnectCycle.isActive,
               let route = activePreparedProtocolV3?.route, route.id == deferred.route, route.usesGateway else { return false }
@@ -13022,10 +13104,16 @@ extension PlayerViewModel {
         return controller.clientReplan(operation: operation)?.bandwidthEstimateKbps
     }
 
-    /// Internal for tests: the state of a title playing a v3 plan.
-    func installPlayingProtocolV3(watchDetail: WatchDetail, prepared: PreparedPlaybackV3) {
+    /// Internal for tests: the state of a title playing a v3 plan, loaded
+    /// as `owner` over `localRoute`.
+    func installPlayingProtocolV3(
+        watchDetail: WatchDetail, prepared: PreparedPlaybackV3,
+        owner: CapturedOrdinaryRequestAuth? = nil, localRoute: LocalRoute? = nil
+    ) {
         currentWatchDetail = watchDetail
         activePreparedProtocolV3 = prepared
+        streamOwner = owner
+        streamLocalRoute = localRoute
     }
 
     /// Internal for tests.
