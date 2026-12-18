@@ -1339,18 +1339,16 @@ actor PlaybackSessionBridge {
     }
 
     /// Whether a recovery of a plan that played on `failed`, which names
-    /// `requested` and is answered with a plan on `answered`, moves the media
-    /// to the other path. A request that names no transport is planned as
-    /// regular. Onto the direct path the answer decides: the server may
-    /// serve a recovery that asked for that path on the regular one, and has
-    /// then excluded the recipe that failed there.
+    /// `requested` and is answered with a plan on `answered`, moved the media
+    /// to the other path: the answer is on the path the recovery asked for,
+    /// and that is not the one the plan failed on. A request that names no
+    /// transport is planned as regular. The answer counts because the server
+    /// may serve a recovery that asked for the direct path on the regular
+    /// one, and has then excluded the recipe that failed there.
     static func movesPath(
         failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?, answered: PlaybackMediaTransport
     ) -> Bool {
-        switch failed {
-        case .direct: requested != .direct
-        case .regular: requested == .direct && answered == .direct
-        }
+        answered != failed && answered == (requested ?? .regular)
     }
 
     /// The plan to play for a decision, and its route. The Direct

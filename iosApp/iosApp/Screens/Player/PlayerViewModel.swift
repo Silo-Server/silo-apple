@@ -11227,11 +11227,14 @@ class PlayerViewModel {
     /// While a replan, a reload or a start holds the source, the plan that
     /// work leaves is looked at when it ends
     /// (``answerDeferredDirectPlanAction()``). A running reconnect replaces
-    /// the plan itself, and its next request asks as a start does. A title
-    /// that has ended is left on its end screen: the viewer's seeks are
-    /// refused there, and it comes back through a load (Keep Watching, the
-    /// next title, a party's remount), which is checked. False when nothing
-    /// started. Internal for tests.
+    /// the plan itself, and its next request asks as a start does.
+    ///
+    /// A title that has ended is left on its end screen. Where its source
+    /// ended it comes back through a load (Keep Watching, the next title, a
+    /// party's remount), which is checked. Where the player ended it itself,
+    /// by a credits skip, its stream is only paused, and Play or a remote
+    /// command can still resume it from the saved address: that is not held
+    /// here. False when nothing started. Internal for tests.
     @discardableResult
     func holdPlanToDirectOnly() -> Bool {
         // What holds the source decides which plan is left to look at.

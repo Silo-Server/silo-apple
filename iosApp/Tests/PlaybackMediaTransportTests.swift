@@ -192,8 +192,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
     /// the failed plan's own `plan_attempt_key`: the key carries no
     /// transport. The plan on the other path is taken; the same key from a
     /// recovery that stays where it was is still a loop. So is one that
-    /// asked for the direct path and was answered on the regular one, where
-    /// the plan failed.
+    /// asked for the other path and was answered on the one the plan failed
+    /// on.
     func testThePlanOnTheOtherPathComesBackUnderTheFailedPlansKey() {
         func isLoop(
             failed: PlaybackMediaTransport, requested: PlaybackMediaTransport?, answered: PlaybackMediaTransport
@@ -210,6 +210,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertFalse(isLoop(failed: .regular, requested: .direct, answered: .direct),
                        "a regular plan a Direct-only device may no longer play moves onto the direct path")
         XCTAssertTrue(isLoop(failed: .regular, requested: .direct, answered: .regular))
+        XCTAssertTrue(isLoop(failed: .direct, requested: .regular, answered: .direct),
+                      "an answer on the path the recovery asked to leave moved nothing")
     }
 
     // MARK: A replan the client asks for
