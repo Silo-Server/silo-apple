@@ -70,6 +70,7 @@ struct DownloadsSettingsView: View {
             }
         }
         .settingsPage(title: .settingsCategoryDownloads)
+        .onChange(of: settings.deviceStorageGB) { _, _ in manager.storageLimitChanged() }
         .task {
             await manager.refreshOtherDownloadStorage()
             // The quality picker is hidden when the cached capability only
@@ -153,10 +154,6 @@ struct DownloadsSettingsView: View {
                     subtitle: .settingsDownloadsAutoDeleteNewSubscriptionsCaption,
                     isOn: $settings.defaultDeleteWatched
                 )
-
-                TheatreGlassDivider()
-
-                storageLimitRow
             }
         }
     }
@@ -164,15 +161,15 @@ struct DownloadsSettingsView: View {
     private var storageLimitRow: some View {
         #if os(iOS)
         Button {
-            pendingStorageLimit = settings.defaultMaxStorageGB
+            pendingStorageLimit = settings.deviceStorageGB
             showStorageLimits = true
         } label: {
             HStack(spacing: 12) {
-                Text(.downloadsSeriesSheetStorageLimit)
+                Text(.downloadsDeviceStorageLimit)
                     .font(.system(size: 14, weight: .medium))
                 Spacer(minLength: 4)
                 HStack(spacing: 6) {
-                    storageLimitLabel(settings.defaultMaxStorageGB)
+                    storageLimitLabel(settings.deviceStorageGB)
                         .monospacedDigit()
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 10, weight: .semibold))
@@ -197,7 +194,7 @@ struct DownloadsSettingsView: View {
                     .labelsHidden()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { SettingsBackdrop() }
-                    .navigationTitle(Text(.downloadsSeriesSheetStorageLimit))
+                    .navigationTitle(Text(.downloadsDeviceStorageLimit))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -205,7 +202,7 @@ struct DownloadsSettingsView: View {
                         }
                         ToolbarItem(placement: .confirmationAction) {
                             Button(.commonDone) {
-                                settings.defaultMaxStorageGB = pendingStorageLimit
+                                settings.deviceStorageGB = pendingStorageLimit
                                 showStorageLimits = false
                             }
                         }
@@ -215,7 +212,7 @@ struct DownloadsSettingsView: View {
             .presentationDragIndicator(.visible)
         }
         #else
-        storageLimitPicker(selection: $settings.defaultMaxStorageGB)
+        storageLimitPicker(selection: $settings.deviceStorageGB)
             .pickerStyle(.menu)
             .padding(.horizontal, 14)
             .frame(minHeight: 46)
@@ -224,26 +221,29 @@ struct DownloadsSettingsView: View {
 
     private func storageLimitPicker(selection: Binding<Int>) -> some View {
         Picker(selection: selection) {
-            ForEach(DownloadSettings.storageLimitsGB(including: settings.defaultMaxStorageGB), id: \.self) { limit in
+            ForEach(DownloadSettings.storageLimitsGB(including: settings.deviceStorageGB), id: \.self) { limit in
                 storageLimitLabel(limit).tag(limit)
             }
         } label: {
-            Text(.downloadsSeriesSheetStorageLimit)
+            Text(.downloadsDeviceStorageLimit)
         }
     }
 
     private func storageLimitLabel(_ gigabytes: Int) -> Text {
-        if gigabytes == 0 { return Text(.playerSettingsBufferAheadUnlimited) }
+        if gigabytes == 0 { return Text(.downloadsDeviceStorageUnlimited) }
         return Text(verbatim: AutoDownloadRules.limitText(Int64(gigabytes) * DownloadSettings.bytesPerGB))
     }
 
     // MARK: - Storage
 
     private var storageSection: some View {
-        TheatreGlassSection(title: .downloadsSettingsStorage) {
+        TheatreGlassSection(title: .downloadsSettingsStorage, footer: .downloadsDeviceStorageHelp) {
+            storageLimitRow
+            TheatreGlassDivider()
+
             TheatreGlassInfoRow(
                 title: .downloadsSettingsUsed,
-                value: .verbatim(DownloadFormatting.bytes(manager.totalBytesUsed))
+                value: .verbatim(DownloadFormatting.bytes(manager.otherDownloadStorage.reduce(manager.totalBytesUsed) { $0 + $1.bytes }))
             )
 
             if manager.hasRecords {

@@ -42,6 +42,7 @@ extension DownloadManager {
     private func autoDownloadPhase(for record: DownloadRecord) -> AutoDownloadActivity.Phase {
         switch wait(for: record) {
         case .storageLimit: return .storageLimit
+        case .deviceStorageLimit: return .deviceStorageLimit
         case .wifi: return .waitingForWiFi
         case .connection: return .waitingForConnection
         case nil: break

@@ -25,9 +25,22 @@ final class DownloadSettings {
         didSet { defaults.set(defaultDeleteWatched, forKey: Keys.defaultDeleteWatched) }
     }
 
-    /// Default per-subscription storage cap in GB. `0` = unlimited.
-    var defaultMaxStorageGB: Int {
-        didSet { defaults.set(defaultMaxStorageGB, forKey: Keys.defaultMaxStorageGB) }
+    /// Space shared by all profiles and servers on this device. `0` = unlimited.
+    var deviceStorageGB: Int {
+        didSet { defaults.set(deviceStorageGB, forKey: Keys.deviceStorageGB) }
+    }
+
+    var deviceLimitBytes: Int64 {
+        Int64(max(0, min(deviceStorageGB, Int(Int64.max / Self.bytesPerGB)))) * Self.bytesPerGB
+    }
+
+    /// The filesystem total includes every account. URLSession holds incomplete media
+    /// outside that directory, so count a resumed transfer once at its final size.
+    nonisolated static func fits(limit: Int64, used: Int64, expected: Int64, received: Int64) -> Bool {
+        guard limit > 0 else { return true }
+        let available = limit - max(0, used)
+        if expected <= 0 { return max(0, received) < available }
+        return max(expected, received) <= available
     }
 
     /// Zero means unlimited. Include a previously saved nonstandard limit exactly once.
@@ -61,14 +74,14 @@ final class DownloadSettings {
             Keys.preferredFormat: DownloadFormat.original.rawValue,
             Keys.wifiOnly: true,
             Keys.defaultDeleteWatched: false,
-            Keys.defaultMaxStorageGB: 0,
+            Keys.deviceStorageGB: 0,
             Keys.sortOption: DownloadSortOption.largestFirst.rawValue,
             Keys.keepWatchedDownloads: false,
         ])
         preferredFormat = defaults.string(forKey: Keys.preferredFormat) ?? DownloadFormat.original.rawValue
         wifiOnly = defaults.bool(forKey: Keys.wifiOnly)
         defaultDeleteWatched = defaults.bool(forKey: Keys.defaultDeleteWatched)
-        defaultMaxStorageGB = defaults.integer(forKey: Keys.defaultMaxStorageGB)
+        deviceStorageGB = defaults.integer(forKey: Keys.deviceStorageGB)
         sortOption = defaults.string(forKey: Keys.sortOption)
             .flatMap(DownloadSortOption.init(rawValue:)) ?? .largestFirst
         keepWatchedDownloads = defaults.bool(forKey: Keys.keepWatchedDownloads)
@@ -90,7 +103,7 @@ final class DownloadSettings {
         static let preferredFormat = "downloads.preferredFormat"
         static let wifiOnly = "downloads.wifiOnly"
         static let defaultDeleteWatched = "downloads.defaultDeleteWatched"
-        static let defaultMaxStorageGB = "downloads.defaultMaxStorageGB"
+        static let deviceStorageGB = "downloads.deviceStorageGB"
         static let sortOption = "downloads.sortOption"
         static let keepWatchedDownloads = "downloads.keepWatchedDownloads"
     }

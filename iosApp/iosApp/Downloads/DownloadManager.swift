@@ -1197,6 +1197,7 @@ final class DownloadManager {
         let freed = await deleteSetAsideStorage(root: root)
         Self.logger.notice("Removed \(freed, privacy: .public) bytes of download data outside the active scope")
         await refreshOtherDownloadStorage()
+        processQueue()
     }
 
     private func deleteSetAsideStorage(root: URL) async -> Int64 {
@@ -1944,7 +1945,65 @@ final class DownloadManager {
 
     // MARK: - Pipeline
 
+    private var deviceBytesUsed: Int64 = 0
+    @ObservationIgnored private var storageCheck: Task<Void, Never>?
+    @ObservationIgnored private var storageChangedDuringCheck = false
+
+    func storageLimitChanged() {
+        storageCheck?.cancel()
+        storageCheck = nil
+        updateHandoffBackgroundTask()
+        processQueue()
+    }
+
     private func processQueue() {
+        guard DownloadSettings.shared.deviceLimitBytes > 0 else {
+            startNextDownload()
+            return
+        }
+        if storageCheck != nil {
+            storageChangedDuringCheck = true
+            return
+        }
+        storageChangedDuringCheck = false
+        // Scan the whole download directory off the main thread. A queue pass after
+        // completion or deletion must see the bytes that just landed or disappeared.
+        storageCheck = Task {
+            let bytes = await Task.detached(priority: .utility) {
+                DownloadFilePaths.bytes(under: DownloadFilePaths.rootDirectory())
+            }.value
+            guard !Task.isCancelled else { return }
+            storageCheck = nil
+            defer { updateHandoffBackgroundTask() }
+            if storageChangedDuringCheck {
+                processQueue()
+                return
+            }
+            deviceBytesUsed = bytes
+            for record in file.records.values where record.localStatus == .downloading && record.taskIdentifier != nil {
+                if exceedsDeviceLimit(record) {
+                    pendingResumeIds.insert(record.id)
+                    pauseDownload(id: record.id)
+                }
+            }
+            startNextDownload()
+        }
+        updateHandoffBackgroundTask()
+    }
+
+    private func exceedsDeviceLimit(_ record: DownloadRecord) -> Bool {
+        let limit = DownloadSettings.shared.deviceLimitBytes
+        guard limit > 0 else { return false }
+        let partials = file.records.values.lazy.filter {
+            $0.id != record.id && ($0.resumeDataFilename != nil || $0.localStatus == .paused)
+        }.reduce(Int64(0)) { $0 + max(0, $1.bytesDownloaded) }
+        let expected = record.expectedBytes ?? 0
+        return !DownloadSettings.fits(limit: limit, used: deviceBytesUsed + partials,
+            expected: expected > 0 ? expected : record.fileSize,
+            received: record.bytesDownloaded)
+    }
+
+    private func startNextDownload() {
         guard ConnectionMonitor.shared.isDeviceOnline else { return }
         let transferring = file.records.values.filter {
             $0.localStatus == .downloading && $0.taskIdentifier != nil
@@ -1957,7 +2016,7 @@ final class DownloadManager {
         let queued = file.records.values
             .filter { $0.localStatus == .queued }
             .sorted { $0.registeredAt < $1.registeredAt }
-        if let record = queued.first(where: { !exceedsStorageCap(for: $0) }) {
+        if let record = queued.first(where: { !exceedsDeviceLimit($0) && !exceedsStorageCap(for: $0) }) {
             startQueuedRecord(record)
         }
     }
@@ -2104,6 +2163,11 @@ final class DownloadManager {
         // waits for it: a reconcile may have revoked or failed it meanwhile.
         guard pipelineIsCurrent(recordId, token, owner), var record = file.records[recordId],
               record.localStatus == .fetchingAssets, record.taskIdentifier == nil else { return .stopped }
+        // The manifest can be the first response that supplies the size.
+        if exceedsDeviceLimit(record) || exceedsStorageCap(for: record) {
+            setLocalStatus(.queued, id: recordId)
+            return .stopped
+        }
         guard let auth else {
             return handlePipelineError(HTTPError.requestIdentityChanged, recordId: recordId) ? .parked : .stopped
         }
@@ -2578,12 +2642,14 @@ final class DownloadManager {
         case wifi
         /// The series' storage limit holds this download back.
         case storageLimit
+        case deviceStorageLimit
 
         var label: String {
             switch self {
             case .connection: return AppLanguage.string(.downloadsWaitConnection)
             case .wifi: return AppLanguage.string(.downloadsWaitWifi)
             case .storageLimit: return AppLanguage.string(.downloadsWaitStorageLimit)
+            case .deviceStorageLimit: return AppLanguage.string(.downloadsDeviceStorageFull)
             }
         }
     }
@@ -2591,6 +2657,7 @@ final class DownloadManager {
     func wait(for record: DownloadRecord) -> Wait? {
         switch record.localStatus {
         case .queued:
+            if exceedsDeviceLimit(record) { return .deviceStorageLimit }
             if exceedsStorageCap(for: record) { return .storageLimit }
             return networkWait()
         case .downloading, .fetchingAssets:
@@ -2663,6 +2730,11 @@ final class DownloadManager {
             record.bytesDownloaded = written
             if total > 0 { record.fileSize = total }
             file.records[record.id] = record
+            if exceedsDeviceLimit(record) {
+                pendingResumeIds.insert(record.id)
+                pauseDownload(id: record.id)
+                return
+            }
             persistProgressThrottled()
 
         case let .finished(ref, fileURL):
@@ -3088,7 +3160,7 @@ final class DownloadManager {
     /// toward its transfer and no asset fetch is still running.
     private func waitForTransferHandoff(timeout: TimeInterval) async {
         let deadline = Date().addingTimeInterval(timeout)
-        while restartOwners.handoffPending(by: deadline), Date() < deadline, hasBackgroundTimeLeft() {
+        while storageCheck != nil || restartOwners.handoffPending(by: deadline), Date() < deadline, hasBackgroundTimeLeft() {
             try? await Task.sleep(for: .milliseconds(250))
         }
     }
@@ -3108,7 +3180,7 @@ final class DownloadManager {
     private func updateHandoffBackgroundTask() {
         #if canImport(UIKit)
         let deadline = Date().addingTimeInterval(Self.backgroundHandoffTimeout)
-        if !restartOwners.handoffPending(by: deadline) {
+        if storageCheck == nil && !restartOwners.handoffPending(by: deadline) {
             endHandoffBackgroundTask()
         } else if handoffBackgroundTask == .invalid {
             handoffBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "SiloDownloadHandoff") {
