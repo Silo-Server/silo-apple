@@ -57,17 +57,41 @@ final class SyncEnrollmentCoordinator: Identifiable {
 
     var trackedRows: [SyncEnrollmentAccountRow] { plan?.selected ?? [] }
     var totalRows: Int { trackedRows.count }
-    // Retry can revisit any account. A nil position means enrollment has
-    // moved on to saving the list, including a retry of activation alone.
-    var activeIndex: Int? {
-        guard let currentRow else { return nil }
-        return trackedRows.firstIndex { $0.selection == currentRow.selection }
-    }
     var canSubmit: Bool { totalRows > 0 || (!store.enabled && !localMembers.isEmpty) }
     var hasUnresolvedIssues: Bool {
         activationFailure != nil || trackedRows.contains {
             memberships[$0.id] != .enrolled && memberships[$0.id] != .addressOnly
         }
+    }
+
+    struct Progress {
+        let rows: [SyncEnrollmentAccountRow]
+        let index: Int?
+        let total: Int
+        let attention: Int
+    }
+
+    func progress(limit: Int) -> Progress {
+        let rows = trackedRows
+        // A retry can revisit any account. Keep that account in view.
+        let index = currentRow.flatMap { active in rows.firstIndex { $0.selection == active.selection } }
+        let issues = rows.filter { row in
+            guard row.id != currentRow?.id, let result = memberships[row.id] else { return false }
+            return result != .enrolled && result != .addressOnly
+        }
+        let visible: [SyncEnrollmentAccountRow]
+        if let index {
+            let start = max(0, min(index - limit / 2, rows.count - limit))
+            visible = Array(rows.dropFirst(start).prefix(limit))
+        } else if rows.count > limit, !issues.isEmpty {
+            // The store write can still be in progress after a partial batch.
+            // Show failed accounts first even if they were attempted earlier.
+            let ids = Set(issues.map(\.id))
+            visible = Array((issues + rows.filter { !ids.contains($0.id) }).prefix(limit))
+        } else {
+            visible = Array(rows.suffix(limit))
+        }
+        return Progress(rows: visible, index: index, total: rows.count, attention: issues.count)
     }
 
     init(entry: Entry, store: SyncStore, base: String = SyncServices.selected.store,

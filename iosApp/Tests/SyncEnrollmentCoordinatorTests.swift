@@ -91,13 +91,31 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
         let model = try fixture.make()
         model.select("b", included: false)
         var positions: [Int?] = []
-        fixture.observeProgress = { [weak model] in positions.append(model?.activeIndex) }
+        fixture.observeProgress = { [weak model] in positions.append(model?.progress(limit: 1).index) }
         await model.enroll()
         XCTAssertEqual(positions, [0, 1, nil])
         fixture.failures["a"] = nil
         await model.retry(try XCTUnwrap(model.trackedRows.first))
         XCTAssertEqual(positions, [0, 1, nil, 0])
-        XCTAssertNil(model.activeIndex)
+        XCTAssertNil(model.progress(limit: 1).index)
+    }
+
+    func testProgressKeepsCurrentLoginInViewAndShowsEarlyFailuresDuringSave() async throws {
+        let fixture = try Fixture(["a", "b", "c", "d", "e"])
+        fixture.failures = ["a": .unavailable, "b": .renewSignIn]
+        let model = try fixture.make()
+        var compact = [[String]]()
+        var saving: Coordinator.Progress?
+        fixture.observeProgress = { [weak model] in
+            guard let model else { return }
+            compact.append(model.progress(limit: 1).rows.map(\.id))
+            if model.currentRow == nil { saving = model.progress(limit: 3) }
+        }
+        await model.enroll()
+        XCTAssertEqual(compact, [["a"], ["b"], ["c"], ["d"], ["e"], ["a"]])
+        XCTAssertEqual(saving?.rows.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(saving?.attention, 2)
+        XCTAssertEqual(saving?.total, 5)
     }
 
     func testPartialBatchActivatesOnceAndBindsPINRetryToOneLogin() async throws {

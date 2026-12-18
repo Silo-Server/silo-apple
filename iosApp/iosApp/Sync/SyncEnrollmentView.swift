@@ -72,28 +72,19 @@ struct SyncEnrollmentView: View {
                 #else
                 .frame(width: 510, height: 580)
                 #endif
-            } else {
-                content
-                    .padding(24)
+            } else if coordinator.step == .enrolling {
+                // Give progress a new scroll position. The picker may be
+                // scrolled to the bottom when the person taps Turn On.
+                prompt(SyncEnrollmentProgress(coordinator: coordinator).padding(.top, 8))
+                    .environment(\.colorScheme, .dark)
                     #if os(iOS)
-                    .frame(idealWidth: 440, maxWidth: 480)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { promptHeight = $0 }
-                    .syncScrollIfNeeded()
-                    .presentationSizing(.fitted)
-                    .presentationDetents([.height(promptHeight), .large])
-                    .presentationBackground {
-                        if coordinator.step == .enrolling { SyncEnrollmentProgress.backdrop }
-                        else { Rectangle().fill(.regularMaterial) }
-                    }
+                    .presentationDragIndicator(.hidden)
+                    .presentationBackground { SyncEnrollmentProgress.backdrop }
                     #else
-                    .syncScrollIfNeeded()
-                    .frame(width: 470)
-                    .frame(minHeight: 250, idealHeight: 470, maxHeight: 650)
-                    .background {
-                        if coordinator.step == .enrolling { SyncEnrollmentProgress.backdrop }
-                    }
+                    .background { SyncEnrollmentProgress.backdrop }
                     #endif
+            } else {
+                prompt(content)
             }
         }
         .privacySensitive()
@@ -165,6 +156,23 @@ struct SyncEnrollmentView: View {
         } message: { Text(SyncSettings.error(store.failure)) }
     }
 
+    private func prompt(_ page: some View) -> some View {
+        page
+            .padding(24)
+            #if os(iOS)
+            .frame(idealWidth: 440, maxWidth: 480)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { promptHeight = $0 }
+            .syncScrollIfNeeded()
+            .presentationSizing(.fitted)
+            .presentationDetents(coordinator.step == .enrolling ? [.height(promptHeight)] : [.height(promptHeight), .large])
+            #else
+            .syncScrollIfNeeded()
+            .frame(width: 470)
+            .frame(minHeight: 250, idealHeight: 470, maxHeight: 650)
+            #endif
+    }
+
     private var content: some View {
         VStack(spacing: 18) {
             switch coordinator.step {
@@ -192,9 +200,6 @@ struct SyncEnrollmentView: View {
                 }
             case .choosing:
                 if let plan = coordinator.plan { picker(plan) }
-            case .enrolling:
-                SyncEnrollmentProgress(coordinator: coordinator)
-                    .environment(\.colorScheme, .dark)
             case .resolving:
                 if coordinator.enabledHere && !unlocked {
                     header(multiple: !store.enabled)
@@ -215,11 +220,11 @@ struct SyncEnrollmentView: View {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 48)).foregroundStyle(.green)
                     .accessibilityHidden(true)
                 Text(.siloSyncAddedLogin).font(.headline)
-            case .backup, .dismissed: EmptyView()
+            case .enrolling, .backup, .dismissed: EmptyView()
             }
         }
         .frame(maxWidth: .infinity)
-        .disabled(store.busy && coordinator.step != .preparing && coordinator.step != .enrolling)
+        .disabled(store.busy && coordinator.step != .preparing)
     }
 
     @ViewBuilder private var backupIssues: some View {
