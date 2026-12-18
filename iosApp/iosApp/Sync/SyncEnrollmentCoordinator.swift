@@ -51,13 +51,18 @@ final class SyncEnrollmentCoordinator: Identifiable {
     private(set) var activationFailure: SyncFailure?
     private(set) var enabledHere = false
     private(set) var currentRow: SyncEnrollmentAccountRow?
-    private(set) var completedRows = 0
     private var members = [String: SyncJoinReview]()
     private var record: Data?
     private var localMembers = [SyncJoinReview]()
 
     var trackedRows: [SyncEnrollmentAccountRow] { plan?.selected ?? [] }
     var totalRows: Int { trackedRows.count }
+    // Retry can revisit any account. A nil position means enrollment has
+    // moved on to saving the list, including a retry of activation alone.
+    var activeIndex: Int? {
+        guard let currentRow else { return nil }
+        return trackedRows.firstIndex { $0.selection == currentRow.selection }
+    }
     var canSubmit: Bool { totalRows > 0 || (!store.enabled && !localMembers.isEmpty) }
     var hasUnresolvedIssues: Bool {
         activationFailure != nil || trackedRows.contains {
@@ -139,13 +144,11 @@ final class SyncEnrollmentCoordinator: Identifiable {
     func enroll() async {
         guard step == .choosing, let plan, canSubmit else { return }
         step = .enrolling
-        completedRows = 0
         for row in plan.rows {
             guard !Task.isCancelled else { recoverFromInterruption(); return }
             if row.eligible && row.isSelected {
                 currentRow = row
                 await attempt(row, pin: "", replacement: nil)
-                completedRows += 1
             } else { memberships[row.id] = .skipped }
         }
         currentRow = nil

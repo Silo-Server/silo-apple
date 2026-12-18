@@ -82,10 +82,17 @@ struct SyncEnrollmentView: View {
                     .syncScrollIfNeeded()
                     .presentationSizing(.fitted)
                     .presentationDetents([.height(promptHeight), .large])
+                    .presentationBackground {
+                        if coordinator.step == .enrolling { SyncEnrollmentProgress.backdrop }
+                        else { Rectangle().fill(.regularMaterial) }
+                    }
                     #else
                     .syncScrollIfNeeded()
                     .frame(width: 470)
                     .frame(minHeight: 250, idealHeight: 470, maxHeight: 650)
+                    .background {
+                        if coordinator.step == .enrolling { SyncEnrollmentProgress.backdrop }
+                    }
                     #endif
             }
         }
@@ -186,19 +193,8 @@ struct SyncEnrollmentView: View {
             case .choosing:
                 if let plan = coordinator.plan { picker(plan) }
             case .enrolling:
-                ProgressView()
-                Text(.siloSyncAddingLogin).font(.headline)
-                if let active = coordinator.currentRow {
-                    Text(verbatim: SyncAccount.label(username: active.username, server: active.serverName))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                if coordinator.totalRows > 1 {
-                    Text(verbatim: "\(min(coordinator.completedRows + 1, coordinator.totalRows)) / \(coordinator.totalRows)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
+                SyncEnrollmentProgress(coordinator: coordinator)
+                    .environment(\.colorScheme, .dark)
             case .resolving:
                 if coordinator.enabledHere && !unlocked {
                     header(multiple: !store.enabled)
@@ -223,7 +219,7 @@ struct SyncEnrollmentView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .disabled(store.busy && coordinator.step != .preparing)
+        .disabled(store.busy && coordinator.step != .preparing && coordinator.step != .enrolling)
     }
 
     @ViewBuilder private var backupIssues: some View {

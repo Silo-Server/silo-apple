@@ -20,6 +20,7 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
         var missing = Set<String>()
         var wrongEpoch = Set<String>()
         var expectedReview: SyncReplacement.Review?
+        var observeProgress: (() -> Void)?
 
         init(_ users: [String], enabled: Bool = false) throws {
             store = SyncStore(vault: try .fresh(), persist: { _ in })
@@ -61,6 +62,7 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
         func make(_ entry: Coordinator.Entry = .existingAccounts, active: String? = nil) throws -> Coordinator {
             let model = Coordinator(entry: entry, store: store, base: "https://example.org", enrollAccount: { row, pin, review in
                 self.calls.append("join:" + row.id)
+                self.observeProgress?()
                 if let failure = self.failures[row.id] {
                     if failure == .personKeyConflict {
                         self.store.keyReview = self.expectedReview
@@ -71,6 +73,7 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
             }, enableSync: { base in
                 XCTAssertEqual(base, "https://example.org")
                 self.calls.append("enable")
+                self.observeProgress?()
                 if let error = self.activationError { throw error }
                 try self.enable()
             }, addPasskey: {
@@ -80,6 +83,21 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
             try model.prepare(accounts: logins, servers: servers, activeID: active)
             return model
         }
+    }
+
+    func testProgressFollowsTheSelectedAccountOnRetryAndClearsDuringSave() async throws {
+        let fixture = try Fixture(["a", "b", "c"])
+        fixture.failures["a"] = .unavailable
+        let model = try fixture.make()
+        model.select("b", included: false)
+        var positions: [Int?] = []
+        fixture.observeProgress = { [weak model] in positions.append(model?.activeIndex) }
+        await model.enroll()
+        XCTAssertEqual(positions, [0, 1, nil])
+        fixture.failures["a"] = nil
+        await model.retry(try XCTUnwrap(model.trackedRows.first))
+        XCTAssertEqual(positions, [0, 1, nil, 0])
+        XCTAssertNil(model.activeIndex)
     }
 
     func testPartialBatchActivatesOnceAndBindsPINRetryToOneLogin() async throws {
