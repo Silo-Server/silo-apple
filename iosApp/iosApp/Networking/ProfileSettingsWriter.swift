@@ -30,6 +30,11 @@ protocol ProfileSettingsTransport: AnyObject, Sendable {
         profileId: String?,
         requestIdentity: HTTPRequestIdentity?
     ) async throws
+    func deleteDeviceValue(
+        key: SettingKey,
+        profileId: String?,
+        requestIdentity: HTTPRequestIdentity?
+    ) async throws
 }
 
 extension ProfileSettingsTransport {
@@ -41,6 +46,12 @@ extension ProfileSettingsTransport {
     ) async throws {
         try await putValue(key: key, value: value, profileId: profileId)
     }
+
+    func deleteDeviceValue(
+        key: SettingKey,
+        profileId: String?,
+        requestIdentity: HTTPRequestIdentity?
+    ) async throws {}
 }
 
 /// The production transport: the canonical endpoints on ``SiloAPI``.
@@ -65,10 +76,28 @@ final class SiloProfileSettingsTransport: ProfileSettingsTransport {
         profileId: String?,
         requestIdentity: HTTPRequestIdentity?
     ) async throws {
+        if key == ProfileSettingKeys.subtitleLanguage || key == ProfileSettingKeys.subtitleMode
+            || key == ProfileSettingKeys.showForcedSubtitles {
+            guard requestIdentity != nil else { throw SettingsAPIError.ownerChanged }
+        }
         try await api.putValue(
             key: key,
             scope: .profile,
             value: value,
+            profileId: profileId,
+            requestIdentity: requestIdentity
+        )
+    }
+
+    func deleteDeviceValue(
+        key: SettingKey,
+        profileId: String?,
+        requestIdentity: HTTPRequestIdentity?
+    ) async throws {
+        guard let requestIdentity else { throw SettingsAPIError.ownerChanged }
+        try await api.deleteValue(
+            key: key,
+            scope: .profileDevice,
             profileId: profileId,
             requestIdentity: requestIdentity
         )
@@ -271,6 +300,32 @@ final class ProfileSettingsWriter: Sendable {
                 throw failure
             }
             guard await isLatest() else { throw Superseded() }
+        }
+    }
+
+    /// Clears any stale `profile_device` override on `key` after a `profile`
+    /// write so legacy per-device rows never silently shadow profile edits.
+    /// Returns true if cleared (or already absent), false on failure.
+    @discardableResult
+    func clearDeviceOverride(
+        _ key: SettingKey,
+        profileId: String? = nil,
+        requestIdentity: HTTPRequestIdentity? = nil
+    ) async -> Bool {
+        do {
+            try await transport.deleteDeviceValue(
+                key: key,
+                profileId: profileId,
+                requestIdentity: requestIdentity
+            )
+            return true
+        } catch SettingsAPIError.noValueAtScope {
+            return true
+        } catch {
+            Self.logger.warning(
+                "\(key.rawValue, privacy: .public): failed to clear stale device override: \(String(describing: error), privacy: .public)"
+            )
+            return false
         }
     }
 
