@@ -802,7 +802,12 @@ final class WatchPartyStateTests: XCTestCase {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         encoder.dateEncodingStrategy = .iso8601
-        let receipt = String(decoding: try encoder.encode(WatchPartyRoomResponse(room: room(), roomAccessToken: "room-proof")), as: UTF8.self)
+        // The room stays in the playing phase while its transport is paused.
+        var pausedRoom = room()
+        pausedRoom.playbackState = .paused
+        pausedRoom.isPaused = true
+        let response = WatchPartyRoomResponse(room: pausedRoom, roomAccessToken: "room-proof")
+        let receipt = String(decoding: try encoder.encode(response), as: UTF8.self)
         handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
         handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
         handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in
@@ -841,6 +846,8 @@ final class WatchPartyStateTests: XCTestCase {
         snapshot.isReady = true
         adapter.update(snapshot)
         XCTAssertNil(session.errorMessage, "ready, and paused as the room is")
+        XCTAssertEqual(session.room?.playbackState, .paused)
+        XCTAssertEqual(session.room?.isPaused, true)
         session.leave()
         await socketGate.open()
     }
