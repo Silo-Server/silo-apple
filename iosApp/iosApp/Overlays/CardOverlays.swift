@@ -148,26 +148,15 @@ struct CardOverlays: View {
             .padding(.bottom, inset * 3)
             .background(Self.bandScrim(from: .top))
         } else {
-            let stack = BadgeStack(badges: badges, alignment: .leading, context: context)
-                .padding(.leading, inset)
-            if hasStatus {
-                // Measure the localized count with the badges. If they do not
-                // fit together, let the badges use the full row below it.
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 0) {
-                        stack.padding(.top, inset)
-                        Spacer(minLength: gap)
-                        status
-                    }
-                    VStack(spacing: context.stackGap) {
-                        status.frame(maxWidth: .infinity, alignment: .trailing)
-                        stack.padding(.trailing, inset).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            } else {
-                stack.padding([.top, .trailing], inset)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            // Reserve the actual localized count first. Each badge can use
+            // the remaining width without moving either corner down.
+            HStack(alignment: .top, spacing: 3) {
+                BadgeStack(badges: badges, alignment: .leading, context: context, besideStatus: hasStatus)
+                    .padding([.top, .leading], inset)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                if hasStatus { status.layoutPriority(1) }
             }
+            .padding(.trailing, hasStatus ? 0 : inset)
         }
     }
 
@@ -252,6 +241,7 @@ enum OverlayScale {
 private struct ResolvedBadge: Identifiable {
     let id: OverlayId
     let label: String
+    let formatLines: [String]
     let iconId: OverlayIconId?
     let accent: OverlayColor?
     /// Uploaded images: one in the icon's place, or one for the whole badge.
@@ -274,6 +264,7 @@ private struct ResolvedBadge: Identifiable {
         let score = def.getScore?(data)
         id = def.id
         self.label = label
+        formatLines = OverlayRegistry.formatLines(for: def.id, data: data)
         iconId = showIcon ? candidateIcon : nil
         accent = (config?.accentColor ?? def.defaultAccent).flatMap(OverlayColor.init(hex:))
         image = config?.image.flatMap { images[$0] }
@@ -314,11 +305,12 @@ private struct BadgeStack: View {
     let alignment: HorizontalAlignment
     let context: BadgeContext
     var rail: Rail? = nil
+    var besideStatus = false
 
     var body: some View {
         VStack(alignment: alignment, spacing: context.stackGap) {
             ForEach(badges) { badge in
-                OverlayBadgeView(badge: badge, context: context, rail: rail)
+                OverlayBadgeView(badge: badge, context: context, rail: rail, besideStatus: besideStatus)
             }
         }
     }
@@ -429,6 +421,7 @@ private struct OverlayBadgeView: View {
     let badge: ResolvedBadge
     let context: BadgeContext
     var rail: Rail? = nil
+    var besideStatus = false
 
     /// Uploaded images that did not load (an administrator deleted one); the
     /// badge falls back to what it draws without them.
@@ -440,9 +433,35 @@ private struct OverlayBadgeView: View {
         if let valueImage = usable(badge.valueImage) {
             let height = context.length((preset.fontSize + preset.paddingBlock * 2) * Self.valueImageScale)
             uploadedImage(valueImage, height: height)
+        } else if besideStatus {
+            ViewThatFits(in: .horizontal) {
+                widths(for: badge.label)
+                if badge.formatLines.count > 1 {
+                    VStack(alignment: .leading, spacing: context.stackGap) {
+                        ForEach(badge.formatLines.indices, id: \.self) { index in
+                            ViewThatFits(in: .horizontal) {
+                                widths(for: badge.formatLines[index], showIcon: index == 0)
+                            }
+                        }
+                    }
+                } else if badge.score != nil {
+                    // A source and its score can both be fixed width. Keep
+                    // them together and readable even on the narrowest cards.
+                    textBadge(badge.label, compact: true, stackRating: true).fontWidth(.condensed)
+                }
+            }
         } else {
-            textBadge
+            textBadge(badge.label)
         }
+    }
+
+    /// Try the preset at its normal width before tightening the spacing,
+    /// then the glyphs. The point size follows the viewer's text setting.
+    @ViewBuilder
+    private func widths(for title: String, showIcon: Bool = true) -> some View {
+        textBadge(title, showIcon: showIcon)
+        textBadge(title, compact: true, showIcon: showIcon)
+        textBadge(title, compact: true, showIcon: showIcon).fontWidth(.condensed)
     }
 
     private func usable(_ asset: OverlayImageAsset?) -> OverlayImageAsset? {
@@ -451,35 +470,47 @@ private struct OverlayBadgeView: View {
         return asset
     }
 
-    private var textBadge: some View {
+    private func textBadge(
+        _ title: String, compact: Bool = false, showIcon: Bool = true, stackRating: Bool = false
+    ) -> some View {
         let paint = preset.paint(badge.accent)
         let foreground = paint.foreground.color
-        let iconImage = usable(badge.image)
+        let iconImage = showIcon ? usable(badge.image) : nil
         // An uploaded image beside a rating stands for its source, so the
         // label drops the mark; the plate preset draws the mark as a chip.
-        let sourceChip = iconImage == nil && preset.sourceChips ? badge.sourceMark : nil
+        let sourceChip = iconImage == nil && (preset.sourceChips || stackRating) ? badge.sourceMark : nil
         let scoreOnly = (iconImage != nil || sourceChip != nil) && badge.score != nil
-        let text = scoreOnly ? badge.score : (badge.labelRepeatsIcon ? nil : badge.label)
+        let text = scoreOnly ? badge.score : (badge.labelRepeatsIcon ? nil : title)
         let borderWidth = context.length(max(preset.borderWidth ?? 0, 0))
         let barWidth = rail == .left ? nil : accentBarWidth(paint)
         let shape = OverlayBadgeShape(cornerStyle: preset.cornerStyle, scale: context.scale, flushEdge: rail)
 
-        return HStack(spacing: context.length(preset.iconGap)) {
+        let gap = context.length(compact ? min(2, preset.iconGap) : preset.iconGap)
+        let layout = stackRating ? AnyLayout(VStackLayout(spacing: gap)) : AnyLayout(HStackLayout(spacing: gap))
+        return layout {
             if let iconImage {
                 uploadedImage(iconImage, height: context.length(preset.iconSize))
             } else if let sourceChip {
-                sourceChipView(sourceChip, color: badge.accent ?? .white)
-            } else if let iconId = badge.iconId {
-                OverlayIcon(iconId: iconId, size: context.length(preset.iconSize), tint: foreground)
+                if preset.sourceChips {
+                    sourceChipView(sourceChip, color: badge.accent ?? .white, fit: stackRating)
+                } else {
+                    label(sourceChip, color: foreground).minimumScaleFactor(0.5)
+                }
+            } else if showIcon, let iconId = badge.iconId {
+                OverlayIcon(
+                    iconId: iconId, size: context.length(preset.iconSize), tint: foreground,
+                    fitWordmark: besideStatus && compact
+                )
             }
             if let text {
                 // A cut score ("6.") misleads, so a bare score never truncates.
                 label(text, color: foreground)
-                    .fixedSize(horizontal: scoreOnly, vertical: false)
+                    .fixedSize(horizontal: scoreOnly && !stackRating, vertical: false)
+                    .minimumScaleFactor(stackRating ? 0.5 : 1)
                     .modifier(BadgeShadow(shadow: preset.textShadow, scale: context.scale))
             }
         }
-        .padding(.horizontal, context.length(preset.paddingInline))
+        .padding(.horizontal, context.length(compact ? min(3, preset.paddingInline) : preset.paddingInline))
         .padding(.vertical, context.length(preset.paddingBlock))
         // A border sits outside the padding, as CSS draws it. A rail tab has
         // none on the side against the card edge.
@@ -529,10 +560,11 @@ private struct OverlayBadgeView: View {
     }
 
     /// A rating's source mark as an accent-coloured chip ahead of the score.
-    private func sourceChipView(_ mark: String, color: OverlayColor) -> some View {
+    private func sourceChipView(_ mark: String, color: OverlayColor, fit: Bool) -> some View {
         let fontSize = context.fontSize
         return label(mark, color: color.readableText.color)
-            .fixedSize()
+            .fixedSize(horizontal: !fit, vertical: true)
+            .minimumScaleFactor(fit ? 0.5 : 1)
             .padding(.horizontal, fontSize * 0.35)
             .padding(.vertical, fontSize * 0.15)
             .background(RoundedRectangle(cornerRadius: fontSize * 0.2).fill(color.color))
