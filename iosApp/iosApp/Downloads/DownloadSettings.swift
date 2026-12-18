@@ -25,9 +25,32 @@ final class DownloadSettings {
         didSet { defaults.set(defaultDeleteWatched, forKey: Keys.defaultDeleteWatched) }
     }
 
-    /// Default per-subscription storage cap in GB. `0` = unlimited.
-    var defaultMaxStorageGB: Int {
-        didSet { defaults.set(defaultMaxStorageGB, forKey: Keys.defaultMaxStorageGB) }
+    /// Space shared by all profiles and servers on this device. `0` = unlimited.
+    var deviceStorageGB: Int {
+        didSet { defaults.set(deviceStorageGB, forKey: Keys.deviceStorageGB) }
+    }
+
+    var deviceLimitBytes: Int64 {
+        Int64(max(0, min(deviceStorageGB, Int(Int64.max / Self.bytesPerGB)))) * Self.bytesPerGB
+    }
+
+    /// The filesystem total includes every account. URLSession holds incomplete media
+    /// outside that directory, so count a resumed transfer once at its final size.
+    nonisolated static func fits(limit: Int64, used: Int64, expected: Int64, received: Int64) -> Bool {
+        guard limit > 0 else { return true }
+        let available = limit - max(0, used)
+        if expected <= 0 { return max(0, received) < available }
+        return max(expected, received) <= available
+    }
+
+    /// Zero means unlimited. Include a previously saved nonstandard limit exactly once.
+    static func storageLimitsGB(including saved: Int) -> [Int] {
+        var limits = Array(stride(from: 0, through: 1000, by: 5))
+        if saved > 0 && !limits.contains(saved) {
+            limits.append(saved)
+            limits.sort()
+        }
+        return limits
     }
 
     /// Last-chosen ordering for the Downloads Manager list.
@@ -41,15 +64,6 @@ final class DownloadSettings {
         didSet { defaults.set(keepWatchedDownloads, forKey: Keys.keepWatchedDownloads) }
     }
 
-    /// How many downloads transfer at once. Two keep a typical connection
-    /// busy while each file, and the first episode of a season, still
-    /// finishes soon; more split the bandwidth without adding much.
-    var simultaneousDownloads: Int {
-        didSet { defaults.set(simultaneousDownloads, forKey: Keys.simultaneousDownloads) }
-    }
-
-    static let simultaneousDownloadChoices = [1, 2, 3, 4]
-
     private let defaults: UserDefaults
 
     /// Internal so tests can verify the contract-known local preferences in an
@@ -60,22 +74,17 @@ final class DownloadSettings {
             Keys.preferredFormat: DownloadFormat.original.rawValue,
             Keys.wifiOnly: true,
             Keys.defaultDeleteWatched: false,
-            Keys.defaultMaxStorageGB: 0,
+            Keys.deviceStorageGB: 0,
             Keys.sortOption: DownloadSortOption.largestFirst.rawValue,
             Keys.keepWatchedDownloads: false,
-            Keys.simultaneousDownloads: 2,
         ])
         preferredFormat = defaults.string(forKey: Keys.preferredFormat) ?? DownloadFormat.original.rawValue
         wifiOnly = defaults.bool(forKey: Keys.wifiOnly)
         defaultDeleteWatched = defaults.bool(forKey: Keys.defaultDeleteWatched)
-        defaultMaxStorageGB = defaults.integer(forKey: Keys.defaultMaxStorageGB)
+        deviceStorageGB = defaults.integer(forKey: Keys.deviceStorageGB)
         sortOption = defaults.string(forKey: Keys.sortOption)
             .flatMap(DownloadSortOption.init(rawValue:)) ?? .largestFirst
         keepWatchedDownloads = defaults.bool(forKey: Keys.keepWatchedDownloads)
-        simultaneousDownloads = min(
-            max(1, defaults.integer(forKey: Keys.simultaneousDownloads)),
-            Self.simultaneousDownloadChoices.last ?? 4
-        )
     }
 
     /// The quality to actually request, given what the server offers right
@@ -94,9 +103,8 @@ final class DownloadSettings {
         static let preferredFormat = "downloads.preferredFormat"
         static let wifiOnly = "downloads.wifiOnly"
         static let defaultDeleteWatched = "downloads.defaultDeleteWatched"
-        static let defaultMaxStorageGB = "downloads.defaultMaxStorageGB"
+        static let deviceStorageGB = "downloads.deviceStorageGB"
         static let sortOption = "downloads.sortOption"
         static let keepWatchedDownloads = "downloads.keepWatchedDownloads"
-        static let simultaneousDownloads = "downloads.simultaneousDownloads"
     }
 }

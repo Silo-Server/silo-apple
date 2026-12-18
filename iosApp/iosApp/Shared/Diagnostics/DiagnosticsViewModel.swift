@@ -52,7 +52,15 @@ final class DiagnosticsViewModel {
     var hostedPrivacyDisclosure: LocalizedStringResource {
         let retentionDays = statusSnapshot?.status.retentionDays
             ?? HostedDiagnosticsCapabilities.conservativeCaptureStatus.retentionDays
-        return .diagnosticsHostedDisclosure(retentionDays)
+        return .diagnosticsDisclosureHosted(retentionDays)
+    }
+
+    var selfHostedPrivacyDisclosure: LocalizedStringResource {
+        .diagnosticsDisclosureSelfHosted
+    }
+
+    var privacyDisclosure: LocalizedStringResource {
+        selectedDestination == .hosted ? hostedPrivacyDisclosure : selfHostedPrivacyDisclosure
     }
 
     private let coordinator: DiagnosticsCoordinator

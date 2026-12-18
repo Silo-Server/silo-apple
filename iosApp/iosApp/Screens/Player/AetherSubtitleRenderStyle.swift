@@ -101,7 +101,7 @@ struct AetherSubtitleRenderStyle: Equatable {
             drawsDepressedEdge = systemEdge == .depressed
             drawsDropShadow = systemEdge == .dropShadow
         } else {
-            drawsOutline = appearance.textOutline
+            drawsOutline = appearance.hasOutline
             drawsRaisedEdge = false
             drawsDepressedEdge = false
             drawsDropShadow = appearance.backgroundStyle == .shadow

@@ -56,9 +56,10 @@ final class AppNavPreferences {
         AccountScope.current?.adoptedKey(storagePrefix, defaults: .shared)
     }
 
-    /// Contract default for `nav.show_audiobooks`: this is an opt-in surface
-    /// on every Apple platform. A stored per-profile choice still wins.
-    private static let defaultShowAudiobooks = false
+    /// Contract default for `nav.show_audiobooks` (manifest revision 37):
+    /// audiobooks appear in navigation whenever the server has audiobook
+    /// libraries. A stored per-profile choice still wins.
+    private static let defaultShowAudiobooks = true
 
     static var storagePrefix: String {
         #if os(tvOS)

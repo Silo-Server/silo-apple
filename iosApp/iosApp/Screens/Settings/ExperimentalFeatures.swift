@@ -9,13 +9,13 @@ enum ExperimentalFeature: String, CaseIterable, Identifiable {
 
     var title: LocalizedStringResource {
         switch self {
-        case .watchParty: return .settingsExperimentalWatchParty
+        case .watchParty: return .settingsGeneralWatchPartyTitle
         }
     }
 
     var subtitle: LocalizedStringResource {
         switch self {
-        case .watchParty: return .settingsExperimentalWatchPartySubtitle
+        case .watchParty: return .settingsGeneralWatchPartySubtitle
         }
     }
 
@@ -34,8 +34,8 @@ enum ExperimentalFeature: String, CaseIterable, Identifiable {
     }
 }
 
-/// Device-local switches for features still in testing. Release builds start
-/// with every feature off; Debug builds start with them on.
+/// Device-local switches for optional features in General › Features.
+/// Watch Party is enabled by default on all builds; a stored choice still wins.
 @MainActor @Observable
 final class ExperimentalFeatures {
     static let shared = ExperimentalFeatures()
@@ -44,7 +44,7 @@ final class ExperimentalFeatures {
 
     @ObservationIgnored private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard, defaultOn: Bool = ExperimentalFeatures.isDebugBuild) {
+    init(defaults: UserDefaults = .standard, defaultOn: Bool = true) {
         self.defaults = defaults
         enabled = Set(ExperimentalFeature.allCases.filter { feature in
             let key = Self.key(for: feature)
@@ -63,13 +63,5 @@ final class ExperimentalFeatures {
 
     private static func key(for feature: ExperimentalFeature) -> String {
         "experimental.\(feature.rawValue)"
-    }
-
-    nonisolated static var isDebugBuild: Bool {
-        #if DEBUG
-        true
-        #else
-        false
-        #endif
     }
 }

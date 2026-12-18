@@ -630,9 +630,9 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
 
     // Reads can outlive a write, including one restored from the journal.
     // Retire the write and advance this counter under the same lock.
-    private var nextUpWriteGeneration: UInt64 = 0
-    var nextUpWriteRevision: UInt64 {
-        lock.withLock { nextUpWriteGeneration }
+    private var settingsWriteGeneration: UInt64 = 0
+    var settingsWriteRevision: UInt64 {
+        lock.withLock { settingsWriteGeneration }
     }
 
     /// The connected server's manifest revision, from the last successful
@@ -1020,10 +1020,10 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     @discardableResult
     func discardHeldChanges(
         excluding preservedKeys: Set<SettingKey> = [],
-        ifNextUpWriteRevision expected: UInt64? = nil
+        ifSettingsWriteRevision expected: UInt64? = nil
     ) -> ScopedValues? {
         let remaining = lock.withLock { () -> ScopedValues? in
-            if let expected, expected != nextUpWriteGeneration { return nil }
+            if let expected, expected != settingsWriteGeneration { return nil }
             pending = pending.filter { key, write in
                 !write.isHeld || preservedKeys.contains(key)
             }
@@ -1364,8 +1364,10 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                     }
                     switch outcome {
                     case .settled, .rejected:
-                        if key == .playbackNextUpEnabled || key == .playbackNextUpPromptSeconds || key == .playbackAutoPlayNext {
-                            nextUpWriteGeneration &+= 1
+                        // Brightness has its own edit generation. Other settled writes
+                        // can disappear from the overlay during a multi-batch read.
+                        if key != .playbackSubtitleBrightness {
+                            settingsWriteGeneration &+= 1
                         }
                         failedInDrain.removeValue(forKey: key)
                         journal?.retire(key, matching: write)
