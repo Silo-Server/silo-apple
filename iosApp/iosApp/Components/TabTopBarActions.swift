@@ -283,7 +283,6 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                     ToolbarItem(placement: .topBarTrailing) {
                         ProfileAvatarMenu(
                             profile: profileStore.profile,
-                            usesToolbarLabel: true,
                             onOpenSettings: { router.navigate(to: .settings) },
                             onOpenRequests: { open(.requests, route: .requestsHub) },
                             onSwitchProfile: { router.switchProfile() },
@@ -340,19 +339,16 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
 }
 #endif
 
-/// Profile menu opening the account actions (Requests, Watch Party, Settings,
-/// Switch/Add Profile, Change Account, Sign Out). Uses native SwiftUI `Menu`
-/// on every platform so iOS/iPadOS/Duo vertical toolbars and native overflow
-/// menus handle grouping, compression, and presentation consistently.
+/// The iOS toolbar popover and Mac sidebar menu share the same actions.
 struct ProfileAvatarMenu: View {
     @Environment(AppRouter.self) private var router
     let profile: UserProfile?
     /// Shows the profile name beside the avatar as a full-width row, for the
     /// Mac sidebar.
     var showsName = false
-    /// Uses a standard `Label` suitable for native iOS `ToolbarItem`s and
-    /// vertical-bar overflow menus.
-    var usesToolbarLabel = false
+    #if os(iOS)
+    @State private var isPresented = false
+    #endif
     let onOpenSettings: () -> Void
     let onOpenRequests: () -> Void
     var onOpenWatchParty: (() -> Void)? = nil
@@ -370,20 +366,32 @@ struct ProfileAvatarMenu: View {
         WatchPartyEntry.showsMenuEntry
     }
 
+    private func menuButton(
+        _ title: LocalizedStringResource, systemImage: String,
+        role: ButtonRole? = nil, action: @escaping () -> Void
+    ) -> some View {
+        Button(role: role) {
+            #if os(iOS)
+            isPresented = false
+            #endif
+            action()
+        } label: {
+            Label(title, systemImage: systemImage)
+                #if os(iOS)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+                #endif
+        }
+    }
+
     @ViewBuilder
     private var featureActions: some View {
         if requestsEnabled {
-            Button {
-                onOpenRequests()
-            } label: {
-                Label(.menuRequests, systemImage: "sparkles")
-            }
+            menuButton(.menuRequests, systemImage: "sparkles", action: onOpenRequests)
         }
         if showsWatchParty {
-            Button(
-                WatchPartySession.shared.isEngaged
-                    ? LocalizedStringResource.watchPartyMenuReturn
-                    : .watchPartyMenuOpen,
+            menuButton(
+                WatchPartySession.shared.isEngaged ? .watchPartyMenuReturn : .watchPartyMenuOpen,
                 systemImage: "person.3"
             ) {
                 if let onOpenWatchParty {
@@ -397,23 +405,20 @@ struct ProfileAvatarMenu: View {
 
     @ViewBuilder
     private var accountActions: some View {
-        Button {
-            onOpenSettings()
-        } label: {
-            Label(.menuSettings, systemImage: "gearshape")
-        }
+        menuButton(.menuSettings, systemImage: "gearshape", action: onOpenSettings)
         if let profileRow {
-            Button {
+            menuButton(profileRow.title, systemImage: profileRow.systemImage) {
                 choose(profileRow)
-            } label: {
-                Label(profileRow.title, systemImage: profileRow.systemImage)
             }
         }
-        Button {
+        menuButton(.menuChangeAccount, systemImage: "person.crop.circle.badge.checkmark") {
             router.showChangeAccount()
-        } label: {
-            Label(.menuChangeAccount, systemImage: "person.crop.circle.badge.checkmark")
         }
+    }
+
+    private var signOut: some View {
+        menuButton(.menuSignOut, systemImage: "rectangle.portrait.and.arrow.forward",
+                   role: .destructive, action: onSignOut)
     }
 
     /// Switch Profile, Add Profile, or no row, by the open account's profile
@@ -454,73 +459,84 @@ struct ProfileAvatarMenu: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Who is signed in and where, for the menu's header: "profile · server",
-    /// plus the username when the server has more than one saved account.
-    private var menuTitle: String? {
-        let profileName = profile?.name ?? AppLanguage.string(.topBarProfileFallback)
-        let parts = [profileName, serverLine].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    private var profileName: String {
+        profile?.name ?? AppLanguage.string(.topBarProfileFallback)
     }
 
-    @ViewBuilder
-    private func titledSection<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        if let menuTitle {
-            Section(menuTitle, content: content)
-        } else {
-            Section(content: content)
+    #if os(iOS)
+    var body: some View {
+        Button { isPresented = true } label: {
+            Label {
+                Text(.menuProfileMenuLabel)
+            } icon: {
+                ToolbarProfileAvatarIcon(profile: profile, size: avatarSize, backgroundColor: avatarFill)
+            }
+        }
+        .accessibilityValue(profileName)
+        .popover(isPresented: $isPresented) {
+            ViewThatFits(in: .vertical) {
+                menuContent.fixedSize(horizontal: false, vertical: true)
+                ScrollView { menuContent }
+            }
+            .frame(idealWidth: 300, maxWidth: 340)
+            .presentationCompactAdaptation(.popover)
         }
     }
 
+    private var menuContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                ProfileAvatarView(
+                    avatar: profile?.avatarEmoji, imageUrl: profile?.avatarImageUrl,
+                    name: profileName, size: 40
+                )
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(profileName).font(.headline)
+                    if let serverLine, !serverLine.isEmpty {
+                        Text(serverLine).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .lineLimit(2)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.vertical, 8)
+            Divider().padding(.vertical, 4)
+            if requestsEnabled || showsWatchParty {
+                featureActions
+                Divider().padding(.vertical, 4)
+            }
+            accountActions
+            Divider().padding(.vertical, 4)
+            signOut.foregroundStyle(.red)
+        }
+        .buttonStyle(.plain)
+        .labelStyle(.titleAndIcon)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+    }
+    #else
     var body: some View {
-        // Same order as Android's phone menu: Requests and Watch Party, then
-        // the account actions, then Sign Out on its own. The header titles
-        // whichever group comes first.
+        let title = [profileName, serverLine].compactMap { $0 }.joined(separator: " · ")
         Menu {
             if requestsEnabled || showsWatchParty {
-                titledSection { featureActions }
+                Section(title) { featureActions }
                 Section { accountActions }
             } else {
-                titledSection { accountActions }
+                Section(title) { accountActions }
             }
-            Section {
-                Button(role: .destructive) {
-                    onSignOut()
-                } label: {
-                    Label(.menuSignOut, systemImage: "rectangle.portrait.and.arrow.forward")
-                }
-            }
+            Section { signOut }
         } label: {
-            if usesToolbarLabel {
-                toolbarLabel
-            } else {
-                avatarLabel
-            }
+            avatarLabel
         }
         #if os(macOS)
-        // The borderless style flattens a Mac menu label to bare text; the
-        // plain button style keeps the avatar-and-name row.
         .menuStyle(.button)
         .buttonStyle(.plain)
-        #elseif !os(iOS)
+        #else
         .menuStyle(.borderlessButton)
         #endif
         .accessibilityLabel(.menuProfileMenuLabel)
-        .accessibilityValue(usesToolbarLabel ? (profile?.name ?? "") : "")
-    }
-
-    /// A `Label` so vertical-bar overflow menus still get a title, with the
-    /// profile picture as its icon.
-    @ViewBuilder
-    private var toolbarLabel: some View {
-        #if os(iOS)
-        Label {
-            Text(.menuProfileMenuLabel)
-        } icon: {
-            ToolbarProfileAvatarIcon(profile: profile, size: avatarSize, backgroundColor: avatarFill)
-        }
-        #else
-        Label(.menuProfileMenuLabel, systemImage: "person.crop.circle")
-        #endif
     }
 
     private var avatarLabel: some View {
@@ -546,6 +562,7 @@ struct ProfileAvatarMenu: View {
         }
         .contentShape(Rectangle())
     }
+    #endif
 }
 
 #if os(iOS)
