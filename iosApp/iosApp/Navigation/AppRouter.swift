@@ -195,7 +195,6 @@ final class AppRouter {
     /// The person asked for the picker (Switch Profile), so it shows even
     /// when there is only one profile to choose.
     var pickerRequestedByPerson = false
-    var startsManagingProfiles = false
     /// Profile Selection asked for a choice while several accounts are saved
     /// (spec §4.2): the person chooses the account before a profile. Stays
     /// set through a sign-in or server setup started from Change Account, so
@@ -1304,10 +1303,7 @@ final class AppRouter {
 
     /// User-initiated profile switching has one persistence and cache
     /// boundary regardless of which menu or settings surface initiated it.
-    func switchProfile() { openPicker(managing: false) }
-    func manageProfiles() { openPicker(managing: true) }
-
-    private func openPicker(managing: Bool) {
+    func switchProfile() {
         #if os(tvOS)
         guard !isSwitchingProfile else { return }
         isSwitchingProfile = true
@@ -1327,7 +1323,6 @@ final class AppRouter {
                 return
             }
             pickerRequestedByPerson = true
-            startsManagingProfiles = managing
             #if os(tvOS)
             // From a pushed screen (Settings) the shell's stack would pop
             // while fading out and leave the picker with nothing focused, so

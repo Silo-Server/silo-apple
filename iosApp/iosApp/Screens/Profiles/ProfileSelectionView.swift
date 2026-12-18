@@ -71,7 +71,6 @@ struct ProfileSelectionView: View {
 
     init(router: AppRouter) {
         self.router = router
-        _managing = State(initialValue: router.startsManagingProfiles)
         // A picker the person asked for shows even a single profile, at once.
         _hasSettled = State(initialValue: router.pickerRequestedByPerson && !router.skipsSingleProfilePicker)
     }
@@ -91,7 +90,6 @@ struct ProfileSelectionView: View {
             MarqueeScene.shared.focus = .profiles
             requestedByPerson = router.pickerRequestedByPerson
             router.pickerRequestedByPerson = false
-            router.startsManagingProfiles = false
             async let account: Void = viewModel.loadAccount()
             await loadProfilesAndSettle()
             await account

@@ -1162,7 +1162,6 @@ private enum TVProfileAction: Hashable {
     case settings
     /// Switch Profile or Add Profile (`ProfileMenuRow`).
     case profileRow
-    case manageProfiles
     case changeAccount
     case signOut
 }
@@ -1200,7 +1199,6 @@ struct TVProfileDropdown: View {
     let profileRow: ProfileMenuRow?
     let onSwitchProfile: () -> Void
     let onAddProfile: () -> Void
-    let onManageProfiles: (() -> Void)?
     let onHistory: () -> Void
     let onRequests: () -> Void
     let onWatchParty: () -> Void
@@ -1237,10 +1235,6 @@ struct TVProfileDropdown: View {
 
             dropdownButton(.menuSettings, systemImage: "gearshape.fill", action: onSettings)
                 .focused(focus, equals: .settings)
-            if let onManageProfiles {
-                dropdownButton(.profilesEditManage, systemImage: "pencil", action: onManageProfiles)
-                    .focused(focus, equals: .manageProfiles)
-            }
             if let profileRow {
                 dropdownButton(
                     profileRow.title,
