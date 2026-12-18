@@ -44,7 +44,7 @@ struct TVSettingsView: View {
     var body: some View {
         let _ = locale
         ZStack {
-            SettingsBackdrop(accentColor: ProfileAmbientAccent.color(for: viewModel.activeProfile))
+            SettingsBackdrop()
 
             settingsContent
 

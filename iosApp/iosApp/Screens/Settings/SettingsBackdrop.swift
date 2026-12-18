@@ -1,41 +1,7 @@
 import SwiftUI
 
-/// Derives a calm, cinema-safe ambient accent tint from the active profile so
-/// switching profiles shifts the subtle top radial wash on the Settings canvas.
-enum ProfileAmbientAccent {
-    private static let palette: [Color] = [
-        Color(red: 214 / 255, green: 104 / 255, blue: 52 / 255),  // Warm copper
-        Color(red: 74 / 255, green: 134 / 255, blue: 214 / 255),  // Cinema cobalt
-        Color(red: 156 / 255, green: 94 / 255, blue: 210 / 255),  // Soft plum
-        Color(red: 56 / 255, green: 168 / 255, blue: 132 / 255),  // Deep emerald
-        Color(red: 198 / 255, green: 84 / 255, blue: 108 / 255),  // Velvet rose
-        Color(red: 186 / 255, green: 142 / 255, blue: 68 / 255),  // Warm brass
-    ]
-
-    static var defaultAccent: Color { palette[0] }
-
-    static func color(for profile: UserProfile?) -> Color {
-        guard let profile else { return defaultAccent }
-        let seed = "\(profile.id)|\(profile.name)|\(profile.avatarEmoji ?? "")"
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        for byte in seed.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 1_099_511_628_211
-        }
-        return palette[Int(hash % UInt64(palette.count))]
-    }
-}
-
-/// Deep Theatre Glass canvas (`#060608`) with a subtle radial top ambient wash
-/// tinted by the active profile accent color. Shared across iOS, iPadOS, macOS,
-/// and tvOS Settings.
+/// Keep the Settings background consistent when the active profile changes.
 struct SettingsBackdrop: View {
-    var accentColor: Color? = nil
-
-    private var resolvedAccent: Color {
-        accentColor ?? ProfileAmbientAccent.color(for: CurrentProfileStore.shared.profile)
-    }
-
     var body: some View {
         ZStack {
             Color.siloSettingsCanvas
@@ -46,8 +12,8 @@ struct SettingsBackdrop: View {
                 ZStack {
                     RadialGradient(
                         stops: [
-                            .init(color: resolvedAccent.opacity(0.14), location: 0.0),
-                            .init(color: resolvedAccent.opacity(0.045), location: 0.45),
+                            .init(color: Color.siloBrandBlue.opacity(0.18), location: 0.0),
+                            .init(color: Color.siloBrandBlue.opacity(0.063), location: 0.45),
                             .init(color: .clear, location: 0.82),
                         ],
                         center: UnitPoint(x: 0.5, y: -0.04),
