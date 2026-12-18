@@ -130,6 +130,7 @@ struct GeneralSettingsView: View {
                     )
                 )
                 .disabled(appLanguage.isBusy)
+                if let message = appLanguage.errorMessage { languageError(message) }
             }
 
             if showsAppLanguage && showsMetadataLanguage {
@@ -149,14 +150,22 @@ struct GeneralSettingsView: View {
                         }
                     )
                 )
+                if let message = activeViewModel.prefs.metadataError { languageError(message) }
             }
         }
     }
 
+    private func languageError(_ message: LocalizedStringResource) -> some View {
+        Text(message)
+            .font(.subheadline)
+            .foregroundStyle(Color.siloError)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
+    }
+
     private var languagesFooter: LocalizedStringResource? {
-        if let error = activeViewModel.prefs.metadataError ?? appLanguage.errorMessage {
-            return error
-        }
         if let stored = appLanguage.currentChoice?.tag,
            AppLanguage.match(stored, shipped: appLanguage.shipped) == nil {
             return .settingsAppLanguageUnshippedFooter(AppLanguage.endonym(stored))

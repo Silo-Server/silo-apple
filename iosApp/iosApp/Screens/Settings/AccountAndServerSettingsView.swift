@@ -49,13 +49,13 @@ struct AccountAndServerSettingsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
                         Text(viewModel.displayName)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.body.weight(.semibold))
                             .foregroundStyle(Color.siloSettingsTextPrimary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         if viewModel.userInfo?.isAdmin == true {
                             Text(.settingsAccountAdmin)
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(Color.siloSettingsTextSecondary)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
@@ -71,16 +71,16 @@ struct AccountAndServerSettingsView: View {
                             .accessibilityHidden(true)
 
                         Text(verbatim: viewModel.serverDisplayName)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.siloSettingsTextSecondary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if !viewModel.serverUrl.isEmpty, viewModel.serverDisplayName != viewModel.serverUrl {
                         Text(verbatim: viewModel.serverUrl)
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(Color.siloSettingsTextTertiary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                             .truncationMode(.middle)
                     }
                 }
@@ -95,7 +95,7 @@ struct AccountAndServerSettingsView: View {
                     }
                 } label: {
                     Text(.menuSwitchProfile)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.siloSettingsTextPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)

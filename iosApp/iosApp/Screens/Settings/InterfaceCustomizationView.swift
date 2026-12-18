@@ -129,11 +129,11 @@ struct InterfaceCustomizationView: View {
                             Text(.settingsInterfaceApplyToAllDevices)
                                 .fontWeight(.medium)
                             Text(.settingsInterfaceApplyToAllDevicesSubtitle)
-                                .font(.system(size: 12))
+                                .font(.subheadline)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .font(.system(size: 13))
+                    .font(.callout)
                     .foregroundStyle(Color.siloSettingsTextSecondary)
                 }
                 .siloSettingsSwitchStyle()

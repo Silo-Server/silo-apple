@@ -105,7 +105,8 @@ struct TheatreGlassSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 6) {
             if let title {
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                     .tracking(0.2)
                     .foregroundStyle(Color.siloSettingsTextSecondary)
                     .padding(.horizontal, 6)
@@ -134,7 +135,7 @@ struct TheatreGlassSection<Content: View>: View {
 
             if let footer {
                 Text(footer)
-                    .font(.system(size: 12))
+                    .font(.subheadline)
                     .foregroundStyle(footerColor)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 6)
@@ -187,7 +188,7 @@ struct TheatreGlassIconChip: View {
 struct TheatreGlassCustomBadge: View {
     var body: some View {
         Text(.settingsPlaybackCustomBadge)
-            .font(.system(size: 10.5, weight: .semibold))
+            .font(.footnote.weight(.semibold))
             .foregroundStyle(Color.siloSettingsTextSecondary)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
@@ -197,6 +198,91 @@ struct TheatreGlassCustomBadge: View {
 
 // MARK: - Glass Rows
 
+/// Keep the title and value together when they fit. Give each its own
+/// line for larger text, longer translations or narrow detail panes.
+struct SettingsLabelValue<Label: View, Value: View>: View {
+    @ViewBuilder let label: Label
+    @ViewBuilder let value: Value
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                label.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                value.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                label
+                value
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SettingsRowText: View {
+    let title: LocalizedStringResource
+    var subtitle: LocalizedStringResource?
+    var value: LocalizedStringResource?
+    var isCustom = false
+    var destructive = false
+
+    private var heading: some View {
+        Text(title)
+            #if os(macOS)
+            .font(.title3.weight(.medium))
+            #else
+            .font(.body.weight(.medium))
+            #endif
+            .foregroundStyle(destructive ? Color.siloSettingsDanger : Color.siloSettingsTextPrimary)
+    }
+
+    private var label: some View {
+        Group {
+            if isCustom {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) {
+                        heading
+                        TheatreGlassCustomBadge()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        heading
+                        TheatreGlassCustomBadge()
+                    }
+                }
+            } else {
+                heading
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let value {
+                SettingsLabelValue {
+                    label
+                } value: {
+                    Text(value)
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.siloSettingsTextSecondary)
+                }
+            } else {
+                label
+            }
+            if let subtitle {
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.siloSettingsTextSecondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
+    }
+}
+
 struct TheatreGlassToggleRow: View {
     let title: LocalizedStringResource
     var subtitle: LocalizedStringResource? = nil
@@ -205,22 +291,7 @@ struct TheatreGlassToggleRow: View {
 
     var body: some View {
         Toggle(isOn: $isOn) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 7) {
-                    Text(title)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color.siloSettingsTextPrimary)
-                    if isCustom {
-                        TheatreGlassCustomBadge()
-                    }
-                }
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.siloSettingsTextSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            SettingsRowText(title: title, subtitle: subtitle, isCustom: isCustom)
         }
         .siloSettingsSwitchStyle()
         .padding(.horizontal, 14)
@@ -235,30 +306,11 @@ struct TheatreGlassInfoRow: View {
     let value: LocalizedStringResource
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color.siloSettingsTextPrimary)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.siloSettingsTextSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 10)
-            Text(value)
-                .font(.system(size: 13.5))
-                .monospacedDigit()
-                .foregroundStyle(Color.siloSettingsTextSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(minHeight: 46)
-        .accessibilityElement(children: .combine)
+        SettingsRowText(title: title, subtitle: subtitle, value: value)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(minHeight: 46)
+            .accessibilityElement(children: .combine)
     }
 }
 
@@ -275,37 +327,11 @@ struct TheatreGlassActionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                if let systemImage {
-                    TheatreGlassIconChip(systemImage: systemImage)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(isDestructive ? Color.siloSettingsDanger : Color.siloSettingsTextPrimary)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.siloSettingsTextSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 8)
-                if let value {
-                    Text(value)
-                        .font(.system(size: 13.5))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.siloSettingsTextSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                if let trailingIcon {
-                    Image(systemName: trailingIcon)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Color.siloSettingsTextTertiary)
-                        .accessibilityHidden(true)
-                } else if showsChevron {
-                    Image(systemName: "chevron.forward")
-                        .font(.system(size: 12, weight: .semibold))
+                if let systemImage { TheatreGlassIconChip(systemImage: systemImage) }
+                SettingsRowText(title: title, subtitle: subtitle, value: value, destructive: isDestructive)
+                if let icon = trailingIcon ?? (showsChevron ? "chevron.forward" : nil) {
+                    Image(systemName: icon)
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Color.siloSettingsTextTertiary)
                         .accessibilityHidden(true)
                 }
@@ -349,33 +375,9 @@ struct TheatreGlassNavigationLabel: View {
             if let systemImage {
                 TheatreGlassIconChip(systemImage: systemImage)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 7) {
-                    Text(title)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color.siloSettingsTextPrimary)
-                    if isCustom {
-                        TheatreGlassCustomBadge()
-                    }
-                }
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.siloSettingsTextSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 8)
-            if let value {
-                Text(value)
-                    .font(.system(size: 13.5))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.siloSettingsTextSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
+            SettingsRowText(title: title, subtitle: subtitle, value: value, isCustom: isCustom)
             Image(systemName: "chevron.forward")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.siloSettingsTextTertiary)
                 .accessibilityHidden(true)
         }
@@ -408,58 +410,13 @@ struct TheatreGlassSegmentedRow<ID: Hashable>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
-                Text(title)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color.siloSettingsTextPrimary)
-                if isCustom {
-                    TheatreGlassCustomBadge()
-                }
-                Spacer(minLength: 0)
+            SettingsRowText(title: title, subtitle: subtitle, isCustom: isCustom)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 3) { choices(stacked: false) }
+                VStack(spacing: 3) { choices(stacked: true) }
             }
-
-            if let subtitle {
-                Text(subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.siloSettingsTextSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 3) {
-                ForEach(options) { option in
-                    let isSelected = option.id == selection
-                    Button {
-                        guard option.id != selection else { return }
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            selection = option.id
-                        }
-                    } label: {
-                        Text(option.label)
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? Color.white : Color.siloSettingsTextSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.68)
-                            .padding(.horizontal, options.count >= 5 ? 4 : 8)
-                            .padding(.vertical, 7)
-                            .frame(maxWidth: .infinity)
-                            .background {
-                                if isSelected {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(Color.white.opacity(0.18))
-                                        .overlay {
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                                        }
-                                        .shadow(color: Color.black.opacity(0.32), radius: 3, y: 1)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(option.accessibilityLabel ?? option.label))
-                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-                }
-            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text(title))
             .padding(3)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -473,6 +430,38 @@ struct TheatreGlassSegmentedRow<ID: Hashable>: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
+    private func choices(stacked: Bool) -> some View {
+        ForEach(options) { option in
+            let selected = option.id == selection
+            Button {
+                if !selected { selection = option.id }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(option.accessibilityLabel ?? option.label)
+                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                        .fixedSize(horizontal: !stacked, vertical: true)
+                        .multilineTextAlignment(.leading)
+                    if stacked {
+                        Spacer(minLength: 0)
+                        if selected {
+                            Image(systemName: "checkmark").accessibilityHidden(true)
+                        }
+                    }
+                }
+                .foregroundStyle(selected ? Color.white : Color.siloSettingsTextSecondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(selected ? Color.white.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(option.accessibilityLabel ?? option.label))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
     }
 }
 
@@ -497,20 +486,20 @@ struct TheatreGlassSwatchRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack {
+            SettingsLabelValue {
                 Text(title)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(Color.siloSettingsTextPrimary)
-                Spacer(minLength: 8)
+            } value: {
                 if let match = displayedColors.first(where: { $0.hex.caseInsensitiveCompare(selection) == .orderedSame }) {
                     Text(verbatim: match.label)
-                        .font(.system(size: 12.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.siloSettingsTextSecondary)
                 }
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: 2) {
                     ForEach(displayedColors, id: \.hex) { color in
                         let isSelected = color.hex.caseInsensitiveCompare(selection) == .orderedSame
                         Button {
@@ -535,10 +524,20 @@ struct TheatreGlassSwatchRow: View {
                                             .strokeBorder(Color.white.opacity(0.32), lineWidth: 1.5)
                                     }
                                 }
-                                .scaleEffect(isSelected ? 1.08 : 1)
+                                .overlay {
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(.black, .white)
+                                            .font(.system(size: 16, weight: .bold))
+                                            .accessibilityHidden(true)
+                                    }
+                                }
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(Text(verbatim: color.label))
+                        .accessibilityLabel(Text(title) + Text(", ") + Text(verbatim: color.label))
                         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     }
                 }
@@ -606,11 +605,11 @@ struct TheatreGlassPercentStepperRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
+            SettingsLabelValue {
                 Text(title)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(Color.siloSettingsTextPrimary)
-                Spacer(minLength: 8)
+            } value: {
                 Menu {
                     ForEach(pickerValues, id: \.self) { percent in
                         Button {
@@ -626,7 +625,7 @@ struct TheatreGlassPercentStepperRow: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(verbatim: LocaleFormat.percent(value))
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.callout.weight(.semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.siloSettingsTextPrimary)
                         Image(systemName: "chevron.up.chevron.down")
@@ -640,9 +639,19 @@ struct TheatreGlassPercentStepperRow: View {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
-                .fixedSize()
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text(verbatim: LocaleFormat.percent(value)))
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: stepUp()
+                    case .decrement: stepDown()
+                    @unknown default: break
+                    }
+                }
             }
 
             HStack(spacing: 8) {
@@ -659,7 +668,7 @@ struct TheatreGlassPercentStepperRow: View {
                                 .fill(filled ? Color.white.opacity(0.84) : Color.white.opacity(0.12))
                                 .frame(height: 6)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
+                                .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -680,14 +689,16 @@ struct TheatreGlassPercentStepperRow: View {
     private func stepButton(systemImage: String, disabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: 18, weight: .bold))
                 .foregroundStyle(disabled ? Color.siloSettingsTextTertiary : Color.siloSettingsTextPrimary)
-                .frame(width: 28, height: 28)
+                .frame(width: 36, height: 36)
                 .background(Color.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
                 }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -706,24 +717,9 @@ struct TheatreGlassPickerRow: View {
 
     var body: some View {
         #if os(macOS)
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 7) {
-                    Text(title)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color.siloSettingsTextPrimary)
-                    if isCustom {
-                        TheatreGlassCustomBadge()
-                    }
-                }
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.siloSettingsTextSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 10)
+        SettingsLabelValue {
+            SettingsRowText(title: title, subtitle: subtitle, isCustom: isCustom)
+        } value: {
             Menu {
                 ForEach(options) { option in
                     Button {
@@ -739,12 +735,12 @@ struct TheatreGlassPickerRow: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(value)
-                        .font(.system(size: 13))
+                        .font(.callout)
                         .monospacedDigit()
                         .foregroundStyle(Color.siloSettingsTextPrimary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(Color.siloSettingsTextSecondary)
                 }
                 .padding(.horizontal, 10)
@@ -756,7 +752,8 @@ struct TheatreGlassPickerRow: View {
                 }
             }
             .menuStyle(.borderlessButton)
-            .fixedSize()
+            .accessibilityLabel(Text(title))
+            .accessibilityValue(Text(value))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
@@ -794,12 +791,12 @@ struct TheatreGlassChoiceList: View {
                     } label: {
                         HStack(spacing: 12) {
                             Text(option.label)
-                                .font(.system(size: 14.5, weight: option.id == selection ? .semibold : .regular))
+                                .font(.body.weight(option.id == selection ? .semibold : .regular))
                                 .foregroundStyle(Color.siloSettingsTextPrimary)
                             Spacer(minLength: 16)
                             if option.id == selection {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .font(.callout.weight(.semibold))
                                     .foregroundStyle(Color.siloSwitchOn)
                             }
                         }
@@ -831,9 +828,14 @@ struct TheatreGlassSubtitlePreview: View {
     let brightnessPercent: Int
     @Binding var previewRange: SubtitleDynamicRange
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-        ZStack(alignment: .top) {
+        let layout = typeSize >= .xLarge
+            ? AnyLayout(VStackLayout(spacing: 0))
+            : AnyLayout(ZStackLayout(alignment: .top))
+        layout {
             ZStack {
                 cinemaStillBackdrop
                 SubtitleAppearancePreview(
@@ -846,12 +848,12 @@ struct TheatreGlassSubtitlePreview: View {
             .frame(height: 154)
             .clipped()
 
-            HStack(spacing: 8) {
+            SettingsLabelValue {
                 rangeChips
-                Spacer(minLength: 8)
+            } value: {
                 if offersBrightness {
                     Text(verbatim: LocaleFormat.percent(brightnessPercent))
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(Color.siloSettingsTextPrimary.opacity(0.9))
                         .padding(.horizontal, 8)
@@ -873,7 +875,10 @@ struct TheatreGlassSubtitlePreview: View {
     }
 
     private var rangeChips: some View {
-        HStack(spacing: 2) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 2))
+            : AnyLayout(HStackLayout(spacing: 2))
+        return layout {
             ForEach(SubtitleDynamicRange.allCases) { range in
                 let isSelected = range == previewRange
                 Button {
@@ -882,10 +887,11 @@ struct TheatreGlassSubtitlePreview: View {
                     }
                 } label: {
                     Text(chipLabel(for: range))
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(isSelected ? Color.siloSettingsCanvas : Color.siloSettingsTextPrimary.opacity(0.72))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 7)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                         .background {
                             if isSelected {
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -935,11 +941,11 @@ struct TheatreGlassNoticeCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: systemImage)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(tint)
                 .padding(.top, 1)
             Text(verbatim: message)
-                .font(.system(size: 12.5))
+                .font(.subheadline)
                 .foregroundStyle(Color.siloSettingsTextSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)

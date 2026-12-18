@@ -8,6 +8,7 @@ struct DownloadsSettingsView: View {
     @Environment(\.locale) private var locale
     private var manager: DownloadManager { DownloadManager.shared }
     #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showStorageLimits = false
     @State private var pendingStorageLimit = 0
     #endif
@@ -164,18 +165,18 @@ struct DownloadsSettingsView: View {
             pendingStorageLimit = settings.deviceStorageGB
             showStorageLimits = true
         } label: {
-            HStack(spacing: 12) {
+            SettingsLabelValue {
                 Text(.downloadsDeviceStorageLimit)
-                    .font(.system(size: 14, weight: .medium))
-                Spacer(minLength: 4)
+                    .font(.body.weight(.medium))
+            } value: {
                 HStack(spacing: 6) {
                     storageLimitLabel(settings.deviceStorageGB)
                         .monospacedDigit()
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .accessibilityHidden(true)
                 }
-                .font(.system(size: 13, weight: .medium))
+                .font(.callout.weight(.medium))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
@@ -208,7 +209,7 @@ struct DownloadsSettingsView: View {
                         }
                     }
             }
-            .presentationDetents([.height(300)])
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(300)])
             .presentationDragIndicator(.visible)
         }
         #else
@@ -268,33 +269,37 @@ struct DownloadsSettingsView: View {
                 if index > 0 {
                     TheatreGlassDivider()
                 }
-                HStack(spacing: 12) {
+                SettingsLabelValue {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title(for: group))
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.body.weight(.medium))
                             .foregroundStyle(Color.siloSettingsTextPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(detail(for: group))
-                            .font(.system(size: 12))
+                            .font(.subheadline)
                             .foregroundStyle(Color.siloSettingsTextSecondary)
                     }
-                    Spacer(minLength: 8)
-                    Text(DownloadFormatting.bytes(group.bytes))
-                        .font(.system(size: 13))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.siloSettingsTextSecondary)
-                    Button(role: .destructive) {
-                        pendingOtherRemoval = group
-                    } label: {
-                        Text(.downloadsSettingsRemove)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(Color.siloSettingsDanger)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.siloSettingsDanger.opacity(0.14), in: Capsule(style: .continuous))
+                } value: {
+                    HStack(spacing: 8) {
+                        Text(DownloadFormatting.bytes(group.bytes))
+                            .font(.callout)
+                            .monospacedDigit()
+                            .foregroundStyle(Color.siloSettingsTextSecondary)
+                        Button(role: .destructive) {
+                            pendingOtherRemoval = group
+                        } label: {
+                            Text(.downloadsSettingsRemove)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.siloSettingsDanger)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.siloSettingsDanger.opacity(0.14), in: Capsule(style: .continuous))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(.downloadsSettingsRemove) + Text(" ") + Text(title(for: group)))
                     }
-                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)

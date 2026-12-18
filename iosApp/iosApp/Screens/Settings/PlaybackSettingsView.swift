@@ -132,12 +132,12 @@ struct PlaybackSettingsView: View {
     }
 
     private func learnedLimitRow(_ limit: String) -> some View {
-        HStack(spacing: 12) {
+        SettingsLabelValue {
             Text(verbatim: limit)
-                .font(.system(size: 13))
+                .font(.callout)
                 .foregroundStyle(Color.siloSettingsTextSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
+        } value: {
             inlinePillButton(.settingsLearnedLimitReset, disabled: false) {
                 Task { await viewModel.resetLearnedConnectionLimit() }
             }
@@ -147,26 +147,26 @@ struct PlaybackSettingsView: View {
     }
 
     private var connectionSpeedRow: some View {
-        HStack(spacing: 12) {
+        SettingsLabelValue {
             VStack(alignment: .leading, spacing: 2) {
                 Text(SettingsViewModel.connectionSpeedTitle)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(Color.siloSettingsTextPrimary)
                 // "measured 3 minutes ago" ticks forward while the screen stays open.
                 TimelineView(.everyMinute) { context in
                     Text(verbatim: viewModel.connectionSpeedLine(at: context.date))
-                        .font(.system(size: 12))
+                        .font(.subheadline)
                         .foregroundStyle(Color.siloSettingsTextSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let budget = viewModel.autoBudgetText {
                     Text(verbatim: budget)
-                        .font(.system(size: 11.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.siloSettingsTextTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 8)
+        } value: {
             if viewModel.connectionSpeedSkippedText == nil {
                 inlinePillButton(
                     viewModel.isTestingConnectionSpeed
@@ -189,7 +189,7 @@ struct PlaybackSettingsView: View {
     ) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(disabled ? Color.siloSettingsTextTertiary : Color.siloSettingsTextPrimary)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 6)
@@ -198,10 +198,11 @@ struct PlaybackSettingsView: View {
                     Capsule(style: .continuous)
                         .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .fixedSize()
     }
 
     // MARK: - Audio & episodes

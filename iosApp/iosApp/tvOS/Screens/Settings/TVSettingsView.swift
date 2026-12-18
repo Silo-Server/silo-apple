@@ -4,7 +4,7 @@ import SwiftUI
 /// Theatre Glass tvOS Settings: unified 6-category split layout with a left
 /// category rail, open translucent detail rows, green `#30D158` switches,
 /// single-button inline segmented cycle rows, docked right-hand subtitle
-/// preview, and a fixed 1-line bottom contextual caption bar.
+/// preview, and a wrapping bottom contextual caption bar.
 ///
 /// Focus model (`docs/tvos-focus.md`): one native graph with one preferred
 /// owner. Each pane is a `.focusSection()`; vertical movement stays in-pane

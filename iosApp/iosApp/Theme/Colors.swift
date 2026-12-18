@@ -53,11 +53,11 @@ extension Color {
     /// Primary ink on Theatre Glass surfaces (#F4F4F7).
     static let siloSettingsTextPrimary = Color(hex: "#F4F4F7")
 
-    /// Secondary ink on Theatre Glass surfaces (#F4F4F7 @ 56%).
-    static let siloSettingsTextSecondary = Color(hex: "#F4F4F7").opacity(0.56)
+    /// Secondary ink on Theatre Glass surfaces (#F4F4F7 @ 76%).
+    static let siloSettingsTextSecondary = Color(hex: "#F4F4F7").opacity(0.76)
 
-    /// Tertiary caption ink on Theatre Glass surfaces (#F4F4F7 @ 38%).
-    static let siloSettingsTextTertiary = Color(hex: "#F4F4F7").opacity(0.38)
+    /// Tertiary caption ink on Theatre Glass surfaces (#F4F4F7 @ 68%).
+    static let siloSettingsTextTertiary = Color(hex: "#F4F4F7").opacity(0.68)
 
     /// Neutral off-state switch track on dark glass (white @ 15%).
     static let siloSettingsSwitchOff = Color.white.opacity(0.15)

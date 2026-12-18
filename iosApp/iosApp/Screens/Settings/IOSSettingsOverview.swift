@@ -15,12 +15,13 @@ enum SettingsSplitLayout {
 
 private struct ReturnToSettingsSplit: ViewModifier {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var pushedCategory: AppleSettingsCategory?
 
     func body(content: Content) -> some View {
         content.onGeometryChange(for: Bool.self) { proxy in
             SettingsSplitLayout.railWidth(
-                width: proxy.size.width, regular: horizontalSizeClass == .regular, isPad: false
+                width: proxy.size.width, regular: horizontalSizeClass == .regular && !typeSize.isAccessibilitySize, isPad: false
             ) != nil
         } action: { expanded in
             if expanded && UIDevice.current.userInterfaceIdiom == .phone {
@@ -37,6 +38,7 @@ struct IOSSettingsOverview: View {
 
     @Environment(AppRouter.self) private var router
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.locale) private var locale
 
     @State private var navPrefs = AppNavPreferences.shared
@@ -52,7 +54,7 @@ struct IOSSettingsOverview: View {
         let _ = locale
         GeometryReader { proxy in
             let railWidth = SettingsSplitLayout.railWidth(
-                width: proxy.size.width, regular: horizontalSizeClass == .regular, isPad: isPad
+                width: proxy.size.width, regular: horizontalSizeClass == .regular && !typeSize.isAccessibilitySize, isPad: isPad
             )
             Group {
                 if let railWidth {
@@ -123,10 +125,10 @@ struct IOSSettingsOverview: View {
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(category.title)
-                    .font(.system(size: 20, weight: .bold))
+                    .font(.title2.weight(.bold))
                     .foregroundStyle(Color.siloSettingsTextPrimary)
                 Text(category.subtitle)
-                    .font(.system(size: 13))
+                    .font(.callout)
                     .foregroundStyle(Color.siloSettingsTextSecondary)
             }
             Spacer(minLength: 0)
@@ -145,7 +147,7 @@ struct IOSSettingsOverview: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 4) {
-                    if matchingCategories.isEmpty {
+                    if matchingCategories.isEmpty && !matchesSignOut {
                         ContentUnavailableView.search
                             .padding(.vertical, 28)
                     } else {
@@ -166,9 +168,9 @@ struct IOSSettingsOverview: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "rectangle.portrait.and.arrow.right")
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.callout.weight(.semibold))
                         Text(.settingsSignOut)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.body.weight(.semibold))
                         Spacer(minLength: 0)
                     }
                     .foregroundStyle(Color.siloSettingsDanger)
@@ -203,20 +205,21 @@ struct IOSSettingsOverview: View {
                 )
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(category.title)
-                        .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
+                        .font(.body.weight(isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? Color.white : Color.siloSettingsTextPrimary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     if isPad {
                         Text(category.subtitle)
-                            .font(.system(size: 11.5))
+                            .font(.subheadline)
                             .foregroundStyle(isSelected ? Color.siloSettingsTextSecondary : Color.siloSettingsTextTertiary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, isPad ? 9 : 8)
+            .frame(minHeight: 44)
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -297,17 +300,19 @@ struct IOSSettingsOverview: View {
                     name: viewModel.displayName,
                     size: compact ? 38 : 48
                 )
+                .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                    let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 6))
+                    layout {
                         Text(viewModel.displayName)
-                            .font(.system(size: compact ? 14.5 : 16, weight: .semibold))
+                            .font(.headline)
                             .foregroundStyle(Color.siloSettingsTextPrimary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         if viewModel.userInfo?.isAdmin == true {
                             Text(.settingsAccountAdmin)
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(Color.siloSettingsTextSecondary)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -316,15 +321,15 @@ struct IOSSettingsOverview: View {
                     }
 
                     Text(verbatim: viewModel.accountSubtitleLine)
-                        .font(.system(size: compact ? 11.5 : 12.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.siloSettingsTextSecondary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer(minLength: 6)
 
                 Image(systemName: "chevron.forward")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color.siloSettingsTextTertiary)
                     .accessibilityHidden(true)
             }

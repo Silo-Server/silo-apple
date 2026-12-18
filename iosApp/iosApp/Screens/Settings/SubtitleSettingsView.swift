@@ -7,6 +7,7 @@ import SwiftUI
 struct SubtitleSettingsView: View {
     let viewModel: SettingsViewModel
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Which dynamic range's brightness the live preview displays; moves to
     /// whichever brightness stepper the viewer edits or chip they tap.
@@ -15,9 +16,10 @@ struct SubtitleSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            pinnedPreviewHeader
+            if typeSize < .xLarge { pinnedPreviewHeader }
 
             ScrollView(.vertical) {
+                if typeSize >= .xLarge { pinnedPreviewHeader }
                 VStack(alignment: .leading, spacing: 18) {
                     if viewModel.prefs.hasHeldChanges {
                         TheatreGlassHeldChangesCard(

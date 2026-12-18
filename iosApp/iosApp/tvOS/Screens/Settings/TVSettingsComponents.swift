@@ -450,6 +450,7 @@ struct TVSettingsSegmentedCycleRow<ID: Hashable>: View {
             )
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityLabel(Text(title))
         .accessibilityValue(Text(selectedAccessibilityLabel))
     }
 
@@ -677,7 +678,7 @@ private struct TVSettingsMeterRowContent: View {
     }
 }
 
-/// Fixed 1-line contextual caption bar anchored at the bottom of the tvOS
+/// Contextual caption bar anchored at the bottom of the tvOS
 /// Settings detail pane. Purely passive: derived from `@FocusState` with zero
 /// focus interception.
 struct TVSettingsContextualCaptionBar: View {
@@ -688,22 +689,21 @@ struct TVSettingsContextualCaptionBar: View {
         HStack(spacing: 18) {
             if let text, !text.isEmpty {
                 Text(verbatim: text)
-                    .font(.system(size: 20, weight: .regular))
+                    .font(.system(size: 22))
                     .foregroundStyle(Color.siloSettingsTextSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
             if let hint, !hint.isEmpty {
                 Text(verbatim: hint)
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(Color.siloSettingsTextTertiary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 26)
-        .frame(height: 54)
+        .padding(.vertical, 10)
+        .frame(minHeight: 68)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.siloSettingsCanvas.opacity(0.94))
         .overlay(Color.white.opacity(0.035))
@@ -766,7 +766,8 @@ struct TVSettingsSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 18, weight: .semibold))
+            .font(.system(size: 21, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
             .tracking(1.1)
             .textCase(.uppercase)
             .foregroundStyle(Color.siloSettingsTextSecondary)
@@ -785,7 +786,7 @@ struct TVSettingsFooter: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 19))
+            .font(.system(size: 22))
             .foregroundColor(.siloSettingsTextSecondary)
             .padding(.horizontal, 24)
             .padding(.top, 4)

@@ -33,7 +33,7 @@ struct SettingsSearchField: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(minHeight: 42)
+        .frame(minHeight: 46)
         .background(Color.siloSettingsGlass, in: Capsule())
         .overlay {
             Capsule()

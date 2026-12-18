@@ -82,11 +82,11 @@ struct SupportAndAboutSettingsView: View {
             title: .settingsDiagnostics,
             footer: diagnosticsModel.privacyDisclosure
         ) {
-            HStack(spacing: 12) {
+            SettingsLabelValue {
                 Text(.diagnosticsRowSendReportsTo)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(Color.siloSettingsTextPrimary)
-                Spacer(minLength: 8)
+            } value: {
                 Menu {
                     ForEach(DiagnosticsDestinationChoice.allCases, id: \.self) { destination in
                         Button {
@@ -102,10 +102,10 @@ struct SupportAndAboutSettingsView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Text(diagnosticsModel.selectedDestination.title)
-                            .font(.system(size: 13))
+                            .font(.callout)
                             .foregroundStyle(Color.siloSettingsTextPrimary)
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.footnote.weight(.semibold))
                             .foregroundStyle(Color.siloSettingsTextSecondary)
                     }
                     .padding(.horizontal, 10)
@@ -115,7 +115,11 @@ struct SupportAndAboutSettingsView: View {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.095), lineWidth: 1)
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel(Text(.diagnosticsRowSendReportsTo))
+                .accessibilityValue(Text(diagnosticsModel.selectedDestination.title))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
@@ -220,10 +224,10 @@ struct SupportAndAboutSettingsView: View {
                 TheatreGlassDivider()
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.siloWarning)
                     Text(.diagnosticsSendDebugOffFooterTv)
-                        .font(.system(size: 12))
+                        .font(.subheadline)
                         .foregroundStyle(Color.siloSettingsTextSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -238,7 +242,7 @@ struct SupportAndAboutSettingsView: View {
                     ProgressView()
                         .controlSize(.small)
                     Text(.diagnosticsPreparing)
-                        .font(.system(size: 13))
+                        .font(.callout)
                         .foregroundStyle(Color.siloSettingsTextSecondary)
                     Spacer(minLength: 0)
                 }
@@ -249,7 +253,7 @@ struct SupportAndAboutSettingsView: View {
             if let notice = diagnosticsModel.notice {
                 TheatreGlassDivider()
                 Text(verbatim: notice.text(in: locale))
-                    .font(.system(size: 12.5))
+                    .font(.subheadline)
                     .foregroundStyle(Color.siloSettingsTextSecondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -270,7 +274,7 @@ struct SupportAndAboutSettingsView: View {
                         DiagnosticsPendingReportRow(report: report)
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.forward")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color.siloSettingsTextTertiary)
                     }
                     .padding(.horizontal, 14)
@@ -288,13 +292,13 @@ struct SupportAndAboutSettingsView: View {
                 if index > 0 { TheatreGlassDivider() }
                 HStack(spacing: 12) {
                     Text(verbatim: item.shortID)
-                        .font(.system(size: 13.5, weight: .medium, design: .monospaced))
+                        .font(.system(.callout, design: .monospaced, weight: .medium))
                         .foregroundStyle(Color.siloSettingsTextPrimary)
                         .textSelection(.enabled)
                     Spacer(minLength: 8)
                     Text(DiagnosticsDates.date(from: item.sentAt) ?? .distantPast,
                          format: .dateTime.month().day().hour().minute())
-                        .font(.system(size: 12.5))
+                        .font(.subheadline)
                         .foregroundStyle(Color.siloSettingsTextSecondary)
                 }
                 .padding(.horizontal, 14)
@@ -364,11 +368,11 @@ struct SupportAndAboutSettingsView: View {
         HStack(spacing: 12) {
             TheatreGlassIconChip(systemImage: systemImage)
             Text(title)
-                .font(.system(size: 14, weight: .medium))
+                .font(.body.weight(.medium))
                 .foregroundStyle(Color.siloSettingsTextPrimary)
             Spacer(minLength: 8)
             Image(systemName: "arrow.up.forward")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.siloSettingsTextTertiary)
                 .accessibilityHidden(true)
         }
