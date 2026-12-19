@@ -4,6 +4,21 @@ import XCTest
 @testable import Silo
 
 final class SyncLANTests: XCTestCase {
+    func testRelayRefusalSurvivesCodeRotationButDoesNotBlockAnotherOrigin() {
+        let now = ContinuousClock.now
+        var wait = SyncRelayOpenDelay()
+        let origin = "https://pair.example"
+        wait.refused(origin, limit: SyncRelayLimit(retryAfter: "7"), now: now)
+        wait.refused(origin, limit: SyncRelayLimit(retryAfter: "1"), now: now)
+        XCTAssertTrue(wait.waiting(origin, now: now.advanced(by: .milliseconds(6_999))))
+        XCTAssertFalse(wait.waiting("https://other.example", now: now))
+        XCTAssertFalse(wait.waiting(origin, now: now.advanced(by: .seconds(7))))
+        XCTAssertEqual(SyncRelayLimit(retryAfter: "1e6").seconds, 60)
+        XCTAssertEqual(SyncRelayLimit(retryAfter: nil).seconds, 60)
+        XCTAssertEqual(SyncRelayLimit(retryAfter: "0").seconds, 1)
+        XCTAssertEqual(SyncRelayLimit(retryAfter: "999999").seconds, 86_400)
+    }
+
     func testAddressSpellings() {
         for host in ["0x7f.0.0.1", "server.1", "127.1", "abc.0x", "192.168.00.1", "[fe80::2]",
                      "[fd00:0::4]", "[::ffff:7f00:1]", "[fc00::5%en0]", "phone.", "ſerver"] {
