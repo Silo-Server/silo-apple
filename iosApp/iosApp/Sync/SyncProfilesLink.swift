@@ -116,6 +116,10 @@ struct SyncProfileLink {
               source.active ? source.main == primary.sharedID :
                 (source.profiles.mergeRows("items").isEmpty && source.matches[source.main] == primary.localID)
         else { throw SyncFailure.changed }
+        // A lagging server cannot verify a PIN already present in the saved set.
+        if !source.hasMainPIN && (main.requiresPINRecovery || main.mergeMap("pin")["set"] != nil) {
+            throw SyncFailure.changed
+        }
         self.source = source
         self.target = target
         self.participants = participants
@@ -197,15 +201,15 @@ extension SyncStore {
     }
 
     func profileNeedsAttention(_ account: SyncAccount) -> Bool {
-        profileHasPendingEdits(account) || SyncProfileAttention.shared.contains(account) ||
-            (account.consent == true && SyncLibraryReminders.shared.contains(account))
+        profileHasPendingEdits(account) || (account.consent == true &&
+            (SyncProfileAttention.shared.contains(account) || SyncLibraryReminders.shared.contains(account)))
     }
 
     func profileChoices(for target: SyncAccount, overview: SyncOverview) -> SyncProfileChoices {
         let saved = (try? vault?.list.mergeMap("profiles").mergeRows("items").isEmpty) == false
         return SyncProfileChoices(target: target, accounts: accounts, hasSavedProfiles: saved) { member in
             overview.canShare(member, store: self) && !profileHasPendingEdits(member) &&
-                !SyncProfileAttention.shared.contains(member)
+                (member.consent != true || !SyncProfileAttention.shared.contains(member))
         }
     }
 
@@ -225,6 +229,7 @@ extension SyncStore {
                 link = try SyncProfileLink(source: source, target: receiving,
                                            participants: accounts.filter { $0.consent == true })
             } catch is CancellationError { throw CancellationError() }
+            catch let issue as SyncProfileLinkIssue { throw issue }
             catch {
                 // Only accounts already in the same shared set are interchangeable.
                 if member.consent == true && member.id != sources.last?.id { continue }

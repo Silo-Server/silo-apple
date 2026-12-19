@@ -18,39 +18,34 @@ struct SyncProfilesEditor: View {
         store.accounts.first { $0.id == account.id && $0.join == account.join } ?? account
     }
 
-    private var pendingAccounts: [SyncAccount] {
-        store.accounts.filter { store.profileHasPendingEdits($0) }
-    }
-
     var body: some View {
         NavigationStack {
             Form {
                 VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: store.profileLabel(current)).font(.headline)
                     if deletion == nil {
-                        Text(current.consent == true ? LocalizedStringResource.siloSyncProfilesShared : .siloSyncProfileChoice)
-                            .font(.headline)
                         if current.consent == true {
-                            ForEach(store.accounts.filter { $0.id != current.id && $0.consent == true }) { other in
-                                Text(verbatim: store.profileLabel(other)).foregroundStyle(.secondary)
+                            let others = store.accounts.filter { $0.id != current.id && $0.consent == true }
+                            if !others.isEmpty {
+                                Text(.siloSyncSharingParticipating).font(.subheadline).foregroundStyle(.secondary)
+                                ForEach(others) { other in
+                                    Text(verbatim: store.profileLabel(other)).foregroundStyle(.secondary)
+                                }
                             }
+                        } else if !store.profileHasPendingEdits(current) {
+                            Text(.siloSyncProfileChoice).foregroundStyle(.secondary)
                         }
                     }
-                    Text(verbatim: store.profileLabel(account)).foregroundStyle(.secondary)
                 }
                 if let deletion {
                     deletionForm(deletion)
                 } else {
-                    if !pendingAccounts.isEmpty {
-                        Section(.siloSyncProfilePending) {
-                            ForEach(pendingAccounts) { target in
-                                Text(verbatim: store.profileLabel(target))
-                            }
-                        }
-                    }
-                    if SyncProfileAttention.shared.contains(current) {
+                    let pendingEdit = store.profileHasPendingEdits(current)
+                    let retryDelivery = current.consent == true && SyncProfileAttention.shared.contains(current)
+                    if pendingEdit || retryDelivery {
                         Text(.siloSyncProfilePending).foregroundStyle(.secondary)
                     }
-                    if pendingAccounts.contains(where: { $0.id == current.id }) {
+                    if pendingEdit {
                         mainPIN
                         Button(.siloSyncRefresh) {
                             perform { try await store.retryProfiles(current, pin: pin); dismiss() }
@@ -76,7 +71,14 @@ struct SyncProfilesEditor: View {
                         }
                     }
                     if current.consent == true {
-                        if review == nil && !pendingAccounts.contains(where: { $0.id == current.id }) { mainPIN }
+                        if review == nil && !pendingEdit {
+                            mainPIN
+                            if retryDelivery {
+                                Button(.commonRetry) {
+                                    perform { try await store.retryProfiles(current, pin: pin); dismiss() }
+                                }
+                            }
+                        }
                         Section {
                             Button(.siloSyncProfileSeparateThat) { detach = true }
                         } footer: { Text(.siloSyncProfileDetach) }

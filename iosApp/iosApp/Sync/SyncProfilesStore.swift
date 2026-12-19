@@ -204,7 +204,8 @@ extension SyncStore {
         let api = try await SyncProfilesAPI.connect(account)
         let draft = try await api.read(list)
         let verified = try await api.verifyMain(draft, pin: pin)
-        try await syncProfiles(verifiedFor: account.id, verified: verified)
+        try await syncProfiles(verifiedFor: account.id, verified: verified,
+                               only: account.consent == true ? account : nil)
     }
 
     func applyProfiles(_ review: SyncProfiles, pin: String, accept: Bool,
@@ -284,6 +285,11 @@ extension SyncStore {
                 let list = try profileList()
                 let entry = try list.profileAccount(target)
                 guard target.consent == true || entry["profile_detach"] as? Bool == true else {
+                    // Another device may have completed the detach while this one was offline.
+                    SyncProfileAttention.shared.set(target, pending: false)
+                    if SyncLibraryReminders.shared.contains(target) {
+                        SyncLibraryReminders.shared.set(target, waiting: false)
+                    }
                     if destination != nil { throw SyncFailure.changed }
                     continue
                 }

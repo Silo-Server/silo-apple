@@ -101,7 +101,10 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         }
         XCTAssertFalse(overview().canShare(home, store: store))
         XCTAssertTrue(overview().canShare(cabin, store: store))
+        SyncProfileAttention.shared.set(cabin, pending: true)
+        defer { SyncProfileAttention.shared.set(cabin, pending: false) }
         XCTAssertFalse(store.profileNeedsAttention(cabin))
+        XCTAssertEqual(store.profileChoices(for: home, overview: overview()).sources.map(\.id), [cabin.id])
         var entry = try list.profileAccount(cabin)
         entry["profile_detach"] = true
         try list.replaceProfileAccount(cabin, entry)
@@ -109,6 +112,44 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         try store.save(vault)
         XCTAssertTrue(store.profileChoices(for: home, overview: overview()).sources.isEmpty)
         XCTAssertTrue(overview().actions.contains { $0.route == .page(.profiles) })
+    }
+
+    func testSharedExtrasRequireOptInAndDeliveryIncludesTheWholeGroupOnce() throws {
+        let main = shared("Jamie")
+        let extra = shared("Travel")
+        var current = local("Jamie", primary: true)
+        current["sync_id"] = main.sharedID
+        var guest = local("Travel")
+        guest["sync_id"] = extra.sharedID
+        let rows: [SyncJSON] = ["home", "cabin", "city"].map { id in
+            ["server_id": id, "addresses": [["url": "https://\(id).example.org"]],
+             "accounts": [["account_id": "1", "added_at": "join", "uses_profiles": id != "cabin"] as SyncJSON]]
+        }
+        let accounts = try rows.map { try SyncAccount(server: $0, account: XCTUnwrap($0.mergeRows("accounts").first)) }
+        var list: SyncJSON = ["version": 7, "servers": rows, "removed": ["profiles": [SyncJSON]()],
+                              "profiles": ["version": 1, "items": [main, extra], "main": main.sharedID] as SyncJSON]
+        var source = try SyncProfiles(account: accounts[0], list: list,
+            held: ["items": [current, guest], "local_only": [SyncJSON](), "deleted_here": [SyncJSON](),
+                   "max_profiles": 0, "participating": true, "edits_token": "", "version": 1],
+            excluded: [], review: true)
+        let target = try SyncProfiles(account: accounts[1], list: list,
+            held: ["items": [SyncJSON](), "local_only": [local("Jay", primary: true)], "deleted_here": [SyncJSON](),
+                   "max_profiles": 0, "participating": false, "edits_token": "", "version": 0],
+            excluded: [], review: false)
+        var link = try SyncProfileLink(source: source, target: target, participants: [accounts[2], accounts[0]])
+        XCTAssertEqual(link.destinations.map(\.id), accounts.map(\.id))
+        XCTAssertEqual(link.extras.map(\.name), ["Travel"])
+        XCTAssertTrue(link.included.isEmpty)
+        link.confirmed = true
+        try link.commit(to: &list, verifiedPIN: nil)
+        XCTAssertEqual(try list.profileAccount(accounts[1]).mergeStrings("profile_selection"), [main.sharedID])
+        XCTAssertEqual(list.mergeMap("profiles").mergeRows("items").map(\.sharedID), [main.sharedID, extra.sharedID])
+
+        // A server behind the saved PIN change cannot supply its proof.
+        source.items[0].setSharedPIN(["set": "1234"])
+        XCTAssertThrowsError(try SyncProfileLink(source: source, target: target, participants: [])) {
+            XCTAssertEqual($0 as? SyncFailure, .changed)
+        }
     }
 
     func testManualReviewRequiresExplicitIdentityAndExtraProfileChoices() throws {

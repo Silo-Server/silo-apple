@@ -84,7 +84,7 @@ struct SyncProfilesPicker: View {
             Section {
                 ForEach(waiting) { target in
                     Button { libraries = target } label: {
-                        Label { Text(verbatim: target.displayLabel) } icon: { Image(systemName: "books.vertical") }
+                        Label { Text(verbatim: store.profileLabel(target)) } icon: { Image(systemName: "books.vertical") }
                     }
                 }
             } header: { Text(.siloSyncProfileLibraries) } footer: { Text(.siloSyncProfileWaitingLibraries) }
@@ -105,7 +105,7 @@ struct SyncProfilesPicker: View {
                                     Button {
                                         Task { await open(link, face: selected, router: router) }
                                     } label: {
-                                        Text(verbatim: link.target.displayLabel)
+                                        Text(verbatim: store.profileLabel(link.target))
                                     }
                                     .disabled(link.protected && !SyncProfiles.validPIN(pin))
                                 }
@@ -117,7 +117,7 @@ struct SyncProfilesPicker: View {
                                                               name: face.name, size: 42)
                                             Text(verbatim: face.name)
                                             if face.shared == nil, let target = face.links.first?.target {
-                                                Text(verbatim: target.displayLabel).foregroundStyle(.secondary)
+                                                Text(verbatim: store.profileLabel(target)).foregroundStyle(.secondary)
                                             }
                                         }
                                     }
@@ -167,7 +167,7 @@ struct SyncProfilesPicker: View {
                     do {
                         let api = try await SyncProfilesAPI.connect(target)
                         drafts.append(try await api.read(list))
-                    } catch { unavailable.append(target.displayLabel) }
+                    } catch { unavailable.append(store.profileLabel(target)) }
                 }
                 faces = SyncProfilesFace.grouped(drafts)
             } catch { self.error = SyncSettings.error(error as? SyncFailure); throw CancellationError() }
