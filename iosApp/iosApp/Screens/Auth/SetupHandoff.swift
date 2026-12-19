@@ -1,0 +1,133 @@
+import Foundation
+
+/// A setup link from a Silo web page (contract C1 in silo-server):
+///
+///     https://<link host>/setup?server=<origin>#code=<one-time code>
+///
+/// `server` is the server's origin. The optional `code` is a ten-minute,
+/// single-use sign-in code; it rides in the fragment so the link host never
+/// logs it. Anything else in the link (user info, other query items, other
+/// fragment fields) is refused, so a crafted link can't smuggle in more.
+struct SetupLink: Equatable, Sendable {
+    /// The server origin, in the scan code's one spelling.
+    let server: String
+    /// The one-time sign-in code, 43 characters of unpadded base64url.
+    let code: String?
+
+    init?(_ url: URL) {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "https",
+              components.user == nil, components.password == nil,
+              components.path == "/setup" || components.path == "/setup/",
+              let items = components.queryItems, items.count == 1,
+              items[0].name == "server", let server = items[0].value,
+              ScanCode.isServerAddress(server),
+              // An origin: no path prefix.
+              URLComponents(string: server)?.path.isEmpty == true
+        else { return nil }
+
+        var code: String?
+        if let fragment = components.fragment, !fragment.isEmpty {
+            let pair = fragment.split(separator: "=", maxSplits: 1).map(String.init)
+            guard pair.count == 2, pair[0] == "code", Self.isAppCode(pair[1]) else { return nil }
+            code = pair[1]
+        }
+        self.server = server
+        self.code = code
+    }
+
+    /// 32 bytes of unpadded base64url, as the server issues app codes.
+    static func isAppCode(_ value: String) -> Bool {
+        guard value.utf8.count == 43 else { return false }
+        let alphabet = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
+        // The last character carries 4 bits and 2 zero bits.
+        let lastAllowed = Set("AEIMQUYcgkosw048".utf8)
+        return value.utf8.dropLast().allSatisfy(alphabet.contains) && lastAllowed.contains(value.utf8.last!)
+    }
+}
+
+/// What the App Clip hands the full app: the server a setup link named,
+/// whether the Clip could reach it, and when. Kept in the shared App Group
+/// so the full app reads it on first launch (an App Clip and its app share
+/// the group, and the group survives the Clip being replaced by the app).
+struct SetupHandoff: Codable, Equatable, Sendable {
+    enum State: String, Codable, Sendable {
+        /// The server answered with its identity.
+        case verified
+        /// The Clip couldn't reach it (a home server seen from mobile data,
+        /// say). The app tries again.
+        case pending
+    }
+
+    let server: String
+    let serverID: String?
+    let serverName: String?
+    let savedAt: Date
+    let state: State
+}
+
+/// Reads and writes the handoff in the shared App Group, where both the
+/// Clip and the app can reach it. The one-time sign-in code is kept apart
+/// from the record, never logged, and read once and deleted. It can't go in
+/// the shared Keychain group: iOS refuses to install an App Clip with
+/// `keychain-access-groups`. Contract C1 allows the App Group for it.
+enum SetupHandoffStore {
+    static let appGroup = "group.org.siloserver.silo"
+    static let handoffKey = "setup.handoff.v1"
+    static let codeKey = "setup.handoff.code.v1"
+    /// A handoff older than this is ignored: the person has moved on.
+    static let maxAge: TimeInterval = 7 * 24 * 60 * 60
+    static var shared: UserDefaults? { UserDefaults(suiteName: appGroup) }
+
+    // MARK: Handoff record
+
+    static func save(_ handoff: SetupHandoff, defaults: UserDefaults? = shared) {
+        guard let defaults, let data = try? JSONEncoder().encode(handoff) else { return }
+        defaults.set(data, forKey: handoffKey)
+    }
+
+    /// The handoff, removed as it is read. A stale one is removed and ignored.
+    static func take(now: Date = Date(), defaults: UserDefaults? = shared) -> SetupHandoff? {
+        guard let defaults, let data = defaults.data(forKey: handoffKey) else { return nil }
+        defaults.removeObject(forKey: handoffKey)
+        guard let handoff = try? JSONDecoder().decode(SetupHandoff.self, from: data),
+              now.timeIntervalSince(handoff.savedAt) < maxAge, handoff.savedAt <= now.addingTimeInterval(60)
+        else { return nil }
+        return handoff
+    }
+
+    // MARK: One-time code
+
+    private struct StoredCode: Codable {
+        let code: String
+        let server: String
+        let expiresAt: Date
+    }
+
+    /// Saves the setup link's code for the server it came with. The code
+    /// is good for ten minutes from when the page made it; the Clip can't
+    /// know exactly when that was, so it counts ten minutes from now and the
+    /// server has the final say.
+    static func saveCode(_ code: String, server: String, now: Date = Date(), defaults: UserDefaults? = shared) {
+        guard let defaults,
+              let data = try? JSONEncoder().encode(StoredCode(code: code, server: server,
+                                                              expiresAt: now.addingTimeInterval(10 * 60)))
+        else { return }
+        defaults.set(data, forKey: codeKey)
+    }
+
+    /// The code for `server`, removed as it is read. Expired or for another
+    /// server: removed and nil.
+    static func takeCode(for server: String, now: Date = Date(), defaults: UserDefaults? = shared) -> String? {
+        guard let defaults, let data = defaults.data(forKey: codeKey) else { return nil }
+        defaults.removeObject(forKey: codeKey)
+        guard let stored = try? JSONDecoder().decode(StoredCode.self, from: data),
+              stored.server == server, stored.expiresAt > now
+        else { return nil }
+        return stored.code
+    }
+
+    static func deleteCode(defaults: UserDefaults? = shared) {
+        defaults?.removeObject(forKey: codeKey)
+    }
+}

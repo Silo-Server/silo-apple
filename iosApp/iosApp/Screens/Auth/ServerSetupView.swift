@@ -48,7 +48,11 @@ struct ServerSetupView: View {
             discovery.start()
             // A TV sign-in link for a server this app lacks lands here with
             // that server's address filled in.
-            if let prefill = router.consumeServerSetupPrefill() { viewModel.host = prefill }
+            if let prefill = router.consumeServerSetupPrefill() {
+                viewModel.host = prefill
+            } else {
+                takeAppClipHandoff()
+            }
         }
         .onDisappear {
             discovery.stop()
@@ -247,6 +251,19 @@ struct ServerSetupView: View {
             #endif
         }
         .disabled(viewModel.isLoading)
+    }
+
+    /// On first launch after the App Clip, connects to the server its setup
+    /// link named, so sign-in opens with that server filled in. A server the
+    /// Clip couldn't reach is tried again here; if it still fails, its
+    /// address stays in the field with the error. Read once.
+    private func takeAppClipHandoff() {
+        #if os(iOS)
+        guard !router.canReturnToPicker, let handoff = SetupHandoffStore.take() else { return }
+        // Nothing redeems the one-time sign-in code yet, so it isn't kept.
+        SetupHandoffStore.deleteCode()
+        use(.server(address: handoff.server, appCode: nil))
+        #endif
     }
 
     /// Connects to what a scan or paste gave, as if picked or typed.

@@ -15181,6 +15181,2406 @@
         }
       }
     },
+    "appClip.checking.title" : {
+      "comment" : "Apple App Clip (iPhone, iPad), opened from a setup link on a Silo server's web page. Heading while it checks the server the link names. The server's address shows under it.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking your server"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Checking your server"
+          }
+        }
+      }
+    },
+    "appClip.getSilo" : {
+      "comment" : "Apple App Clip (iPhone, iPad), opened from a setup link on a Silo server's web page. Button that shows the App Store card for the full Silo app.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get Silo"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo"
+          }
+        }
+      }
+    },
+    "appClip.invalid.body" : {
+      "comment" : "Apple App Clip (iPhone, iPad), opened from a setup link on a Silo server's web page. Line under appClip.invalid.title.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+          }
+        }
+      }
+    },
+    "appClip.invalid.title" : {
+      "comment" : "Apple App Clip (iPhone, iPad), opened from a setup link on a Silo server's web page. Heading when the link isn't a Silo setup link, or its address isn't a Silo server.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This isn't a Silo setup link"
+          }
+        }
+      }
+    },
+    "appClip.pending.body" : {
+      "comment" : "Apple App Clip (iPhone, iPad), opened from a setup link on a Silo server's web page. Line under appClip.pending.title. {host}: the server's address, such as media.example.com.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+          }
+        }
+      }
+    },
+    "appClip.pending.title" : {
+      "comment" : "Apple App Clip (iPhone, iPad), opened from a setup link on a Silo server's web page. Heading when the server couldn't be reached from the App Clip (a home server seen from mobile data, say). The address is still saved for the app.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Almost ready"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Almost ready"
+          }
+        }
+      }
+    },
+    "appClip.ready.body" : {
+      "comment" : "Apple App Clip (iPhone, iPad), opened from a setup link on a Silo server's web page. Line under appClip.ready.title. The App Store card for the full app shows below.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Get Silo to start watching. It opens ready for this server."
+          }
+        }
+      }
+    },
+    "appClip.ready.title" : {
+      "comment" : "Apple App Clip (iPhone, iPad), opened from a setup link on a Silo server's web page. Heading once the server checked out. {server}: the server's name, such as \"Sam's Cinema\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$@ is ready"
+          }
+        }
+      }
+    },
+    "appClip.waiting.body" : {
+      "comment" : "Apple App Clip (iPhone, iPad), opened from a setup link on a Silo server's web page. Line under appClip.waiting.title.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Open the setup link from your Silo server to continue."
+          }
+        }
+      }
+    },
+    "appClip.waiting.title" : {
+      "comment" : "Apple App Clip (iPhone, iPad), opened from a setup link on a Silo server's web page. Heading when the App Clip opens without a setup link.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set up Silo"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Set up Silo"
+          }
+        }
+      }
+    },
     "audiobook.chapters.open" : {
       "comment" : "Android phone and TV: audiobook player; button below the transport controls that opens the chapter list. Apple iOS/tvOS/macOS: full audiobook player; Chapters button that opens the chapter list (also its screen reader label).",
       "extractionState" : "manual",
@@ -953827,44 +956227,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "مسح رمز الإعداد ضوئيًا"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Сканиране на кода за настройка"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Escaneja el codi de configuració"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Naskenovat kód nastavení"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Scan konfigurationskode"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Einrichtungscode scannen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Σάρωση κωδικού ρύθμισης"
           }
         },
         "en" : {
@@ -953875,188 +956275,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Escanear código de configuración"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skanni seadistuskood"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skannaa käyttöönottokoodi"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Scanner le code de configuration"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "סריקת קוד ההגדרה"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "सेटअप कोड स्कैन करें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skeniraj kôd za postavljanje"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Beállítási kód beolvasása"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Pindai kode penyiapan"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Scansiona codice di configurazione"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "セットアップコードをスキャン"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "설정 코드 스캔"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Nuskaityti sąrankos kodą"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skenēt iestatīšanas kodu"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Imbas kod persediaan"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skann oppsettskode"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Instelcode scannen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Zeskanuj kod konfiguracji"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Escanear código de configuração"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Ler código de configuração"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Scanați codul de configurare"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Сканировать код настройки"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Naskenovať kód nastavenia"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Optično preberi kodo za nastavitev"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skanna konfigurationskod"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "สแกนโค้ดตั้งค่า"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Kurulum kodunu tara"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Сканувати код налаштування"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Quét mã thiết lập"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "扫描设置码"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "掃描設定碼"
           }
         }
       }
@@ -954067,44 +956467,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "يحتاج Silo إلى الوصول إلى الكاميرا لمسح الرمز ضوئيًا. فعّل الوصول في الإعدادات، أو الصق العنوان بدلًا من ذلك."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo се нуждае от достъп до камерата, за да сканира кода. Включете го в „Настройки“ или вместо това поставете адреса."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo necessita accés a la càmera per escanejar el codi. Activa’l a Configuració o, si ho prefereixes, enganxa l’adreça."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Ke skenování kódu potřebuje Silo přístup k fotoaparátu. Zapněte ho v Nastavení, nebo místo toho vložte adresu."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo skal have adgang til kameraet for at scanne koden. Slå det til i Indstillinger, eller indsæt adressen i stedet."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo benötigt Kamerazugriff, um den Code zu scannen. Aktiviere ihn in den Einstellungen oder füge stattdessen die Adresse ein."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Το Silo χρειάζεται πρόσβαση στην κάμερα για να σαρώσει τον κωδικό. Ενεργοποιήστε την στις Ρυθμίσεις ή επικολλήστε τη διεύθυνση."
           }
         },
         "en" : {
@@ -954115,188 +956515,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo necesita acceso a la cámara para escanear el código. Actívalo en Configuración o pega la dirección."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo vajab koodi skannimiseks juurdepääsu kaamerale. Lülitage see sisse rakenduses „Seaded“ või kleepige selle asemel aadress."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo tarvitsee kameran käyttöoikeuden koodin skannaamiseen. Ota se käyttöön Asetuksissa tai liitä sen sijaan osoite."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo a besoin d’accéder à l’appareil photo pour scanner le code. Activez cet accès dans Réglages, ou collez plutôt l’adresse."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "נדרשת ל-Silo גישה למצלמה כדי לסרוק את הקוד. אפשר להפעיל אותה בהגדרות, או להדביק את הכתובת במקום זאת."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "कोड स्कैन करने के लिए Silo को कैमरे की अनुमति चाहिए। सेटिंग में इसे चालू करें या इसके बजाय पता पेस्ट करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo treba pristup kameri za skeniranje koda. Uključite ga u Postavkama ili umjesto toga zalijepite adresu."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "A kód beolvasásához a Silónak hozzá kell férnie a kamerához. Kapcsolja be a Beállításokban, vagy illessze be inkább a címet."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo memerlukan akses kamera untuk memindai kode. Aktifkan di Pengaturan, atau tempelkan alamat sebagai gantinya."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo ha bisogno dell’accesso alla fotocamera per scansionare il codice. Attivalo in Impostazioni oppure incolla l’indirizzo."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "コードをスキャンするには、Siloにカメラへのアクセスを許可する必要があります。設定でオンにするか、代わりにアドレスを貼り付けてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "코드를 스캔하려면 Silo에 카메라 접근 권한이 필요해요. 설정에서 카메라 접근을 켜거나 대신 주소를 붙여넣으세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "„Silo“ reikia prieigos prie kameros, kad galėtų nuskaityti kodą. Įjunkite ją programoje „Nustatymai“ arba įklijuokite adresą."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Lai skenētu kodu, Silo nepieciešama piekļuve kamerai. Ieslēdziet to sadaļā „Iestatījumi” vai tā vietā ielīmējiet adresi."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo memerlukan akses kamera untuk mengimbas kod. Hidupkan akses itu dalam Tetapan, atau tampal alamat."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo trenger tilgang til kameraet for å skanne koden. Slå det på i Innstillinger, eller lim inn adressen i stedet."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo heeft cameratoegang nodig om de code te scannen. Zet deze aan in Instellingen of plak in plaats daarvan het adres."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Aplikacja Silo potrzebuje dostępu do aparatu, aby zeskanować kod. Włącz go w Ustawieniach lub zamiast tego wklej adres."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "O Silo precisa de acesso à câmera para escanear o código. Ative o acesso nos Ajustes ou cole o endereço."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "O Silo precisa de acesso à câmara para ler o código. Ative-o nas Definições ou, em alternativa, cole o endereço."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo are nevoie de acces la cameră pentru a scana codul. Activați accesul în Setări sau lipiți adresa în schimb."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo нужен доступ к камере, чтобы сканировать код. Включите его в приложении «Настройки» или вставьте адрес."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo potrebuje prístup ku kamere, aby mohlo naskenovať kód. Zapnite ho v Nastaveniach alebo namiesto toho vložte adresu."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Aplikacija Silo potrebuje dostop do kamere, da lahko optično prebere kodo. Vklopite ga v Nastavitvah ali pa namesto tega prilepite naslov."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo behöver åtkomst till kameran för att skanna koden. Aktivera det i Inställningar eller klistra in adressen i stället."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo ต้องเข้าถึงกล้องเพื่อสแกนโค้ด เปิดสิทธิ์นี้ในการตั้งค่า หรือวางที่อยู่แทน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo’nun kodu taramak için kamera erişimine ihtiyacı var. Ayarlar’dan kamera erişimini açın veya bunun yerine adresi yapıştırın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo потрібен доступ до камери, щоб сканувати код. Увімкніть його в Параметрах або натомість вставте адресу."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo cần quyền truy cập camera để quét mã. Bật quyền này trong Cài đặt, hoặc dán địa chỉ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo需要相机权限才能扫描设置码。请在设置中开启，或改为粘贴地址。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo needs camera access to scan the code. Turn it on in Settings, or paste the address instead."
+            "state" : "translated",
+            "value" : "Silo 需要相機權限才能掃描代碼。請在「設定」中開啟，或改為貼上位址。"
           }
         }
       }
@@ -954307,44 +956707,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "وجّه الكاميرا نحو الرمز الظاهر على حاسوبك."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Насочете камерата към кода на компютъра си."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Apunta la càmera al codi que es mostra a l’ordinador."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Namiřte fotoaparát na kód zobrazený na počítači."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Ret kameraet mod koden på din computer."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Richte deine Kamera auf den Code auf deinem Computer."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Στρέψτε την κάμερα στον κωδικό που εμφανίζεται στον υπολογιστή σας."
           }
         },
         "en" : {
@@ -954355,188 +956755,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Apunta la cámara al código que aparece en tu equipo."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Suunake kaamera arvutis kuvatavale koodile."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Osoita kameralla tietokoneessa näkyvää koodia."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Pointez votre appareil photo vers le code affiché sur votre ordinateur."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "יש לכוון את המצלמה לקוד שבמחשב שלך."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "अपने कैमरे को अपने कंप्यूटर पर दिख रहे कोड की ओर रखें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Usmjerite kameru prema kodu na računalu."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Irányítsa a kamerát a számítógépen látható kódra."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Arahkan kamera ke kode di komputer Anda."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Inquadra con la fotocamera il codice sul computer."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "コンピューターに表示されているコードにカメラを向けてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "컴퓨터에 표시된 코드에 카메라를 맞추세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Nukreipkite kamerą į kodą kompiuteryje."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Pavērsiet kameru pret kodu savā datorā."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Halakan kamera anda ke kod pada komputer anda."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Rett kameraet mot koden på datamaskinen."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Richt je camera op de code op je computer."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Skieruj aparat na kod wyświetlany na komputerze."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Aponte a câmera para o código no seu computador."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Aponte a câmara para o código no seu computador."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Îndreptați camera spre codul de pe computer."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Наведите камеру на код на экране компьютера."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Namierte kameru na kód na obrazovke počítača."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Usmerite kamero v kodo na računalniku."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Rikta kameran mot koden på datorn."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "หันกล้องไปที่โค้ดบนคอมพิวเตอร์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Kameranızı bilgisayarınızdaki koda doğrultun."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Наведіть камеру на код на екрані комп’ютера."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "Hướng camera vào mã trên máy tính của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "将相机对准电脑上的设置码。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point your camera at the code on your computer."
+            "state" : "translated",
+            "value" : "將相機對準電腦上的代碼。"
           }
         }
       }
@@ -954547,44 +956947,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "هذا ليس رمز Silo. امسح الرمز الظاهر على حاسوبك ضوئيًا."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Това не е код на Silo. Сканирайте кода на компютъра си."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Aquest no és un codi de Silo. Escaneja el codi que es mostra a l’ordinador."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Toto není kód Silo. Naskenujte kód zobrazený na počítači."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Det er ikke en Silo-kode. Scan koden på din computer."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Das ist kein Silo-Code. Scanne den Code auf deinem Computer."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Αυτός δεν είναι κωδικός του Silo. Σαρώστε τον κωδικό στον υπολογιστή σας."
           }
         },
         "en" : {
@@ -954595,188 +956995,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Ese no es un código de Silo. Escanea el código que aparece en tu equipo."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "See pole Silo kood. Skannige arvutis kuvatav kood."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Tämä ei ole Silo-koodi. Skannaa tietokoneessa näkyvä koodi."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Ce n’est pas un code Silo. Scannez le code affiché sur votre ordinateur."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "זה לא קוד של Silo. יש לסרוק את הקוד שבמחשב שלך."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "यह Silo कोड नहीं है। अपने कंप्यूटर पर दिख रहा कोड स्कैन करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "To nije Silo kôd. Skenirajte kôd na računalu."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Ez nem Silo-kód. Olvassa be a számítógépen látható kódot."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Itu bukan kode Silo. Pindai kode di komputer Anda."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Questo non è un codice Silo. Scansiona il codice sul computer."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "これはSiloのコードではありません。コンピューターに表示されているコードをスキャンしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Silo 코드가 아니에요. 컴퓨터에 표시된 코드를 스캔하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Tai ne „Silo“ kodas. Nuskaitykite kodą kompiuteryje."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Tas nav Silo kods. Skenējiet kodu savā datorā."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Itu bukan kod Silo. Imbas kod pada komputer anda."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Det er ikke en Silo-kode. Skann koden på datamaskinen."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Dat is geen Silo-code. Scan de code op je computer."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "To nie jest kod Silo. Zeskanuj kod wyświetlany na komputerze."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Este não é um código do Silo. Escaneie o código no seu computador."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Esse não é um código do Silo. Leia o código no seu computador."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Acesta nu este un cod Silo. Scanați codul de pe computer."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Это не код Silo. Отсканируйте код на экране компьютера."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Toto nie je kód aplikácie Silo. Naskenujte kód na obrazovke počítača."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "To ni koda Silo. Optično preberite kodo na računalniku."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Det där är ingen Silo-kod. Skanna koden på datorn."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "โค้ดนี้ไม่ใช่โค้ดของ Silo สแกนโค้ดบนคอมพิวเตอร์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Bu bir Silo kodu değil. Bilgisayarınızdaki kodu tarayın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Це не код Silo. Відскануйте код на комп’ютері."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "Đó không phải mã Silo. Quét mã trên máy tính của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "这不是Silo设置码。请扫描电脑上的设置码。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That isn't a Silo code. Scan the code on your computer."
+            "state" : "translated",
+            "value" : "這不是 Silo 代碼。請掃描電腦上的代碼。"
           }
         }
       }
@@ -954787,44 +957187,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "فتح الإعدادات"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Отваряне на настройките"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Obre Configuració"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Otevřít Nastavení"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Åbn Indstillinger"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Einstellungen öffnen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Άνοιγμα Ρυθμίσεων"
           }
         },
         "en" : {
@@ -954835,188 +957235,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Abrir Configuración"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Ava Seaded"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Avaa Asetukset"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Ouvrir Réglages"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "פתיחת ההגדרות"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "सेटिंग खोलें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Otvori Postavke"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Beállítások megnyitása"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Buka Pengaturan"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Apri Impostazioni"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "設定を開く"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "설정 열기"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Atidaryti nustatymus"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Atvērt iestatījumus"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Buka Tetapan"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Åpne Innstillinger"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Instellingen openen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Otwórz Ustawienia"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Abrir Ajustes"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Abrir Definições"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Deschideți Setări"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Открыть настройки"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Otvoriť Nastavenia"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Odpri Nastavitve"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Öppna Inställningar"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "เปิดการตั้งค่า"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Ayarlar’ı aç"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Відкрити Параметри"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "Mở Cài đặt"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "打开设置"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open Settings"
+            "state" : "translated",
+            "value" : "開啟設定"
           }
         }
       }
@@ -955027,44 +957427,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "مسح رمز الإعداد ضوئيًا"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Сканиране на кода за настройка"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Escaneja el codi de configuració"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Naskenovat kód nastavení"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Scan konfigurationskode"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Einrichtungscode scannen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Σάρωση κωδικού ρύθμισης"
           }
         },
         "en" : {
@@ -955075,188 +957475,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Escanear código de configuración"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Seadistuskoodi skannimine"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skannaa käyttöönottokoodi"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Scanner le code de configuration"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "סריקת קוד ההגדרה"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "सेटअप कोड स्कैन करें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skeniranje koda za postavljanje"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Beállítási kód beolvasása"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Pindai kode penyiapan"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Scansiona codice di configurazione"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "セットアップコードをスキャン"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "설정 코드 스캔"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Nuskaityti sąrankos kodą"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Iestatīšanas koda skenēšana"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Imbas kod persediaan"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skann oppsettskode"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Instelcode scannen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Zeskanuj kod konfiguracji"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Escanear código de configuração"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Ler código de configuração"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Scanare cod de configurare"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Сканирование кода настройки"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skenovanie kódu nastavenia"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Optično branje kode za nastavitev"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Skanna konfigurationskod"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "สแกนโค้ดตั้งค่า"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Kurulum kodunu tara"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Сканувати код налаштування"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "Quét mã thiết lập"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "扫描设置码"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan setup code"
+            "state" : "translated",
+            "value" : "掃描設定碼"
           }
         }
       }
@@ -955267,44 +957667,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "لا يمكن لهذا الجهاز مسح الرموز ضوئيًا. الصق العنوان أو اكتبه بدلًا من ذلك."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Това устройство не може да сканира кодове. Вместо това поставете или въведете адреса."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Aquest dispositiu no pot escanejar codis. Enganxa o escriu l’adreça."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Toto zařízení neumí skenovat kódy. Místo toho adresu vložte nebo zadejte."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Denne enhed kan ikke scanne koder. Indsæt eller skriv adressen i stedet."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Dieses Gerät kann keine Codes scannen. Füge die Adresse stattdessen ein oder gib sie ein."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Αυτή η συσκευή δεν μπορεί να σαρώσει κωδικούς. Επικολλήστε ή πληκτρολογήστε τη διεύθυνση."
           }
         },
         "en" : {
@@ -955315,188 +957715,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Este dispositivo no puede escanear códigos. Pega o escribe la dirección."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "See seade ei saa koode skannida. Kleepige või sisestage selle asemel aadress."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Tällä laitteella ei voi skannata koodeja. Liitä tai kirjoita sen sijaan osoite."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Cet appareil ne peut pas scanner de codes. Collez ou saisissez plutôt l’adresse."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "המכשיר הזה לא יכול לסרוק קודים. יש להדביק או להקליד את הכתובת במקום זאת."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "यह डिवाइस कोड स्कैन नहीं कर सकता। इसके बजाय पता पेस्ट या टाइप करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Ovaj uređaj ne može skenirati kodove. Umjesto toga zalijepite ili upišite adresu."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Ez az eszköz nem tud kódot beolvasni. Illessze be vagy gépelje be inkább a címet."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Perangkat ini tidak dapat memindai kode. Tempelkan atau ketik alamat sebagai gantinya."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Questo dispositivo non può scansionare codici. Incolla o digita l’indirizzo."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "このデバイスではコードをスキャンできません。代わりにアドレスを貼り付けるか入力してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "이 기기에서는 코드를 스캔할 수 없어요. 대신 주소를 붙여넣거나 입력하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Šis įrenginys negali nuskaityti kodų. Įklijuokite arba įveskite adresą."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Šī ierīce nevar skenēt kodus. Tā vietā ielīmējiet vai ievadiet adresi."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Peranti ini tidak dapat mengimbas kod. Tampal atau taip alamat."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Denne enheten kan ikke skanne koder. Lim inn eller skriv inn adressen i stedet."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Dit apparaat kan geen codes scannen. Plak of typ in plaats daarvan het adres."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "To urządzenie nie może skanować kodów. Zamiast tego wklej lub wpisz adres."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Este dispositivo não consegue escanear códigos. Cole ou digite o endereço."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Este dispositivo não consegue ler códigos. Em alternativa, cole ou escreva o endereço."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Acest dispozitiv nu poate scana coduri. Lipiți sau introduceți adresa în schimb."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Это устройство не может сканировать коды. Вставьте или введите адрес."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Toto zariadenie nedokáže skenovať kódy. Namiesto toho vložte alebo zadajte adresu."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Ta naprava ne more optično brati kod. Namesto tega prilepite ali vnesite naslov."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Den här enheten kan inte skanna koder. Klistra in eller skriv adressen i stället."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "อุปกรณ์นี้สแกนโค้ดไม่ได้ วางหรือพิมพ์ที่อยู่แทน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Bu cihaz kod tarayamıyor. Bunun yerine adresi yapıştırın veya yazın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Цей пристрій не може сканувати коди. Натомість вставте або введіть адресу."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "Thiết bị này không thể quét mã. Hãy dán hoặc nhập địa chỉ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "此设备无法扫描设置码。请改为粘贴或输入地址。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This device can't scan codes. Paste or type the address instead."
+            "state" : "translated",
+            "value" : "此裝置無法掃描代碼。請改為貼上或輸入位址。"
           }
         }
       }
@@ -955507,44 +957907,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "امسح الرمز الظاهر على حاسوبك ضوئيًا، أو الصق العنوان."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Сканирайте кода на компютъра си или поставете адреса."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Escaneja el codi que es mostra a l’ordinador o enganxa l’adreça."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Naskenujte kód zobrazený na počítači, nebo vložte adresu."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Scan koden på din computer, eller indsæt adressen."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Scanne den Code auf deinem Computer oder füge die Adresse ein."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Σαρώστε τον κωδικό στον υπολογιστή σας ή επικολλήστε τη διεύθυνση."
           }
         },
         "en" : {
@@ -955555,188 +957955,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Escanea el código que aparece en tu equipo o pega la dirección."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Skannige arvutis kuvatav kood või kleepige aadress."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Skannaa tietokoneessa näkyvä koodi tai liitä osoite."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Scannez le code affiché sur votre ordinateur, ou collez l’adresse."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "יש לסרוק את הקוד שבמחשב שלך, או להדביק את הכתובת."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "अपने कंप्यूटर पर दिख रहा कोड स्कैन करें या पता पेस्ट करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Skenirajte kôd na računalu ili zalijepite adresu."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Olvassa be a számítógépen látható kódot, vagy illessze be a címet."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Pindai kode di komputer Anda, atau tempelkan alamat."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Scansiona il codice sul computer o incolla l’indirizzo."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "コンピューターに表示されているコードをスキャンするか、アドレスを貼り付けてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "컴퓨터에 표시된 코드를 스캔하거나 주소를 붙여넣으세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Nuskaitykite kodą kompiuteryje arba įklijuokite adresą."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Skenējiet kodu savā datorā vai ielīmējiet adresi."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Imbas kod pada komputer anda, atau tampal alamat."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Skann koden på datamaskinen, eller lim inn adressen."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Scan de code op je computer of plak het adres."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Zeskanuj kod wyświetlany na komputerze lub wklej adres."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Escaneie o código no seu computador ou cole o endereço."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Leia o código no seu computador ou cole o endereço."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Scanați codul de pe computer sau lipiți adresa."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Отсканируйте код на экране компьютера или вставьте адрес."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Naskenujte kód na obrazovke počítača alebo vložte adresu."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Optično preberite kodo na računalniku ali prilepite naslov."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Skanna koden på datorn eller klistra in adressen."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "สแกนโค้ดบนคอมพิวเตอร์ หรือวางที่อยู่"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Bilgisayarınızdaki kodu tarayın veya adresi yapıştırın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Відскануйте код на комп’ютері або вставте адресу."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "Quét mã trên máy tính của bạn, hoặc dán địa chỉ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "扫描电脑上的设置码，或粘贴地址。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer, or paste the address."
+            "state" : "translated",
+            "value" : "掃描電腦上的代碼，或貼上位址。"
           }
         }
       }
