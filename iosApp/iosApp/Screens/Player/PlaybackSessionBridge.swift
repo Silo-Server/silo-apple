@@ -615,6 +615,8 @@ actor PlaybackSessionBridge {
         let priorSessionId: String?
         let priorSession: PlaybackSessionResponse?
         let priorProtocolV3: ActiveProtocolV3?
+        // A superseded candidate may already have ended the prior plan's open.
+        let priorOpenEnded: Bool
         let candidateSessionId: String
         let candidatePlanId: String
         let commitEvent: String?
@@ -636,29 +638,33 @@ actor PlaybackSessionBridge {
         return ProtocolV3AttemptIdentity(activeProtocolV3) == expected
     }
 
-    private func discardStaleProtocolV3Response(
-        _ response: PlaybackV3DecisionValidation
-    ) {
-        let allocatedSessionId: String?
-        switch response {
-        case .playable(_, let responseSessionId):
-            allocatedSessionId = responseSessionId
-        case .incompatible(let responseSessionId):
-            allocatedSessionId = responseSessionId
-        case .terminal:
-            allocatedSessionId = nil
-        }
-        guard let allocatedSessionId, allocatedSessionId != sessionId else { return }
-        stopStaleSession(allocatedSessionId)
+    /// An abandoned replan never owns the original session: commit, rollback
+    /// or teardown handles it. A distinct allocation may also be owned by a
+    /// newer transition, including the session it would restore on rollback.
+    static func shouldRetireStaleSession(
+        _ allocated: String, replacing original: String?, current: String?,
+        pending: String?, prior: String?
+    ) -> Bool {
+        allocated != original && allocated != current && allocated != pending && allocated != prior
     }
 
     /// Cleanup must outlive the cancelled request that produced the stale
-    /// response. An unstructured task intentionally does not inherit its
-    /// caller's cancellation; failure remains best-effort and server timeout is
-    /// the final fallback.
-    private func stopStaleSession(_ staleSessionId: String) {
-        Task {
-            await self.retireAbandonedSession(staleSessionId, reason: "stale_allocation")
+    /// response. Check ownership when the task runs, but use the authority
+    /// that sent the replan even if another start has since been adopted.
+    @discardableResult
+    func stopStaleSession(
+        _ allocated: String?, replacing original: String? = nil,
+        authority: PlaybackV2SessionAuthority? = nil, reason: String = "stale_allocation",
+        api: APIv2Client = SiloAPI.shared.apiV2Client
+    ) -> Task<Void, Never>? {
+        guard let allocated else { return nil }
+        return Task {
+            guard Self.shouldRetireStaleSession(
+                allocated, replacing: original, current: sessionId,
+                pending: pendingProtocolV3Transition?.candidateSessionId,
+                prior: pendingProtocolV3Transition?.priorSessionId
+            ) else { return }
+            await retireAbandonedSession(allocated, reason: reason, authority: authority, api: api)
         }
     }
 
@@ -670,7 +676,8 @@ actor PlaybackSessionBridge {
     private func retireAbandonedSession(
         _ abandonedSessionId: String,
         reason: String,
-        authority explicitAuthority: PlaybackV2SessionAuthority? = nil
+        authority explicitAuthority: PlaybackV2SessionAuthority? = nil,
+        api: APIv2Client = SiloAPI.shared.apiV2Client
     ) async {
         progressSequence.forget(abandonedSessionId)
         guard let authority = explicitAuthority ?? authority else {
@@ -680,7 +687,7 @@ actor PlaybackSessionBridge {
             return
         }
         do {
-            try await authority.stop(abandonedSessionId, finalSample: nil)
+            try await authority.stop(abandonedSessionId, finalSample: nil, api: api)
         } catch {
             logger.error(
                 "abandoned-session stop failed for \(abandonedSessionId, privacy: .public) (\(reason, privacy: .public)); server-side session may linger until idle timeout: \(MediaLogRedactor.sanitize(error), privacy: .public)"
@@ -702,11 +709,12 @@ actor PlaybackSessionBridge {
         // session id, so the "abandoned" allocation is the one about to be
         // staged again; retiring it would DELETE the session the engine is
         // about to read from and strand playback in 404 backoff.
-        rollbackAnyPendingProtocolV3Transition(retainingSessionId: candidateSessionId)
+        let priorOpenEnded = rollbackAnyPendingProtocolV3Transition(retainingSessionId: candidateSessionId)
         pendingProtocolV3Transition = PendingProtocolV3Transition(
             priorSessionId: sessionId,
             priorSession: currentSession,
             priorProtocolV3: activeProtocolV3,
+            priorOpenEnded: priorOpenEnded,
             candidateSessionId: candidateSessionId,
             candidatePlanId: candidatePlanId,
             commitEvent: commitEvent,
@@ -879,7 +887,8 @@ actor PlaybackSessionBridge {
         forgetRoute(candidateRoute, unless: priorRoute)
         let priorOpenEnded = Self.openEnded(
             of: priorRoute, byOpening: candidateRoute,
-            sameSession: pending.priorSessionId == pending.candidateSessionId)
+            sameSession: pending.priorSessionId == pending.candidateSessionId,
+            previouslyEnded: pending.priorOpenEnded)
         sessionId = pending.priorSessionId
         currentSession = pending.priorSession
         activeProtocolV3 = pending.priorProtocolV3
@@ -893,14 +902,14 @@ actor PlaybackSessionBridge {
         return priorOpenEnded
     }
 
-    /// Whether opening `candidate` ended the gateway open of `prior`. The
+    /// Whether this or an earlier candidate ended the gateway open of `prior`. The
     /// Direct connections client keeps one live open per playback session,
     /// so any plan it opens for a session, Direct or regular, ends that
     /// session's earlier one. A plan it never opened ends nothing.
     static func openEnded(of prior: PlaybackPlanRoute?, byOpening candidate: PlaybackPlanRoute?,
-                          sameSession: Bool) -> Bool {
-        guard let prior, prior.usesGateway, let candidate, candidate != prior else { return false }
-        return sameSession
+                          sameSession: Bool, previouslyEnded: Bool = false) -> Bool {
+        guard let prior, prior.usesGateway else { return false }
+        return previouslyEnded || (sameSession && candidate != nil && candidate != prior)
     }
 
     /// A rolled-back candidate is retired only when nothing else still owns
@@ -1559,21 +1568,11 @@ actor PlaybackSessionBridge {
                 await retireAbandonedSession(resolvedSessionId, reason: "room_source_changed", authority: authority)
                 throw Self.fixedSourceFailure()
             }
-            let plan: PlaybackV3Plan
-            let route: PlaybackPlanRoute?
-            do {
-                (plan, route) = try await Self.openPlan(serverPlan, raw: response.rawPlaybackPlan, owner: authority.owner)
-            } catch {
-                await retireAbandonedSession(
-                    resolvedSessionId,
-                    reason: error is CancellationError ? "cancelled_start" : "direct_plan_not_runnable",
-                    authority: authority)
-                throw error
-            }
+            // Confirm the server honored authenticated media before handing
+            // the plan and the account's bearer to the Direct client.
             guard response.serverFeatures.contains(
                 PlaybackProtocolV3.headerAuthenticatedMediaFeature
             ) else {
-                await closeRoute(route)
                 await retireAbandonedSession(
                     resolvedSessionId,
                     reason: "start_without_header_authenticated_media",
@@ -1585,6 +1584,17 @@ actor PlaybackSessionBridge {
                     retryable: false,
                     displayMessage: AppLanguage.string(.playerErrorUnauthenticatedTransport)
                 )
+            }
+            let plan: PlaybackV3Plan
+            let route: PlaybackPlanRoute?
+            do {
+                (plan, route) = try await Self.openPlan(serverPlan, raw: response.rawPlaybackPlan, owner: authority.owner)
+            } catch {
+                await retireAbandonedSession(
+                    resolvedSessionId,
+                    reason: error is CancellationError ? "cancelled_start" : "direct_plan_not_runnable",
+                    authority: authority)
+                throw error
             }
             do {
                 try ApplePlaybackV3PlanAdapter.validate(plan)
@@ -2064,12 +2074,12 @@ actor PlaybackSessionBridge {
                 auth: authority.owner
             )
         }
-        let validatedResponse = response.validatedForApple()
         guard isCurrentProtocolV3Attempt(expectedAttempt, sessionId: currentSessionId) else {
-            discardStaleProtocolV3Response(validatedResponse)
+            stopStaleSession(Self.allocatedSessionId(in: response), replacing: currentSessionId,
+                             authority: authority)
             throw CancellationError()
         }
-        switch validatedResponse {
+        switch response.validatedForApple() {
         case .terminal(let terminal):
             if keepsSessionOnSubtitleRefusal,
                Self.isSubtitleSwitchRefusal(operation: operation, reason: terminal.reason) {
@@ -2174,20 +2184,19 @@ actor PlaybackSessionBridge {
                     serverPlan, raw: response.rawPlaybackPlan, owner: authority.owner)
             } catch let error as DirectOnlyUnavailable {
                 // The session's plan is now one this device may not play.
-                if nextSessionId != currentSessionId {
-                    await retireAbandonedSession(nextSessionId, reason: "direct_only_unavailable", authority: authority)
-                }
+                stopStaleSession(nextSessionId, replacing: currentSessionId,
+                                 authority: authority, reason: "direct_only_unavailable")
                 throw error
             } catch is CancellationError {
-                if nextSessionId != currentSessionId {
-                    await retireAbandonedSession(nextSessionId, reason: "cancelled_replan", authority: authority)
-                }
+                stopStaleSession(nextSessionId, replacing: currentSessionId,
+                                 authority: authority, reason: "cancelled_replan")
                 throw CancellationError()
             } catch {
                 (nextPlan, nextRoute, directPlanNotRunnable) = (serverPlan, nil, true)
             }
             guard isCurrentProtocolV3Attempt(expectedAttempt, sessionId: currentSessionId) else {
                 await closeRoute(nextRoute)
+                stopStaleSession(nextSessionId, replacing: currentSessionId, authority: authority)
                 throw CancellationError()
             }
             let nextSession = ApplePlaybackV3PlanAdapter.playbackSession(

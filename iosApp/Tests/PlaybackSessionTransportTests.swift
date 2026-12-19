@@ -334,6 +334,71 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertNil(sent["failure"], "an intent replan carries no failure block")
     }
 
+    // MARK: Replan ownership
+
+    func testSupersedingAReplanPreservesTheNeedToReopenTheCommittedRoute() {
+        func gateway(_ plan: String) -> PlaybackPlanRoute {
+            PlaybackPlanRoute(id: UUID(), planID: plan, usesGateway: true,
+                              mediaTransport: .direct, requiresHTTP11: false)
+        }
+
+        // B opens in A's session and ends A's gateway handle. C supersedes B
+        // from another session, then a candidate that never opened replaces C.
+        let committed = gateway("A")
+        let afterB = PlaybackSessionBridge.openEnded(
+            of: committed, byOpening: gateway("B"), sameSession: true)
+        let afterC = PlaybackSessionBridge.openEnded(
+            of: committed, byOpening: gateway("C"), sameSession: false, previouslyEnded: afterB)
+        XCTAssertTrue(afterC, "rolling C back must reopen A")
+        XCTAssertTrue(PlaybackSessionBridge.openEnded(
+            of: committed, byOpening: nil, sameSession: false, previouslyEnded: afterC))
+        XCTAssertFalse(PlaybackSessionBridge.openEnded(
+            of: committed, byOpening: gateway("D"), sameSession: false),
+            "a committed transition starts a fresh rollback history")
+    }
+
+    func testALateReplanRetiresOnlyAnUnownedReplacementSession() {
+        func retires(_ allocated: String, current: String? = nil,
+                     pending: String? = nil, prior: String? = nil) -> Bool {
+            PlaybackSessionBridge.shouldRetireStaleSession(
+                allocated, replacing: "A", current: current, pending: pending, prior: prior)
+        }
+
+        XCTAssertTrue(retires("B"), "teardown stopped A while the Direct client was opening B")
+        XCTAssertFalse(retires("A"), "teardown already stopped the original session")
+        XCTAssertFalse(retires("B", current: "B"))
+        XCTAssertFalse(retires("B", pending: "B"))
+        XCTAssertFalse(retires("B", current: "C", pending: "C", prior: "B"),
+                       "rolling back C would restore B")
+        XCTAssertTrue(retires("B", current: "C", pending: "C", prior: "A"))
+    }
+
+    func testCancelledReplanStopsTheReplacementWithTheRequestAuthorityAfterTeardown() async throws {
+        let h = try await makeHarness()
+        h.stub.reply(200, #"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#)
+        let bridge = PlaybackSessionBridge()
+        let requestAuthority = authority(h)
+        let original = "33333333-3333-4333-8333-333333333333"
+        let replacement = session
+
+        // The bridge has no current session. The cancelled replan still has
+        // the authority it used to request the replacement.
+        await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            let cleanup = await bridge.stopStaleSession(
+                replacement, replacing: original, authority: requestAuthority, api: h.api)
+            if let cleanup { await cleanup.value }
+        }.value
+
+        let request = try XCTUnwrap(h.stub.requests.single)
+        XCTAssertEqual(request.method, "DELETE")
+        XCTAssertEqual(request.path, "/api/v2/playback/\(replacement)")
+        XCTAssertEqual(request.headers["x-profile-id"], "profile-one")
+        let sent = try body(request)
+        XCTAssertEqual(sent["installation_id"] as? String, installation)
+        XCTAssertEqual(Set(sent.keys), ["installation_id", "stop_id"])
+    }
+
     // MARK: Route events
 
     func testRouteEventMintsAnEventIDAndRequiresItsEcho() async throws {
