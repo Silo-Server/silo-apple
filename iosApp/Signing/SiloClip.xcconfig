@@ -1,0 +1,15 @@
+// iOS App Clip signing defaults. CI and the paid team use these as-is.
+// Local contributors without access to the paid team can override any of
+// these by dropping a `Local.xcconfig` into this directory.
+//
+// An App Clip's bundle ID must start with its app's, and its parent
+// application identifier names that app, so both follow SILO_IOS_BUNDLE_ID.
+
+SILO_IOS_BUNDLE_ID = org.siloserver.silo
+SILO_CLIP_BUNDLE_ID = $(SILO_IOS_BUNDLE_ID).Clip
+SILO_CLIP_ENTITLEMENTS = AppClip/SiloClip.entitlements
+
+PRODUCT_BUNDLE_IDENTIFIER = $(SILO_CLIP_BUNDLE_ID)
+CODE_SIGN_ENTITLEMENTS = $(SILO_CLIP_ENTITLEMENTS)
+
+#include? "Local.xcconfig"
