@@ -229,7 +229,7 @@ struct ScanCode: Equatable, Sendable {
                 index = segment.index(after: second)
                 continue
             }
-            guard character.isASCII, character.isLetter || character.isASCIIDigit
+            guard character.isASCIILetter || character.isASCIIDigit
                     || "-._~!$&'()*+,;=:@".contains(character)
             else { return false }
             index = segment.index(after: index)
@@ -238,9 +238,17 @@ struct ScanCode: Equatable, Sendable {
     }
 }
 
+/// Byte-wise checks, as the writer's regexes test code units: a letter with a
+/// combining mark is one `Character` but never one of these.
 private extension Character {
-    var isASCIIDigit: Bool { ("0"..."9").contains(self) }
-    var isHexDigitLower: Bool { isASCIIDigit || ("a"..."f").contains(self) }
-    var isHexDigitUpper: Bool { isASCIIDigit || ("A"..."F").contains(self) }
-    var isLowerHostCharacter: Bool { ("a"..."z").contains(self) || isASCIIDigit || self == "-" || self == "_" }
+    private var ascii: UInt8? { isASCII ? asciiValue : nil }
+    private func ascii(in ranges: ClosedRange<UInt8>...) -> Bool {
+        guard let value = ascii else { return false }
+        return ranges.contains { $0.contains(value) }
+    }
+    var isASCIIDigit: Bool { ascii(in: 0x30...0x39) }
+    var isHexDigitLower: Bool { ascii(in: 0x30...0x39, 0x61...0x66) }
+    var isHexDigitUpper: Bool { ascii(in: 0x30...0x39, 0x41...0x46) }
+    var isLowerHostCharacter: Bool { ascii(in: 0x30...0x39, 0x61...0x7A) || self == "-" || self == "_" }
+    var isASCIILetter: Bool { ascii(in: 0x41...0x5A, 0x61...0x7A) }
 }

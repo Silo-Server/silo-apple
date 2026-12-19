@@ -16,8 +16,10 @@ struct ServerSetupView: View {
     /// for that attempt so they don't pop in as the screen fades to sign-in.
     @State private var submittedWithKeyboard = false
     @State private var showsScanner = false
-    /// What the scanner read, used once the sheet has gone: a connect started
-    /// while it is still on screen is cancelled as the screen reappears.
+    /// What the scanner read. It connects once the sheet has gone, so the
+    /// connect's progress and any error show on this screen, not under the
+    /// closing sheet (a connect started in the scanner's callback was seen
+    /// to end with neither on iOS 27).
     @State private var scannedInput: SetupInput?
 
     private enum Field: Hashable { case host, port }
@@ -236,7 +238,6 @@ struct ServerSetupView: View {
             }
             .buttonBorderShape(.capsule)
             .labelStyle(.titleAndIcon)
-            .tint(Color.white.opacity(0.18))
             Spacer(minLength: 0)
         }
         .disabled(viewModel.isLoading)
@@ -245,16 +246,17 @@ struct ServerSetupView: View {
     /// Connects to what a scan or paste gave, as if picked or typed.
     private func use(_ input: SetupInput) {
         guard !viewModel.isLoading else { return }
+        focusedField = nil
         switch input {
         case .server(let address, _):
-            viewModel.useRecent(address)
+            submittedWithKeyboard = false
+            viewModel.begin { await viewModel.connect(scanned: address, router: router) }
         case .typed(let text):
             viewModel.host = text
+            connect()
         case .notSilo:
             return
         }
-        focusedField = nil
-        connect()
     }
 
     /// The keyboard stays up while connecting: dismissing it would shift the

@@ -11,15 +11,15 @@ enum SetupInput: Equatable {
     /// A scanned code that isn't a Silo setup code.
     case notSilo
 
-    /// A camera scan: a scan code, or a plain `http(s)://` server address.
-    /// Anything else is refused so a stray QR code never fills the field.
+    /// A camera scan: a scan code, or a QR code holding just a server's
+    /// origin (`https://media.example.com`). Anything else, including a link
+    /// to a page, is refused so a stray QR code never fills the field.
     static func scanned(_ text: String) -> SetupInput {
         if case .success(let code) = ScanCode.parse(text) {
             return .server(address: code.serverAddress, appCode: code.appCode)
         }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let address = plainServerAddress(trimmed) {
-            return .server(address: address, appCode: nil)
+        if let origin = serverOrigin(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return .server(address: origin, appCode: nil)
         }
         return .notSilo
     }
@@ -27,25 +27,32 @@ enum SetupInput: Equatable {
     /// A paste: a scan code gives its address; any other text goes into the
     /// address field as if typed, so the usual checks and errors apply.
     static func pasted(_ text: String) -> SetupInput {
-        if case .success(let code) = ScanCode.parse(text) {
+        // A paste is one address; only its first line counts, without the
+        // white space around it (Live Text and notes add both).
+        let firstLine = text.split(whereSeparator: \.isNewline)
+            .lazy.map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty } ?? ""
+        if case .success(let code) = ScanCode.parse(firstLine) {
             return .server(address: code.serverAddress, appCode: code.appCode)
         }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // A paste is one address; only its first line counts.
-        let firstLine = trimmed.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         return firstLine.isEmpty ? .notSilo : .typed(firstLine)
     }
 
-    /// An `http(s)` URL with a host and nothing but an optional port and
-    /// path: no user, query or fragment.
-    private static func plainServerAddress(_ text: String) -> String? {
+    /// The origin an `http(s)` URL names when it is nothing more: a host and
+    /// an optional port, no user, path, query or fragment.
+    private static func serverOrigin(_ text: String) -> String? {
         guard let components = URLComponents(string: text),
               let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = components.host, !host.isEmpty,
+              let host = components.host?.lowercased(), !host.isEmpty,
               components.user == nil, components.password == nil,
+              components.path.isEmpty || components.path == "/",
               components.query == nil, components.fragment == nil
         else { return nil }
-        return text
+        var origin = URLComponents()
+        origin.scheme = scheme
+        origin.host = host
+        origin.port = components.port
+        return origin.string
     }
 }
 
@@ -61,6 +68,8 @@ struct SetupCodeScannerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var notSilo = false
+    /// The camera could not start scanning (in use elsewhere, say).
+    @State private var startFailed = false
     @State private var cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
 
     /// Whether this device can scan at all. Simulators can't.
@@ -85,6 +94,8 @@ struct SetupCodeScannerSheet: View {
         .task {
             #if DEBUG
             if let text = DebugScanCode.injected {
+                // Let the sheet finish presenting before it is dismissed.
+                try? await Task.sleep(for: .milliseconds(600))
                 handle(text)
                 return
             }
@@ -99,9 +110,9 @@ struct SetupCodeScannerSheet: View {
     @ViewBuilder
     private var content: some View {
         switch cameraAccess {
-        case .authorized where DataScannerViewController.isAvailable:
+        case .authorized where DataScannerViewController.isAvailable && !startFailed:
             ZStack(alignment: .bottom) {
-                QRScannerView { handle($0) }
+                QRScannerView(onPayload: { handle($0) }, onStartFailure: { startFailed = true })
                     .ignoresSafeArea(edges: .bottom)
                 Text(notSilo ? LocalizedStringResource.setupScanNotSilo : .setupScanHint)
                     .font(.callout.weight(.medium))
@@ -153,6 +164,7 @@ struct SetupCodeScannerSheet: View {
 /// VisionKit's live scanner, QR codes only, reporting each new payload.
 private struct QRScannerView: UIViewControllerRepresentable {
     let onPayload: (String) -> Void
+    let onStartFailure: () -> Void
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(
@@ -163,12 +175,19 @@ private struct QRScannerView: UIViewControllerRepresentable {
             isHighlightingEnabled: true
         )
         scanner.delegate = context.coordinator
-        try? scanner.startScanning()
         return scanner
     }
 
+    /// Scanning starts once the controller is in a window; starting it
+    /// earlier can fail.
     func updateUIViewController(_ controller: DataScannerViewController, context: Context) {
         context.coordinator.onPayload = onPayload
+        guard !controller.isScanning, !context.coordinator.startAttempted else { return }
+        context.coordinator.startAttempted = true
+        let failed = onStartFailure
+        DispatchQueue.main.async {
+            do { try controller.startScanning() } catch { failed() }
+        }
     }
 
     static func dismantleUIViewController(_ controller: DataScannerViewController, coordinator: Coordinator) {
@@ -180,6 +199,7 @@ private struct QRScannerView: UIViewControllerRepresentable {
     @MainActor
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         var onPayload: (String) -> Void
+        var startAttempted = false
         /// The last payload handed over, so a code held in view reports once.
         private var lastPayload: String?
 
