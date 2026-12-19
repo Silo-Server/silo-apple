@@ -375,12 +375,12 @@ struct MobilePlayerControls: View {
         }
     }
 
-    /// The iPhone Duo's open display turns with the device and ignores the
-    /// app's rotation requests, so it gets no rotate or lock buttons. It is
-    /// the only phone window that is regular in both dimensions.
+    /// iPad multitasking and the open Duo display manage their own rotation.
+    /// Only offer the player's orientation requests on a compact phone display.
     private var showsRotationControls: Bool {
-        !(UIDevice.current.userInterfaceIdiom == .phone
-            && horizontalSizeClass == .regular && verticalSizeClass == .regular)
+        UIDevice.current.userInterfaceIdiom == .phone
+            && (horizontalSizeClass == .compact || verticalSizeClass == .compact)
+            && tabletopLayout == nil
     }
 
     /// Where the controls start: the top of the player, or just below the

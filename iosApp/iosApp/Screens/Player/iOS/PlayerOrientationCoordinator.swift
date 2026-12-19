@@ -185,8 +185,11 @@ final class PlayerOrientationCoordinator {
         // `player.orientation_mode` is the remote-persisted lock. Landscape
         // locked means the session opens locked to the preferred landscape
         // side; rotate freely means the lock starts off.
-        let persistedLock: UIInterfaceOrientationMask? =
-            PlayerSettings.shared.playerOrientationMode.isLandscapeLocked ? preferredLandscapeMask() : nil
+        // This app supports iPad multitasking. Leave the scene free to follow
+        // iPadOS without changing the viewer's saved phone preference.
+        let lockLandscape = UIDevice.current.userInterfaceIdiom == .phone
+            && PlayerSettings.shared.playerOrientationMode.isLandscapeLocked
+        let persistedLock = lockLandscape ? preferredLandscapeMask() : nil
         rotationState.activate(lockedOrientation: persistedLock)
         updateOrientationPolicy(preferredOrientation: persistedLock ?? deviceOrientationMask())
     }
