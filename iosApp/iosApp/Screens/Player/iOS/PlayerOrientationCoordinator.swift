@@ -308,8 +308,9 @@ final class PlayerOrientationCoordinator {
         refreshInterfaceOrientation()
         let target = nextPlayerOrientation
         let mask: UIInterfaceOrientationMask = target == .landscape ? preferredLandscapeMask() : .portrait
+        // An explicit turn moves a session lock without writing a new
+        // preference. Only toggling the lock changes the saved mode.
         rotationState.manuallyRotate(to: mask)
-        persistRotationLock()
         updateOrientationPolicy(preferredOrientation: mask)
     }
 

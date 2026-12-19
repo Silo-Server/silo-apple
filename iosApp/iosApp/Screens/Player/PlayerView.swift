@@ -49,6 +49,8 @@ struct PlayerView: View {
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     /// Set while an iPhone Duo is half-folded with its fold across the screen.
     @State private var tabletopLayout: PlayerTabletopLayout?
+    @State private var touchesLocked = false
+    @State private var mobileBottomInset: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
     #endif
     #if os(tvOS)
@@ -287,6 +289,14 @@ struct PlayerView: View {
                         // controls. tvOS gets this via Menu in `onExitCommand`.
                         if viewModel.isStartingPlayback {
                             loadingCloseButton
+                        } else if touchesLocked {
+                            // Remove the gesture recognizers as well as the buttons.
+                            // A glass overlay alone can still let a double tap seek.
+                            MobilePlayerTouchLock {
+                                touchesLocked = false
+                                viewModel.revealControls()
+                            }
+                            .zIndex(2)
                         } else {
                             // Invisible gestures (tap-to-toggle, double-tap skip,
                             // hold-2×, edge swipes, pinch) live in a dedicated
@@ -302,12 +312,20 @@ struct PlayerView: View {
                             MobilePlayerControls(
                                 viewModel: viewModel,
                                 showsLoadingSpinner: showsLoadingSpinner,
-                                onDismiss: { dismissPlayer() }
+                                onDismiss: { dismissPlayer() },
+                                onLockTouches: {
+                                    touchesLocked = true
+                                    viewModel.dismissControls()
+                                }
                             )
                         }
                         #endif
 
                         subtitleSyncIndicator
+                            #if os(iOS)
+                            .allowsHitTesting(!touchesLocked)
+                            .accessibilityHidden(touchesLocked)
+                            #endif
                     }
 
                     // Outside the playback-only branch, so an end that stopped
@@ -356,6 +374,8 @@ struct PlayerView: View {
                         .animation(.easeOut(duration: 0.2), value: viewModel.showBufferingPill)
                         .animation(.easeOut(duration: 0.2), value: viewModel.shouldShowMobilePlayerChrome)
                     }
+                    .allowsHitTesting(!touchesLocked)
+                    .accessibilityHidden(touchesLocked)
                     #endif
                     #if os(iOS)
                     // Above the notice, which starts at the same corner.
@@ -380,6 +400,12 @@ struct PlayerView: View {
         }
         .playerLoadingSpinnerVisibility(isActive: isLoadingSpinnerActive, isVisible: $showsLoadingSpinner)
         #if os(iOS)
+        .onPreferenceChange(MobilePlayerBottomInsetKey.self) { mobileBottomInset = $0 }
+        .onChange(of: viewModel.showNextUpScreen || viewModel.hasReachedEndOfFile
+            || viewModel.error != nil || viewModel.isStartingPlayback || partyCountdown != nil
+        ) { _, interrupted in
+            if interrupted { touchesLocked = false }
+        }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientationCoordinator.refreshInterfaceOrientation()
         }
@@ -407,7 +433,7 @@ struct PlayerView: View {
             PlayerTrackpadScrubRecognizer(
                 viewModel: viewModel,
                 isEnabled: !viewModel.isStartingPlayback && viewModel.error == nil
-                    && !viewModel.showNextUpScreen
+                    && !viewModel.showNextUpScreen && !touchesLocked
             )
         )
         #endif
@@ -741,7 +767,11 @@ struct PlayerView: View {
         AetherPlayerSurface(engine: viewModel.aetherEngine)
             .background(Color.black)
             .overlay {
+                #if os(iOS)
+                PlayerSubtitleLayer(viewModel: viewModel, bottomObstruction: mobileBottomInset)
+                #else
                 PlayerSubtitleLayer(viewModel: viewModel)
+                #endif
             }
     }
 
@@ -821,7 +851,7 @@ struct PlayerView: View {
     /// While the iPhone and iPad controls show, the spinner takes the
     /// play/pause button's place instead.
     private var loadingSpinnerSitsInControls: Bool {
-        !viewModel.isStartingPlayback && viewModel.showControls
+        !viewModel.isStartingPlayback && viewModel.showControls && !touchesLocked
     }
     #endif
 
@@ -1098,6 +1128,7 @@ private final class PlayerViewModelBox: ObservableObject {
 /// this layer rather than the player shell.
 private struct PlayerSubtitleLayer: View {
     let viewModel: PlayerViewModel
+    var bottomObstruction: CGFloat = 0
 
     var body: some View {
         AetherSubtitleOverlay(
@@ -1115,7 +1146,8 @@ private struct PlayerSubtitleLayer: View {
                 : [],
             appearance: viewModel.settings.effectiveSubtitleAppearance,
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
-            brightnessPercent: viewModel.activeSubtitleBrightness
+            brightnessPercent: viewModel.activeSubtitleBrightness,
+            bottomObstruction: bottomObstruction
         )
     }
 }

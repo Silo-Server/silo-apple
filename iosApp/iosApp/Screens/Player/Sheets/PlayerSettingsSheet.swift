@@ -39,10 +39,13 @@ struct PlayerSettingsSheet: View {
     /// action because the overlay itself has no dismiss affordance — this row
     /// is both the on and the off switch. Nil hides the row.
     var statsOverlayVisible: Binding<Bool>?
-    /// Optional explicit dismissal handler used when embedded in a non-blocking
-    /// trailing inspector drawer (Open iPhone Duo / wide landscape), where
+    /// Explicit dismissal when embedded in a trailing inspector drawer, where
     /// `@Environment(\.dismiss)` would dismiss the parent player instead.
     var onDismiss: (() -> Void)? = nil
+    #if os(iOS)
+    var onRotate: (() -> Void)?
+    let onLockTouches: () -> Void
+    #endif
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
@@ -50,12 +53,21 @@ struct PlayerSettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                #if os(iOS)
+                playbackSection
+                videoSection
+                #else
                 videoSection
                 playbackSection
+                #endif
                 subtitlesSection
                 statsSection
             }
+            #if os(iOS)
+            .navigationTitle(Text(.playerHudPlayback))
+            #else
             .navigationTitle(Text(.playerSettingsSheetTitle))
+            #endif
             .siloNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -76,20 +88,26 @@ struct PlayerSettingsSheet: View {
         .preferredColorScheme(.dark)
     }
 
-    private var videoSection: some View {
-        Section {
-            if viewModel.hasQualityChoice {
-                NavigationLink {
-                    qualityPage
+    @ViewBuilder
+    private var qualityRow: some View {
+        if viewModel.hasQualityChoice {
+            NavigationLink {
+                qualityPage
+            } label: {
+                LabeledContent {
+                    Text(activeQualityLabel)
                 } label: {
-                    LabeledContent {
-                        Text(activeQualityLabel)
-                    } label: {
-                        Text(.optionsQuality)
-                    }
+                    Text(.optionsQuality)
                 }
             }
+        }
+    }
 
+    private var videoSection: some View {
+        Section {
+            #if os(macOS)
+            qualityRow
+            #endif
             Picker(selection: Binding(
                 get: { viewModel.settings.videoGravity },
                 set: { newValue in
@@ -476,16 +494,26 @@ struct PlayerSettingsSheet: View {
                     Text(.playerSettingsSpeed)
                 }
 
-                if viewModel.nextUpOffersAutoPlay {
-                    Toggle(isOn: Binding(
-                        get: { viewModel.settings.autoPlayNextEpisode },
-                        set: { viewModel.setNextUpAutoPlayEnabled($0) }
-                    )) {
-                        Text(.settingsControlAutoplay)
-                    }
-                    .tint(.siloSwitchOn)
-                }
+                #if os(macOS)
+                autoPlayRow
+                #endif
             }
+
+            #if os(iOS)
+            qualityRow
+            if !viewModel.chapters.isEmpty, viewModel.canRequestSeek {
+                Menu {
+                    PlayerChapterMenuItems(viewModel: viewModel, onChoose: onDismiss)
+                } label: {
+                    Label {
+                        Text(.optionsChapters)
+                    } icon: {
+                        Image(systemName: "list.bullet")
+                    }
+                }
+                .menuOrder(.fixed)
+            }
+            #endif
 
             sleepTimerPicker
 
@@ -497,8 +525,48 @@ struct PlayerSettingsSheet: View {
                     Text(.playerSleepTimerRemaining)
                 }
             }
+
+            #if os(iOS)
+            if let onRotate {
+                Button(action: onRotate) {
+                    Label {
+                        Text(PlayerOrientationCoordinator.shared.nextPlayerOrientation.rotateToLabel)
+                    } icon: {
+                        Image(systemName: "rectangle.landscape.rotate")
+                    }
+                }
+                .accessibilityHint(Text(.playerOrientationRotateHint))
+                .accessibilityIdentifier("player.rotate")
+            }
+
+            Button(action: onLockTouches) {
+                Label {
+                    Text(.playerControlsLockTouches)
+                } icon: {
+                    Image(systemName: "lock.fill")
+                }
+            }
+            .accessibilityIdentifier("player.touch-lock")
+
+            if !viewModel.isWatchPartyPlayback { autoPlayRow }
+            #endif
         } header: {
+            #if os(macOS)
             Text(.playerHudPlayback)
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var autoPlayRow: some View {
+        if viewModel.nextUpOffersAutoPlay {
+            Toggle(isOn: Binding(
+                get: { viewModel.settings.autoPlayNextEpisode },
+                set: { viewModel.setNextUpAutoPlayEnabled($0) }
+            )) {
+                Text(.settingsControlAutoplay)
+            }
+            .tint(.siloSwitchOn)
         }
     }
 

@@ -80,6 +80,7 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         var panel = CGRect.zero
         var rotation = CGRect.zero
         var viewport = CGRect.zero
+        var bottomInset: CGFloat = 0
     }
 
     private struct MeasuredFramesKey: PreferenceKey {
@@ -249,7 +250,7 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
     private func mobileControlsWindow(model: PlayerViewModel, size: CGSize, insets: EdgeInsets) -> UIWindow {
         let content = ZStack {
             Color(red: 0.2, green: 0.3, blue: 0.4)
-            MobilePlayerControls(viewModel: model, showsLoadingSpinner: false, onDismiss: {})
+            MobilePlayerControls(viewModel: model, showsLoadingSpinner: false, onDismiss: {}, onLockTouches: {})
                 .safeAreaPadding(insets)
         }
         .frame(width: size.width, height: size.height)
@@ -309,6 +310,27 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
                 XCTAssertFalse(try isPlayDiscWhite(image, at: outside), "\(viewport.name): background at \(outside)")
             }
         }
+    }
+
+    func testBottomCaptionsClearTheTimelineOnlyWhileItShows() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        model.showControls = true
+        let frames = MobileFrames()
+        let window = makeWindow(
+            MobilePlayerControls(viewModel: model, showsLoadingSpinner: false, onDismiss: {}, onLockTouches: {})
+                .onPreferenceChange(MobilePlayerBottomInsetKey.self) { frames.bottomInset = $0 }
+                .frame(width: 667, height: 375)
+        )
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        // The visible playhead sits above the action row. Text should clear
+        // both, then return to its original position on a clean picture.
+        try await settle(window, until: { frames.bottomInset >= 72 })
+        XCTAssertGreaterThanOrEqual(frames.bottomInset, 72)
+        model.dismissControls()
+        try await settle(window, until: { frames.bottomInset == 0 })
+        XCTAssertEqual(frames.bottomInset, 0)
     }
 
     func testTwentyPreviewCyclesKeepOneActualAetherView() async throws {

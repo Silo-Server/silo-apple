@@ -1,11 +1,23 @@
 #if os(iOS) || os(macOS)
 import SwiftUI
 
-/// Scrollable audio, subtitle, and secondary-subtitle picker for iPhone,
-/// iPad, and the Mac control bar's popover. Track inventories can be much taller than a landscape popover, so the
-/// rows live in a `List` instead of a native `Menu`.
+/// The mobile player opens one list at a time. The Mac popover keeps both
+/// lists available for successive track changes.
 struct TrackSelectionSheet: View {
+    enum Scope {
+        case all, audio, subtitles
+
+        var title: LocalizedStringResource {
+            switch self {
+            case .all: .playerTracksTitle
+            case .audio: .playerTracksAudio
+            case .subtitles: .playerTracksSubtitles
+            }
+        }
+    }
+
     let viewModel: PlayerViewModel
+    var scope: Scope = .all
     /// A sheet this one opened covers the whole player.
     @Binding var nestedSheetCoversPlayer: Bool
     let onDismiss: () -> Void
@@ -22,12 +34,16 @@ struct TrackSelectionSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if !viewModel.audioTracks.isEmpty {
-                    Section { audioRows } header: { Text(.playerTracksAudio) }
+                if scope != .subtitles, !viewModel.audioTracks.isEmpty {
+                    Section { audioRows } header: {
+                        if scope == .all { Text(.playerTracksAudio) }
+                    }
                 }
 
-                if !viewModel.subtitleTracks.isEmpty {
-                    Section { subtitleRows(isSecondary: false) } header: { Text(.playerTracksSubtitles) }
+                if scope != .audio, !viewModel.subtitleTracks.isEmpty {
+                    Section { subtitleRows(isSecondary: false) } header: {
+                        if scope == .all { Text(.playerTracksSubtitles) }
+                    }
 
                     timingSection
 
@@ -42,7 +58,7 @@ struct TrackSelectionSheet: View {
                     }
                 }
 
-                if aiSubtitlesAvailable || viewModel.subtitleSearchEnabled {
+                if scope != .audio, aiSubtitlesAvailable || viewModel.subtitleSearchEnabled {
                     subtitleToolsSection
                 }
             }
@@ -50,10 +66,11 @@ struct TrackSelectionSheet: View {
             .listStyle(.insetGrouped)
             #endif
             .onAppear {
+                guard scope != .audio else { return }
                 viewModel.refreshSubtitleSync()
                 viewModel.refreshSubtitleProviders()
             }
-            .navigationTitle(Text(.playerTracksTitle))
+            .navigationTitle(Text(scope.title))
             .siloNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -105,6 +122,7 @@ struct TrackSelectionSheet: View {
                 isSelected: viewModel.selectedAudioId == track.trackId
             ) {
                 viewModel.selectAudio(track)
+                if scope != .all { onDismiss() }
             }
         }
     }
@@ -124,6 +142,7 @@ struct TrackSelectionSheet: View {
             } else {
                 viewModel.disableSubtitles()
             }
+            if scope != .all { onDismiss() }
         }
 
         ForEach(
@@ -152,6 +171,7 @@ struct TrackSelectionSheet: View {
                 } else {
                     viewModel.selectSubtitle(track)
                 }
+                if scope != .all { onDismiss() }
             }
         }
     }
