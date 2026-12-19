@@ -179,6 +179,10 @@ struct TVItemDetailView: View {
             }
             hasStartedDetailLoad = true
             await viewModel.loadDetail(contentId: contentId)
+            // A video this page plays comes from the server, so a direct
+            // path can be ready by the time Play is pressed. Audiobooks play
+            // on the regular path and wake nothing.
+            if viewModel.detail?.isAudiobook == false { DirectConnections.shared.noteDetailOpened() }
             seedSubtitleOverrideIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: .seriesPlaybackDidReturn)) { _ in

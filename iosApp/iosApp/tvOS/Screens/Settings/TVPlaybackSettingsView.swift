@@ -14,6 +14,13 @@ struct TVPlaybackSettingsPane: View {
     @Environment(\.locale) private var locale
     @State private var seekIntervals = SeekIntervalPreferences.shared
     @State private var navPrefs = AppNavPreferences.shared
+    /// The Connection path row was shown since the pane opened, so it stays.
+    /// On a server that stopped offering Direct connections the row is there
+    /// only while the device is set to Direct only; choosing Automatic would
+    /// take the row away while its picker returns focus to it.
+    @State private var keepsConnectionPathRow = false
+
+    private var showsConnectionPath: Bool { keepsConnectionPathRow || viewModel.showsConnectionPath }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -37,6 +44,9 @@ struct TVPlaybackSettingsPane: View {
         .task {
             navPrefs.refresh()
             await seekIntervals.refresh()
+        }
+        .onChange(of: viewModel.showsConnectionPath, initial: true) { _, shown in
+            if shown { keepsConnectionPathRow = true }
         }
         // Reloads on another network, whose speed and limit differ.
         .task(id: BandwidthProbeScheduler.shared.connectionRevision) {
@@ -98,6 +108,21 @@ struct TVPlaybackSettingsPane: View {
             TVSettingsWarningFooter(error)
         }
 
+        // How this device's media reaches it, where the server offers Direct
+        // connections. The device's own choice and no profile's, so it is
+        // never Custom. Its description is the row's caption.
+        if showsConnectionPath {
+            TVSettingsPickerRow(
+                title: SettingsViewModel.connectionPathTitle,
+                value: viewModel.connectionPath.label
+            ) { showPicker(.connectionPath) }
+            .focused(detailFocus, equals: .playbackConnectionPath)
+
+            if viewModel.directDeviceLimitReached {
+                TVSettingsWarningFooter(SettingsViewModel.directDeviceLimitMessage)
+            }
+        }
+
         if viewModel.showsConnectionGroup {
             Button {
                 Task { await viewModel.testConnectionSpeed() }
@@ -112,6 +137,20 @@ struct TVPlaybackSettingsPane: View {
                                 .opacity(0.68)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
+                        }
+                        // After a Test speed that measured the direct path too.
+                        // Inside the row, so the pane gains no stop.
+                        if viewModel.directSpeedLine(at: Date()) != nil {
+                            Text(SettingsViewModel.directSpeedTitle)
+                                .font(.system(size: 25, weight: .medium))
+                                .padding(.top, 8)
+                            TimelineView(.everyMinute) { context in
+                                Text(verbatim: viewModel.directSpeedLine(at: context.date) ?? "")
+                                    .font(.system(size: 20))
+                                    .opacity(0.68)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
                         }
                     }
                     Spacer(minLength: 16)
@@ -373,6 +412,19 @@ struct TVPlaybackSettingsPane: View {
                 selection: selection(.maxBitrate),
                 returnFocus: .playbackMaxBitrate
             )
+        case .connectionPath:
+            TVSettingsPickerRequest(
+                title: SettingsViewModel.connectionPathTitle,
+                options: DirectConnectionPath.allCases.map { TVSettingsOption(id: $0.rawValue, label: $0.label) },
+                selection: Binding(
+                    get: { viewModel.connectionPath.rawValue },
+                    set: { value in
+                        guard let path = DirectConnectionPath(rawValue: value) else { return }
+                        viewModel.selectConnectionPath(path)
+                    }
+                ),
+                returnFocus: .playbackConnectionPath
+            )
         case .audioLanguage:
             TVSettingsPickerRequest(
                 title: .settingsControlAudioLanguage,
@@ -419,6 +471,7 @@ struct TVPlaybackSettingsPane: View {
     enum PickerKind {
         case resolution
         case maxBitrate
+        case connectionPath
         case audioLanguage
         case stillWatching
         case skipInterval(SeekMedia, SeekDirection)

@@ -315,7 +315,8 @@ final class AccountSessionPersistenceTests: XCTestCase {
     @MainActor
     private func lifecycleHarness(
         purgeDiagnostics: @escaping @Sendable (String) async -> Bool = { _ in true },
-        unregisterPush: @escaping @Sendable (String) async -> Void = { _ in }
+        unregisterPush: @escaping @Sendable (String) async -> Void = { _ in },
+        restorePush: @escaping @Sendable (String) async -> Void = { _ in }
     ) async throws -> (
         store: TokenStore, keys: SharedKeychain, defaults: SharedDefaults,
         accounts: AccountStore, registry: ServerRegistry, auth: AuthService, http: HTTPClient, stub: APIv2TestStub
@@ -327,14 +328,15 @@ final class AccountSessionPersistenceTests: XCTestCase {
         stub.reply(204, "")
         let http = HTTPClient(session: stub.makeSession(), tokenStore: store)
         let registry = ServerRegistry(defaults: defaults, keychain: keys, accounts: accounts,
-            launchPreferences: preferences, tokenStore: store, httpClient: http, unregisterPush: unregisterPush)
+            launchPreferences: preferences, tokenStore: store, httpClient: http,
+            unregisterPush: unregisterPush, restorePush: restorePush)
         XCTAssertNotNil(registry.addOrUpdate(ServerEntry(id: "server", url: "https://session.example",
             fetchedName: "Test Server", lastUsedAt: Date())))
         let switched = await registry.switchTo(serverId: "server")
         XCTAssertTrue(switched)
         let auth = AuthService(serverRegistry: registry, launchPreferences: preferences,
             httpClient: http, tokenStore: store, defaults: defaults, accounts: accounts,
-            purgeDiagnostics: purgeDiagnostics, unregisterPush: unregisterPush)
+            purgeDiagnostics: purgeDiagnostics, unregisterPush: unregisterPush, restorePush: restorePush)
         try await store.installAccountSession(accessToken: "original", refreshToken: "refresh", accountID: "12")
         await store.setProfileId("profile")
         _ = await store.setProfileToken("proof")
@@ -415,6 +417,72 @@ final class AccountSessionPersistenceTests: XCTestCase {
         private var recorded: [String] = []
         var calls: [String] { lock.withLock { recorded } }
         func record(_ call: String) { lock.withLock { recorded.append(call) } }
+    }
+
+    #if DEBUG
+    @MainActor
+    func testRemovalRefusedAfterPushWaitStopsBeforeDirectTeardownAndTransition() async throws {
+        let pushes = PushCalls()
+        let h = try await lifecycleHarness(
+            unregisterPush: { pushes.record("off \($0)") }, restorePush: { pushes.record("on \($0)") })
+        defer { _ = try? h.accounts.removeServer("server") }
+        // The push callback makes the server ineligible. Check Direct
+        // separately, since a late refusal could still avoid the HTTP lease.
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        let refused = expectation(description: "Removal declined before taking the identity lease")
+        let removal = Task {
+            let removed = await DirectConnections.$signOutBeganForTesting.withValue({ serverID in
+                XCTFail("Refused removal began Direct teardown for \(serverID)")
+            }) {
+                await h.registry.remove(serverId: "server", onlyIf: { pushes.calls.isEmpty })
+            }
+            refused.fulfill()
+            return removed
+        }
+        await fulfillment(of: [refused], timeout: 2)
+        await h.http.endIdentityTransition(lease)
+        let removed = await removal.value
+        XCTAssertFalse(removed)
+        XCTAssertEqual(pushes.calls, ["off server", "on server"])
+        XCTAssertEqual(h.registry.activeServerId, "server")
+        let token = await h.store.getAccessToken()
+        XCTAssertEqual(token, "original")
+    }
+    #endif
+
+    @MainActor
+    func testSignOutRefusesSameAccountReplacementDuringPushWaitBeforeTransition() async throws {
+        let release = StubURLProtocol.Gate()
+        let pushes = PushCalls()
+        let h = try await lifecycleHarness(
+            unregisterPush: { _ in await release.wait() }, restorePush: { pushes.record($0) })
+        defer { _ = try? h.accounts.removeServer("server") }
+        let original = await h.store.refreshAccountIdentity()
+        let refused = expectation(description: "Stale sign-out declined before taking the identity lease")
+        let signOut = Task {
+            let result = await h.auth.signOutWithOutcome()
+            refused.fulfill()
+            return result
+        }
+        defer { signOut.cancel() }
+        await expectEventually("Sign-out is waiting for push retirement") { await release.waiterCount == 1 }
+        let replacement = try await h.auth.installSession(accessToken: "next", refreshToken: "new",
+            accountID: "12", expectedAccount: XCTUnwrap(original))
+        XCTAssertEqual(replacement.account.localAccountId, original?.localAccountId)
+        XCTAssertNotEqual(h.store.ownerSnapshot.credentialGenerationID, original?.credentialGenerationID)
+
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        await release.open()
+        await fulfillment(of: [refused], timeout: 2)
+        await h.http.endIdentityTransition(lease)
+        let result = await signOut.value
+        XCTAssertEqual(result, .refused)
+        XCTAssertEqual(pushes.calls, ["server"])
+        let token = await h.store.getAccessToken()
+        XCTAssertEqual(token, "next")
+        XCTAssertTrue(h.stub.requestedPaths.isEmpty)
     }
 
     @MainActor

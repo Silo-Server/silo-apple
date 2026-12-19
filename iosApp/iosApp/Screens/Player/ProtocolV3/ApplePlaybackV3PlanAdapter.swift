@@ -11,6 +11,17 @@ struct PreparedPlaybackV3: Equatable {
     /// is fixed for the attempt and repeated unchanged across replans.
     var negotiatedAuthorizedMediaOrigins: Bool = false
     let plan: PlaybackV3Plan
+    /// How the Direct connections client routes `plan`'s media. Nil when the
+    /// account has no such client: the plan plays as the server sent it.
+    var route: PlaybackPlanRoute? = nil
+    /// The server planned Direct for a replan and the direct path cannot
+    /// carry it. The plan is the session's and must not be loaded: the
+    /// player replans it onto the regular path.
+    var directPlanNotRunnable = false
+    /// The transport the start or replan that got this plan named; nil when
+    /// it named none. The server may answer a request that named `direct`
+    /// with a regular plan, so this is not the plan's own transport.
+    var requestedTransport: PlaybackMediaTransport? = nil
 }
 
 extension PreparedPlaybackV3 {

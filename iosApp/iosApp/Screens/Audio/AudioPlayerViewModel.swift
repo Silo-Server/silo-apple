@@ -17,6 +17,13 @@ final class AudioPlayerViewModel {
     private let engine = AetherAudioPlaybackController()
     private let nowPlaying = AudioNowPlayingCoordinator(supportedRates: AudioPlayerViewModel.availableRates)
     private var syncTask: Task<Void, Never>?
+    /// The retained book is a recovery surface. Its interrupted stream
+    /// already queued its one final save, even when the offer is dismissed.
+    private var streamProgressFinalized = false
+    /// A sync can be acknowledged without applying a below-threshold
+    /// position. Keep the detail's baseline in the context independently.
+    private var lastAcknowledgedPosition: Double?
+    private var submittedPosition: Double?
     private var activeTrackIndex: Int?
     /// Standard playback session for the file currently loaded in the
     /// engine. Audiobooks get one session per file; crossing a part
@@ -25,6 +32,19 @@ final class AudioPlayerViewModel {
     /// The owner and installation `activeSession` was started under; its
     /// progress and stop run under them and nothing else.
     private var activeAuthority: PlaybackV2SessionAuthority?
+    /// The engine can already be reading the new stream before it becomes
+    /// active. A close that takes over its stop must also own its cleanup.
+    private final class LoadingStream {
+        let session: PlaybackSessionResponse
+        let authority: PlaybackV2SessionAuthority
+        var stopQueued = false
+
+        init(session: PlaybackSessionResponse, authority: PlaybackV2SessionAuthority) {
+            self.session = session
+            self.authority = authority
+        }
+    }
+    @ObservationIgnored private var loadingStream: LoadingStream?
     /// Sequences the session-local progress samples of each server session.
     private var progressSequence = PlaybackProgressSequence()
     /// Converts Aether's player axis to the active file's source axis and
@@ -69,6 +89,9 @@ final class AudioPlayerViewModel {
         subsystem: Bundle.main.bundleIdentifier ?? "org.siloserver.silo",
         category: "Playback"
     )
+    /// Stops a streamed book when the device is set to Direct only
+    /// (``stopStreamForDirectOnly()``).
+    @ObservationIgnored private var directOnlyObserverToken: NSObjectProtocol?
 
     private(set) var context: AudiobookPlaybackContext?
     /// The book opened from its download without the server: every part
@@ -103,6 +126,34 @@ final class AudioPlayerViewModel {
     @ObservationIgnored private var closeTaskSequence = 0
     private(set) var isLoading = false
     private(set) var error: ErrorState?
+
+    /// Retain the interrupted position and identity even if a refused first
+    /// load tears down the session. A later failure gets a distinct offer.
+    final class DirectStop {
+        let contentId: String
+        let position: Double
+        let scope: AccountScope
+        let owner: CredentialOwnerSnapshot
+        var shouldPlay: Bool
+        var interruption: AudiobookInterruption.Sample?
+
+        init?(context: AudiobookPlaybackContext?, position: Double, auth: CapturedOrdinaryRequestAuth?, shouldPlay: Bool) {
+            guard let context, let auth, auth.credentialOwner != .temporary,
+                  let localAccountId = auth.account.localAccountId else { return nil }
+            contentId = context.contentId
+            self.position = position
+            scope = AccountScope(serverId: auth.account.serverId, localAccountId: localAccountId, profileId: auth.profileId)
+            owner = CredentialOwnerSnapshot(credentialGenerationID: auth.account.credentialGenerationID, profileId: auth.profileId)
+            self.shouldPlay = shouldPlay
+        }
+    }
+
+    private(set) var directStop: DirectStop?
+    @ObservationIgnored var onDirectStop: ((_ playPressed: Bool) -> Void)?
+
+    func canRecover(_ stop: DirectStop) -> Bool {
+        directStop === stop && isPlaybackScopeStillCurrent(lookupScope: stop.scope, expectedOwner: stop.owner)
+    }
     /// The playhead, updated on every ~10 Hz clock tick. Read it only in
     /// small views that render the time, such as the scrubber.
     private(set) var currentTime: Double = 0
@@ -132,8 +183,7 @@ final class AudioPlayerViewModel {
     @ObservationIgnored private var sleepEndOfChapterID: String?
 
     var hasActiveSession: Bool { context != nil }
-    /// True while an asynchronous `closePlayback()` teardown (final progress
-    /// save and server session stop) is still running after `resetSessionState()`.
+    /// A final save or server stop is still pending, including after Direct only.
     var hasPendingClose: Bool { pendingCloseTask != nil }
     /// The request identity that owns the active playback session, if any.
     var activePlaybackAuth: CapturedOrdinaryRequestAuth? { playbackAuth }
@@ -205,6 +255,19 @@ final class AudioPlayerViewModel {
         sleepTimer.configure { [weak self] in
             self?.pause()
         }
+        directOnlyObserverToken = NotificationCenter.default.addObserver(
+            forName: DirectConnections.directOnlyChosen,
+            object: DirectConnections.shared,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.stopStreamForDirectOnly() }
+        }
+    }
+
+    deinit {
+        if let directOnlyObserverToken {
+            NotificationCenter.default.removeObserver(directOnlyObserverToken)
+        }
     }
 
     /// Starts `contentId` and returns once it plays, fails, or a newer start
@@ -217,7 +280,8 @@ final class AudioPlayerViewModel {
         libraryId: Int? = nil,
         preview: AudioPlaybackPreview? = nil,
         expectedScope: AccountScope? = nil,
-        expectedOwner: CredentialOwnerSnapshot? = nil
+        expectedOwner: CredentialOwnerSnapshot? = nil,
+        recovering stop: DirectStop? = nil
     ) async -> AudioStartOutcome {
         // A start cancelled before it ran, or already belonging to an outgoing
         // account/profile scope or ended temporary handoff, must not interrupt
@@ -229,11 +293,13 @@ final class AudioPlayerViewModel {
         if let expectedOwner, api.ownerSnapshot != expectedOwner {
             return .superseded
         }
+        if let stop, !canRecover(stop) { return .superseded }
         startGeneration += 1
         let generation = startGeneration
         isLoading = true
         loadingPreview = preview?.contentId == contentId ? preview : nil
         error = nil
+        directStop = nil
         pendingSeekTarget = nil
         deferredTrackEndEpoch = nil
         defer {
@@ -261,6 +327,10 @@ final class AudioPlayerViewModel {
             let downloads = DownloadManager.shared
             let auth = await api.captureOrdinaryRequestAuth()
             guard generation == startGeneration else { return .superseded }
+            if let stop, auth.map(stop.owner.matches) != true {
+                resetSessionState()
+                return .superseded
+            }
             if let expectedOwner {
                 guard let auth,
                       auth.credentialOwner == .temporary,
@@ -358,13 +428,23 @@ final class AudioPlayerViewModel {
             }
             self.context = context
             contextLoadGeneration = loadGeneration
-            requestedPlayback = true
+            requestedPlayback = stop?.shouldPlay ?? true
             isOfflineSession = opensOffline
             progressScopeOwner = progressOwner
             playbackAuth = auth
             playbackDownloadScope = lookupScope
             duration = context.totalDurationSeconds
-            setPlayhead(clampGlobal(startPosition ?? (restart ? 0 : context.resumePositionSeconds)))
+            lastAcknowledgedPosition = nil
+            submittedPosition = nil
+            let interruption = AudiobookInterruption(contentId: contentId, scope: lookupScope)
+            let saved = interruption?.current
+            var target = startPosition ?? (restart ? 0 : context.resumePositionSeconds)
+            // Preserve explicit chapter choices, even a seek to zero.
+            if let sample = stop?.interruption ?? saved, !restart, download == nil,
+               startPosition == nil || stop?.position == sample.position {
+                target = sample.resumePosition(serverPosition: context.resumePositionSeconds, played: context.wasPlayed)
+            }
+            setPlayhead(clampGlobal(target))
             loadPalette(posterUrl: context.posterUrl)
             let artwork = await resolvedURL(context.posterUrl)
             guard generation == startGeneration else { return .superseded }
@@ -393,6 +473,8 @@ final class AudioPlayerViewModel {
                 await abortStartedPlaybackWithoutSavingProgress()
                 return .superseded
             }
+            guard !streamProgressFinalized else { return .superseded }
+            if let saved, activeEngineEpoch != nil { interruption?.clear(saved) }
             startSyncLoop()
             outcome = .playing(sessionGeneration: generation)
             onStarted?(context, auth)
@@ -409,6 +491,12 @@ final class AudioPlayerViewModel {
         } catch {
             if generation == startGeneration {
                 handlePlaybackError(error)
+                if let stop, directStop == nil, self.error?.isTransient == true,
+                   isPlaybackScopeStillCurrent(lookupScope: stop.scope, expectedOwner: stop.owner) {
+                    // A failed details read after switching to Automatic must
+                    // not consume the original recovery offer or pause intent.
+                    directStop = stop
+                }
                 outcome = .failed(self.error ?? ErrorState(error))
                 resetSessionState()
             }
@@ -423,6 +511,13 @@ final class AudioPlayerViewModel {
 
     func play() {
         guard context != nil else { return }
+        if let directStop {
+            // The engine has no source. Play can request a resume, but only
+            // the explicitly labelled switch may change the setting.
+            directStop.shouldPlay = true
+            onDirectStop?(true)
+            return
+        }
         requestedPlayback = true
         // Resuming is media starting again: a running speed test stops.
         BandwidthProbeScheduler.shared.playbackStarting()
@@ -432,6 +527,7 @@ final class AudioPlayerViewModel {
 
     func pause() {
         guard context != nil else { return }
+        directStop?.shouldPlay = false
         requestedPlayback = false
         engine.pause()
         pushNowPlaying()
@@ -442,8 +538,46 @@ final class AudioPlayerViewModel {
         isPlaying ? pause() : play()
     }
 
+    /// The device was set to Direct only
+    /// (``DirectConnections/directOnlyChosen``). A Direct-only device
+    /// streams no audiobook, which a start is told with
+    /// ``DirectOnlyUnavailable``, so a book that is streaming stops with the
+    /// same error. Its position is saved and its session ended, and the book
+    /// stays in the player, as after a part that failed to load. A part that
+    /// plays from a download has no session and plays on. Internal for tests.
+    func stopStreamForDirectOnly() {
+        // A local replacement already owns the engine. The old stream's
+        // authority remains only so loadLocalTrack can retire its session.
+        guard loadingEngineEpoch == nil || loadingStream != nil else { return }
+        guard let authority = loadingStream?.authority ?? activeAuthority,
+              DirectConnections.shared.isDirectOnly(for: authority.owner) else { return }
+        logger.info("Direct only chosen: the streamed audiobook stops")
+        // Capture this book and its position before clearing the source.
+        // Profile deactivation waits for this same chain in close().
+        syncTask?.cancel()
+        syncTask = nil
+        let interruption = enqueuePlaybackClose(directInterruption: true)
+        streamProgressFinalized = true
+        playbackAuth = nil
+        // A load in flight for the book is superseded with it.
+        loadGeneration += 1
+        pendingSeekTarget = nil
+        deferredTrackEndEpoch = nil
+        clearSeekFilter()
+        resetEngineAfterLoadFailure(ifCurrent: loadGeneration)
+        engineState = .idle
+        handlePlaybackError(DirectOnlyUnavailable(), streamOwner: authority.owner)
+        directStop?.interruption = interruption
+        requestedPlayback = false
+        onDirectStop?(false)
+    }
+
     func seek(to globalTime: Double) {
         guard context != nil else { return }
+        guard !streamProgressFinalized else {
+            onDirectStop?(false)
+            return
+        }
         let target = clampGlobal(globalTime)
         let isMidLoad = isLoading || loadingEngineEpoch != nil || pendingSeekTarget != nil
         if !isMidLoad {
@@ -455,7 +589,9 @@ final class AudioPlayerViewModel {
         if engineState == .ended, let activeEngineEpoch {
             deferredTrackEndEpoch = activeEngineEpoch
         }
+        let book = startGeneration
         Task {
+            guard book == startGeneration, !streamProgressFinalized else { return }
             do {
                 try await loadTrack(at: target, isExplicitSeek: true)
                 releasePendingSeek(sequence)
@@ -565,6 +701,7 @@ final class AudioPlayerViewModel {
         self.currentTime = min(max(0, currentTime), context.totalDurationSeconds)
         self.currentChapterIndex = AudioPlaybackTimeline.chapterIndex(at: self.currentTime, in: context.chapters)
         self.engineState = isPlaying ? .playing : .paused
+        self.requestedPlayback = isPlaying
         self.playbackRate = playbackRate
         self.palette = palette
         self.isLoading = false
@@ -580,6 +717,37 @@ final class AudioPlayerViewModel {
     }
 
     var sleepEndOfChapterTargetIDForTesting: String? { sleepEndOfChapterID }
+
+    /// The installed book streaming its first part in `session`, started
+    /// under `authority`.
+    func installStreamedSessionForTesting(_ session: PlaybackSessionResponse, authority: PlaybackV2SessionAuthority) {
+        activeSession = session
+        activeAuthority = authority
+        activeTrackIndex = context?.tracks.first?.index
+    }
+
+    var streamedSessionIDForTesting: String? { activeSession?.sessionId }
+
+    /// Exercise the real load and cleanup ordering without a server or audio device.
+    struct StreamFixture {
+        let session: PlaybackSessionResponse
+        let authority: PlaybackV2SessionAuthority
+        var prepare: () -> Void = {}
+        var load: () -> Void = {}
+        var stop: (String) async -> Void = { _ in }
+        var savePosition: ((Double) -> Void)?
+        var uploadSucceeded = true
+        var loadLocal: (() -> Void)?
+    }
+    @ObservationIgnored var streamFixture: StreamFixture?
+    var hasEngineSourceForTesting: Bool { engine.activeLoadEpoch != nil }
+    var hasSyncLoopForTesting: Bool { syncTask != nil }
+    func syncNowForTesting() async { await syncNow() }
+
+    func loadStreamForTesting() async throws {
+        precondition(streamFixture != nil)
+        try await loadTrack(at: currentTime)
+    }
     #endif
 
     private func applyCommittedPlayhead(_ clampedTarget: Double, isExplicitSeek: Bool) {
@@ -634,26 +802,46 @@ final class AudioPlayerViewModel {
 
     func close() async {
         startGeneration += 1
+        directStop = nil
         isLoading = false
         loadingPreview = nil
         await closePlayback()
     }
 
     private func closePlayback() async {
-        let closedContext = context
+        enqueuePlaybackClose()
+        resetSessionState()
+        await pendingCloseTask?.value
+    }
+
+    @discardableResult
+    private func enqueuePlaybackClose(directInterruption: Bool = false) -> AudiobookInterruption.Sample? {
+        let closedContext = streamProgressFinalized ? nil : context
         let closedSession = activeSession
         let closedAuthority = activeAuthority
+        let candidate = loadingStream
+        guard closedContext != nil || closedSession != nil || candidate != nil else { return nil }
+        candidate?.stopQueued = true
         let position = currentTime
         let total = duration
         let scopeOwner = currentProgressScopeOwner()
         let auth = playbackAuth
         let sampledAt = Date()
-        resetSessionState()
-        let priorClose = pendingCloseTask
-        guard closedContext != nil || (closedSession != nil && closedAuthority != nil) else {
-            await priorClose?.value
-            return
+        // A success can mean the server kept a newer position or ignored
+        // a short start. Retire the hint only after a new load succeeds.
+        let interruption = directInterruption ? closedContext.map { book in
+            let previous: [Double?] = [book.resumePositionSeconds, lastAcknowledgedPosition, submittedPosition]
+            return AudiobookInterruption.Sample(
+                position: position, previousPositions: previous.compactMap { $0 },
+                wasPlayed: book.wasPlayed, sampledAt: sampledAt)
+        } : nil
+        if let interruption, let closedContext, let auth, let profile = auth.profileId,
+           api.ownerSnapshot.matches(auth), let scope = playbackDownloadScope, scope == AccountScope.current,
+           AccountLocalData.permitsWrite(APIv2Client.requestIdentity(auth, profile: profile)),
+           Self.playableDownload(contentId: closedContext.contentId, in: .shared, scope: scope) == nil {
+            AudiobookInterruption(contentId: closedContext.contentId, scope: scope)?.save(interruption)
         }
+        let priorClose = pendingCloseTask
         closeTaskSequence += 1
         let sequence = closeTaskSequence
         let closeTask = Task { @MainActor [weak self] in
@@ -667,18 +855,22 @@ final class AudioPlayerViewModel {
                     sampledAt: sampledAt,
                     scopeOwner: scopeOwner,
                     auth: auth,
+                    directInterruption: directInterruption,
                     label: "final audiobook sync" // i18n-ignore: log label
                 )
             }
             if let closedSession, let closedAuthority {
                 await self.stopPlaybackSession(closedSession, authority: closedAuthority, reason: "audio player closed")
             }
+            if let candidate, candidate.session.sessionId != closedSession?.sessionId {
+                await self.stopPlaybackSession(candidate.session, authority: candidate.authority, reason: "audio load closed")
+            }
             if self.closeTaskSequence == sequence {
                 self.pendingCloseTask = nil
             }
         }
         pendingCloseTask = closeTask
-        await closeTask.value
+        return interruption
     }
 
     /// Retires any server session opened by an aborted `start()` without
@@ -699,11 +891,13 @@ final class AudioPlayerViewModel {
     private func resetSessionState() {
         syncTask?.cancel()
         syncTask = nil
+        streamProgressFinalized = false
         clearSeekFilter()
         loadGeneration += 1
         requestedPlayback = false
         pendingSeekTarget = nil
         deferredTrackEndEpoch = nil
+        loadingStream = nil
         loadingEngineEpoch = nil
         activeEngineEpoch = nil
         engine.stop()
@@ -786,10 +980,20 @@ final class AudioPlayerViewModel {
             // retired speculatively.
             let priorSession = activeSession
             let priorAuthority = activeAuthority
-            let started = try await startSession(for: track, localTime: localTime)
+            let started: StartedAudioSession
+            do {
+                started = try await startSession(for: track, localTime: localTime)
+            } catch {
+                // A Direct stop or another book may have taken over while
+                // the request was in flight. Keep its recovery state intact.
+                try requireCurrentLoad(generation)
+                throw error
+            }
+            let candidate = LoadingStream(session: started.session, authority: started.authority)
             var candidateEngineEpoch: AetherAudioPlaybackController.LoadEpoch?
             do {
                 try requireCurrentLoad(generation)
+                try requireStreamable(candidate)
                 guard let streamRequest = await makeStreamRequest(
                     session: started.session,
                     additionalHeaders: started.streamHeaders
@@ -797,20 +1001,18 @@ final class AudioPlayerViewModel {
                     throw APIError.unsupportedMedia(AppLanguage.string(.audiobookErrorNoPlayableTrack))
                 }
                 try requireCurrentLoad(generation)
-                let engineEpoch = engine.beginLoad()
+                // Request preparation suspends. Check the owner again at
+                // the handoff, then expose this load to the stop observer.
+                let engineEpoch = try beginStreamLoad(candidate)
                 candidateEngineEpoch = engineEpoch
-                loadingEngineEpoch = engineEpoch
-                try await engine.finishLoad(
-                    engineEpoch,
-                    url: streamRequest.url,
-                    headers: streamRequest.headers,
-                    startSeconds: started.timeline.aetherStartPosition
-                )
+                defer { if loadingStream === candidate { loadingStream = nil } }
+                try await loadStreamSource(engineEpoch, request: streamRequest, start: started.timeline.aetherStartPosition)
                 try requireCurrentLoad(generation)
                 guard loadingEngineEpoch == engineEpoch,
                       engine.activeLoadEpoch == engineEpoch else {
                     throw CancellationError()
                 }
+                try requireStreamable(candidate)
 
                 // Promote the candidate only after Aether has accepted the
                 // source. A failed or superseded load therefore cannot leave
@@ -838,6 +1040,9 @@ final class AudioPlayerViewModel {
                     }
                 }
             } catch {
+                // A setting change or close already stopped this epoch and
+                // queued retirement of both sessions under the outgoing owner.
+                if candidate.stopQueued { throw CancellationError() }
                 if let candidateEngineEpoch,
                    engine.activeLoadEpoch == candidateEngineEpoch {
                     engine.stop()
@@ -872,7 +1077,10 @@ final class AudioPlayerViewModel {
                             : "audio successor load failed before touching prior media"
                     )
                 }
+                // Either stop above can suspend while a newer seek takes over.
+                // The outer start handler would otherwise clear the new book.
                 resetEngineAfterLoadFailure(ifCurrent: generation)
+                guard generation == loadGeneration else { throw CancellationError() }
                 throw error
             }
         }
@@ -887,6 +1095,10 @@ final class AudioPlayerViewModel {
         } else {
             clearSeekFilter()
         }
+        if directStop != nil {
+            directStop = nil
+            error = nil
+        }
         if didLoadNewTrack {
             attachNowPlaying()
         }
@@ -896,8 +1108,35 @@ final class AudioPlayerViewModel {
         pushNowPlaying()
     }
 
+    private func requireStreamable(_ candidate: LoadingStream) throws {
+        guard !DirectConnections.shared.isDirectOnly(for: candidate.authority.owner) else {
+            throw DirectOnlyUnavailable()
+        }
+    }
+
+    private func beginStreamLoad(_ candidate: LoadingStream) throws -> AetherAudioPlaybackController.LoadEpoch {
+        try requireStreamable(candidate)
+        let epoch = engine.beginLoad()
+        loadingStream = candidate
+        loadingEngineEpoch = epoch
+        return epoch
+    }
+
+    private func loadStreamSource(
+        _ epoch: AetherAudioPlaybackController.LoadEpoch, request: StreamRequest, start: Double
+    ) async throws {
+        #if DEBUG
+        if let streamFixture {
+            streamFixture.load()
+            return
+        }
+        #endif
+        try await engine.finishLoad(epoch, url: request.url, headers: request.headers, startSeconds: start)
+    }
+
     private func resetEngineAfterLoadFailure(ifCurrent generation: Int) {
         guard generation == loadGeneration else { return }
+        loadingStream = nil
         loadingEngineEpoch = nil
         activeEngineEpoch = nil
         engine.stop()
@@ -912,6 +1151,14 @@ final class AudioPlayerViewModel {
         for track: AudioPlaybackTrack,
         localTime: Double
     ) async throws -> StartedAudioSession {
+        #if DEBUG
+        if let streamFixture {
+            return StartedAudioSession(
+                session: streamFixture.session, authority: streamFixture.authority, track: track,
+                streamHeaders: [:], timeline: PlaybackTimelineMapper(directStartSeconds: localTime)
+            )
+        }
+        #endif
         // Bind stream sessions to the owner captured when this book started
         // (never silently recapturing a replacement profile's credentials after
         // an async suspension) and confirm that owner is still current.
@@ -961,9 +1208,16 @@ final class AudioPlayerViewModel {
                 clientCapabilities: snapshot.capabilities,
                 clientPlaybackContext: snapshot.context
             )
+            // Audiobooks play on the regular path from the saved address,
+            // never over the direct path or the Local route, so a
+            // Direct-only device does not play them.
+            guard await !DirectConnections.shared.isDirectOnly(for: authority.owner) else {
+                throw DirectOnlyUnavailable()
+            }
             // One identical resend after a transport failure: the server
             // replays the attempt instead of starting it twice.
-            return (playbackAttemptId, authority, try await authority.start(request))
+            return (playbackAttemptId, authority,
+                    try await authority.start(request, transport: .fixed(.regular)).decision)
         }
 
         switch response.validatedForApple() {
@@ -1069,6 +1323,12 @@ final class AudioPlayerViewModel {
         reason: String
     ) async {
         progressSequence.forget(session.sessionId)
+        #if DEBUG
+        if let streamFixture {
+            await streamFixture.stop(session.sessionId)
+            return
+        }
+        #endif
         do {
             try await authority.stop(session.sessionId, finalSample: nil)
         } catch {
@@ -1118,7 +1378,10 @@ final class AudioPlayerViewModel {
         handlePlaybackError(error)
     }
 
-    private func handlePlaybackError(_ error: Error) {
+    private func handlePlaybackError(_ error: Error, streamOwner: CapturedOrdinaryRequestAuth? = nil) {
+        directStop = error is DirectOnlyUnavailable
+            ? DirectStop(context: context, position: currentTime, auth: streamOwner ?? playbackAuth, shouldPlay: requestedPlayback)
+            : nil
         self.error = ErrorState(error)
         pushNowPlaying()
     }
@@ -1290,7 +1553,7 @@ final class AudioPlayerViewModel {
     /// `disable_progress_persistence`), and `/sync/progress` gets the
     /// whole-book position that powers resume and Continue Listening.
     private func syncNow() async {
-        guard let context else { return }
+        guard let context, !streamProgressFinalized else { return }
         // The whole-book sample is taken before any await, so a newer start
         // while the session sample is on the wire can't mix into it.
         let generation = startGeneration
@@ -1322,7 +1585,8 @@ final class AudioPlayerViewModel {
                 )
             }
         }
-        guard generation == startGeneration, !Task.isCancelled else { return }
+        guard generation == startGeneration, !streamProgressFinalized, !Task.isCancelled else { return }
+        submittedPosition = position
         await saveBookPosition(
             contentId: contentId,
             position: position,
@@ -1340,12 +1604,19 @@ final class AudioPlayerViewModel {
     /// re-sent, and the next periodic sync or close carries a fresh value.
     @discardableResult
     private func uploadBookPosition(contentId: String, position: Double, duration: Double,
-                                    auth: CapturedOrdinaryRequestAuth?, label: String) async -> Bool {
+                                    auth: CapturedOrdinaryRequestAuth?, eventTime: Date?, label: String) async -> Bool {
+        #if DEBUG
+        if let fixture = streamFixture, let save = fixture.savePosition {
+            save(position)
+            return fixture.uploadSucceeded
+        }
+        #endif
         guard let auth, let item = SyncProgressItem(
             mediaItemId: contentId,
             position: position,
             duration: duration,
-            forceOverwrite: true
+            forceOverwrite: eventTime == nil,
+            updatedAt: eventTime
         ) else { return false }
         let outcome = await SiloAPI.shared.apiV2Client.syncProgress([item], auth: auth)
         if let failure = outcome.failureSummary {
@@ -1410,6 +1681,13 @@ final class AudioPlayerViewModel {
         session: PlaybackSessionResponse,
         additionalHeaders: [String: String]
     ) async -> StreamRequest? {
+        #if DEBUG
+        if let streamFixture {
+            streamFixture.prepare()
+            return StreamRequest(url: URL(fileURLWithPath: "/unused"), headers: [:], serverUrl: "",
+                                 capturedAuth: streamFixture.authority.owner)
+        }
+        #endif
         let serverURL = await SiloAPI.shared.currentServerUrl()
         let accessToken = await SiloAPI.shared.currentAccessToken()
         return StreamRequest.resolve(
@@ -1459,7 +1737,7 @@ final class AudioPlayerViewModel {
     /// position older than the one already recorded is dropped.
     private func saveBookPosition(contentId: String, position: Double, duration: Double, sampledAt: Date,
                                   scopeOwner: DownloadManager.ProgressOwner?,
-                                  auth: CapturedOrdinaryRequestAuth?, label: String) async {
+                                  auth: CapturedOrdinaryRequestAuth?, directInterruption: Bool = false, label: String) async {
         // Serialize whole-book writes per content ID so `closePlayback()` waits
         // for any in-flight periodic upload and no older sample can overwrite a
         // newer close save or a subsequent Mark as Finished mutation.
@@ -1476,6 +1754,7 @@ final class AudioPlayerViewModel {
                 sampledAt: sampledAt,
                 scopeOwner: scopeOwner,
                 auth: auth,
+                directInterruption: directInterruption,
                 label: label
             )
         }
@@ -1488,7 +1767,7 @@ final class AudioPlayerViewModel {
 
     private func performSaveBookPosition(contentId: String, position: Double, duration: Double, sampledAt: Date,
                                          scopeOwner: DownloadManager.ProgressOwner?,
-                                         auth: CapturedOrdinaryRequestAuth?, label: String) async {
+                                         auth: CapturedOrdinaryRequestAuth?, directInterruption: Bool, label: String) async {
         let completed = AudiobookProgress.isFinished(played: false, position: position, totalDuration: duration)
         let downloads = DownloadManager.shared
         // Decided at each save, so a download that finishes mid-book counts
@@ -1518,8 +1797,14 @@ final class AudioPlayerViewModel {
             queue(owner)
             return
         }
+        // Use the captured event time for a policy stop so a delayed final
+        // write cannot force an older position over a newer one elsewhere.
         let uploaded = await uploadBookPosition(contentId: contentId, position: position, duration: duration,
-                                                auth: auth, label: label)
+                                                auth: auth, eventTime: directInterruption ? sampledAt : nil, label: label)
+        if uploaded, !directInterruption, let auth, context?.contentId == contentId,
+           playbackAuth?.sameCredentialIdentity(as: auth) == true {
+            lastAcknowledgedPosition = position
+        }
         guard let owner = downloadOwner else { return }
         if uploaded {
             guard isLatest() else { return }
@@ -1606,6 +1891,9 @@ final class AudioPlayerViewModel {
     /// The downloaded file for `track`, when the book's download holds that
     /// exact file and it is on disk.
     private func localFileURL(for track: AudioPlaybackTrack) -> URL? {
+        #if DEBUG
+        if streamFixture?.loadLocal != nil { return URL(fileURLWithPath: "/unused") }
+        #endif
         guard let context, !unopenableLocalFileIds.contains(track.fileId),
               let scope = playbackDownloadScope,
               AccountScope.current == scope,
@@ -1704,6 +1992,16 @@ final class AudioPlayerViewModel {
         return context.resuming(at: AudiobookProgress.playerStartPosition(stored, totalDuration: context.totalDurationSeconds))
     }
 
+    private func loadLocalSource(_ epoch: AetherAudioPlaybackController.LoadEpoch, url: URL, start: Double) async throws {
+        #if DEBUG
+        if let load = streamFixture?.loadLocal {
+            load()
+            return
+        }
+        #endif
+        try await engine.finishLoad(epoch, url: url, headers: [:], startSeconds: start)
+    }
+
     /// Loads a downloaded part from disk. There is no server session: the
     /// file's own timeline is the part's. Promotes it only once Aether has
     /// accepted the file, and retires the part's previous server session.
@@ -1713,9 +2011,10 @@ final class AudioPlayerViewModel {
         let timeline = PlaybackTimelineMapper(directStartSeconds: localTime)
         try requireCurrentLoad(generation)
         let engineEpoch = engine.beginLoad()
+        loadingStream = nil
         loadingEngineEpoch = engineEpoch
         do {
-            try await engine.finishLoad(engineEpoch, url: url, headers: [:], startSeconds: timeline.aetherStartPosition)
+            try await loadLocalSource(engineEpoch, url: url, start: timeline.aetherStartPosition)
             try requireCurrentLoad(generation)
             guard loadingEngineEpoch == engineEpoch, engine.activeLoadEpoch == engineEpoch else {
                 throw CancellationError()

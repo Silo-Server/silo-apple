@@ -461,6 +461,13 @@ struct IOSSettingsOverview: View {
                 "next episode", "auto-play", "skipping", "intros", "recaps", "credits",
                 "still watching", "skip interval", "rewind", "fast forward",
                 "background playback", "advanced", "reset"
+            ) || (
+                // The Connection path row, where Playback shows it, by its
+                // title and by Direct only in the app's language.
+                viewModel.showsConnectionPath && (
+                    matches(SettingsViewModel.connectionPathTitle, "connection path", "direct only")
+                        || matches(DirectConnectionPath.directOnly.label)
+                )
             )
         case .subtitles:
             return matches(

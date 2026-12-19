@@ -148,6 +148,15 @@ extension APIv2Client {
     }
 
     private static func playbackDecision(_ raw: HTTPRawResponse) throws -> PlaybackV3DecisionResponse {
-        try HTTPClient.makeJSONDecoder().decode(APIv2PlaybackDecision.self, from: raw.data).legacy()
+        var decision = try HTTPClient.makeJSONDecoder().decode(APIv2PlaybackDecision.self, from: raw.data).legacy()
+        decision.rawPlaybackPlan = JSONMemberSlice.value(of: "playback_plan", inObject: raw.data)
+        return decision
+    }
+
+    /// A `playback_plan` in the player's shape, from its JSON alone: the plan
+    /// the Direct connections client returns for an opened plan, which is
+    /// the server's plan with its media URLs rewritten for the route.
+    static func playbackPlan(from json: Data) throws -> PlaybackV3Plan {
+        try HTTPClient.makeJSONDecoder().decode(APIv2PlaybackPlan.self, from: json).legacy()
     }
 }

@@ -37,4 +37,23 @@ final class LegalNoticesTests: XCTestCase {
             XCTAssertNotNil(OpenSourceAcknowledgements.resourceURL(for: resource), resource.name)
         }
     }
+
+    func testDirectNoticesRenderInShortBlocksWithoutDroppingLicenseText() throws {
+        let resource = try XCTUnwrap(OpenSourceAcknowledgements.resources.first { $0.name == "SiloDirect-Third-Party-Notices" })
+        let url = try XCTUnwrap(OpenSourceAcknowledgements.resourceURL(for: resource))
+        let body = try String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let blocks = OpenSourceAcknowledgements.blocks.filter { $0.license == resource.name }
+
+        XCTAssertGreaterThan(blocks.count, 1)
+        XCTAssertTrue(blocks.allSatisfy { $0.text.split(separator: "\n", omittingEmptySubsequences: false).count <= 32 })
+        let heading = resource.title + "\n" + String(repeating: "=", count: resource.title.count)
+        XCTAssertEqual(blocks.map(\.text).joined(separator: "\n"), heading + "\n\n" + body)
+    }
+
+    func testScrollingUsesDistinctBlocksAcrossLicenseBoundaries() {
+        let blocks = OpenSourceAcknowledgements.blocks
+        XCTAssertEqual(Set(blocks.map(\.id)).count, blocks.count)
+        let text = blocks.map(\.text).joined(separator: "\n")
+        XCTAssertEqual(text, OpenSourceAcknowledgements.entries.map(\.text).joined(separator: "\n"))
+    }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 @testable import Silo
 
@@ -23,6 +24,36 @@ final class WatchPartyStateTests: XCTestCase {
     private func suggestion(id: String = "suggestion-one", voted: Bool = false, count: Int = 0) -> WatchPartySuggestion {
         WatchPartySuggestion(id: id, roomId: "room-one", suggesterUserId: "1", suggesterProfileId: "profile-one",
             contentId: "movie:123", contentType: "movie", title: "Movie", voteCount: count, votedByMe: voted, createdAt: now)
+    }
+
+    /// A Direct only device with no direct path is stopped before its play
+    /// has a session, and the room says so. Once the viewer has switched to
+    /// Automatic and the title is ready, the room stops saying it.
+    func testAPlaybackFailureNoticeGoesWhenThePlayStartsAfterAll() {
+        var notice = WatchPartyPlaybackFailureNotice()
+        notice.failed("Direct unavailable", session: nil)
+        XCTAssertTrue(notice.ready(session: "s-1", showing: "Direct unavailable"))
+        XCTAssertFalse(notice.ready(session: "s-2", showing: "Direct unavailable"), "it is withdrawn once")
+    }
+
+    /// The session that failed withdraws nothing. Another one that is
+    /// ready shows that the title loads.
+    func testAPlaybackFailureNoticeStandsWhileOnlyTheFailedSessionIsReported() {
+        var notice = WatchPartyPlaybackFailureNotice()
+        notice.failed("The stream stopped", session: "s-1")
+        XCTAssertFalse(notice.ready(session: "s-1", showing: "The stream stopped"))
+        XCTAssertTrue(notice.ready(session: "s-2", showing: "The stream stopped"))
+    }
+
+    /// What the room has said since is not the failure's to withdraw.
+    func testAPlaybackFailureNoticeLeavesALaterMessageAlone() {
+        var notice = WatchPartyPlaybackFailureNotice()
+        notice.failed("Direct unavailable", session: nil)
+        XCTAssertFalse(notice.ready(session: "s-1", showing: "The party ended"))
+        XCTAssertFalse(notice.ready(session: "s-2", showing: "Direct unavailable"), "and the failure is done with")
+
+        var none = WatchPartyPlaybackFailureNotice()
+        XCTAssertFalse(none.ready(session: "s-1", showing: "Direct unavailable"), "no failure, nothing to withdraw")
     }
 
     func testPreparationStartRetriesFailureAndReconnectWithoutDuplicatingFrames() throws {
@@ -633,6 +664,192 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertFalse(entered)
         XCTAssertTrue(stub.requests.allSatisfy { $0.method == "GET" })
         XCTAssertFalse(session.isEngaged)
+    }
+
+    /// A playback failure says why in the room. When the player then has a
+    /// session of its own ready, here in a room that plays, the room stops
+    /// saying it. The failure and the snapshots are fed to the adapter
+    /// directly; the player's own retry is not run here.
+    @MainActor
+    func testTheRoomWithdrawsAPlaybackFailureOnceTheTitlePlays() async throws {
+        let handler = StubURLProtocol.Handler()
+        let socketGate = StubURLProtocol.Gate()
+        let caps = sessionCapabilities
+        handler.route(StubURLProtocol.pathSuffix("/capabilities")) { _ in .json(caps) }
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.dateEncodingStrategy = .iso8601
+        let receipt = String(decoding: try encoder.encode(WatchPartyRoomResponse(room: room(), roomAccessToken: "room-proof")), as: UTF8.self)
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in
+            await socketGate.wait()
+            return .status(503)
+        }
+        // The selected title's details are optional to the room.
+        handler.route({ $0.path.contains("/catalog/") }) { _ in .status(500) }
+        let session = try await sessionClient(urlSession: handler.makeSession())
+        defer { session.leave() }
+        let entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        let context = try XCTUnwrap(session.playbackContext)
+        let player = PlayerViewModel()
+        let adapter = WatchPartyPlaybackAdapter(player: player)
+        defer { adapter.stop() }
+        adapter.prepare(context)
+        session.bind(adapter, context: context)
+
+        adapter.onFailure?(nil, "Direct unavailable")
+        XCTAssertEqual(session.errorMessage, "Direct unavailable")
+        var snapshot = WatchPartyPlaybackSnapshot()
+        snapshot.fileId = context.fileId
+        snapshot.sessionId = "session-one"
+        snapshot.sourceTime = 100
+        snapshot.isReady = true
+        snapshot.isBuffering = true
+        adapter.update(snapshot)
+        XCTAssertEqual(session.errorMessage, "Direct unavailable", "a session that only buffers plays nothing yet")
+
+        snapshot.isBuffering = false
+        snapshot.isPlaying = true
+        adapter.update(snapshot)
+        XCTAssertNil(session.errorMessage)
+        session.leave()
+        await socketGate.open()
+    }
+
+    /// A playback failure belongs to the room it happened in. In the next
+    /// room the same words, shown for another reason, are not withdrawn by
+    /// a title that plays.
+    @MainActor
+    func testAPlaybackFailureIsForgottenWithItsRoom() async throws {
+        let handler = StubURLProtocol.Handler()
+        let socketGate = StubURLProtocol.Gate()
+        let caps = sessionCapabilities
+        let supportIsDown = OSAllocatedUnfairLock(initialState: false)
+        handler.route(StubURLProtocol.pathSuffix("/capabilities")) { _ in
+            if supportIsDown.withLock({ $0 }) { throw URLError(.notConnectedToInternet) }
+            return .json(caps)
+        }
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.dateEncodingStrategy = .iso8601
+        let receipt = String(decoding: try encoder.encode(WatchPartyRoomResponse(room: room(), roomAccessToken: "room-proof")), as: UTF8.self)
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in
+            await socketGate.wait()
+            return .status(503)
+        }
+        handler.route({ $0.path.contains("/catalog/") }) { _ in .status(500) }
+        let session = try await sessionClient(urlSession: handler.makeSession())
+        defer { session.leave() }
+
+        // What the room says when its support check fails, to use as the
+        // failure's words.
+        supportIsDown.withLock { $0 = true }
+        await session.refreshCapabilities()
+        let words = try XCTUnwrap(session.errorMessage)
+        supportIsDown.withLock { $0 = false }
+
+        var entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        var context = try XCTUnwrap(session.playbackContext)
+        let player = PlayerViewModel()
+        let first = WatchPartyPlaybackAdapter(player: player)
+        defer { first.stop() }
+        first.prepare(context)
+        session.bind(first, context: context)
+        first.onFailure?(nil, words)
+        XCTAssertEqual(session.errorMessage, words)
+        session.leave()
+
+        entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        context = try XCTUnwrap(session.playbackContext)
+        // The first room's player on purpose. Leaving that room disposed it,
+        // so it starts no load here. A new player's own load could fail and
+        // replace the remembered failure, and this test would then pass
+        // without the reset it is here for.
+        let second = WatchPartyPlaybackAdapter(player: player)
+        defer { second.stop() }
+        second.prepare(context)
+        session.bind(second, context: context)
+        supportIsDown.withLock { $0 = true }
+        await session.refreshCapabilities()
+        XCTAssertEqual(session.errorMessage, words, "the same words, for another reason")
+
+        var snapshot = WatchPartyPlaybackSnapshot()
+        snapshot.fileId = context.fileId
+        snapshot.sessionId = "session-two"
+        snapshot.sourceTime = 100
+        snapshot.isReady = true
+        snapshot.isPlaying = true
+        second.update(snapshot)
+        XCTAssertEqual(session.errorMessage, words)
+        session.leave()
+        await socketGate.open()
+    }
+
+    /// In a paused room the title loads and waits. The room stops saying
+    /// why it could not play all the same: the new session is ready.
+    @MainActor
+    func testAPausedRoomWithdrawsAPlaybackFailureOnceTheTitleIsReady() async throws {
+        let handler = StubURLProtocol.Handler()
+        let socketGate = StubURLProtocol.Gate()
+        let caps = sessionCapabilities
+        handler.route(StubURLProtocol.pathSuffix("/capabilities")) { _ in .json(caps) }
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.dateEncodingStrategy = .iso8601
+        // The room stays in the playing phase while its transport is paused.
+        var pausedRoom = room()
+        pausedRoom.playbackState = .paused
+        pausedRoom.isPaused = true
+        let response = WatchPartyRoomResponse(room: pausedRoom, roomAccessToken: "room-proof")
+        let receipt = String(decoding: try encoder.encode(response), as: UTF8.self)
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in
+            await socketGate.wait()
+            return .status(503)
+        }
+        handler.route({ $0.path.contains("/catalog/") }) { _ in .status(500) }
+        let session = try await sessionClient(urlSession: handler.makeSession())
+        defer { session.leave() }
+        let entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        let context = try XCTUnwrap(session.playbackContext)
+        let player = PlayerViewModel()
+        let adapter = WatchPartyPlaybackAdapter(player: player)
+        defer { adapter.stop() }
+        adapter.prepare(context)
+        session.bind(adapter, context: context)
+
+        // A session that was ready, paused, fails.
+        var snapshot = WatchPartyPlaybackSnapshot()
+        snapshot.fileId = context.fileId
+        snapshot.sessionId = "session-one"
+        snapshot.sourceTime = 100
+        snapshot.isReady = true
+        adapter.update(snapshot)
+        adapter.onFailure?(nil, "The stream stopped")
+        adapter.update(snapshot)
+        XCTAssertEqual(session.errorMessage, "The stream stopped", "the session that failed says nothing by being ready")
+
+        // The session that replaces it loads, and waits for the room. While
+        // it loads or seeks the player reports it as not ready.
+        snapshot.sessionId = "session-two"
+        snapshot.isReady = false
+        adapter.update(snapshot)
+        XCTAssertEqual(session.errorMessage, "The stream stopped", "not ready yet")
+        snapshot.isReady = true
+        adapter.update(snapshot)
+        XCTAssertNil(session.errorMessage, "ready, and paused as the room is")
+        XCTAssertEqual(session.room?.playbackState, .paused)
+        XCTAssertEqual(session.room?.isPaused, true)
+        session.leave()
+        await socketGate.open()
     }
 
     @MainActor
