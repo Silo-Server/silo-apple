@@ -217,6 +217,66 @@ private struct QRScannerView: UIViewControllerRepresentable {
     }
 }
 
+/// Apple's paste control styled as a first-run glass pill, at the Marquee
+/// button height. It reads the clipboard only when pressed, so iOS shows no
+/// paste prompt. Its colors are opaque: the system checks that the control
+/// stays legible before it allows the paste.
+struct MarqueePasteButton: UIViewRepresentable {
+    let onPaste: (String) -> Void
+
+    func makeUIView(context: Context) -> PasteHost {
+        let host = PasteHost()
+        host.onPaste = onPaste
+        return host
+    }
+
+    func updateUIView(_ host: PasteHost, context: Context) {
+        host.onPaste = onPaste
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PasteHost, context: Context) -> CGSize? {
+        CGSize(width: uiView.control.intrinsicContentSize.width + 2 * MarqueeMetrics.buttonPadding * 0.6,
+               height: MarqueeMetrics.buttonHeight)
+    }
+
+    final class PasteHost: UIView {
+        var onPaste: ((String) -> Void)?
+        let control: UIPasteControl
+
+        init() {
+            let configuration = UIPasteControl.Configuration()
+            configuration.displayMode = .iconAndLabel
+            configuration.cornerStyle = .capsule
+            // The glass pill's look over the dark first-run background.
+            configuration.baseBackgroundColor = UIColor(white: 0.17, alpha: 1)
+            configuration.baseForegroundColor = .white
+            control = UIPasteControl(configuration: configuration)
+            super.init(frame: .zero)
+            pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
+            control.target = self
+            control.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(control)
+            NSLayoutConstraint.activate([
+                control.leadingAnchor.constraint(equalTo: leadingAnchor),
+                control.trailingAnchor.constraint(equalTo: trailingAnchor),
+                control.topAnchor.constraint(equalTo: topAnchor),
+                control.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func paste(itemProviders: [NSItemProvider]) {
+            guard let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
+            _ = provider.loadObject(ofClass: NSString.self) { [weak self] object, _ in
+                guard let text = object as? String else { return }
+                DispatchQueue.main.async { self?.onPaste?(text) }
+            }
+        }
+    }
+}
+
 #if DEBUG
 /// `-debugScanCode <text>`: the scanner reports `<text>` as if the camera read
 /// it, so simulators (which have no camera) can exercise the flow.

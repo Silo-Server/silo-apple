@@ -217,9 +217,10 @@ struct ServerSetupView: View {
         canScan ? .setupScanOrPasteBody : .setupBody
     }
 
-    /// "Scan setup code" (devices with a camera) and the system Paste button,
-    /// which reads the clipboard only when pressed, so no paste prompt shows.
-    /// With Universal Clipboard, Copy address on a Mac pastes here.
+    /// "Scan setup code" (devices with a camera) beside the system paste
+    /// control, which reads the clipboard only when pressed, so no paste
+    /// prompt shows. With Universal Clipboard, Copy address on a Mac pastes
+    /// here. Scan takes the rest of the row so it ends with the cards below.
     private var scanAndPaste: some View {
         HStack(spacing: 12) {
             #if os(iOS)
@@ -229,9 +230,13 @@ struct ServerSetupView: View {
                 } label: {
                     Label(.setupScanButton, systemImage: "qrcode.viewfinder")
                 }
-                .buttonStyle(.marquee(.glass, fullWidth: false))
+                .buttonStyle(.marquee(.glass))
             }
-            #endif
+            MarqueePasteButton { text in use(SetupInput.pasted(text)) }
+                .fixedSize()
+                .opacity(viewModel.isLoading ? 0.45 : 1)
+            if !canScan { Spacer(minLength: 0) }
+            #else
             PasteButton(payloadType: String.self) { strings in
                 guard let text = strings.first else { return }
                 Task { @MainActor in use(SetupInput.pasted(text)) }
@@ -239,6 +244,7 @@ struct ServerSetupView: View {
             .buttonBorderShape(.capsule)
             .labelStyle(.titleAndIcon)
             Spacer(minLength: 0)
+            #endif
         }
         .disabled(viewModel.isLoading)
     }
