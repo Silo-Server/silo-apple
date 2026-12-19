@@ -73,6 +73,19 @@ private final class SyncUpload: SyncRedirectGuard, URLSessionDataDelegate, @unch
     }
 }
 
+struct SyncRelayLimit: Error {
+    let seconds: Int
+
+    init(retryAfter: String?) {
+        guard let raw = retryAfter, raw.utf8.count <= 7,
+              raw.utf8.allSatisfy({ (48...57).contains($0) }), let delay = Int(raw) else {
+            seconds = 60
+            return
+        }
+        seconds = min(86_400, max(1, delay))
+    }
+}
+
 struct SyncTransport {
     static let responseLimit = 1_048_576
     let base: String
@@ -200,6 +213,7 @@ struct SyncTransport {
         let payload = try body?.syncData
         if payload != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if path == ServerIdentity.identityPath { request.timeoutInterval = ServerIdentity.probeTimeout }
+        if path == "/v1/close", headers["Pair-Session"] != nil { request.timeoutInterval = 5 }
         let bytes: Data
         let response: URLResponse
         if server == nil, let payload, body?["sealed_list"] != nil {
@@ -213,6 +227,10 @@ struct SyncTransport {
         guard let http = response as? HTTPURLResponse, http.url == url else { throw SyncFailure.identity }
         if http.statusCode == 304 { return [:] }
         guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 429, headers["Pair-Session"] != nil,
+               path == "/v1/open" || path == "/v1/receive" {
+                throw SyncRelayLimit(retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
+            }
             if (path == Self.collection || path == Self.explicitCreation), http.statusCode == 403,
                (try? bytes.syncObject["error"] as? SyncJSON)?["code"] as? String == "app_check_failed" {
                 throw SyncFailure.appCheckRequired

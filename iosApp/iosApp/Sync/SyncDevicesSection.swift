@@ -240,8 +240,11 @@ struct SyncDeviceReceiver: View {
                 finished = true
             } catch {
                 code = nil
-                let reason = Task.isCancelled ? "cancelled" : "protocol_error"
-                Task { try? await relay.send("cancel", ["reason": reason]) }
+                // A refused open has no mailbox. Never reply to a peer's decline.
+                if relay.received > 0, error as? SyncFailure != .cancelled {
+                    let reason = Task.isCancelled ? "cancelled" : "protocol_error"
+                    Task { try? await relay.send("cancel", ["reason": reason]) }
+                }
                 if Task.isCancelled { throw CancellationError() }
                 throw error
             }

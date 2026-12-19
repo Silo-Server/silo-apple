@@ -68,8 +68,28 @@ enum SyncPairIntent: String {
     case tv, device, page
 }
 
+/// The delay applies to new opens on this origin, including a rotated QR code.
+/// A local listener and existing sessions remain usable.
+struct SyncRelayOpenDelay {
+    private var origin: String?
+    private var until: ContinuousClock.Instant?
+
+    func waiting(_ base: String, now: ContinuousClock.Instant = .now) -> Bool {
+        origin == base && (until ?? now) > now
+    }
+
+    mutating func refused(_ base: String, limit: SyncRelayLimit, now: ContinuousClock.Instant = .now) {
+        let deadline = now.advanced(by: .seconds(limit.seconds))
+        if origin != base || (until ?? now) < deadline {
+            origin = base
+            until = deadline
+        }
+    }
+}
+
 @MainActor
 final class SyncRelay {
+    private static var openDelay = SyncRelayOpenDelay()
     static let prefix = "https://siloserver.org/pair#v2."
     let id: Data
     let key: Data
@@ -127,8 +147,14 @@ final class SyncRelay {
     func start(directly: Bool = true) async throws -> String {
         let fields = ["receiver": token("r").syncHash.syncEncoded, "sender": token("s").syncHash.syncEncoded]
         let open = Task { [transport, id] in
-            let response = try await transport.request("POST", "/v1/open", headers: ["Pair-Session": id.syncEncoded], body: fields)
-            return try response.syncNumber("expires_in")
+            guard !Self.openDelay.waiting(transport.origin) else { throw SyncFailure.server(429) }
+            do {
+                let response = try await transport.request("POST", "/v1/open", headers: ["Pair-Session": id.syncEncoded], body: fields)
+                return try response.syncNumber("expires_in")
+            } catch let limit as SyncRelayLimit {
+                Self.openDelay.refused(transport.origin, limit: limit)
+                throw SyncFailure.server(429)
+            }
         }
         opening = open
         if directly { listener = try? SyncLANListener() }
@@ -178,6 +204,8 @@ final class SyncRelay {
                         let frame = try await relayFrame()
                         if commit(frame, socket: nil) { return }
                         delay = 1
+                    } catch let limit as SyncRelayLimit {
+                        try await Task.sleep(for: .seconds(limit.seconds))
                     } catch where Self.retryReceive(error) {
                         try await Task.sleep(for: .seconds(delay))
                         delay = min(8, delay * 2)
@@ -280,8 +308,13 @@ final class SyncRelay {
             let type = try object.syncString("type")
             let ack = try object.syncNumber("ack")
             guard seq == received + 1, try object.syncNumber("v") == 2, (acknowledged...sent).contains(ack),
-                  type != "done" || ack == sent,
-                  expected == nil || type == expected else { throw SyncFailure.malformed }
+                  type != "done" || ack == sent else { throw SyncFailure.malformed }
+            if !sender, expected == "listKey", type == "cancel", object["reason"] as? String == "declined" {
+                // Only the authenticated acknowledgement of our deviceInfo permits early close.
+                if direct == nil, sent == 2, ack == sent { try? await close() }
+                throw SyncFailure.cancelled
+            }
+            guard expected == nil || type == expected else { throw SyncFailure.malformed }
             received = seq
             acknowledged = ack
             return object
