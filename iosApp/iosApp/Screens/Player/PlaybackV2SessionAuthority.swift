@@ -8,6 +8,25 @@ struct PlaybackV2SessionAuthority: Sendable {
     let owner: CapturedOrdinaryRequestAuth
     let installationID: String
 
+    /// A token refresh can supply a new bearer. A different login or profile
+    /// may never supply the credentials for an already prepared plan.
+    func mediaRequest(
+        rawURL: String, sessionId: String, prepared: PreparedPlaybackV3, tokens: TokenStore = .shared
+    ) async -> StreamRequest? {
+        guard let current = await tokens.currentOrdinaryRequestAuth(matchingIdentityOf: owner),
+              !Task.isCancelled else { return nil }
+        if prepared.route?.usesGateway == true {
+            return StreamRequest.gateway(rawURL: rawURL, serverURL: current.account.serverURL, capturedAuth: current)
+        }
+        return StreamRequest.resolve(
+            rawURL: rawURL, serverURL: current.account.serverURL,
+            additionalHeaders: prepared.plan.stream.headers, accessToken: current.accessToken,
+            requiresHeaderAuthenticatedMedia: prepared.serverFeatures.contains(PlaybackProtocolV3.headerAuthenticatedMediaFeature),
+            authorizedMediaOriginSessionId: prepared.negotiatedAuthorizedMediaOrigins ? sessionId : nil,
+            capturedAuth: current
+        )
+    }
+
     /// A start as it went out, with the decision it got.
     struct Start: Sendable {
         /// The request with the transport read when its body was encoded,

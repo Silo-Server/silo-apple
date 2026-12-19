@@ -259,6 +259,30 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertTrue(h.stub.requests.isEmpty)
     }
 
+    func testPreparedMediaRefusesTheProfileThatReplacedItsOwner() async throws {
+        let h = try await makeHarness()
+        let original = authority(h)
+        let data = Data(try fixture("playback_start_opaque_ids").utf8)
+        let raw = try XCTUnwrap(JSONMemberSlice.value(of: "playback_plan", inObject: data))
+        let plan = try APIv2Client.playbackPlan(from: raw)
+        let regular = PreparedPlaybackV3(
+            playbackAttemptId: "attempt", planAttemptId: "plan", planAttemptKey: plan.planAttemptKey,
+            outputContextId: nil, serverFeatures: [PlaybackProtocolV3.headerAuthenticatedMediaFeature], plan: plan)
+        var direct = regular
+        direct.route = PlaybackPlanRoute(id: UUID(), planID: plan.planId, usesGateway: true,
+                                         mediaTransport: .direct, requiresHTTP11: false)
+        let loopback = "http://127.0.0.1:54545/d/0123456789abcdef0123456789abcdef/api/v2/stream/session-1"
+        for (prepared, url) in [(regular, plan.stream.url), (direct, loopback)] {
+            let request = await original.mediaRequest(rawURL: url, sessionId: session, prepared: prepared, tokens: h.tokens)
+            XCTAssertEqual(request?.capturedAuth?.profileId, "profile-one")
+        }
+        await h.tokens.setProfileId("profile-two")
+        for (prepared, url) in [(regular, plan.stream.url), (direct, loopback)] {
+            let request = await original.mediaRequest(rawURL: url, sessionId: session, prepared: prepared, tokens: h.tokens)
+            XCTAssertNil(request)
+        }
+    }
+
     func testCancelledStartRetiresTheRouteAndSessionReturnedAfterTeardown() async throws {
         let h = try await makeHarness()
         let stopped = expectation(description: "The late session is stopped")

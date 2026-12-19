@@ -813,6 +813,18 @@ actor PlaybackSessionBridge {
             route: route))
     }
 
+    /// A source can be mounted before commit. Match the staged or committed
+    /// attempt and its actual open, including a reopen of the same plan.
+    func mediaAuthority(for prepared: PreparedPlaybackV3, sessionId expected: String) -> PlaybackV2SessionAuthority? {
+        guard !Task.isCancelled, sessionId == expected, currentSession?.sessionId == expected,
+              let active = activeProtocolV3,
+              active.playbackAttemptId == prepared.playbackAttemptId,
+              active.planAttemptId == prepared.planAttemptId,
+              active.plan.planId == prepared.plan.planId,
+              active.route == prepared.route else { return nil }
+        return authority
+    }
+
     /// The owner and installation of the committed session `expectedSessionId`,
     /// for its control socket. Nil once a newer transition or teardown replaced
     /// that session, so a late bind cannot mint tickets for it.

@@ -2821,14 +2821,7 @@ class PlayerViewModel {
                   planId: protocolV3.plan.planId,
                   sessionId: sessionId
               ),
-              let streamRequest = await makeStreamRequest(
-                  session: session,
-                  additionalHeaders: protocolV3.plan.stream.headers,
-                  requiresHeaderAuthenticatedMedia: true,
-                  allowsAuthorizedMediaOrigins:
-                      protocolV3.negotiatedAuthorizedMediaOrigins,
-                  route: protocolV3.route
-              ),
+              let streamRequest = await makeStreamRequest(session: session, prepared: protocolV3),
               activePlaybackSessionId == sessionId,
               activePreparedProtocolV3?.plan.planId == protocolV3.plan.planId,
               aetherPlaybackController.activeSpec?.planID == failedSpec.planID,
@@ -3019,14 +3012,7 @@ class PlayerViewModel {
                 if let refreshedStreamRequest {
                     streamRequest = refreshedStreamRequest
                 } else {
-                    guard let resolved = await self.makeStreamRequest(
-                        session: session,
-                        additionalHeaders: protocolV3.plan.stream.headers,
-                        requiresHeaderAuthenticatedMedia: true,
-                        allowsAuthorizedMediaOrigins:
-                            protocolV3.negotiatedAuthorizedMediaOrigins,
-                        route: protocolV3.route
-                    ) else {
+                    guard let resolved = await self.makeStreamRequest(session: session, prepared: protocolV3) else {
                         throw Self.invalidStreamURL(session, route: protocolV3.route)
                     }
                     if let preparingOwner, resolved.capturedAuth?.sameCredentialIdentity(as: preparingOwner) != true {
@@ -3788,16 +3774,7 @@ class PlayerViewModel {
                 // the plan. It is never fetched on the regular stack: as a
                 // failed load, it is replanned onto the regular path.
                 if prepared.protocolV3?.directPlanNotRunnable == true { throw PlaybackPlanNotRunnable() }
-                guard let streamRequest = await self.makeStreamRequest(
-                    session: prepared.session,
-                    additionalHeaders: prepared.protocolV3?.plan.stream.headers ?? [:],
-                    requiresHeaderAuthenticatedMedia: prepared.protocolV3?.serverFeatures.contains(
-                        PlaybackProtocolV3.headerAuthenticatedMediaFeature
-                    ) == true,
-                    allowsAuthorizedMediaOrigins:
-                        prepared.protocolV3?.negotiatedAuthorizedMediaOrigins == true,
-                    route: prepared.protocolV3?.route
-                ) else {
+                guard let streamRequest = await self.makeStreamRequest(session: prepared.session, prepared: prepared.protocolV3) else {
                     throw Self.invalidStreamURL(prepared.session, route: prepared.protocolV3?.route)
                 }
                 try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
@@ -7225,16 +7202,7 @@ class PlayerViewModel {
                 self.applyMarkerTimeline(PlayerMarkerTimeline(version: prepared.selectedVersion))
                 self.onSiloControlStateChange?()
 
-                guard let streamRequest = await self.makeStreamRequest(
-                    session: session,
-                    additionalHeaders: prepared.protocolV3?.plan.stream.headers ?? [:],
-                    requiresHeaderAuthenticatedMedia: prepared.protocolV3?.serverFeatures.contains(
-                        PlaybackProtocolV3.headerAuthenticatedMediaFeature
-                    ) == true,
-                    allowsAuthorizedMediaOrigins:
-                        prepared.protocolV3?.negotiatedAuthorizedMediaOrigins == true,
-                    route: prepared.protocolV3?.route
-                ) else {
+                guard let streamRequest = await self.makeStreamRequest(session: session, prepared: prepared.protocolV3) else {
                     throw Self.invalidStreamURL(session, route: prepared.protocolV3?.route)
                 }
                 try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
@@ -11336,22 +11304,15 @@ class PlayerViewModel {
     }
 
     private func makeStreamRequest(
-        session: PlaybackSessionResponse,
-        additionalHeaders: [String: String] = [:],
-        requiresHeaderAuthenticatedMedia: Bool = false,
-        allowsAuthorizedMediaOrigins: Bool = false,
-        route: PlaybackPlanRoute? = nil
+        session: PlaybackSessionResponse, prepared: PreparedPlaybackV3?
     ) async -> StreamRequest? {
-        let owner = await TokenStore.shared.captureOrdinaryRequestAuth()
-        if route?.usesGateway == true {
-            // The Direct gateway sends the media authorization itself: the
-            // plan's loopback URL takes no credential and no header.
-            return StreamRequest.gateway(
-                rawURL: session.streamUrl,
-                serverURL: owner?.account.serverURL ?? "",
-                capturedAuth: owner
-            )
+        if let prepared {
+            guard let authority = await sessionBridge.mediaAuthority(for: prepared, sessionId: session.sessionId) else {
+                return nil
+            }
+            return await authority.mediaRequest(rawURL: session.streamUrl, sessionId: session.sessionId, prepared: prepared)
         }
+        let owner = await TokenStore.shared.captureOrdinaryRequestAuth()
         let serverUrl: String
         let token: String?
         if let owner {
@@ -11366,14 +11327,9 @@ class PlayerViewModel {
         return StreamRequest.resolve(
             rawURL: session.streamUrl,
             serverURL: serverUrl,
-            additionalHeaders: additionalHeaders,
+            additionalHeaders: [:],
             accessToken: token,
-            requiresHeaderAuthenticatedMedia: requiresHeaderAuthenticatedMedia,
-            // The caller knows the attempt's session, so a proxy URL naming a
-            // different one is rejected rather than trusted.
-            authorizedMediaOriginSessionId: allowsAuthorizedMediaOrigins
-                ? session.sessionId
-                : nil,
+            requiresHeaderAuthenticatedMedia: false,
             capturedAuth: owner
         )
     }
