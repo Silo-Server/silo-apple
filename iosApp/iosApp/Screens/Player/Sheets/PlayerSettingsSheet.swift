@@ -57,9 +57,8 @@ struct PlayerSettingsSheet: View {
                 #if os(iOS)
                 playbackSection
                     .listRowInsets(verticalSizeClass == .compact
-                        ? EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)
+                        ? EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
                         : nil)
-                    .environment(\.defaultMinListRowHeight, 44)
                 videoSection
                 #else
                 videoSection
@@ -69,6 +68,7 @@ struct PlayerSettingsSheet: View {
                 statsSection
             }
             #if os(iOS)
+            .environment(\.defaultMinListRowHeight, 44)
             .contentMargins(.top, verticalSizeClass == .compact ? 0 : nil, for: .scrollContent)
             .navigationTitle(Text(.playerHudPlayback))
             #else
