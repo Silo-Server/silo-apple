@@ -31,29 +31,7 @@ extension SyncJoin {
 
 extension SyncStore {
     var connectedRestorations: [SyncAccount] {
-        let batch = restoringAccounts
-        guard !batch.contains(where: { vault?.restoration?[$0.id]?.status == .pending }) else { return [] }
-        return batch.filter { vault?.restoration?[$0.id]?.status == .connected }
-    }
-
-    var hasAutomaticRestoration: Bool {
-        restoringAccounts.contains {
-            let status = vault?.restoration?[$0.id]?.status
-            return status == .pending || status == .connected
-        }
-    }
-
-    func availableLogins(_ saved: [Account]) -> [Account] {
-        let existing = accounts
-        return saved.filter { local in
-            !existing.contains { remote in
-                local.serverUserId == remote.account && remote.contains(local.origin)
-                    && vault?.unverified?[remote.id] != remote.join
-                    && vault?.keyChecks?[remote.id] != remote.join
-                    && !(vault?.restoration?[remote.id]?.join == remote.join &&
-                         vault?.restoration?[remote.id]?.status == .manual)
-            }
-        }
+        restoringAccounts.filter { restoreStatus(for: $0) == .connected }
     }
 
     func firstRestoredLogin(_ candidates: [SyncAccount], saved: [Account],
@@ -78,15 +56,56 @@ extension SyncStore {
     func connected(_ local: Account) throws {
         guard var state = vault, let matched = restoringAccounts.first(where: {
             $0.account == local.serverUserId && $0.contains(local.origin)
-        }) else { return }
+        }), local.isSignedIn, local.tvOwner == nil, let epoch = local.epoch,
+            state.sessionEpochs?[matched.id] == epoch else { return }
         state.restoration?[matched.id] = .init(join: matched.join, status: .connected)
         try save(state)
+    }
+
+    /// Settings and first launch must agree on the identity being renewed.
+    /// Never redirect to a different server, reuse a paired session, or
+    /// resolve a pending device request just because sign-in started.
+    func beginDirectSignIn(_ selected: SyncAccount, localID: String? = nil, router: AppRouter,
+                           dismiss: () -> Void) throws {
+        guard router.canOpenSyncAccount, !router.isSigningOut,
+              let account = accounts.first(where: { $0.id == selected.id && $0.join == selected.join }),
+              account.address == selected.address, account.created == selected.created else { throw SyncFailure.changed }
+        let status = restoreStatus(for: account)
+        guard status == nil || status == .connected || status?.canSignInDirectly == true else {
+            throw SyncFailure.changed
+        }
+        let logins = try AccountStore.shared.accounts()
+        let matches = logins.filter {
+            $0.serverUserId == account.account && (account.contains($0.origin) || Self.matchServer($0) == account.server)
+        }
+        guard !matches.contains(where: { $0.tvOwner != nil }) else { throw SyncFailure.changed }
+        let local = matches.first {
+            (localID == nil || $0.id == localID) && account.contains($0.origin) &&
+                Self.matchServer($0) == account.server
+        }
+        guard localID == nil || local != nil else { throw SyncFailure.changed }
+        let url = local?.origin ?? account.address
+        let id = local?.serverId ?? ServerRegistry.serverId(for: url)
+        let entry = ServerRegistry.shared.entry(matching: id)
+        if let entry, entry.url != url || (entry.verifiedServerId != nil && entry.verifiedServerId != account.server) {
+            throw SyncFailure.identity
+        }
+        if status?.canSignInDirectly == true {
+            try beginRestoreSignIn(account, address: url, saved: logins)
+        }
+        dismiss()
+        if let entry, entry.verifiedServerId == account.server {
+            router.beginSignIn(onServer: entry.id, renewing: local?.localAccountId)
+        } else {
+            router.prefillServerSetup(with: url)
+            router.resetToServerSetup()
+        }
     }
 }
 
 /// A retry may outlive sign-in. Keep only the identity of the login
 /// the person selected, and require a current session after unlock.
-struct SyncLoginSelection: Identifiable, Equatable, Sendable {
+struct SyncLoginSelection: Identifiable, Equatable, Sendable, Codable {
     let id: String
     let server: String
     let user: String?
@@ -131,104 +150,48 @@ struct SyncJoinReview {
     }
 }
 
-struct SyncEnrollmentFailure {
-    let label: String
-    let renewal: SyncLoginSelection?
-
-    init(_ login: Account, error: Error) {
-        label = SyncAccount.label(username: login.username, server: login.origin)
-        switch error as? SyncFailure {
-        case .sessionCannotManageKeys, .renewSignIn: renewal = SyncLoginSelection(login)
-        default: renewal = nil
-        }
-    }
-}
-
-/// Renewal leaves the settings sheet. Carry only identities through sign-in,
-/// including the membership version of each outstanding profile decision or
-/// failed profile delivery.
+/// A server login can outlive the sheet. Resume only the account the
+/// person chose to renew, on the same server and the same Sync record.
+/// Other rows keep their individual next actions in the encrypted vault.
 struct SyncEnrollmentResume: Identifiable, Equatable {
-    struct PendingDelivery: Equatable {
-        let join: String
-        let outcome: SyncEnrollmentProfileOutcome
-    }
-
     let login: SyncLoginSelection
-    let remaining: [SyncLoginSelection]
-    let profiles: [String: String]
-    let deliveries: [String: PendingDelivery]
-    let syncProfiles: Bool
+    let deployment: String
+    let record: Data?
+    let base: String
     let enabledHere: Bool
     var id: String { login.id }
 
-    init(login: SyncLoginSelection, remaining: [SyncLoginSelection], profiles: [String: String],
-         deliveries: [String: PendingDelivery] = [:], syncProfiles: Bool = true, enabledHere: Bool = false) {
-        self.login = login
-        self.remaining = remaining
-        self.profiles = profiles
-        self.deliveries = deliveries
-        self.syncProfiles = syncProfiles
-        self.enabledHere = enabledHere
-    }
-
     func renewed(with signedIn: Account) -> Self? {
         guard login.acceptsRenewal(signedIn) else { return nil }
-        return Self(login: SyncLoginSelection(signedIn), remaining: remaining, profiles: profiles,
-                    deliveries: deliveries, syncProfiles: syncProfiles, enabledHere: enabledHere)
-    }
-
-    func choices(in available: [Account]) -> Set<String> {
-        let selected = [login] + remaining
-        return Set(available.filter { account in selected.contains { $0.matches(account) } }.map(\.id))
-    }
-
-    func pendingProfiles(in accounts: [SyncAccount]) -> [SyncAccount] {
-        accounts.filter { profiles[$0.id] == $0.join && $0.consent == nil }
-    }
-
-    func pendingDeliveries(in accounts: [SyncAccount]) -> [(SyncAccount, SyncEnrollmentProfileOutcome)] {
-        accounts.compactMap { member in
-            guard let entry = deliveries[member.id], entry.join == member.join, member.consent == true else { return nil }
-            return (member, entry.outcome)
-        }
+        return Self(login: SyncLoginSelection(signedIn), deployment: deployment, record: record,
+                    base: base, enabledHere: enabledHere)
     }
 }
 
-struct SyncSetup: View {
-    let store: SyncStore
-    let available: [Account]
-    let verifying: Account?
-    @Binding var pin: String
-    @Binding var chosen: Set<String>
-    let confirm: ([Account]) -> Void
-    let cancel: () -> Void
+extension SyncRestoreResult.Status {
+    var title: LocalizedStringResource {
+        switch self {
+        case .pending: .siloSyncRestorePending
+        case .connected: .siloSyncRestoreReady
+        case .approval: .siloSyncRestoreApproval
+        case .offline: .siloSyncRestoreOffline
+        case .provider, .manual: .accountSignInAgain
+        case .denied: .siloSyncAccessDeclined
+        case .pin: .siloSyncNeedsPIN
+        case .review: .siloSyncReviewSignIn
+        case .address: .commonSignIn
+        }
+    }
 
-    var body: some View {
-        Section {
-            ForEach(store.accounts) { account in
-                Label { Text(verbatim: account.displayLabel) } icon: { Image(systemName: "checkmark.circle.fill") }
-            }
-            ForEach(available) { login in
-                Toggle(isOn: Binding(get: { chosen.contains(login.id) }, set: { include in
-                    if include { chosen.insert(login.id) } else { chosen.remove(login.id) }
-                })) { Text(verbatim: SyncAccount.label(username: login.username, server: login.origin)) }
-                if verifying?.id == login.id && chosen.contains(login.id) {
-                    SecureField(AppLanguage.string(.siloSyncProfileMainPIN), text: $pin)
-                }
-            }
-            let selected = available.filter { chosen.contains($0.id) }
-            let count = store.accounts.count + selected.count
-            LabeledContent { Text(verbatim: String(count)) } label: { Text(.siloSyncSetupIncluded) }
-            if count == 0 && available.isEmpty {
-                Text(.siloSyncSetupEmpty).foregroundStyle(.secondary)
-                Button(.siloSyncSetupSaveEmpty) { confirm([]) }
-            } else {
-                Button(.siloSyncEnable) { confirm(selected) }.disabled(count == 0)
-            }
-            Button(.commonCancel, role: .cancel, action: cancel)
-        } header: { Text(.siloSyncSetupReview) } footer: { Text(.siloSyncSetupDetails) }
-        .onChange(of: verifying?.id, initial: true) { _, id in
-            if let id { chosen.insert(id) }
+    var message: LocalizedStringResource {
+        switch self {
+        case .approval: .siloSyncRestoreApprovalHelp
+        case .denied: .siloSyncRestoreDeniedHelp
+        case .provider: .siloSyncProviderRenewal
+        case .manual, .address: .siloSyncRestoreManual
+        case .pin: .siloSyncRequestPIN
+        case .review: .siloSyncIdentityError
+        default: title
         }
     }
 }
@@ -240,34 +203,27 @@ struct SyncRestoreSection: View {
     let retry: (SyncAccount) -> Void
 
     var body: some View {
-        let outstanding = (members ?? store.restoringAccounts).filter { store.vault?.restoration?[$0.id]?.status != .connected }
+        let outstanding = (members ?? store.restoringAccounts).filter {
+            if let status = store.restoreStatus(for: $0) { return status != .connected }
+            return false
+        }
         if !outstanding.isEmpty {
             Section(.siloSyncRestoreAccounts) {
                 ForEach(outstanding) { account in
-                    let status = store.vault?.restoration?[account.id]?.status ?? .pending
+                    let status = store.restoreStatus(for: account) ?? .review
                     VStack(alignment: .leading, spacing: 8) {
                         Text(verbatim: account.displayLabel)
-                        Text(message(status)).foregroundStyle(.secondary)
-                        if status != .manual && status != .provider {
-                            Button(.siloSyncConnect) { retry(account) }
+                        Text(status.message).foregroundStyle(.secondary)
+                        if status.canRetry {
+                            Button(.commonRetry) { retry(account) }
                                 .buttonStyle(.borderless)
                         }
-                        if status != .pending { Button(.siloSyncDirectSignIn) { direct(account) }.buttonStyle(.borderless) }
+                        if status.canSignInDirectly {
+                            Button(.siloSyncDirectSignIn) { direct(account) }.buttonStyle(.borderless)
+                        }
                     }
                 }
             }
-        }
-    }
-
-    private func message(_ status: SyncRestoreResult.Status) -> LocalizedStringResource {
-        switch status {
-        case .pending: .siloSyncRestorePending
-        case .connected: .siloSyncAccountAdded
-        case .approval: .siloSyncApproval
-        case .denied: .signInTvErrorDeclined
-        case .provider: .siloSyncProviderRenewal
-        case .manual: .siloSyncRestoreManual
-        case .offline: .siloSyncRestoreLater
         }
     }
 }

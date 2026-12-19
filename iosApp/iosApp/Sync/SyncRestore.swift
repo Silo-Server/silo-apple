@@ -1,11 +1,15 @@
 #if !os(tvOS)
 import CryptoKit
 import Foundation
+import Observation
 import Security
 
 struct SyncRestoreResult: Codable, Equatable {
     enum Status: String, Codable {
-        case pending, connected, approval, offline, provider, manual, denied
+        case pending, connected, approval, offline, provider, manual, denied, pin, review, address
+
+        var canRetry: Bool { self == .pending || self == .offline || self == .approval }
+        var canSignInDirectly: Bool { self != .connected && self != .pending && self != .denied }
     }
 
     let join: String
@@ -21,7 +25,9 @@ struct SyncRestoreResult: Codable, Equatable {
         case .approvalRequired: .approval
         case .approvalDenied, .providerDenied: .denied
         case .providerRenewal: .provider
-        case .renewSignIn, .unsupported, .identity, .signatureInvalid, .server(401), .server(403): .manual
+        case .primaryRequired, .profilePINRequired: .pin
+        case .identity, .signatureInvalid, .serverKeyChanged, .personKeyConflict, .changed: .review
+        case .renewSignIn, .unsupported, .sessionCannotManageKeys, .server(401), .server(403): .manual
         default: .offline
         }
     }
@@ -34,13 +40,68 @@ struct SyncPendingRecovery: Codable, Equatable {
     let version: Int
 }
 
+/// The choice belongs to this restore attempt. Ordinary saved server logins
+/// are never added to the incoming Sync list. An offline Sync list has its
+/// own profiles and removal history and requires explicit consent to merge.
+struct SyncImportReview: Equatable {
+    let incoming: [SyncAccountLabel]
+    let local: [SyncAccountLabel]
+    let sessions: [SyncLoginSelection]
+    let combinesLists: Bool
+
+    init?(members: [SyncAccount], offline: [SyncAccount], hasLocalData: Bool,
+          saved: [Account], verifiedServer: (Account) -> String?) {
+        let affected = saved.filter { login in
+            members.contains { $0.server == verifiedServer(login) || $0.contains(login.origin) }
+        }
+        guard hasLocalData || !affected.isEmpty else { return nil }
+        combinesLists = hasLocalData
+        incoming = members.map(SyncAccountLabel.init(member:))
+        sessions = affected.map(SyncLoginSelection.init)
+        local = offline.map(SyncAccountLabel.init(member:)) + affected.filter { login in
+            !offline.contains { $0.account == login.serverUserId && $0.contains(login.origin) }
+        }.map(SyncAccountLabel.init(login:))
+    }
+}
+
+/// Scope the presenter to the operation that opened the list. The receiver
+/// sheet and the passkey sheet never take ownership of one another's choices.
+@MainActor @Observable
+final class SyncImportPrompt {
+    @TaskLocal static var current: SyncImportPrompt?
+    private(set) var review: SyncImportReview?
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    func confirm(_ choice: SyncImportReview) async throws {
+        try Task.checkCancellation()
+        guard continuation == nil else { throw SyncFailure.changed }
+        let accepted = await withTaskCancellationHandler {
+            await withCheckedContinuation { answer in
+                continuation = answer
+                review = choice
+            }
+        } onCancel: {
+            Task { @MainActor in self.resolve(false) }
+        }
+        guard accepted, !Task.isCancelled else { throw CancellationError() }
+    }
+
+    func resolve(_ accepted: Bool) {
+        let answer = continuation
+        continuation = nil
+        review = nil
+        answer?.resume(returning: accepted)
+    }
+}
+
 extension SyncVault {
     /// Save the work with the new list so cancellation or a restart cannot lose an account.
     mutating func queueIntroductions() throws {
         let accounts = try SyncAccount.all(list.syncObjects("servers"))
         var results = [String: SyncRestoreResult]()
         for account in accounts where sessionEpochs?[account.id] == nil {
-            let manual = account.person == nil || unverified?[account.id] == account.join
+            let manual = account.person == nil || unverified?[account.id] == account.join ||
+                keyChecks?[account.id] == account.join
             let status: SyncRestoreResult.Status = manual ? .manual : .pending
             results[account.id] = .init(join: account.join, status: status)
         }
@@ -49,16 +110,61 @@ extension SyncVault {
 }
 
 extension SyncStore {
+    func reviewedImport(local: SyncJSON, remote: SyncJSON) async throws -> SyncJSON {
+        let members = try SyncAccount.all(remote.syncObjects("servers"))
+        let offline = try SyncAccount.all(local.syncObjects("servers"))
+        func current() throws -> SyncImportReview? {
+            let saved = usesKeychain ? try AccountStore.shared.accounts() : []
+            return SyncImportReview(members: members, offline: offline, hasLocalData: hasLocalData,
+                                    saved: saved, verifiedServer: Self.matchServer)
+        }
+        guard let review = try current() else { return remote }
+        guard let prompt = SyncImportPrompt.current else { throw SyncFailure.changed }
+        try await prompt.confirm(review)
+        guard canReceiveDevice, try current() == review else { throw SyncFailure.changed }
+        return review.combinesLists ? try SyncMerge.importLocal(local: local, remote: remote) : remote
+    }
+
     var restoringAccounts: [SyncAccount] {
         accounts.filter { account in vault?.restoration?[account.id]?.join == account.join }
+    }
+
+    /// The label and available actions must describe the current membership,
+    /// even when a newer server snapshot arrived while the sheet was open.
+    func restoreStatus(for account: SyncAccount) -> SyncRestoreResult.Status? {
+        guard let state = vault, let result = state.restoration?[account.id], result.join == account.join else {
+            return nil
+        }
+        if result.status == .denied { return .denied }
+        if state.unverified?[account.id] == account.join || state.keyChecks?[account.id] == account.join {
+            return .review
+        }
+        if result.status == .connected && state.sessionEpochs?[account.id] == nil { return .manual }
+        if result.status == .manual && account.person == nil { return .address }
+        return result.status
+    }
+
+    func passwordOnly(_ account: SyncAccount) -> Bool {
+        servers.first { $0.mergeText("server_id") == account.server }?.mergeText("sign_in") == "password"
+    }
+
+    /// A restored address can coexist with a working login obtained outside
+    /// Sync. That login is usable locally, but never proves a restore or
+    /// changes the session epoch used to sign in, remove or approve devices.
+    func outstandingSignIn(for account: SyncAccount, verifiedLocalLogin: Bool) -> SyncRestoreResult.Status? {
+        guard let status = restoreStatus(for: account), status != .connected else { return nil }
+        if (status == .address || status == .manual), account.person == nil,
+           verifiedLocalLogin, passwordOnly(account) { return nil }
+        return status
     }
 
     /// Only a new verified session for the requested membership can finish
     /// a manual restoration. An older session can still be cached after a
     /// provider asks the user to renew it.
     func beginRestoreSignIn(_ account: SyncAccount, address: String, saved: [Account]) throws {
-        guard var state = vault, var result = state.restoration?[account.id], result.join == account.join,
-              result.status != .connected else { return }
+        guard var state = vault, var result = state.restoration?[account.id], result.join == account.join else { return }
+        if restoreStatus(for: account) == .connected { return }
+        guard restoreStatus(for: account)?.canSignInDirectly == true else { throw SyncFailure.changed }
         guard account.contains(address),
               restoringAccounts.contains(where: { $0.id == account.id && $0.join == account.join })
         else { throw SyncFailure.changed }
@@ -72,7 +178,14 @@ extension SyncStore {
         guard var state = vault else { return }
         var changed = false
         for account in restoringAccounts {
-            guard var result = state.restoration?[account.id], let request = result.signIn else { continue }
+            guard var result = state.restoration?[account.id] else { continue }
+            if result.status == .connected,
+               restoredLogin(account, saved: saved, verifiedServer: verifiedServer) == nil {
+                state.restoration?[account.id] = .init(join: account.join, status: .manual)
+                changed = true
+                continue
+            }
+            guard let request = result.signIn else { continue }
             // Reopening Sync finishes this attempt, even if sign-in was
             // cancelled or the user chose a different server account.
             changed = true
@@ -85,27 +198,99 @@ extension SyncStore {
                   }), let epoch = session.epoch, !request.previous.contains(epoch) else { continue }
             if state.sessionEpochs == nil { state.sessionEpochs = [:] }
             state.sessionEpochs?[account.id] = epoch
-            state.restoration?[account.id] = .init(join: account.join, status: .connected)
+            // The new server session can approve the pending device key.
+            // Until the server accepts that key, its request is still pending.
+            if result.status != .approval {
+                state.restoration?[account.id] = .init(join: account.join, status: .connected)
+            }
         }
         if changed { try save(state) }
     }
 
     @discardableResult
     func introduce(_ account: SyncAccount) async throws -> SyncFailure? {
-        guard vault?.restoration?[account.id]?.join == account.join else { throw SyncFailure.changed }
+        guard let prior = restoreStatus(for: account), prior.canRetry else { throw SyncFailure.changed }
         let failure: SyncFailure?
         do {
-            try await newSession(synced: account)
+            if prior == .pending, usesKeychain {
+                // Never replace a signed-in local login, or take over a
+                // paired tablet account, as an automatic side effect of restore.
+                let saved = try AccountStore.shared.accounts()
+                if saved.contains(where: { login in
+                    login.serverUserId == account.account && (login.tvOwner != nil || login.isSignedIn) &&
+                        (account.contains(login.origin) || Self.matchServer(login) == account.server) &&
+                        (login.tvOwner != nil || login.epoch != vault?.sessionEpochs?[account.id])
+                }) { throw SyncFailure.renewSignIn }
+            }
+            if prior == .approval, vault?.sessionEpochs?[account.id] != nil {
+                // The user signed in here to approve this key. Keep that
+                // direct session instead of overwriting the active login.
+                guard vault?.keys[account.id] != nil,
+                      let direct = restoredLogin(account, saved: try AccountStore.shared.accounts(),
+                                                 verifiedServer: Self.matchServer) else {
+                    throw SyncFailure.renewSignIn
+                }
+                try await newSession(local: direct, synced: account)
+            } else {
+                try await newSession(synced: account)
+            }
             failure = nil
         } catch is CancellationError { throw CancellationError() }
-        catch { failure = error as? SyncFailure ?? .unavailable }
+        catch {
+            try Task.checkCancellation()
+            failure = error as? SyncFailure ?? .unavailable
+        }
         guard var state = vault, state.restoration?[account.id]?.join == account.join,
               accounts.contains(where: { $0.id == account.id && $0.join == account.join })
         else { return .changed }
-        let status = failure.map(SyncRestoreResult.status(for:)) ?? .connected
+        var status = failure.map(SyncRestoreResult.status(for:)) ?? .connected
+        if prior == .approval && status == .offline { status = .approval }
         state.restoration?[account.id] = SyncRestoreResult(join: account.join, status: status)
         try save(state)
         return failure
+    }
+
+    /// Take the store for one account at a time. The queue outlives the
+    /// sheet when someone opens a ready account. A device or record change
+    /// cancels it via SyncStore.vault. Backgrounding also ends the proof.
+    func resumeIntroductions(keepForRetry: Bool = true) {
+        guard activeRestore == nil else { return }
+        let pending = restoringAccounts.filter { restoreStatus(for: $0) == .pending }
+        activeRestore = Task {
+            defer {
+                if !Task.isCancelled {
+                    activeRestore = nil
+                    if !keepForRetry || !restoringAccounts.contains(where: { restoreStatus(for: $0)?.canRetry == true }) {
+                        passkeyApproval = nil
+                    }
+                }
+            }
+            for account in pending {
+                guard !Task.isCancelled else { return }
+                await runWhenIdle {
+                    guard restoreStatus(for: account) == .pending,
+                          restoringAccounts.contains(where: { $0.id == account.id && $0.join == account.join })
+                    else { return }
+                    try await introduce(account)
+                }
+                if failure != nil { return }
+                await Task.yield()
+            }
+        }
+    }
+
+    func pauseIntroductions() async {
+        let previous = activeRestore
+        activeRestore = nil
+        previous?.cancel()
+        await previous?.value
+    }
+
+    func endRestore() {
+        activeRestore?.cancel()
+        activeRestore = nil
+        passkeyRetry = nil
+        passkeyApproval = nil
     }
 
     @discardableResult
@@ -171,20 +356,23 @@ enum SyncPlatformTransfer {
         }
 
         var keyID: String {
-            get throws { try SyncCrypto.appKey(secret).publicKey.x963Representation.syncHash.prefix(16).syncEncoded }
+            get throws { try SyncCrypto.appKey(secret).commitment.syncHash.prefix(16).syncEncoded }
         }
 
         func proof(challenge: String, tokenHash: String) throws -> SyncJSON {
-            let bytes = Data("silo-sync-v1.open.\(challenge).\(record.syncEncoded).\(tokenHash)".utf8)
-            let sig = try SyncCrypto.appKey(secret).signature(for: bytes)
-            return try ["type": "app-key", "record_id": record.syncEncoded, "kid": keyID, "sig": sig.rawRepresentation.syncEncoded]
+            let bytes = Data("silo-sync-v2.open.\(challenge).\(record.syncEncoded).\(tokenHash)".utf8)
+            let key = try SyncCrypto.appKey(secret)
+            return ["type": "app-key", "record_id": record.syncEncoded,
+                    "kid": key.commitment.syncHash.prefix(16).syncEncoded, "sig": try key.sign(bytes).syncEncoded]
         }
     }
 
+    // The published transfer text still begins with silo-app-key-v1. Keep
+    // the storage slot separate so an old backup can't supply a v2 seed.
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "org.siloserver.sync.transfer",
-         kSecAttrAccount as String: "silo-app-key-v1",
+         kSecAttrAccount as String: "silo-app-key-v2",
          kSecAttrSynchronizable as String: false,
          kSecUseDataProtectionKeychain as String: true]
     }

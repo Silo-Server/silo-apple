@@ -556,7 +556,7 @@ struct TVSettingsView: View {
             Button {
                 let paired = SyncTVSyncStatus.hasLivePairing(in: inboxes.slots)
                 let hasInvitations = !SyncTVSyncStatus.invitations(from: inboxes.slots).isEmpty
-                if paired || hasInvitations {
+                if paired || hasInvitations || inboxes.failed || SyncTVSyncStatus.hasClosedPairing(in: inboxes.slots) {
                     router.navigate(to: .accounts)
                 } else {
                     showSyncPairing = true
@@ -568,7 +568,7 @@ struct TVSettingsView: View {
                     Text(.siloSyncTitle)
                         .font(.system(size: 26))
                     Spacer(minLength: 16)
-                    Text(SyncTVSyncStatus.settingsValue(slots: inboxes.slots))
+                    Text(SyncTVSyncStatus.settingsValue(slots: inboxes.slots, refreshFailed: inboxes.failed))
                         .font(.system(size: 24))
                         .opacity(0.68)
                         .lineLimit(1)

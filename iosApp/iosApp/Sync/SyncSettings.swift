@@ -1,25 +1,26 @@
 #if !os(tvOS)
-import LocalAuthentication
 import SwiftUI
 #if os(iOS)
 import VisionKit
 #endif
 
 enum SyncDestination: String, Identifiable {
-    case settings, accounts, devices, join, options, receive, transfer, enroll, recovery, advanced
+    case settings, accounts, join, options, recovery, advanced, privacy, leaving, profiles, requests, directSignIn, lost
     var id: Self { self }
 
     var title: LocalizedStringResource {
         switch self {
         case .accounts: .siloSyncAccounts
-        case .devices: .siloSyncDevicesTitle
-        case .join: .siloSyncJoin
+        case .join: .siloSyncCodeTitle
         case .options: .siloSyncMoreOptions
-        case .receive: .siloSyncUseAnotherDevice
-        case .transfer: .siloSyncOpenTransferred
-        case .recovery: .siloSyncRecoveryKit
-        case .enroll: .siloSyncSetupReview
-        case .advanced: .siloSyncTurnOffTitle
+        case .recovery: .siloSyncSecurity
+        case .advanced: .siloSyncManageAdvanced
+        case .privacy: .siloSyncManagePrivacy
+        case .leaving: .siloSyncManageLeaving
+        case .profiles: .siloSyncSharingTitle
+        case .requests: .siloSyncPendingSignIns
+        case .directSignIn: .siloSyncDirectSignIn
+        case .lost: .siloSyncManageSecure
         default: .siloSyncTitle
         }
     }
@@ -30,8 +31,9 @@ enum SyncDestination: String, Identifiable {
 enum SyncRoute: Hashable {
     case page(SyncDestination)
     case account(String)
-    case approvals(String)
-    case match
+    case server(String)
+    case details(String, String, UUID)
+    case match, pairDevice, passkeys, kit
 }
 
 struct SyncAccountEntries: View {
@@ -47,14 +49,14 @@ struct SyncAccountEntries: View {
                SyncSettings.canCreate(at: SyncServices.selected.store),
                CurrentProfileStore.shared.profile?.isChild == false {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(.siloSyncSetupOffer).font(.headline)
+                    Text(.siloSyncSetupTitle).font(.headline)
                     Text(.siloSyncIntro)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Button {
                         enrolling = true
                     } label: {
-                        Text(.siloSyncEnable)
+                        Text(.siloSyncTurnOnSync)
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 24)
                     }
@@ -69,11 +71,7 @@ struct SyncAccountEntries: View {
             }
             Button { target = .settings } label: {
                 LabeledContent {
-                    if !store.attention.isEmpty {
-                        Text(.siloSyncAttention)
-                    } else {
-                        Text(store.enabled ? LocalizedStringResource.settingsOn : .settingsOff)
-                    }
+                    Text(store.settingsStatus)
                 } label: {
                     Label(.siloSyncTitle, systemImage: "lock.icloud")
                 }
@@ -109,6 +107,9 @@ struct SyncLinks: ViewModifier {
             .sheet(item: $store.renewedLogin) { login in
                 SyncEnrollmentView(entry: .resume(login))
             }
+            .onChange(of: phase) { _, phase in
+                if phase == .background { store.endRestore() }
+            }
             .task(id: phase) {
                 guard phase == .active else { return }
                 var foreground = true
@@ -140,65 +141,47 @@ struct SyncSettings: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var store = SyncStore.shared
     @State private var base = SyncServices.selected.store
     @State private var services = false
     @State private var enrollingSheet = false
-    @State private var restoringSheet = false
+    @State private var restoreEntry: SyncRestoreView.Entry?
     @State private var deviceAuthenticated = false
     @State private var link: String
-    @State private var password = ""
-    @State private var kit = ""
-    @State private var deletionVersion: Int?
-    @State private var replacedLogin: Account?
+    @State private var deletion: SyncDeleteReview?
+    @State private var removal: SyncRemovalReview?
+    @State private var localSignOut: SyncLocalSignOut?
+    @State private var downloads = AccountDownloadSummaries()
     @State private var path = [SyncRoute]()
-    @State private var receiving = false
-    @State private var received = false
     @State private var automaticAction = true
     @State private var unlockAttempt: UUID? = UUID()
-    @State private var chosen = Set<String>()
-    @State private var enrollmentFailure: SyncEnrollmentFailure?
-    private let resume: SyncEnrollmentResume?
-    private let selected: SyncLoginSelection?
     private let root: SyncDestination
     private let localID: String?
-    @State private var offeredKit = false
-    @State private var confirmSkip = false
     @State private var matchReview: SyncDeviceMatch?
     @State private var matchLoaded = false
-    @State private var appCode = ""
-    @State private var typedAddress = ""
-    @State private var scanKit = false
+    private let codeSource: ServerCodeSource
+    @State private var codeAddress: String
     @State private var transferred: SyncPlatformTransfer.Item?
-    @State private var profileQueue = [SyncAccount]()
-    @State private var passkeyProblem = false
-    @State private var turningOff = false
+    @State private var turnOffReview: SyncExitAccess?
     @State private var stopping = false
     @State private var unlocked = false
     @State private var saved = [Account]()
     @State private var logins = [Account]()
     @State private var matchCleanupOwed = false
-    @State private var verifying: Account?
-    @State private var mainPIN = ""
+    @State private var approvalPIN = SyncPasskeyPINPrompt()
     @State private var profileChoice: SyncAccount?
-    @State private var removing: SyncAccount?
-    @State private var removingServer: SyncServerGroup?
-    @State private var scanning = false
-    @State private var access: SyncGrantRequest?
     @State private var relay: SyncPageLink?
     @State private var reviewingRelay = false
-    @State private var joined: SyncJoinReview?
 
-    init(link: String = "", destination: SyncDestination = .settings,
-         selected: SyncLoginSelection? = nil, resume: SyncEnrollmentResume? = nil, localID: String? = nil) {
-        self.resume = resume
+    init(link: String = "", destination: SyncDestination = .settings, localID: String? = nil,
+         codeSource: ServerCodeSource = .setup("")) {
+        self.codeSource = codeSource
+        _codeAddress = State(initialValue: codeSource.address)
         self.localID = localID
         _link = State(initialValue: link)
-        self.selected = selected
-        root = link.isEmpty ? destination : .join
+        root = link.isEmpty ? destination : ((try? SyncJoin(link)) != nil ? .join : .advanced)
     }
-
-    private var join: SyncJoin? { try? SyncJoin(link) }
 
     /// The page on top of the stack. Setting it shows that page directly over
     /// the root, so Back always returns to where the sheet opened.
@@ -210,25 +193,9 @@ struct SyncSettings: View {
         nonmutating set { path = newValue == root ? [] : [.page(newValue)] }
     }
 
-    /// Back is hidden while a page can't be left. A join or setup form is done
-    /// once passed, so the first page over one hides it too; deeper pages don't.
-    private func hidesBack(_ route: SyncRoute) -> Bool {
-        offeredKit || store.busy || !unlocked || (path.first == route && (root == .join || root == .enroll))
-    }
-
     private func chrome(_ route: SyncRoute) -> SyncPageChrome {
-        SyncPageChrome(hidesBack: hidesBack(route), busy: store.busy) {
-            if offeredKit {
-                if store.hasPasskey || store.hasRecovery { offeredKit = false; dismiss() }
-                else { confirmSkip = true }
-            } else { dismiss() }
-        }
-    }
-
-    private func title(_ shown: SyncDestination) -> LocalizedStringResource {
-        if shown == .recovery && !offeredKit { return .siloSyncSecurity }
-        if shown == .options && root == .settings { return .siloSyncExisting }
-        return shown.title
+        let hide = store.busy || !unlocked
+        return SyncPageChrome(hidesBack: hide, busy: store.busy) { dismiss() }
     }
 
     private var navigation: some View {
@@ -238,70 +205,56 @@ struct SyncSettings: View {
                     switch route {
                     case .page(let page): form(page)
                     case .account(let id): accountPage(id)
-                    case .approvals(let id): approvalsPage(id)
+                    case .server(let id): serverPage(id)
+                    case .details(let server, let login, let epoch): detailsPage(server, login, epoch)
                     case .match: matchPage
+                    case .pairDevice where unlocked: SyncPairingView(store: store, code: "", expected: .device)
+                    case .passkeys where unlocked: SyncPasskeyManager(store: store)
+                    case .kit where unlocked: SyncKitManager(store: store)
+                    case .pairDevice, .passkeys, .kit: unlockForm.modifier(chrome(route))
                     }
                 }
         })
-        .confirmationDialog(.siloSyncSkipKit, isPresented: $confirmSkip, titleVisibility: .visible) {
-            Button(.siloSyncSetupLater) { offeredKit = false; dismiss() }
-            Button(.commonCancel, role: .cancel) {}
-        } message: { Text(.siloSyncSkipWarning) }
-        #if os(iOS)
-        .sheet(isPresented: $scanning) {
-            NavigationStack {
-                SyncScanner { value in
-                    if scanKit {
-                        if Self.isKit(value) { kit = value } else { store.failure = .malformed }
-                    } else if (try? SyncJoin(value)) != nil {
-                        link = value
-                    } else {
-                        link = ""
-                        store.failure = .malformed
-                    }
-                    scanning = false
-                }
-                .navigationTitle(scanKit ? LocalizedStringResource.siloSyncScanRecovery : .siloSyncScan)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(.commonCancel) { scanning = false } } }
-            }
-        }
-        #endif
         #if os(macOS)
         .frame(minWidth: 470, minHeight: 570)
         #endif
-        .interactiveDismissDisabled(store.busy || offeredKit)
-        .onChange(of: store.failure) { _, failure in
-            if failure == nil { enrollmentFailure = nil }
-        }
-        // An account's pages leave with it, whichever page the sheet opened on.
+        .interactiveDismissDisabled(store.busy)
+        .privacySensitive()
         .onChange(of: Set(store.accounts.map(\.id))) { _, present in
-            path.removeAll { route in
+            if let first = path.firstIndex(where: { route in
                 switch route {
-                case .account(let id), .approvals(let id): !present.contains(id)
-                case .page, .match: false
+                case .account(let id): !present.contains(id)
+                case .server(let id): !store.servers.contains { $0.mergeText("server_id") == id }
+                case .details, .page, .match, .pairDevice, .passkeys, .kit: false
                 }
+            }) {
+                path.removeSubrange(first...)
             }
         }
         .onChange(of: path) { _, updated in
-            mainPIN = ""
-            verifying = nil
             if !updated.isEmpty && !deviceAuthenticated {
                 unlocked = false
                 unlockAttempt = UUID()
             }
         }
+        .onChange(of: store.busy) { _, busy in
+            if !busy && unlocked && root != .join { try? reloadLogins() }
+        }
+        .onChange(of: AccountDirectory.shared.accounts.map(\.id)) { _, _ in
+            if unlocked && root != .join { try? reloadLogins() }
+        }
         .onChange(of: store.enabled) { _, enabled in
+            if root == .join { dismiss(); return }
             if !enabled {
-                offeredKit = false
                 destination = .settings
                 transferred = try? SyncPlatformTransfer.read()
             }
         }
-        .syncAccountReview(store: store, unlocked: unlocked, active: !enrollingSheet && !restoringSheet)
+        .syncAccountReview(store: store, unlocked: unlocked, active: !enrollingSheet && restoreEntry == nil)
         .task(id: unlockAttempt) { if unlockAttempt != nil { await unlock() } }
         #if os(iOS)
         .task(id: unlocked) {
-            if unlocked && UIDevice.current.userInterfaceIdiom == .pad {
+            if unlocked && root != .join && UIDevice.current.userInterfaceIdiom == .pad {
                 await SyncTVInboxes.shared.refresh()
             }
         }
@@ -311,6 +264,11 @@ struct SyncSettings: View {
             store.recoveryCode = nil
         }
         .onChange(of: phase) { _, value in
+            if value == .active, root == .join, !store.enabled, unlockAttempt == nil {
+                // The public entry form may return from copying an address
+                // or a code in the browser. Recheck its normal unlock policy.
+                unlockAttempt = UUID()
+            }
             if value == .background {
                 matchReview = nil
                 matchLoaded = false
@@ -318,36 +276,100 @@ struct SyncSettings: View {
                 unlockAttempt = nil
                 unlocked = false
                 deviceAuthenticated = false
-                mainPIN = ""
-                verifying = nil
-                password = ""
-                kit = ""
+                deletion = nil
+                removal = nil
+                localSignOut = nil
+                path.removeAll { $0 == .pairDevice || $0 == .passkeys || $0 == .kit }
+                turnOffReview = nil
+                stopping = false
+                relay = nil
                 store.recoveryCode = nil
-                appCode = ""
                 link = ""
                 transferred = nil
-                replacedLogin = nil
             }
         }
     }
 
-    private func form(_ shown: SyncDestination) -> some View {
-        Form {
-            if unlocked {
-                sections(shown).disabled(store.busy)
-                #if DEBUG
-                if let code = store.activationDiagnostic {
-                    DisclosureGroup(.setupAdvancedShow) {
-                        Text(verbatim: code).font(.caption.monospaced()).textSelection(.enabled)
-                    }
-                }
-                #endif
+    @ViewBuilder private func form(_ shown: SyncDestination) -> some View {
+        Group {
+            if !unlocked {
+                unlockForm
+            } else if shown == .profiles {
+                SyncProfilesOverview(store: store, overview: overview)
+            } else if shown == .requests, let member = linkedAccount, !needsSignIn(member),
+                      store.vault?.keyChecks?[member.id] != member.join, !store.passwordOnly(member) {
+                SyncApprovalView(store: store, account: member)
             } else {
-                Button(.siloSyncUnlock) { unlockAttempt = UUID() }
+                Form {
+                    sections(shown).disabled(store.busy)
+                    #if DEBUG
+                    if let code = store.activationDiagnostic {
+                        DisclosureGroup(.setupAdvancedShow) {
+                            Text(verbatim: code).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                    }
+                    #endif
+                }
             }
         }
-        .navigationTitle(title(shown))
+        .navigationTitle(shown.title)
         .modifier(chrome(.page(shown)))
+    }
+
+    private var unlockForm: some View {
+        Form { Button(.siloSyncUnlock) { unlockAttempt = UUID() } }
+    }
+
+    private var overview: SyncOverview {
+        SyncOverview(store: store, saved: saved, verifiedServer: SyncStore.matchServer)
+    }
+
+    private var linkedAccount: SyncAccount? {
+        guard let login = saved.first(where: { $0.id == localID }),
+              let server = SyncStore.matchServer(login) else { return nil }
+        return store.accounts.first {
+            $0.server == server && $0.account == login.serverUserId && $0.contains(login.origin)
+        }
+    }
+
+    @ViewBuilder private func detailsPage(_ server: String, _ login: String, _ epoch: UUID) -> some View {
+        if !unlocked {
+            unlockForm.modifier(chrome(.details(server, login, epoch)))
+        } else if let current = try? AccountStore.shared.account(login, onServer: server),
+                  current.epoch == epoch, current.isSignedIn, current.tvOwner == nil {
+            AccountDetailView(serverId: server, localAccountId: login, downloads: downloads,
+                              originScene: .main, openedFromSync: true)
+                .task { await downloads.load(AccountDirectory.shared.accounts) }
+        } else {
+            Text(.siloSyncReviewAgain)
+        }
+    }
+
+    private func serverPage(_ id: String) -> some View {
+        let summary = overview.servers.first { $0.id == id }
+        return Form {
+            if !unlocked {
+                Button(.siloSyncUnlock) { unlockAttempt = UUID() }
+            } else if let summary {
+                let group = summary.group
+                Section(.siloSyncServerAddress) {
+                    ForEach(group.routes, id: \.url) { address in
+                        Text(verbatim: address.url).font(.callout).textSelection(.enabled)
+                    }
+                }
+                Section(.accountsTitle) {
+                    ForEach(group.accounts) { member in
+                        accountRow(member, state: summary.states[member.id] ?? .renew)
+                    }
+                }
+                Button(.siloSyncManageAllLogins(group.name), role: .destructive) {
+                    removal = SyncRemovalReview(store: store, members: group.accounts, server: group.id)
+                }
+                .disabled(store.busy)
+            }
+        }
+        .navigationTitle(unlocked ? Text(verbatim: summary?.group.name ?? "") : Text(.siloSyncManageServers))
+        .modifier(chrome(.server(id)))
     }
 
     /// One account, pushed from the list.
@@ -368,160 +390,256 @@ struct SyncSettings: View {
         .modifier(chrome(.account(id)))
     }
 
-    /// Sign-in requests can be approved here, so a locked sheet shows none of them.
-    @ViewBuilder private func approvalsPage(_ id: String) -> some View {
-        if !unlocked {
-            Form { Button(.siloSyncUnlock) { unlockAttempt = UUID() } }
-                .modifier(chrome(.approvals(id)))
-        } else if let account = store.accounts.first(where: { $0.id == id }) {
-            SyncApprovalView(store: store, account: account)
-        }
-    }
-
-    private func hubRow(_ title: LocalizedStringResource, systemImage: String, count: Int = 0,
-                        to target: SyncDestination) -> some View {
-        NavigationLink(value: SyncRoute.page(target)) {
-            LabeledContent {
-                if count > 0 { Text(count, format: .number) }
-            } label: {
-                Label(title, systemImage: systemImage)
-            }
-        }
+    private func linkRow(_ to: SyncDestination, _ icon: String) -> some View {
+        NavigationLink(value: SyncRoute.page(to)) { Label(to.title, systemImage: icon) }
     }
 
     @ViewBuilder private func sections(_ shown: SyncDestination) -> some View {
         switch shown {
         case .settings:
-            syncSection
-            Section {
-                hubRow(.accountsTitle, systemImage: "person.2", count: store.accounts.count, to: .accounts)
-                hubRow(.siloSyncDevicesTitle, systemImage: "desktopcomputer", count: store.devices.count, to: .devices)
-                if store.enabled { hubRow(.siloSyncSecurity, systemImage: "key", to: .recovery) }
-            }
             if store.enabled {
-                Section { NavigationLink(value: SyncRoute.page(.advanced)) { Text(.siloSyncTurnOffTitle) } }
-            }
-        case .advanced:
-            Group {
+                overviewSections(overview)
+            } else {
+                SyncAttentionSection(store: store, retry: retry)
+                previousLogins
                 Section {
-                    Button(.siloSyncTurnOff) { turningOff = true }
-                } footer: { Text(.siloSyncTurnOffWarning) }
+                    let upgrading = store.vault?.previousLogins != nil
+                    if !upgrading {
+                        Text(.siloSyncIntro).foregroundStyle(.secondary)
+                    } else if !saved.isEmpty {
+                        Text(.siloSyncSetupSeparateProfiles).foregroundStyle(.secondary)
+                    }
+                    if canCreate && (!upgrading || !saved.isEmpty || !store.verifiedAccounts.isEmpty) {
+                        Button(.siloSyncTurnOnSync) { enrollingSheet = true }
+                    } else if !canCreate {
+                        Text(.siloSyncSetupMac)
+                    }
+                    if store.canReceiveDevice { Button(.siloSyncSignInWithSync) { restoreEntry = .passkey } }
+                }
+                if !store.accounts.isEmpty {
+                    Section { linkRow(.accounts, "person.2") }
+                }
+                devices
                 Section {
-                    Button(.siloSyncStop) { stopping = true }.disabled(store.vault?.uncertainDelete != nil)
-                } footer: { Text(.siloSyncStopWarning) }
-                Section {
-                    Button(.siloSyncDelete, role: .destructive) { deletionVersion = store.vault?.remote?.version }
-                        .disabled(store.vault?.uncertainDelete != nil)
+                    linkRow(.privacy, "lock")
+                    linkRow(.advanced, "gearshape")
                 }
             }
-            .disabled(!store.canTurnOffSync)
+        case .advanced:
+            advancedSections
+        case .privacy:
+            SyncPrivacySection(store: store)
+        case .leaving:
+            exitSections
+        case .lost:
+            SyncLostDeviceSection(store: store)
         case .accounts:
             if let localID {
                 localAccount(localID)
             } else {
-                joinedSection
-                // Opening the match page retries a cleanup an earlier match still owes.
-                if store.enabled, matchCleanupOwed || (try? store.deviceMatch(saved: logins))?.needsReview == true {
-                    Section {
-                        SyncMatchLink(value: SyncRoute.match)
-                            .disabled(!router.canOpenSyncAccount)
-                    }
-                }
-                restoreSection
-                accountsSection
-                SyncProfilesPicker(store: store)
+                serverSections(overview)
             }
-            Section {
-                if localID == nil { Button(.siloSyncJoin) { destination = .join } }
-                if !store.enabled && canCreate && (localID == nil || saved.contains(where: { $0.id == localID })) {
-                    Button(.siloSyncEnable) { destination = .enroll }
-                }
-            }
-        case .devices:
-            SyncAddDeviceSection(store: store) { relay = SyncPageLink(code: "") }
-            SyncDevicesSection(store: store) { receiving = true }
         case .recovery:
             SyncBackupView(store: store)
         case .join:
-            joinSection
-        case .options, .transfer, .receive:
-            if store.enabled || !store.restoringAccounts.isEmpty {
-                restoreSection
-                accountsSection
-            }
+            ServerCodeForm(store: store, source: codeSource, incoming: $link, address: $codeAddress)
+        case .options:
+            if store.enabled || !store.restoringAccounts.isEmpty { serverSections(overview) }
             if !store.enabled {
                 Section {
-                    if store.canReceiveDevice {
-                        Button(.siloSyncReceiveDevice) { receiving = true }
-                        if shown != .receive { openingChoices }
-                    }
+                    if store.canReceiveDevice { Button(.siloSyncSignInWithSync) { restoreEntry = .passkey } }
                     Button(.siloSyncServices) { services = true }
                 }
             }
             #if os(iOS)
             SyncSharedTablet()
             #endif
-        case .enroll:
-            Text(.siloSyncIntro).foregroundStyle(.secondary)
-            if canCreate {
-                SyncSetup(store: store, available: available, verifying: verifying, pin: $mainPIN, chosen: $chosen, confirm: enable) {
-                    destination = root == .accounts ? .accounts : .settings
-                    verifying = nil
-                    mainPIN = ""
-                }
-            } else { Text(.siloSyncSetupMac) }
-            Button(.siloSyncServices) { services = true }
+        case .directSignIn, .requests, .profiles:
+            Text(.siloSyncReviewAgain)
         }
+    }
+
+    private var devices: some View {
+        SyncDevicesSection(store: store, pairTV: { relay = SyncPageLink(code: "", expected: .tv) },
+                           receive: { restoreEntry = .pair }, protect: { path.append(.page(.lost)) })
+    }
+
+    @ViewBuilder private var previousLogins: some View {
+        let missing = (store.vault?.previousLogins ?? []).filter { prior in
+            !saved.contains { $0.serverUserId == prior.account && SyncStore.matchServer($0) == prior.server }
+        }
+        if !missing.isEmpty {
+            Section(.siloSyncRestoreReviewTitle) {
+                ForEach(missing) { prior in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(verbatim: prior.label)
+                        if let address = prior.address {
+                            Text(verbatim: address).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Button(.accountSignInAgain) { resumePreviousLogin(prior) }
+                            .disabled(!router.canOpenSyncAccount)
+                    }
+                }
+            }
+        }
+    }
+
+    private func resumePreviousLogin(_ prior: SyncPreviousLogin) {
+        do {
+            guard deviceAuthenticated, router.canOpenSyncAccount, !router.isSigningOut,
+                  store.vault?.previousLogins?.contains(prior) == true else { throw SyncFailure.changed }
+            let matches = try AccountStore.shared.accounts().filter {
+                $0.serverUserId == prior.account && SyncStore.matchServer($0) == prior.server
+            }
+            guard matches.allSatisfy({ $0.tvOwner == nil && !$0.isSignedIn }) else { throw SyncFailure.changed }
+            if let login = matches.first {
+                dismiss()
+                router.beginSignIn(onServer: login.serverId, renewing: login.id)
+            } else {
+                // Only prefill an address the person previously reached.
+                // The normal setup flow verifies the server before sign-in.
+                if let address = prior.address {
+                    let entry = ServerRegistry.shared.entry(matching: ServerRegistry.serverId(for: address))
+                    if let entry, entry.url != address || (entry.verifiedServerId != nil && entry.verifiedServerId != prior.server) {
+                        throw SyncFailure.identity
+                    }
+                    router.prefillServerSetup(with: address)
+                }
+                dismiss()
+                router.resetToServerSetup()
+            }
+        } catch { store.failure = error as? SyncFailure ?? .storage }
+    }
+
+    @ViewBuilder private func overviewSections(_ summary: SyncOverview) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(.siloSyncBackupOn, systemImage: "checkmark.circle.fill")
+                    .font(.headline)
+                    .foregroundStyle(.green)
+                Text(summary.summaryLabel)
+            }
+            .accessibilityElement(children: .combine)
+            if transferNeedsRetry, let remote = store.vault?.remote {
+                Text(.siloSyncTransferUnavailable)
+                Button(.commonTryAgain) { perform {
+                    try SyncPlatformTransfer.store(remote)
+                    transferred = try SyncPlatformTransfer.read()
+                } }
+            }
+        }
+        SyncAttentionSection(store: store, actions: summary.actions, retry: retry)
+        previousLogins
+        serverSections(summary)
+        devices
+        SyncBackupView(store: store)
+        Section(.siloSyncManageOptions) {
+            NavigationLink(value: SyncRoute.page(.profiles)) {
+                LabeledContent {
+                    if store.accounts.contains(where: { store.profileNeedsAttention($0) }) {
+                        Text(.siloSyncAttention).foregroundStyle(.orange)
+                    } else if store.accounts.contains(where: { $0.consent == true }) {
+                        Text(.siloSyncProfilesShared)
+                    } else {
+                        Text(.siloSyncProfilesSeparate)
+                    }
+                } label: { Label(.siloSyncSharingTitle, systemImage: "person.2") }
+            }
+            linkRow(.privacy, "lock")
+            linkRow(.advanced, "gearshape")
+            linkRow(.leaving, "power")
+        }
+    }
+
+    @ViewBuilder private var advancedSections: some View {
+        SyncConnectedAppsSection(store: store)
+        Section(.siloSyncManageBrowser) {
+            Button(.siloSyncCodeAccess, systemImage: "qrcode.viewfinder") { relay = SyncPageLink(code: "") }
+            Text(.siloSyncManageTrustedBrowser).foregroundStyle(.secondary)
+        }
+        Section {
+            Button(.siloSyncServices, systemImage: "icloud") { services = true }
+            if store.enabled, matchCleanupOwed || (try? store.deviceMatch(saved: logins))?.needsReview == true {
+                SyncMatchLink(value: SyncRoute.match).disabled(!router.canOpenSyncAccount)
+            }
+            if store.enabled { Button(.siloSyncRefresh, action: retry) }
+        }
+        SyncAttentionSection(store: store, retry: retry)
+    }
+
+    private func retry() {
+        perform { try await approvalPIN.perform { try await store.reconcile() } }
+    }
+
+    @ViewBuilder private var exitSections: some View {
+        let access = SyncExitAccess(store: store)
+        if !store.canDeleteSync {
+            Text(.siloSyncManageCleanup)
+            SyncAttentionSection(store: store, retry: retry)
+        }
+        Section {
+            if !access.hasOtherDevice {
+                Text(access.canRecover ? LocalizedStringResource.siloSyncManageLastDevice : .siloSyncManageNoBackup)
+            }
+            if access.canRecover || store.vault?.uncertainDelete != nil {
+                Button(.siloSyncTurnOff) { turnOffReview = access }
+                    .disabled(!store.canTurnOffSync)
+            } else { linkRow(.recovery, "key") }
+        } footer: { Text(.siloSyncTurnOffWarning) }
+        Section {
+            Button(.siloSyncStop) { stopping = true }
+            Button(.siloSyncDelete, role: .destructive) { deletion = SyncDeleteReview(store: store) }
+        } footer: { Text(.siloSyncManageDeleteScope) }
+        .disabled(!store.canDeleteSync || store.vault?.uncertainDelete != nil)
     }
 
     private func exitActions(_ content: some View) -> some View {
         content
+            .alert(localSignOut?.request.title ?? "", isPresented: Binding(
+                get: { localSignOut != nil }, set: { if !$0 { localSignOut = nil } }
+            ), presenting: localSignOut) { review in
+                Button(review.request.confirmTitle, role: .destructive) { signOut(review) }
+                Button(review.request.cancelTitle, role: .cancel) {}
+            } message: { review in
+                if let message = review.request.message { Text(verbatim: message) }
+            }
             .sheet(isPresented: $stopping) { SyncExitView(store: store) }
-            .confirmationDialog(.siloSyncTurnOff, isPresented: $turningOff, titleVisibility: .visible) {
-                Button(.siloSyncTurnOff) { perform { try store.turnOffHere() } }
-                Button(.commonCancel, role: .cancel) {}
-            } message: { Text(.siloSyncTurnOffWarning) }
-            .confirmationDialog(.siloSyncDelete, isPresented: Binding(
-                get: { deletionVersion != nil }, set: { if !$0 { deletionVersion = nil } }),
-                titleVisibility: .visible, presenting: deletionVersion) { version in
-                Button(.siloSyncDeleteConfirm, role: .destructive) {
-                    perform { try await store.delete(expectedVersion: version) }
+            .confirmationDialog(.siloSyncTurnOff, isPresented: Binding(
+                get: { turnOffReview != nil }, set: { if !$0 { turnOffReview = nil } }
+            ), titleVisibility: .visible, presenting: turnOffReview) { reviewed in
+                Button(.siloSyncTurnOff) {
+                    perform {
+                        try await SyncAuthPolicy.unlock(locale: locale)
+                        if store.vault?.uncertainDelete == nil { try await store.refreshIfAvailable() }
+                        guard unlocked, phase != .background, SyncExitAccess(store: store) == reviewed,
+                              reviewed.canRecover || store.vault?.uncertainDelete != nil else { throw SyncFailure.changed }
+                        try store.turnOffHere()
+                    }
                 }
                 Button(.commonCancel, role: .cancel) {}
-            } message: { _ in
-                Text(verbatim: store.accounts.map(\.displayLabel).joined(separator: "\n"))
-                Text(.siloSyncDeletePrompt)
+            } message: { reviewed in
+                Text(.siloSyncTurnOffWarning)
+                if store.vault?.uncertainDelete != nil { Text(.siloSyncDeleteUncertain) }
+                else { Text(reviewed.message(locale: locale)) }
             }
-    }
-
-    private func removals(_ content: some View) -> some View {
-        exitActions(content)
-            .confirmationDialog(.siloSyncRemoveAccount, isPresented: Binding(
-                get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                titleVisibility: .visible, presenting: removing) { account in
-                Button(.siloSyncRemoveAccount, role: .destructive) {
-                    perform { try await store.removeFromSync(account) }
-                }
-                Button(.commonCancel, role: .cancel) {}
-            } message: { account in
-                Text(verbatim: account.displayLabel)
-                Text(.siloSyncRemovePrompt)
+            .sheet(item: $deletion) { review in
+                SyncDeleteView(store: store, review: review)
             }
-            .confirmationDialog(.accountsRemoveServer, isPresented: Binding(
-                get: { removingServer != nil }, set: { if !$0 { removingServer = nil } }),
-                titleVisibility: .visible, presenting: removingServer) { group in
-                Button(.accountsRemoveServer, role: .destructive) {
-                    perform { try await store.removeFromSync(group.accounts, server: group.id) }
+            .sheet(item: $removal) { review in
+                SyncRemovalView(store: store, review: review) {
+                    removal = nil
+                    perform {
+                        try await store.refreshIfAvailable()
+                        guard unlocked, phase != .background, review.matches(store) else { throw SyncFailure.changed }
+                        try await store.removeFromSync(review.members, server: review.server)
+                        destination = .settings
+                    }
                 }
-                Button(.commonCancel, role: .cancel) {}
-            } message: { group in
-                Text(verbatim: ([group.name] + group.accounts.map(\.displayLabel)).joined(separator: "\n"))
-                Text(.siloSyncRemoveServerWarning)
             }
     }
 
     private func destinations(_ content: some View) -> some View {
-        removals(content)
+        exitActions(content)
             .sheet(isPresented: $services) { SyncServiceEditor { base = $0.store } }
             .sheet(isPresented: $enrollingSheet, onDismiss: {
                 try? reloadLogins()
@@ -529,132 +647,42 @@ struct SyncSettings: View {
             }) {
                 SyncEnrollmentView(entry: .existingAccounts, store: store, base: base)
             }
-            .sheet(isPresented: $restoringSheet, onDismiss: {
+            .sheet(item: $restoreEntry, onDismiss: {
                 try? reloadLogins()
                 transferred = try? SyncPlatformTransfer.read()
-            }) {
-                SyncRestoreView(store: store, base: base)
+            }) { entry in
+                SyncRestoreView(store: store, base: base, entry: entry, onReviewAccounts: { destination = .settings })
             }
             .sheet(item: $relay, onDismiss: {
                 if reviewingRelay { dismiss() }
             }) { target in
-                SyncPairingView(store: store, code: target.code, expected: nil)
+                SyncPairingView(store: store, code: target.code, expected: target.expected)
             }
-            .sheet(isPresented: $receiving, onDismiss: {
-                if received {
-                    received = false
-                    Task { await store.runWhenIdle {
-                        guard unlocked, phase != .background else { throw CancellationError() }
-                        try await finishRestore()
-                        try reloadLogins()
-                    } }
-                }
-            }) {
-                SyncDeviceReceiver(completed: { received = true }, store: store, base: base)
-            }
-            .sheet(item: $access) { request in
-                SyncGrantView(request: request, store: store)
-            }
-            .sheet(item: $profileChoice, onDismiss: showNextProfile) { account in
-                SyncProfilesView(store: store, account: account)
-            }
-            .confirmationDialog(.siloSyncReplacePersonKeyTitle, isPresented: Binding(
-                get: { replacedLogin != nil }, set: { if !$0 { replacedLogin = nil } }),
-                titleVisibility: .visible, presenting: replacedLogin) { login in
-                Button(.siloSyncReplacePersonKeyTitle, role: .destructive) {
-                    perform { try await enroll(login, replacing: true) }
-                }
-                Button(.commonCancel, role: .cancel) { mainPIN = "" }
-            } message: { login in
-                Text(verbatim: SyncAccount.label(username: login.username, server: login.origin))
-                Text(.siloSyncReplacePersonKeyPrompt)
+            .sheet(item: $profileChoice) { account in
+                SyncProfilesView(store: store, account: account, overview: overview)
             }
     }
 
     var body: some View {
         navigation
-            .alert(.siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
-                if let local = enrollmentFailure?.renewal {
-                    Button(.accountSignInAgain) {
-                        store.failure = nil
-                        enrollmentFailure = nil
-                        dismiss()
-                        let remaining = available.filter { chosen.contains($0.id) && $0.id != local.id }
-                        let profiles = Dictionary(profileQueue.map { ($0.id, $0.join) }, uniquingKeysWith: { _, last in last })
-                        router.beginSyncRenewal(.init(login: local,
-                            remaining: remaining.map(SyncLoginSelection.init), profiles: profiles))
-                    }
-                    .disabled(!router.canOpenSyncAccount)
-                    Button(.commonCancel, role: .cancel) { enrollmentFailure = nil; store.failure = nil }
-                } else {
-                    Button(.commonDone) { store.failure = nil }
-                }
-            } message: {
-                if let enrollmentFailure {
-                    Text(verbatim: enrollmentFailure.label + "\n" + AppLanguage.string(errorMessage))
-                } else { Text(errorMessage) }
-            }
+            .syncPasskeyPINPrompt(approvalPIN)
+            .alert(root == .join ? LocalizedStringResource.siloSyncCodeTitle : .siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
+                Button(.commonDone) { store.failure = nil }
+            } message: { Text(errorMessage) }
     }
 
     private var errorMessage: LocalizedStringResource {
+        if root == .join { return ServerCodeSource.message(store.failure) }
         if store.vault?.uncertainDelete != nil { return .siloSyncDeleteUncertain }
         if store.vault?.pendingRecovery != nil { return .siloSyncRecoveryUnknown }
         if store.failure == .serviceMismatch { return .siloSyncServiceMismatch }
-        if passkeyProblem { return .siloSyncPasskeyAlternative }
         if store.failure == .changed { return .siloSyncReviewAgain }
         return Self.error(store.failure)
-    }
-
-    private var available: [Account] {
-        let logins = store.availableLogins(saved)
-        guard let localID else { return logins }
-        return logins.filter { $0.id == localID }
     }
 
     private var transferNeedsRetry: Bool {
         guard store.usesKeychain, let remote = store.vault?.remote, remote.appSecret != nil else { return false }
         return transferred?.record != remote.record
-    }
-
-    private var upToDate: Bool {
-        store.succeeded && !store.accounts.isEmpty && store.attention.isEmpty &&
-            !store.restoringAccounts.contains { store.vault?.restoration?[$0.id]?.status != .connected }
-    }
-
-    @ViewBuilder private var syncSection: some View {
-        SyncAttentionSection(store: store) { perform { try await store.reconcile() } }
-        if !store.enabled {
-            Section {
-                Text(.siloSyncIntro).foregroundStyle(.secondary)
-                #if os(macOS)
-                if base == SyncPlatform.hosted { Text(.siloSyncSetupMac) }
-                #endif
-                if canCreate {
-                    Button(.siloSyncEnable) {
-                        if available.isEmpty { destination = .enroll }
-                        else { enrollingSheet = true }
-                    }
-                }
-                Button(.siloSyncExisting) { restoringSheet = true }
-                // A Mac on the hosted service can't start a list. Its own service can.
-                if !canCreate { Button(.siloSyncServices) { perform { services = true } } }
-            }
-        } else if store.attention.isEmpty || transferNeedsRetry {
-            Section {
-                if upToDate {
-                    Label(.siloSyncReady, systemImage: "checkmark.circle")
-                } else if store.attention.isEmpty {
-                    Text(.siloSyncIntro).foregroundStyle(.secondary)
-                }
-                if transferNeedsRetry, let remote = store.vault?.remote {
-                    Text(.siloSyncTransferUnavailable)
-                    Button(.commonTryAgain) { perform {
-                        try SyncPlatformTransfer.store(remote)
-                        transferred = try SyncPlatformTransfer.read()
-                    } }
-                }
-            }
-        }
     }
 
     private var canCreate: Bool { Self.canCreate(at: base) }
@@ -665,73 +693,6 @@ struct SyncSettings: View {
         #else
         true
         #endif
-    }
-
-    private func enable(_ choices: [Account]) {
-        perform { try await enableSync(choices) }
-    }
-
-    private func enableSync(_ choices: [Account]) async throws {
-        for login in choices { try await enroll(login, queueChoice: true) }
-        verifying = nil
-        mainPIN = ""
-        try await store.enable(at: base)
-        transferred = try? SyncPlatformTransfer.read()
-        destination = .recovery
-        offeredKit = true
-        UserDefaults.standard.set(true, forKey: SyncFirstWatch.offered)
-        UserDefaults.standard.set(true, forKey: SyncLaunchOffer.offered)
-        showNextProfile()
-    }
-
-    @ViewBuilder private var openingChoices: some View {
-        if let transferred {
-            if transferred.store == base {
-                Button(.siloSyncOpenTransferred) {
-                    perform { try await store.openTransferred(transferred); try await finishRestore() }
-                }
-            } else { Text(.siloSyncServiceMismatch) }
-        }
-        Button(.siloSyncUsePasskey) {
-            perform {
-                do { try await store.usePasskey(store: base) }
-                catch { passkeyProblem = true; throw error }
-                try await finishRestore()
-            }
-        }
-        DisclosureGroup(.siloSyncRestore) {
-            Text(.siloSyncRecoverInfo).foregroundStyle(.secondary)
-            SecureField(AppLanguage.string(.siloSyncRecoveryCode), text: $kit).autocorrectionDisabled()
-            #if os(iOS)
-            if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                Button(.siloSyncScanRecovery, systemImage: "qrcode.viewfinder") { scanKit = true; scanning = true }
-            }
-            #endif
-            SecureField(AppLanguage.string(.siloSyncRecoveryPassword), text: $password)
-            Button(.siloSyncRestore) {
-                perform {
-                    defer { kit = ""; password = "" }
-                    let value = kit.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard Self.isKit(value) else { throw SyncFailure.malformed }
-                    try await store.recover(item: value, password: password)
-                    try await finishRestore()
-                }
-            }
-            .disabled(kit.isEmpty)
-        }
-    }
-
-    private static func isKit(_ value: String) -> Bool {
-        value.hasPrefix("silo-recovery-v1.") || value.hasPrefix("silo-recovery-v2.")
-    }
-
-    private func finishRestore() async throws {
-        UserDefaults.standard.set(true, forKey: SyncFirstWatch.offered)
-        UserDefaults.standard.set(true, forKey: SyncLaunchOffer.offered)
-        let setup = router.canResumeSyncSetup
-        try await store.introducePending()
-        destination = .accounts
-        if setup && router.canResumeSyncSetup { try await open(store.connectedRestorations) }
     }
 
     private var matchPage: some View {
@@ -840,107 +801,100 @@ struct SyncSettings: View {
         }
     }
 
-    private var restoreSection: some View {
-        SyncRestoreSection(store: store, direct: directSignIn) { account in
-            perform {
-                if try await store.introduce(account) == nil { try await open([account]) }
-            }
-        }
-        .disabled(!router.canOpenSyncAccount)
-    }
-
-    private var joinSection: some View {
-        Section {
-            if let app = try? SyncGrantRequest(link) {
-                Label(.siloSyncThirdParty, systemImage: "app.badge")
-                Text(verbatim: app.name)
-                Button(.siloSyncAllowApp) { access = app }
-            } else if let join {
-                joinButton(join)
-            } else {
-                TextField(AppLanguage.string(.siloSyncJoinField), text: $link)
-                    .autocorrectionDisabled()
-                    .privacySensitive()
-                #if os(iOS)
-                if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                    Button(.siloSyncScan, systemImage: "qrcode.viewfinder") { scanKit = false; scanning = true }
-                }
-                #endif
-                if !link.isEmpty { Text(.siloSyncInvalid).foregroundStyle(.secondary) }
-                DisclosureGroup(.siloSyncManualCode) {
-                    TextField(AppLanguage.string(.siloSyncServerAddress), text: $typedAddress)
-                        .autocorrectionDisabled()
-                    SecureField(AppLanguage.string(.siloSyncAppCode), text: $appCode).autocorrectionDisabled()
-                    if let entered = try? SyncJoin(server: typedAddress, appCode: appCode) {
-                        joinButton(entered)
-                    } else if !appCode.isEmpty && !typedAddress.isEmpty { Text(.siloSyncInvalid) }
-                }
-            }
-        } header: { Text(.siloSyncJoin) } footer: {
-            if join == nil && link.isEmpty { Text(.siloSyncJoinHelp) }
-        }
-    }
-
     @ViewBuilder private func localAccount(_ id: String) -> some View {
         if let login = saved.first(where: { $0.id == id }) {
-            let server = ServerRegistry.shared.entry(matching: login.serverId)?.verifiedServerId
-            if let member = store.accounts.first(where: {
-                $0.server == server && $0.account == login.serverUserId && $0.contains(login.origin)
-            }) {
+            if let member = linkedAccount {
                 accountSections(member)
-            }
-            if store.enabled && available.contains(where: { $0.id == id }) {
+            } else if store.enabled {
                 Section(.siloSyncLocalAccounts) { addLogin(login) }
-            } else if !store.enabled {
+            } else {
                 Text(verbatim: SyncAccount.label(username: login.username, server: login.origin))
                 Text(.siloSyncIntro).foregroundStyle(.secondary)
-                if !canCreate { Button(.siloSyncServices) { services = true } }
+                if canCreate { Button(.siloSyncTurnOnSync) { enrollingSheet = true } }
+                else { Button(.siloSyncServices) { services = true } }
             }
         } else { Text(.accountSignInAgain) }
     }
 
-    @ViewBuilder private func addLogin(_ local: Account) -> some View {
-        if verifying?.id == local.id {
-            SecureField(AppLanguage.string(.siloSyncProfileMainPIN), text: $mainPIN)
-        }
-        Button { perform { try await enroll(local) } } label: {
-            Label {
-                Text(verbatim: SyncAccount.label(username: local.username, server: local.origin))
-            } icon: { Image(systemName: "person.badge.plus") }
+    private func addLogin(_ local: Account, canSignOut: Bool = false) -> some View {
+        let name = ServerRegistry.shared.entry(matching: local.serverId)?.displayName ?? local.origin
+        let actions = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 16))
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: SyncAccount.label(username: local.username, server: name))
+            if let server = SyncStore.matchServer(local), let user = local.serverUserId,
+               store.vault?.pending[server + "/" + user] != nil {
+                Text(.siloSyncPendingChanges).font(.callout).foregroundStyle(.secondary)
+            } else if canSignOut, let server = SyncStore.matchServer(local) {
+                actions {
+                    SyncAddLoginButton(login: local, unlocked: deviceAuthenticated)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    Button(role: .destructive) {
+                        reviewSignOut(SyncLoginSelection(local), server: server)
+                    } label: {
+                        Text(.settingsAccountsSignOut).frame(minHeight: 44)
+                    }
+                    .disabled(!router.canOpenSyncAccount)
+                    .accessibilityHint(Text(verbatim: SyncAccountLabel(login: local).description))
+                }
+                .buttonStyle(.borderless)
+            } else {
+                SyncAddLoginButton(login: local, unlocked: deviceAuthenticated)
+            }
         }
     }
 
-    @ViewBuilder private var accountsSection: some View {
-        if !store.servers.isEmpty {
-            ForEach(store.servers.compactMap { SyncServerGroup($0, accounts: store.accounts) }) { group in
-                Section {
-                    DisclosureGroup {
-                        ForEach(group.routes, id: \.url) { address in
-                            Text(verbatim: address.url).font(.callout).textSelection(.enabled)
-                        }
-                        Button(.accountsRemoveServer, role: .destructive) { removingServer = group }
-                    } label: { Label { Text(verbatim: group.name) } icon: { Image(systemName: "server.rack") } }
-                    ForEach(group.accounts) { accountRow($0) }
+    private func reviewSignOut(_ login: SyncLoginSelection, server: String) {
+        perform {
+            let request = await router.signOutRequest(account: login.id, onServer: login.server,
+                                                     originScene: router.settingsScene ?? .main)
+            let review = SyncLocalSignOut(login: login, deployment: server, request: request)
+            guard canSignOut(review) else { throw SyncFailure.changed }
+            localSignOut = review
+        }
+    }
+
+    private func canSignOut(_ review: SyncLocalSignOut) -> Bool {
+        guard unlocked, deviceAuthenticated, phase == .active, router.canOpenSyncAccount,
+              !router.isSigningOut, router.pendingRemoval == nil,
+              let login = try? AccountStore.shared.account(review.login.id, onServer: review.login.server)
+        else { return false }
+        return review.matches(login, store: store, verifiedServer: SyncStore.matchServer(login))
+    }
+
+    private func signOut(_ review: SyncLocalSignOut) {
+        guard !store.busy, canSignOut(review) else { store.failure = .changed; return }
+        router.perform(review.request)
+    }
+
+    @ViewBuilder private func serverSections(_ summary: SyncOverview) -> some View {
+        if !summary.servers.isEmpty {
+            Section(.siloSyncManageServers) {
+                ForEach(summary.servers) { item in
+                    NavigationLink(value: SyncRoute.server(item.id)) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(verbatim: item.group.name).font(.headline)
+                                if summary.servers.contains(where: { $0.id != item.id && $0.group.name == item.group.name }),
+                                   let first = item.group.routes.first {
+                                    Text(verbatim: first.url).font(.caption).foregroundStyle(.secondary)
+                                }
+                                if !item.group.accounts.isEmpty {
+                                    Text(verbatim: item.group.accounts.map(\.username).formatted(.list(type: .and)))
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Text(item.label).font(.caption)
+                                    .foregroundStyle(item.states.isEmpty ? Color.secondary : item.ready ? .green : .orange)
+                            }
+                        } icon: { Image(systemName: "server.rack") }
+                    }
                 }
             }
         }
-        if store.enabled && !available.isEmpty {
-            Section(.siloSyncLocalAccounts) {
-                ForEach(available) { local in addLogin(local) }
-            }
-        }
-    }
-
-    @ViewBuilder private var joinedSection: some View {
-        if let account = joined?.current(in: store.verifiedAccounts) {
-            Section(.siloSyncAccountAdded) {
-                Text(verbatim: account.displayLabel)
-                #if os(iOS)
-                if !store.pairedTVs.isEmpty { SyncTVInviteMenu(store: store, account: account) }
-                #endif
-                Button(.siloSyncConnect) { perform { try await open([account]) } }
-                    .disabled(!router.canOpenSyncAccount)
-                Button(.siloSyncSetupLater) { self.joined = nil }
+        if store.enabled && !summary.local.isEmpty {
+            Section(.siloSyncManageOnlyHere(DeviceNoun.current)) {
+                ForEach(summary.local) { addLogin($0, canSignOut: true) }
             }
         }
     }
@@ -949,120 +903,90 @@ struct SyncSettings: View {
         store.vault?.unverified?[account.id] == account.join
     }
 
-    private func accountRow(_ account: SyncAccount) -> some View {
+    private func accountRow(_ account: SyncAccount, state: SyncOverview.State) -> some View {
         NavigationLink(value: SyncRoute.account(account.id)) {
-            VStack(alignment: .leading) {
-                Text(verbatim: account.displayLabel)
-                if needsSignIn(account) {
-                    Label(.accountSignInAgain, systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else if account.consent == nil {
-                    Label(.siloSyncProfileChoice, systemImage: "person.2")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: account.username)
+                Text(state.label).font(.caption).foregroundStyle(state.usableHere ? Color.green : Color.orange)
             }
-        }
-    }
-
-    private func profilesValue(_ account: SyncAccount) -> LocalizedStringResource {
-        switch account.consent {
-        case true: .siloSyncProfilesShared
-        case false: .siloSyncProfilesSeparate
-        default: .siloSyncProfilesUndecided
         }
     }
 
     @ViewBuilder private func accountSections(_ account: SyncAccount) -> some View {
-        let needsSignIn = needsSignIn(account)
-        let password = store.servers.first { $0["server_id"] as? String == account.server }?["sign_in"] as? String == "password"
+        let valid = !needsSignIn(account) && store.vault?.keyChecks?[account.id] != account.join
+        let login = saved.first {
+            $0.serverUserId == account.account && account.contains($0.origin) && SyncStore.matchServer($0) == account.server
+        }
+        let status = store.restoreStatus(for: account)
+        let issue = store.outstandingSignIn(for: account, verifiedLocalLogin: login != nil)
+        let state = overview.servers.first { $0.id == account.server }?.states[account.id]
+        let direct = state?.requiresDirectSignIn == true
         Section {
-            if needsSignIn { Label(.accountSignInAgain, systemImage: "exclamationmark.triangle") }
-            if !needsSignIn && !password {
-                Button(.siloSyncConnect) {
+            if state == .signedInHere {
+                Label(.siloSyncManageSignedInHere(DeviceNoun.current), systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text(.siloSyncManageAddressSignIn).foregroundStyle(.secondary)
+            } else if let issue {
+                Text(issue.message).foregroundStyle(.secondary)
+            } else if direct {
+                Text(.siloSyncRestoreManual).foregroundStyle(.secondary)
+            }
+            if valid && !store.passwordOnly(account) && (issue == nil || status?.canRetry == true) {
+                Button(issue != nil ? .commonTryAgain : .siloSyncConnect) {
                     perform {
-                        if store.vault?.restoration?[account.id]?.join == account.join {
+                        guard status == store.restoreStatus(for: account) else { throw SyncFailure.changed }
+                        if status?.canRetry == true {
                             if let failure = try await store.introduce(account) { throw failure }
-                        } else { try await store.newSession(synced: account) }
-                        try await open([account])
+                        } else {
+                            if store.restoredLogin(account, saved: saved, verifiedServer: SyncStore.matchServer) == nil {
+                                try await store.newSession(synced: account)
+                            }
+                            try await open([account])
+                        }
                     }
                 }
                 .disabled(!router.canOpenSyncAccount)
-            }
-            Button(.siloSyncDirectSignIn) { directSignIn(account) }
-                .disabled(!router.canOpenSyncAccount)
-            if !needsSignIn && !password,
-               saved.contains(where: { $0.serverUserId == account.account && account.contains($0.origin) }) {
-                NavigationLink(value: SyncRoute.approvals(account.id)) {
-                    Label(.siloSyncPendingSignIns, systemImage: "person.badge.clock")
+                if store.canRetryWithPasskey(account) {
+                    SyncPasskeyRetryButtons { key in
+                        perform {
+                            if let failure = try await store.retryWithPasskey(account, securityKey: key) { throw failure }
+                        }
+                    }
+                    .disabled(!router.canOpenSyncAccount)
                 }
+            }
+            if direct || (login == nil && (status == nil || status?.canSignInDirectly == true || status == .connected)) {
+                Button(.siloSyncDirectSignIn) { directSignIn(account) }.disabled(!router.canOpenSyncAccount)
+            }
+            if let login, let epoch = login.epoch, localID == nil {
+                NavigationLink(value: SyncRoute.details(login.serverId, login.id, epoch)) {
+                    Label(.siloSyncManageDetails, systemImage: "person.crop.circle")
+                }
+            }
+            if let login, !valid, status != .denied && status != .approval {
+                SyncAddLoginButton(login: login, unlocked: deviceAuthenticated)
             }
         } header: { Text(verbatim: account.displayLabel) }
-        if !needsSignIn {
+        SyncAccountAccessSection(store: store, members: [account])
+        if valid && overview.canShare(account, store: store) {
             Section {
                 Button { profileChoice = account } label: {
-                    LabeledContent { Text(profilesValue(account)) } label: { Text(.accountProfiles) }
+                    Label(store.profileAction(account), systemImage: "person.2")
                 }
-                #if os(iOS)
-                if !store.pairedTVs.isEmpty { SyncTVInviteMenu(store: store, account: account) }
-                #endif
+            } footer: {
+                if account.consent != true { Text(.siloSyncManageProfilesOptional) }
             }
         }
+        #if os(iOS)
+        if valid && !store.pairedTVs.isEmpty {
+            Section { SyncTVInviteMenu(store: store, account: account) }
+        }
+        #endif
         Section {
-            Button(.siloSyncRemoveAccount, role: .destructive) { removing = account }
-        }
-    }
-
-    @ViewBuilder private func joinButton(_ join: SyncJoin) -> some View {
-        Text(verbatim: join.address).textSelection(.enabled)
-        Button(.siloSyncJoin) {
-            perform {
-                guard let scope = try await store.newSession(link: join),
-                      let account = store.accounts.first(where: { $0.id == scope && $0.contains(join.address) })
-                else { throw SyncFailure.changed }
-                link = ""
-                appCode = ""
-                typedAddress = ""
-                joined = SyncJoinReview(account)
-                destination = .accounts
-                if account.consent == nil && hasProfiles { profileChoice = account }
+            Button(.siloSyncRemoveAccount, role: .destructive) {
+                removal = SyncRemovalReview(store: store, members: [account], server: nil)
             }
         }
-    }
-
-    private func enroll(_ local: Account, replacing: Bool = false, queueChoice: Bool = false) async throws {
-        let pin = verifying?.id == local.id ? mainPIN : ""
-        mainPIN = ""
-        verifying = nil
-        enrollmentFailure = nil
-        do {
-            try await store.newSession(local: local, pin: pin, replacePersonKey: replacing)
-            try store.connected(local)
-        } catch SyncFailure.personKeyConflict {
-            verifying = local
-            mainPIN = pin
-            replacedLogin = local
-            throw CancellationError()
-        } catch {
-            enrollmentFailure = SyncEnrollmentFailure(local, error: error)
-            if error as? SyncFailure == .profilePINRequired { verifying = local }
-            throw error
-        }
-        guard let account = store.accounts.first(where: {
-            $0.account == local.serverUserId && $0.contains(local.origin) && $0.consent == nil
-        }) else { return }
-        guard hasProfiles else { return }
-        if queueChoice { profileQueue.append(account) }
-        else { profileChoice = account }
-    }
-
-    private func showNextProfile() {
-        guard !profileQueue.isEmpty else { return }
-        profileChoice = profileQueue.removeFirst()
-    }
-
-    private var hasProfiles: Bool {
-        guard let list = try? store.vault?.list else { return false }
-        return !list.mergeMap("profiles").mergeRows("items").isEmpty
     }
 
     private func open(_ accounts: [SyncAccount]) async throws {
@@ -1100,76 +1024,45 @@ struct SyncSettings: View {
     }
 
     private func unlock() async {
-        try? store.load()
+        do { try store.load() }
+        catch { store.failure = error as? SyncFailure ?? .storage; return }
         let bypass = SyncAuthPolicy.canBypassSettingsUnlock(
             root: root,
             pathEmpty: path.isEmpty,
             isRelayLink: link.hasPrefix(SyncRelay.prefix),
-            hasResume: resume != nil,
-            hasSelection: selected != nil,
+            hasResume: false,
+            hasSelection: false,
             store: store
         )
         if bypass {
             unlocked = true
         } else {
-            let context = LAContext()
-            if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) {
-                guard (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
-                                                          localizedReason: AppLanguage.string(.siloSyncUnlock, locale: locale))) == true else { return }
-            } else {
-                #if !targetEnvironment(simulator)
-                store.failure = .unavailable
-                return
-                #endif
-            }
+            do { try await SyncAuthPolicy.unlock(locale: locale) }
+            catch is CancellationError { return }
+            catch { store.failure = error as? SyncFailure ?? .unavailable; return }
             guard !Task.isCancelled, phase != .background else { return }
             deviceAuthenticated = true
         }
         guard !Task.isCancelled, phase != .background else { return }
         await store.runWhenIdle {
             guard phase != .background else { throw CancellationError() }
-            try reloadLogins()
-            try store.reconcileRestoreSignIns(saved) { login in
-                guard let entry = ServerRegistry.shared.entry(matching: login.serverId),
-                      entry.url == login.origin else { return nil }
-                return entry.verifiedServerId
+            if root == .join {
+                // The code page can open with Sync off. Keep the rest of
+                // the account list behind its normal device unlock.
+                unlocked = true
+                return
             }
+            try reloadLogins()
+            try store.reconcileRestoreSignIns(saved, verifiedServer: SyncStore.matchServer)
             transferred = try? SyncPlatformTransfer.read()
             unlocked = true
             let initial = automaticAction
             automaticAction = false
-            if link.hasPrefix(SyncRelay.prefix) {
+            if link.hasPrefix(SyncRelay.prefix) || (try? SyncGrantRequest(link)) != nil {
                 routeRelay()
-            } else if initial, destination == .transfer, store.canReceiveDevice, let transferred, transferred.store == base {
-                try await store.openTransferred(transferred)
-                try await finishRestore()
-            } else if initial, destination == .receive, store.canReceiveDevice {
-                receiving = true
-            } else if initial, let resume {
-                chosen = resume.choices(in: available)
-                profileQueue = resume.pendingProfiles(in: store.verifiedAccounts)
-                guard let login = available.first(where: resume.login.matches) else { throw SyncFailure.changed }
-                if destination == .accounts && store.enabled {
-                    try await enroll(login)
-                } else if destination == .enroll && canCreate && !store.hasLocalData && available.count == 1 &&
-                            resume.remaining.isEmpty {
-                    try await enableSync([login])
-                }
-            } else if initial, let selected {
-                guard let login = available.first(where: selected.matches) else { throw SyncFailure.changed }
-                if localID != nil {
-                    guard let current = AuthService.shared.openAccount, selected.matches(current),
-                          CurrentProfileStore.shared.profile?.isChild == false else { throw SyncFailure.changed }
-                }
-                chosen = [login.id]
-                if destination == .accounts && store.enabled {
-                    try await enroll(login)
-                } else if destination == .enroll && canCreate && !store.hasLocalData && available.count == 1 {
-                    try await enableSync([login])
-                }
-            } else if initial, destination == .accounts, localID == nil, router.canResumeSyncSetup,
-                      store.hasAutomaticRestoration {
-                try await finishRestore()
+            } else if initial, destination == .directSignIn {
+                guard let member = linkedAccount else { throw SyncFailure.changed }
+                directSignIn(member)
             } else if store.shouldReadOnOpen, destination == .settings {
                 try await store.reconcile()
             }
@@ -1178,40 +1071,17 @@ struct SyncSettings: View {
     }
 
     private func directSignIn(_ account: SyncAccount) {
-        guard router.canOpenSyncAccount else { return }
-        let registry = ServerRegistry.shared
         do {
-            let logins = try AccountStore.shared.accounts()
-            let local = logins.first {
-                $0.tvOwner == nil && $0.serverUserId == account.account && account.contains($0.origin) &&
-                registry.entry(matching: $0.serverId)?.verifiedServerId == account.server
-            }
-            let url = local?.origin ?? account.address
-            let id = local?.serverId ?? ServerRegistry.serverId(for: url)
-            guard let entry = registry.entry(matching: id), entry.url == url, let verified = entry.verifiedServerId else {
-                try store.beginRestoreSignIn(account, address: url, saved: logins)
-                router.prefillServerSetup(with: url)
-                router.resetToServerSetup()
-                dismiss()
-                return
-            }
-            guard verified == account.server else { store.failure = .identity; return }
-            try store.beginRestoreSignIn(account, address: url, saved: logins)
-            dismiss()
-            router.beginSignIn(onServer: entry.id, renewing: local?.localAccountId)
-        } catch { store.failure = .storage }
+            try store.beginDirectSignIn(account, localID: localID, router: router, dismiss: { dismiss() })
+        } catch { store.failure = error as? SyncFailure ?? .storage }
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
-        passkeyProblem = false
-        enrollmentFailure = nil
         Task {
             await store.run {
                 guard unlocked else { throw CancellationError() }
                 if !deviceAuthenticated {
-                    let bypassAction = SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store) ||
-                        (destination == .join && !store.enabled && !link.hasPrefix(SyncRelay.prefix))
-                    if !bypassAction {
+                    if !SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store) {
                         try await SyncAuthPolicy.unlock(locale: locale)
                         guard unlocked, phase != .background else { throw CancellationError() }
                         deviceAuthenticated = true
@@ -1225,6 +1095,11 @@ struct SyncSettings: View {
 
     static func error(_ failure: SyncFailure?) -> LocalizedStringResource {
         switch failure {
+        case .rateLimited(let date?):
+            .siloSyncRateLimitedUntil(date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated,
+                                                     time: .standard))
+        case .rateLimited(nil): .siloSyncRateLimitedLater
+        case .serverCodeInPairing: .siloSyncCodeUseSignIn
         case .personKeyConflict: .siloSyncReplacePersonKeyTitle
         case .identity, .changed: .siloSyncIdentityError
         case .malformed, .server(401), .server(404): .siloSyncInvalid
@@ -1246,6 +1121,7 @@ struct SyncSettings: View {
         case .serviceMismatch: .siloSyncServiceMismatch
         case .signatureInvalid: .siloSyncIdentityError
         case .appCheckRequired: .siloSyncAppCheckRequired
+        case .legacySync: .siloSyncPreviousSetup
         case .unsupported: .siloSyncUnsupported
         default: .siloSyncError
         }

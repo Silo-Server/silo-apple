@@ -191,4 +191,112 @@ extension View {
         modifier(SyncAccountReviewModifier(store: store, unlocked: unlocked, active: active, presenterID: presenterID))
     }
 }
+
+/// Freeze the list that determined the preview. An additional TV, grant or
+/// account on the server requires another review before a removal.
+struct SyncRemovalReview: Identifiable {
+    let id = UUID()
+    let server: String?
+    let members: [SyncAccount]
+    let keeping: [SyncAccount]
+    private let record: Data?
+    private let revision: Data?
+
+    @MainActor init(store: SyncStore, members: [SyncAccount], server: String?) {
+        self.server = server
+        self.members = members
+        record = store.vault?.remote?.record
+        revision = store.vault?.listBytes.syncHash
+        let affected = Set(members.map(\.id))
+        let deployment = server ?? members.first?.server
+        keeping = store.accounts.filter { $0.server == deployment && !affected.contains($0.id) }
+    }
+
+    @MainActor func matches(_ store: SyncStore) -> Bool {
+        guard let state = store.vault, state.remote?.record == record,
+              state.listBytes.syncHash == revision else { return false }
+        let current = store.accounts
+        if let server, Set(current.filter { $0.server == server }.map(\.id)) != Set(members.map(\.id)) { return false }
+        return members.allSatisfy { member in
+            current.contains { $0.id == member.id && $0.join == member.join && $0.created == member.created }
+        }
+    }
+}
+
+struct SyncAccountAccessSection: View {
+    let store: SyncStore
+    let members: [SyncAccount]
+
+    var body: some View {
+        let devices = store.deviceAccess
+        let tvs = devices.filter { $0.kind == "tv" }
+        Section(.siloSyncManageDevices) {
+            Label(.siloSyncManageThisDevice(DeviceNoun.current), systemImage: "checkmark.circle")
+            ForEach(devices.filter { $0.kind != "tv" && $0.id != store.vault?.id }) { entry in
+                Label { Text(verbatim: entry.name) } icon: { Image(systemName: entry.icon) }
+            }
+        }
+        scopedAccess(tvs, title: .siloSyncManageTvs)
+        scopedAccess(store.connectedApps, title: .siloSyncConnectedApps)
+    }
+
+    @ViewBuilder private func scopedAccess(_ entries: [SyncAccessEntry], title: LocalizedStringResource) -> some View {
+        let grants = entries.filter { entry in members.contains(where: entry.includes) }
+        if !grants.isEmpty {
+            Section(title) {
+                ForEach(grants) { entry in
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: entry.name)
+                            ForEach(members.filter(entry.includes)) { member in
+                                Text(verbatim: member.displayLabel).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } icon: { Image(systemName: entry.icon) }
+                }
+            }
+        }
+    }
+}
+
+struct SyncRemovalView: View {
+    let store: SyncStore
+    let review: SyncRemovalReview
+    let confirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if review.matches(store) {
+                    Section {
+                        ForEach(review.members) { member in
+                            VStack(alignment: .leading) {
+                                Text(verbatim: member.displayLabel)
+                                Text(verbatim: member.address).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    } footer: { Text(.siloSyncManageRemoveScope) }
+                    SyncAccountAccessSection(store: store, members: review.members)
+                    if !review.keeping.isEmpty {
+                        Section(.siloSyncManageOtherAccess) {
+                            ForEach(review.keeping) { Text(verbatim: $0.displayLabel) }
+                        }
+                    }
+                    Button(.siloSyncRemoveAccount, role: .destructive, action: confirm)
+                        .disabled(store.busy)
+                } else {
+                    Text(.siloSyncReviewAgain)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(.siloSyncRemoveAccount)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(.commonCancel) { dismiss() } } }
+        }
+        .privacySensitive()
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 540)
+        #endif
+    }
+}
 #endif

@@ -23,7 +23,6 @@ struct CompanionPairingCardModifier: ViewModifier {
     /// offered as soon as the new server token has been persisted.
     var authState: AppRouter.AuthState
     @State private var browser = TVPairingBrowser()
-    @State private var dismissed: Set<String> = []
     @State private var active: CompanionPairingOffer?
     /// Saved servers holding a token, in preference order.
     @State private var signedIn: [ServerEntry] = []
@@ -42,6 +41,7 @@ struct CompanionPairingCardModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(browser)
             .task { browser.start() }
             .task(id: SignedInRefreshKey(
                 authState: authState,
@@ -94,6 +94,9 @@ struct CompanionPairingCardModifier: ViewModifier {
                 // next undismissed TV, if any.
                 if old != nil, new == nil, let tv = candidate { latch(tv) }
             }
+            .onChange(of: browser.dismissed) { _, _ in
+                if let active, browser.hasConsumedOffer(for: active.tv) { self.active = nil }
+            }
             .overlay {
                 if let offer = active {
                     let tv = offer.tv
@@ -101,7 +104,7 @@ struct CompanionPairingCardModifier: ViewModifier {
                         // Every exit dismisses for the TV's current setup
                         // session (`sid`): predictable, and retry lives inside
                         // the card. A new session on the TV re-offers the card.
-                        dismissed.insert(CompanionPairingDismissal.key(id: tv.id, sid: tv.sid))
+                        browser.consumeOffer(for: tv)
                         active = nil
                     }, offerWithdrawn: offerWithdrawn)
                     // One card per offer: closing re-latches the next TV in the
@@ -132,7 +135,7 @@ struct CompanionPairingCardModifier: ViewModifier {
     /// dismissed.
     private var candidate: DiscoveredTV? {
         browser.found.first { tv in
-            guard !dismissed.contains(CompanionPairingDismissal.key(id: tv.id, sid: tv.sid)) else { return false }
+            guard !browser.hasConsumedOffer(for: tv) else { return false }
             return CompanionPairingOffer.make(for: tv, signedIn: signedIn) != nil
         }
     }

@@ -378,6 +378,15 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         }
     }
 
+    func testNearbySetupDoesNotOfferAllAccountsAfterTVChangesToLogin() async {
+        let channel = FakePairingChannel()
+        let coordinator = makeCoordinator(channel: channel, api: FakePairingAPI(), servers: [entry("a", name: "Home")])
+        channel.deliver(.hello(tvName: "Living Room", tvDeviceId: "tv", state: .login, supportedVersions: [1, 2]))
+        await expectEventually("setup session refused") { channel.closeCount == 1 }
+        guard case .error = coordinator.state else { return XCTFail("Unexpected chooser after a mode change") }
+        XCTAssertEqual(channel.sent, [.found(.init(seq: 1, ack: 1), .cancel(reason: "state_changed"))])
+    }
+
     func testUnsupportedVersionEndsWithError() async {
         let channel = FakePairingChannel()
         let coordinator = makeCoordinator(channel: channel, api: FakePairingAPI(), servers: [entry("a", name: "Home")])
@@ -815,6 +824,7 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         await run.value
         XCTAssertEqual(coordinator.state, .completed(serverNames: ["Home"]))
         XCTAssertEqual(coordinator.inboxPending, disconnect)
+        XCTAssertTrue(coordinator.invitationsUnavailable)
         XCTAssertTrue(coordinator.completionPending)
         XCTAssertTrue(coordinator.registrationPending)
         if !disconnect { XCTAssertEqual(channel.lastSent, .found(.init(seq: 4, ack: 3), .done)) }
@@ -822,14 +832,11 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         coordinator.retryRegistration()
         XCTAssertEqual(coordinator.registrationPending, epoch == nil)
         XCTAssertEqual(coordinator.completionPending, disconnect || epoch == nil)
+        XCTAssertTrue(coordinator.needsCompletionReview, "A TV connection can succeed without invitation access")
         #if os(iOS)
-        if coordinator.completionPending {
-            XCTAssertFalse(setup.finish(coordinator))
-            XCTAssertTrue(router.isReceivingCompanionSetup)
-            XCTAssertTrue(setup.finish(coordinator, allowPending: true))
-        } else {
-            XCTAssertTrue(setup.finish(coordinator))
-        }
+        XCTAssertFalse(setup.finish(coordinator))
+        XCTAssertTrue(router.isReceivingCompanionSetup)
+        XCTAssertTrue(setup.finish(coordinator, allowPending: true))
         XCTAssertFalse(router.isReceivingCompanionSetup)
         XCTAssertTrue(router.skipsSingleProfilePicker)
         XCTAssertEqual(router.authState, .needsProfile)
@@ -1312,6 +1319,7 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         }
         XCTAssertEqual(recorder.persisted.map(\.access), ["ACCESS"])
         await runTask.value
+        XCTAssertEqual(coordinator.state, .completed(serverNames: ["Home"]))
     }
 
     /// A phone-side timeout at the same boundary must not return the TV to
@@ -1907,18 +1915,25 @@ final class CompanionAccountChooserTests: XCTestCase {
         XCTAssertEqual(order(CompanionAccountChooser(isRoku: false, acceptsSeveralAccounts: false), active: "b"), ["b/alex", "a/alex"])
         XCTAssertEqual(order(CompanionAccountChooser(isRoku: true, acceptsSeveralAccounts: false), active: "b"), ["b/alex"])
         XCTAssertEqual(order(CompanionAccountChooser(isRoku: true, acceptsSeveralAccounts: true, limit: 2), active: "a"), ["a/alex", "a/sam"])
+    }
 
-        let defaultSeveral = several.defaultSelection(in: sections, activeServerId: "b")
-        XCTAssertEqual(defaultSeveral, [choice(home, "alex"), choice(home, "sam"), choice(lake, "alex-2")])
-        XCTAssertFalse(defaultSeveral.contains(choice(work, "wkim")))
-
-        let defaultPerServer = CompanionAccountChooser(isRoku: false, acceptsSeveralAccounts: false)
-            .defaultSelection(in: sections, activeServerId: "b")
-        XCTAssertEqual(defaultPerServer, [choice(lake, "alex-2"), choice(home, "alex")])
-
-        let defaultLimited = CompanionAccountChooser(isRoku: true, acceptsSeveralAccounts: true, limit: 2)
-            .defaultSelection(in: sections, activeServerId: "a")
-        XCTAssertEqual(defaultLimited, [choice(home, "alex"), choice(home, "sam")])
+    func testSharedScreenStartsWithOnlyTheActiveLoginAndNeverSubstitutesAnother() {
+        for chooser in [
+            CompanionAccountChooser(isRoku: false, acceptsSeveralAccounts: true),
+            CompanionAccountChooser(isRoku: false, acceptsSeveralAccounts: false),
+            CompanionAccountChooser(isRoku: true, acceptsSeveralAccounts: true, limit: 2),
+            CompanionAccountChooser(isRoku: true, acceptsSeveralAccounts: false)
+        ] {
+            XCTAssertEqual(chooser.defaultSelection(in: sections, activeServerId: "a"), [choice(home, "alex")])
+            XCTAssertEqual(chooser.defaultSelection(in: sections, activeServerId: "b"), [choice(lake, "alex-2")])
+            XCTAssertTrue(chooser.defaultSelection(in: sections, activeServerId: "c").isEmpty)
+            XCTAssertTrue(chooser.defaultSelection(in: sections, activeServerId: nil).isEmpty)
+        }
+        let expired = CompanionServerSection(server: home, accounts: [
+            option(home, "alex", "alex", inUse: true, needsSignIn: true), option(home, "sam", "sam")
+        ])
+        let chooser = CompanionAccountChooser(isRoku: false, acceptsSeveralAccounts: true)
+        XCTAssertTrue(chooser.defaultSelection(in: [expired], activeServerId: "a").isEmpty)
     }
 
     /// The summary names each server once with its accounts.
@@ -2040,6 +2055,99 @@ final class CompanionMultiAccountTests: XCTestCase {
         await expectEventually("closed") { channel.closeCount == 1 }
         XCTAssertFalse(store.enabled)
         XCTAssertTrue(store.pairedTVs.isEmpty)
+    }
+
+    func testRetryPushesOnlyTheFailedAccountAndRequiresAnotherComparison() async throws {
+        var server = home
+        server.verifiedServerId = "deployment"
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.supportsBinding = true
+        api.lookupStatus = "pending"
+        let first = Data(repeating: 1, count: 32).syncEncoded
+        let second = Data(repeating: 2, count: 32).syncEncoded
+        api.lookupBindings = [first, second]
+        let store = try SyncStore(vault: .fresh(), persist: { _ in })
+        let options = [option(server, "alex", "alex", inUse: true), option(server, "sam", "sam")]
+        let logins = ["alex", "sam"].map { id in
+            Account(localAccountId: id, serverId: server.id, origin: server.url,
+                    serverUserId: id, username: id, accessToken: "bearer-" + id,
+                    refreshToken: nil, epoch: UUID())
+        }
+        let coordinator = CompanionPairingCoordinator(
+            channel: channel, stream: channel.stream, acceptsSeveralAccounts: true, sealedPlatform: "tvos",
+            store: store, savedLogin: { id, _ in logins.first { $0.localAccountId == id } },
+            api: api, availableServers: { [server] }, serverEndpoints: { _, _ in nil }, accountName: { _, _ in nil },
+            accounts: { _ in options }, accountAccessToken: { _, id in .token("bearer-" + id) },
+            activeServerId: { server.id })
+        coordinator.start()
+        await openChooser(channel, coordinator, versions: [2])
+        await coordinator.pushSelected(Set(options.map(\.id)))
+        channel.deliver(.found(.init(seq: 2, ack: 2, binding: first),
+                                .deviceStarted(serverURL: server.url, userCode: "1234-5678", matchCode: "ABCD")))
+        await waitForConfirm(coordinator)
+        await coordinator.confirmMatch()
+        channel.deliver(.found(.init(seq: 3, ack: 2), .serverResult(serverURL: server.url, status: .signedIn, error: nil)))
+        await expectEventually("second login") { channel.sent.count == 2 }
+        channel.deliver(.found(.init(seq: 4, ack: 3),
+                                .serverResult(serverURL: server.url, status: .failed, error: "unreachable")))
+        await expectEventually("review failed login") {
+            if case .reviewFailures = coordinator.state { return true }
+            return false
+        }
+        guard case let .reviewFailures(signedIn, failed) = coordinator.state else { return XCTFail("Missing review") }
+        XCTAssertEqual(signedIn, ["Home — alex"])
+        let retry = try XCTUnwrap(failed.first)
+        XCTAssertEqual(retry.name, "Home — sam")
+        await coordinator.retry(retry)
+        await coordinator.retry(retry)
+        XCTAssertEqual(channel.sent.count, 3)
+        guard case .found(let header, .pushServer) = channel.lastSent else { return XCTFail("Missing fresh push") }
+        XCTAssertEqual(header.accountId, "sam")
+        channel.deliver(.found(.init(seq: 5, ack: 4, binding: second),
+                               .deviceStarted(serverURL: server.url, userCode: "5678-1234", matchCode: "ABCD")))
+        await waitForConfirm(coordinator)
+        XCTAssertEqual(api.approvedCodes, ["1234-5678"])
+        await coordinator.confirmMatch()
+        XCTAssertEqual(api.approveBearers, ["bearer-alex", "bearer-sam"])
+        channel.deliver(.found(.init(seq: 6, ack: 4), .serverResult(serverURL: server.url, status: .signedIn, error: nil)))
+        await expectEventually("finalize once") { channel.lastSent == .found(.init(seq: 5, ack: 6), .done) }
+        channel.deliver(.found(.init(seq: 7, ack: 5), .done))
+        await expectEventually("both accounts connected") {
+            coordinator.state == .finished(signedIn: ["Home — alex, sam"], failed: [])
+        }
+    }
+
+    func testSharedTabletRetryRejectsReplacedLoginBeforePushingToReceiver() async throws {
+        var server = home
+        server.verifiedServerId = "deployment"
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.capabilityError = URLError(.notConnectedToInternet)
+        let store = try SyncStore(vault: .fresh(), persist: { _ in })
+        let login = option(server, "sam", "sam")
+        var saved = Account(localAccountId: "sam", serverId: server.id, origin: server.url,
+                            serverUserId: "account-1", username: "sam", accessToken: "bearer-sam",
+                            refreshToken: nil, epoch: UUID())
+        let coordinator = CompanionPairingCoordinator(
+            channel: channel, stream: channel.stream, acceptsSeveralAccounts: true,
+            sealedPlatform: "ios", store: store, savedLogin: { _, _ in saved },
+            api: api, availableServers: { [server] }, accounts: { _ in [login] })
+        coordinator.start()
+        await openChooser(channel, coordinator, versions: [2])
+        await coordinator.pushSelected([login.id])
+        guard case let .reviewFailures(_, failed) = coordinator.state else { return XCTFail("Missing review") }
+        saved.epoch = UUID()
+        api.capabilityError = nil
+        api.supportsBinding = true
+        let retry = try XCTUnwrap(failed.first)
+        await coordinator.retry(retry)
+        XCTAssertEqual(channel.sent, [.found(.init(seq: 2, ack: 1), .done)])
+        channel.deliver(.found(.init(seq: 2, ack: 2), .done))
+        await expectEventually("closed") { channel.closeCount == 1 }
+        guard case let .finished(_, errors) = coordinator.state else { return XCTFail("Missing failure") }
+        XCTAssertEqual(errors.map(\.code), [.identityMismatch])
+        XCTAssertTrue(api.approveBearers.isEmpty)
     }
 
     func testV2LookupFailureReportsEverySelectedAccount() async {

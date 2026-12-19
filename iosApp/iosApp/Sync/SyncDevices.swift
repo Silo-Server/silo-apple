@@ -1,9 +1,18 @@
 #if !os(tvOS)
-import CryptoKit
 import Foundation
 #if os(iOS)
 import UIKit
 #endif
+
+extension SyncPlatform {
+    @MainActor static var personalDeviceKind: String {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad ? "tablet" : "phone"
+        #else
+        "computer"
+        #endif
+    }
+}
 
 struct SyncDevicePeer {
     let name: String
@@ -30,8 +39,8 @@ struct SyncDevicePeer {
         guard ["phone", "tablet", "computer"].contains(kind), name.utf8.count <= 256,
               try message.syncNumber("ack") == 1 else { throw SyncFailure.malformed }
         hash = try message.syncBytes("tokenHash", 32)
-        point = try message.syncBytes("wrapKey", 65)
-        _ = try P256.KeyAgreement.PublicKey(x963Representation: point)
+        point = try message.syncBytes("wrapKey", 1184)
+        try SyncKEMKey.validate(publicKey: point)
     }
 
     func register(id: String, in list: inout SyncJSON, remote: SyncVault.Remote) throws -> SyncJSON {
@@ -128,6 +137,10 @@ struct SyncDeviceOffer {
 }
 
 extension SyncStore {
+    // Previous logins are private, but are not part of the list a restore
+    // can merge or send to another device.
+    var hasPrivateData: Bool { hasLocalData || vault?.previousLogins?.isEmpty == false }
+
     var hasLocalData: Bool {
         guard let list = try? vault?.list, let removed = list["removed"] as? SyncJSON,
               let profiles = list["profiles"] as? SyncJSON else { return true }
@@ -141,18 +154,17 @@ extension SyncStore {
         return true
     }
 
-    func receiveDevice(on relay: SyncRelay, base: String, selected: () -> Void) async throws -> [String: SyncFailure] {
+    func receiveDevice(on relay: SyncRelay, base: String, deferIntroductions: Bool = false,
+                       selected: () -> Void) async throws -> [String: SyncFailure] {
         guard canReceiveDevice, let original = vault else { throw SyncFailure.changed }
+        passkeyApproval = nil
+        let revision = vaultRevision
         let nonce = try await relay.acceptSelection()
         selected()
         let token = try Data.syncRandom()
-        let wrapping = P256.KeyAgreement.PrivateKey()
-        let point = wrapping.publicKey.x963Representation.syncEncoded
-        #if os(iOS)
-        let kind = UIDevice.current.userInterfaceIdiom == .pad ? "tablet" : "phone"
-        #else
-        let kind = "computer"
-        #endif
+        let wrapping = try SyncKEMKey()
+        let point = wrapping.publicKey.syncEncoded
+        let kind = SyncPlatform.personalDeviceKind
         try await relay.send("hello", ["intent": "device", "tvName": SyncPlatform.name, "supportedVersions": [2], "selectNonce": nonce.syncEncoded])
         try await relay.send("deviceInfo", ["kind": kind, "name": SyncPlatform.name,
                                              "tokenHash": token.syncHash.syncEncoded, "wrapKey": point])
@@ -165,7 +177,7 @@ extension SyncStore {
             guard try message.syncString("storeURL") == base, try message.syncNumber("keyEpoch") > 0
             else { throw SyncFailure.identity }
             let provisional = try SyncVault.Remote(store: base, record: message.syncBytes("recordId", 16),
-                token: token, wrappingKey: wrapping.rawRepresentation, listKey: key,
+                token: token, wrappingKey: wrapping.seed, listKey: key,
                 epoch: message.syncNumber("keyEpoch"), version: 0)
             let secret = try message.syncBytes("wrapSecret", 32)
             guard try await relay.next("done").syncNumber("ack") == 2 else { throw SyncFailure.malformed }
@@ -180,7 +192,10 @@ extension SyncStore {
             list = latest
             next.id = try own.syncString("id")
             next.remote = remote
-            if !hasLocalData { try next.adopt(latest, remote: remote) }
+            if !hasLocalData {
+                let reviewed = try await reviewedImport(local: original.list, remote: latest)
+                try next.adopt(reviewed, remote: remote)
+            }
         } else {
             var chunks = SyncDeviceChunks()
             while true {
@@ -194,7 +209,7 @@ extension SyncStore {
                 try chunks.append(frame)
             }
             guard try await relay.next("done").syncNumber("ack") == 2 else { throw SyncFailure.malformed }
-            var offline = try hasLocalData ? SyncMerge.importLocal(local: original.list, remote: list) : list
+            var offline = try await reviewedImport(local: original.list, remote: list)
             var devices = try offline.syncObjects("devices")
             guard !devices.contains(where: { $0["id"] as? String == next.id }) else { throw SyncFailure.identity }
             devices.append(["id": next.id, "name": SyncPlatform.name, "kind": kind,
@@ -214,13 +229,15 @@ extension SyncStore {
         for field in ["devices", "apps", "openers"] { _ = try list.syncObjects(field) }
         _ = try SyncAccount.all(list.syncObjects("servers"))
         try Task.checkCancellation()
-        guard canReceiveDevice, vault?.id == original.id else { throw SyncFailure.changed }
+        guard canReceiveDevice, revision == vaultRevision else { throw SyncFailure.changed }
         if hasLocalData, var remote = next.remote {
             let transport = try SyncTransport(base)
             var snapshot = list
             let secret = try list.syncBytes("wrap_secret", 32)
             for attempt in 0..<4 {
-                let combined = try SyncMerge.importLocal(local: original.list, remote: snapshot)
+                let combined = try await reviewedImport(local: original.list, remote: snapshot)
+                try Task.checkCancellation()
+                guard canReceiveDevice, revision == vaultRevision else { throw SyncFailure.changed }
                 do {
                     let result = try await transport.request("PUT", remote.path, headers: remote.headerForWrite,
                                                              body: ["sealed_list": remote.seal(combined)])
@@ -235,11 +252,12 @@ extension SyncStore {
                 }
             }
         }
+        guard canReceiveDevice, revision == vaultRevision else { throw SyncFailure.changed }
         try next.queueIntroductions()
         try save(next)
         try await detachDepartures()
         try await relay.finish()
-        let failures = try await introducePending()
+        let failures: [String: SyncFailure] = deferIntroductions ? [:] : try await introducePending()
         try await settleRemovedDevices()
         return failures
     }

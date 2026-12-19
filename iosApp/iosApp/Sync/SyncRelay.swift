@@ -51,13 +51,21 @@ struct SyncFrame {
     }
 
     func open(_ frame: Data) throws -> (Int, SyncJSON) {
+        guard let message = try open(frame, after: 0) else { throw SyncFailure.malformed }
+        return message
+    }
+
+    /// Authenticate the sequence before reading the JSON. A duplicate cannot
+    /// end an active exchange, even when its payload is no longer understood.
+    func open(_ frame: Data, after last: Int) throws -> (Int, SyncJSON)? {
         guard frame.count >= 72, frame.count <= 16_384, !inbox || frame.count == 2_040,
-              (frame.count - 56).isMultiple(of: 16) else { throw SyncFailure.malformed }
+              (frame.count - 56).isMultiple(of: 16) else { throw SyncFailure.identity }
         let body = frame.dropLast(32)
         guard HMAC<SHA256>.isValidAuthenticationCode(frame.suffix(32), authenticating: prefix + body, using: macKey)
         else { throw SyncFailure.identity }
         let counter = body.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self).bigEndian }
-        guard (1...9_007_199_254_740_991).contains(counter) else { throw SyncFailure.malformed }
+        guard counter <= 9_007_199_254_740_991 else { throw SyncFailure.malformed }
+        guard Int(counter) > last else { return nil }
         let plain = try crypt(Data(body.dropFirst(24)), iv: Data(body.dropFirst(8).prefix(16)), encrypt: false)
         guard !inbox || plain.count == 1_983 else { throw SyncFailure.malformed }
         return try (Int(counter), plain.syncObject)
@@ -70,7 +78,7 @@ enum SyncPairIntent: String {
 
 @MainActor
 final class SyncRelay {
-    static let prefix = "https://siloserver.org/pair#v2."
+    nonisolated static let prefix = "https://siloserver.org/pair#v2."
     let id: Data
     let key: Data
     let sender: Bool
@@ -206,6 +214,15 @@ final class SyncRelay {
                 .cannotFindHost, .dnsLookupFailed].contains(url.code)
     }
 
+    #if !os(tvOS)
+    func sendGrants(_ reply: SyncGrantReply, id: String? = nil) async throws {
+        for fields in reply.frames(id: id) {
+            try Task.checkCancellation()
+            try await send("grants", fields)
+        }
+    }
+    #endif
+
     func send(_ type: String, _ fields: SyncJSON = [:]) async throws {
         try await send(type, fields) { frame in
             _ = try await self.transport.request("POST", "/v1/send", headers: self.headers, body: ["frame": frame])
@@ -267,16 +284,15 @@ final class SyncRelay {
         let codec = SyncFrame(key: key, salt: id, label: sender ? "r2s" : "s2r")
         while true {
             try Task.checkCancellation()
-            let seq: Int
-            let object: SyncJSON
+            let opened: (Int, SyncJSON)?
             if let direct {
-                (seq, object) = try codec.open(await direct.receive())
+                opened = try codec.open(await direct.receive(), after: received)
             } else {
                 let frame = try await relayFrame()
-                do { (seq, object) = try codec.open(frame) }
+                do { opened = try codec.open(frame, after: received) }
                 catch SyncFailure.identity { continue }
             }
-            guard seq > received else { continue }
+            guard let (seq, object) = opened else { continue }
             let type = try object.syncString("type")
             let ack = try object.syncNumber("ack")
             guard seq == received + 1, try object.syncNumber("v") == 2, (acknowledged...sent).contains(ack),

@@ -67,6 +67,8 @@ targetTemplates:
         SILO_SOURCE_URL: ""
 
 packages:
+  SiloSyncCrypto:
+    path: SiloSyncCrypto
   # The only media engine in the replacement player. Keep this at an exact
   # reviewed revision; Package.resolved also freezes its binary dependencies.
   AetherEngine:
@@ -128,6 +130,8 @@ targets:
         Release:
           APS_ENVIRONMENT: production
     dependencies:
+      - package: SiloSyncCrypto
+        product: SiloSyncCrypto
       - package: AetherEngine
         product: AetherEngine
       - package: SwiftLibass
@@ -185,6 +189,8 @@ targets:
         SUPPORTED_PLATFORMS: "appletvos appletvsimulator"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
     dependencies:
+      - package: SiloSyncCrypto
+        product: SiloSyncCrypto
       - package: AetherEngine
         product: AetherEngine
       - package: SwiftLibass
@@ -236,6 +242,8 @@ targets:
         SUPPORTED_PLATFORMS: "macosx"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
     dependencies:
+      - package: SiloSyncCrypto
+        product: SiloSyncCrypto
       - package: AetherEngine
         product: AetherEngine
       - package: SwiftLibass
@@ -399,6 +407,9 @@ targets:
           - "SyncEnrollmentPlanTests.swift"
           - "SyncEnrollmentProfilesTests.swift"
           - "SyncEnrollmentCoordinatorTests.swift"
+          - "SyncPasskeyApprovalTests.swift"
+          - "SyncBackupPolicyTests.swift"
+          - "Fixtures/Sync/AppleSyncVectors.json"
           - "Support/APIv2TestStub.swift"
           - "Support/StubURLProtocol.swift"
     dependencies:

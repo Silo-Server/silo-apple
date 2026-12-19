@@ -321,12 +321,12 @@ extension SyncMergeTests {
     }
 
     func testRotationRetiresEarlierKeyAndPreservesRecordedRemovalDebt() throws {
-        func copy(_ at: Int) -> (SyncJSON, String) {
+        func copy(_ at: Int) throws -> (SyncJSON, String) {
             var list = mergeCopy()
-            let key = P256.Signing.PrivateKey()
-            let point = key.publicKey.x963Representation
+            let key = try SyncSigningKey()
+            let point = key.commitment
             let account: SyncJSON = [
-                "account_id": "a", "added_at": instant(0), "person_key": key.rawRepresentation.syncEncoded,
+                "account_id": "a", "added_at": instant(0), "person_key": key.seed.syncEncoded,
                 "person_public_key": point.syncEncoded, "changed": ["person_key": instant(at)]
             ]
             list["servers"] = [["server_id": "s", "added_at": instant(0), "addresses": [SyncJSON](),
@@ -341,7 +341,7 @@ extension SyncMergeTests {
         var removed = a.mergeMap("removed")
         removed["devices"] = [["id": "gone", "at": instant(2)]]
         a["removed"] = removed
-        let (b, oldID) = copy(1), (c, newID) = copy(3)
+        let (b, oldID) = try copy(1), (c, newID) = try copy(3)
         let merge = SyncMerge.combine
         let left = try merge(merge(a, b), c)
         let right = try merge(a, merge(b, c))

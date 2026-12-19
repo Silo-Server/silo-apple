@@ -1,6 +1,7 @@
 #if !os(tvOS)
 import CoreImage
 import CryptoKit
+import Observation
 import XCTest
 @testable import Silo
 
@@ -32,43 +33,29 @@ final class SyncSetupTests: XCTestCase {
         XCTAssertFalse(selection.acceptsRenewal(login))
     }
 
-    func testRenewalRetainsOnlyUnfinishedChoicesWithCurrentIdentities() throws {
-        let b = Account(serverId: "server", origin: "https://example.org", serverUserId: "b",
-                        accessToken: "synthetic", refreshToken: nil, epoch: UUID())
-        var c = Account(serverId: "server", origin: b.origin, serverUserId: "c",
-                        accessToken: "synthetic", refreshToken: nil, epoch: UUID())
-        let a = try SyncAccount(server: ["server_id": "s", "addresses": [["url": b.origin]]],
-                                account: ["account_id": "a", "added_at": "earlier"])
-        let request = SyncEnrollmentResume(login: SyncLoginSelection(b), remaining: [SyncLoginSelection(c)],
-                                           profiles: [a.id: a.join])
-        var expired = b
+    func testRenewalKeepsOnlyTheChosenLoginOnItsOriginalDeploymentAndRecord() throws {
+        let original = Account(serverId: "server", origin: "https://example.org", serverUserId: "b",
+                               accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        let other = Account(serverId: "server", origin: original.origin, serverUserId: "c",
+                            accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        let request = SyncEnrollmentResume(login: SyncLoginSelection(original), deployment: "verified",
+                                           record: Data([1]), base: "https://sync.example.org", enabledHere: true)
+        var expired = original
         expired.needsSignIn = true
         expired.epoch = nil
         expired.accessToken = nil
         XCTAssertTrue(request.login.canBeginRenewal(expired))
         XCTAssertNil(request.renewed(with: expired))
-        XCTAssertNil(request.renewed(with: b))
-        XCTAssertNil(request.renewed(with: c))
-        var renewed = b
+        XCTAssertNil(request.renewed(with: original))
+        XCTAssertNil(request.renewed(with: other))
+        var renewed = original
         renewed.epoch = UUID()
         let resume = try XCTUnwrap(request.renewed(with: renewed))
-        XCTAssertEqual(resume.choices(in: [c, renewed]), [b.id, c.id])
-        c.epoch = UUID()
-        XCTAssertEqual(resume.choices(in: [c, renewed]), [b.id])
-        XCTAssertEqual(resume.pendingProfiles(in: [a]).map(\.id), [a.id])
-        let replacement = try SyncAccount(server: ["server_id": "s", "addresses": [["url": b.origin]]],
-                                          account: ["account_id": "a", "added_at": "later"])
-        XCTAssertTrue(resume.pendingProfiles(in: [replacement]).isEmpty)
-    }
-
-    func testDeniedEnrollmentNamesLoginWithoutOfferingForbiddenRenewal() {
-        let login = Account(serverId: "server", origin: "https://example.org", serverUserId: "b",
-                            username: "Sam", accessToken: "synthetic", refreshToken: nil, epoch: UUID())
-        let denial = SyncEnrollmentFailure(login, error: SyncFailure.server(403))
-        XCTAssertEqual(denial.label, "Sam · https://example.org")
-        XCTAssertNil(denial.renewal)
-        let expired = SyncEnrollmentFailure(login, error: SyncFailure.renewSignIn)
-        XCTAssertEqual(expired.renewal, SyncLoginSelection(login))
+        XCTAssertEqual(resume.login, SyncLoginSelection(renewed))
+        XCTAssertEqual(resume.record, request.record)
+        XCTAssertEqual(resume.deployment, request.deployment)
+        XCTAssertEqual(resume.base, request.base)
+        XCTAssertTrue(resume.enabledHere)
     }
 
     func testJoinReviewKeepsReturnedIdentityThroughProfileDecisionAndRejectsRejoin() throws {
@@ -116,14 +103,14 @@ final class SyncSetupTests: XCTestCase {
     func testLocalTransferRestartsAndPicksFirstConnectedAccountInListOrder() throws {
         var state = try SyncVault.fresh()
         var list = try state.list
-        let person = P256.Signing.PrivateKey()
+        let person = try SyncSigningKey()
         let logins = ["a", "b"].map { id in
             Account(serverId: id, origin: "https://\(id).example.org", serverUserId: id,
                     accessToken: "synthetic", refreshToken: nil, epoch: UUID())
         }
         list["servers"] = logins.map { login -> SyncJSON in
-            let account: SyncJSON = ["account_id": login.serverId, "person_key": person.rawRepresentation.syncEncoded,
-                                     "person_public_key": person.publicKey.x963Representation.syncEncoded]
+            let account: SyncJSON = ["account_id": login.serverId, "person_key": person.seed.syncEncoded,
+                                     "person_public_key": person.commitment.syncEncoded]
             return ["server_id": login.serverId, "accounts": [account], "addresses": [["url": login.origin]]]
         }
         try state.adopt(list, remote: nil)
@@ -131,13 +118,15 @@ final class SyncSetupTests: XCTestCase {
         let restored = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
         let store = SyncStore(vault: restored, persist: { _ in })
         XCTAssertFalse(store.enabled)
-        XCTAssertTrue(store.hasAutomaticRestoration)
         XCTAssertEqual(store.restoringAccounts.map(\.id), ["a/a", "b/b"])
         XCTAssertTrue(store.connectedRestorations.isEmpty)
         state.sessionEpochs = ["a/a": try XCTUnwrap(logins[0].epoch), "b/b": try XCTUnwrap(logins[1].epoch)]
         state.restoration?["a/a"] = .init(join: SyncMerge.earliest, status: .connected)
         try store.save(state)
-        XCTAssertTrue(store.connectedRestorations.isEmpty, "B still has an introduction in flight")
+        XCTAssertEqual(store.connectedRestorations.map(\.id), ["a/a"])
+        XCTAssertEqual(store.firstRestoredLogin(store.connectedRestorations, saved: logins) { $0.serverId }?.id,
+                       logins[0].id, "Another server is still connecting")
+        XCTAssertEqual(store.vault?.restoration?["b/b"]?.status, .pending)
         state.restoration?["b/b"] = .init(join: SyncMerge.earliest, status: .connected)
         try store.save(state)
         let first = store.firstRestoredLogin(store.connectedRestorations, saved: Array(logins.reversed())) { $0.serverId }
@@ -146,6 +135,115 @@ final class SyncSetupTests: XCTestCase {
         try store.save(state)
         let fallback = store.firstRestoredLogin(store.connectedRestorations, saved: logins) { $0.serverId }
         XCTAssertEqual(fallback?.id, logins[1].id)
+        try store.reconcileRestoreSignIns([logins[0]]) { $0.serverId }
+        XCTAssertTrue(store.connectedRestorations.isEmpty, "The only ready login was removed")
+    }
+
+    @MainActor
+    func testDirectLoginCanApprovePendingDeviceButCannotMarkItReady() throws {
+        var state = try hosted()
+        var list = try state.list
+        let url = "https://cabin.example.org"
+        list["servers"] = [["server_id": "s", "accounts": [["account_id": "admin"]],
+                            "addresses": [["url": url]]] as SyncJSON]
+        try state.adopt(list, remote: state.remote)
+        state.restoration = ["s/admin": .init(join: SyncMerge.earliest, status: .approval)]
+        state.keys["s/admin"] = try SyncDeviceKey()
+        let store = SyncStore(vault: state, persist: { _ in })
+        let member = try XCTUnwrap(store.accounts.first)
+        let direct = Account(serverId: "cabin", origin: url, serverUserId: "admin", accessToken: "test",
+                             refreshToken: nil, epoch: UUID())
+        try store.beginRestoreSignIn(member, address: url, saved: [])
+        try store.reconcileRestoreSignIns([direct]) { _ in "s" }
+        XCTAssertEqual(store.restoreStatus(for: member), .approval)
+        XCTAssertEqual(store.vault?.sessionEpochs?[member.id], direct.epoch)
+        XCTAssertTrue(store.connectedRestorations.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(store.restoreStatus(for: member)).canRetry)
+        XCTAssertFalse(SyncRestoreResult.status(for: SyncFailure.approvalDenied).canRetry)
+        XCTAssertFalse(SyncRestoreResult.status(for: SyncFailure.serverKeyChanged).canRetry)
+    }
+
+    @MainActor
+    func testImportOnlyPromptsForAffectedLoginsAndComparesTheirSession() throws {
+        let url = "https://home.example.org"
+        let member = try SyncAccount(server: ["server_id": "home", "name": "Home", "addresses": [["url": url]]],
+                                    account: ["account_id": "sam"])
+        var local = Account(serverId: "a", origin: url, serverUserId: "jamie", username: "Jamie",
+                            accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        let separate = Account(serverId: "b", origin: "https://away.example.org", serverUserId: "sam",
+                               accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        func review(_ saved: [Account]) -> SyncImportReview? {
+            SyncImportReview(members: [member], offline: [], hasLocalData: false, saved: saved) { _ in nil }
+        }
+        XCTAssertNil(review([separate]))
+        let initial = try XCTUnwrap(review([separate, local]))
+        XCTAssertEqual(initial.local.map(\.username), ["Jamie"])
+        XCTAssertEqual(initial.incoming.map(\.username), ["sam"])
+        XCTAssertFalse(initial.combinesLists)
+        local.epoch = UUID()
+        XCTAssertNotEqual(initial, review([separate, local]))
+    }
+
+    @MainActor
+    func testUnattendedImportCannotPublishLocalAccounts() async throws {
+        var state = try SyncVault.fresh()
+        var local = try state.list
+        local["servers"] = [["server_id": "home", "accounts": [["account_id": "family"]],
+                             "addresses": [["url": "https://home.example.org"]]] as SyncJSON]
+        try state.adopt(local, remote: nil)
+        let store = SyncStore(vault: state, persist: { _ in XCTFail("No local changes before review") })
+        let remote = try SyncVault.fresh().list
+        do {
+            _ = try await store.reviewedImport(local: local, remote: remote)
+            XCTFail("A merge requires the person's review")
+        } catch SyncFailure.changed {}
+        XCTAssertNil(store.vault?.remote)
+        XCTAssertEqual(store.accounts.map(\.id), ["home/family"])
+
+        let prompt = SyncImportPrompt()
+        let shown = expectation(description: "The device presents the local list for review")
+        withObservationTracking {
+            _ = prompt.review
+        } onChange: {
+            shown.fulfill()
+        }
+        let review = Task {
+            try await SyncImportPrompt.$current.withValue(prompt) {
+                try await store.reviewedImport(local: local, remote: remote)
+            }
+        }
+        await fulfillment(of: [shown], timeout: 3)
+        XCTAssertEqual(prompt.review?.local.map(\.username), ["family"])
+        review.cancel()
+        do {
+            _ = try await review.value
+            XCTFail("A dismissed review must not publish changes")
+        } catch is CancellationError {}
+        XCTAssertNil(prompt.review)
+        XCTAssertNil(store.vault?.remote)
+    }
+
+    @MainActor
+    func testRestoreQueuedBehindAnotherOperationExpiresWithTheDevice() async throws {
+        var state = try hosted()
+        var list = try state.list
+        list["servers"] = [["server_id": "home", "accounts": [["account_id": "me"]],
+                            "addresses": [["url": "https://home.example.org"]]] as SyncJSON]
+        try state.adopt(list, remote: state.remote)
+        state.restoration = ["home/me": .init(join: SyncMerge.earliest, status: .pending)]
+        let store = SyncStore(vault: state, persist: { _ in })
+        store.busy = true
+        store.resumeIntroductions()
+        let queued = try XCTUnwrap(store.activeRestore)
+        // A replaced record can contain an identical membership. The old
+        // queue must not sign in to it with the previous device's approval.
+        state.id = try Data.syncRandom(16).syncEncoded
+        try store.save(state)
+        XCTAssertTrue(queued.isCancelled)
+        store.busy = false
+        await queued.value
+        XCTAssertNil(store.activeRestore)
+        XCTAssertEqual(store.vault?.restoration?["home/me"]?.status, .pending)
     }
 
     @MainActor
@@ -175,7 +273,7 @@ final class SyncSetupTests: XCTestCase {
     private func hosted() throws -> SyncVault {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
-            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            token: .syncRandom(), wrappingKey: .syncRandom(64),
             listKey: .syncRandom(), epoch: 1, version: 4, appSecret: .syncRandom())
         var list = try state.list
         list["devices"] = [try remote.device(state.id)]
@@ -202,6 +300,73 @@ final class SyncSetupTests: XCTestCase {
         XCTAssertNotNil(store.vault?.tvPendingReaders?[owner.id])
     }
 
+    func testServerCodeAcceptsTheWebCopyAndReviewsTheExactDestination() throws {
+        let raw = Data(repeating: 5, count: 32).syncEncoded
+        let base = "https://home.example.org:9443/media"
+        let setup = ServerCodeSource.setup("")
+        let manual = try setup.read(" " + raw + "\n", address: "home.example.org:9443/media/")
+        XCTAssertEqual(manual.address, base)
+        XCTAssertEqual(manual.code, raw)
+        let link = "silo://join#v1." + Data(base.utf8).syncEncoded + "." + raw
+        XCTAssertEqual(try setup.read(link, address: ""), manual)
+        XCTAssertThrowsError(try setup.read(raw, address: ""))
+        XCTAssertThrowsError(try setup.read("short", address: base))
+        XCTAssertThrowsError(try setup.read(raw, address: base + "?redirect=other"))
+        XCTAssertThrowsError(try setup.read(SyncRelay.prefix + "test", address: base)) {
+            XCTAssertEqual($0 as? SyncFailure, .accessCodeInSignIn)
+        }
+        let fixed = ServerCodeSource(address: base, server: "home", account: nil)
+        XCTAssertEqual(try fixed.read(raw, address: base), manual)
+        let other = "silo://join#v1." + Data("https://other.example.org".utf8).syncEncoded + "." + raw
+        XCTAssertThrowsError(try fixed.read(other, address: base)) {
+            XCTAssertEqual($0 as? SyncFailure, .codeServerMismatch)
+        }
+    }
+
+    @MainActor
+    func testServerCodeOpensOnlyItsOwnLocalSessionWhileThePersonKeyNeedsReview() throws {
+        var vault = try SyncVault.fresh()
+        var list = try vault.list
+        let address = "https://home.example.org"
+        let row: SyncJSON = ["server_id": "home", "sign_in": "key", "addresses": [["url": address]],
+                             "accounts": [["account_id": "sam", "added_at": "first"]]]
+        list["servers"] = [row]
+        vault.listBytes = try list.syncData
+        let epoch = UUID()
+        vault.sessionEpochs = ["home/sam": epoch]
+        vault.requireKeyCheck("home/sam", join: "first")
+        let store = SyncStore(vault: vault, persist: { _ in XCTFail("A receipt must not change Sync authority") })
+        let member = try XCTUnwrap(store.accounts.first)
+        var local = Account(serverId: "local", origin: address, serverUserId: "sam", accessToken: "sample",
+                            refreshToken: nil, epoch: epoch)
+        let receipt = try ServerCodeReceipt(member: member, epoch: epoch, saved: [local]) { _ in "home" }
+        XCTAssertTrue(receipt.matches(local, server: "home"))
+        XCTAssertFalse(receipt.matches(local, server: "replacement"))
+        XCTAssertNil(store.restoredLogin(member, saved: [local]) { _ in "home" })
+        local.epoch = UUID()
+        XCTAssertFalse(receipt.matches(local, server: "home"))
+        XCTAssertThrowsError(try ServerCodeReceipt(member: member, epoch: epoch, saved: [local]) { _ in "home" })
+        local.epoch = epoch
+        local.tvOwner = TVAccountOwnership(pairing: "tv", server: "home", account: "sam", join: "first")
+        XCTAssertFalse(receipt.matches(local, server: "home"))
+        XCTAssertThrowsError(try ServerCodeReceipt(member: member, epoch: epoch, saved: [local]) { _ in "home" })
+    }
+
+    func testOnlyAppCodeRedemptionDistinguishesAnExpiredCodeFromAKeyRetry() throws {
+        let redeem = "/api/v2/auth/app-codes/redeem"
+        func failure(_ status: Int, _ type: String, _ field: String, on path: String) throws -> SyncFailure {
+            let problem: SyncJSON = ["type": "/problems/" + type, "title": "Test", "status": status, "detail": "",
+                                     "errors": [["location": "body.message.payload", "code": field, "detail": ""]]]
+            return SyncTransport.serverFailure(path: path, status: status, bytes: try problem.syncData)
+        }
+        XCTAssertEqual(try failure(404, "app_code_invalid", "", on: redeem), .codeInvalid)
+        XCTAssertEqual(try failure(409, "capability_disabled", "", on: redeem), .codeUnavailable)
+        XCTAssertEqual(try failure(409, "conflict", "duplicate", on: redeem), .codeNameTaken)
+        XCTAssertEqual(try failure(409, "conflict", "key_enrolled", on: redeem), .codeKeyConflict)
+        XCTAssertEqual(try failure(409, "conflict", "other", on: redeem), .server(409))
+        XCTAssertEqual(try failure(409, "conflict", "key_enrolled", on: "/api/v2/auth/keys/enroll"), .server(409))
+    }
+
     func testManualAppCodePreservesLongAddressWithoutCreatingAJoinLink() throws {
         let base = "https://media.example.org/" + String(repeating: "a", count: 210)
         let code = try Data.syncRandom().syncEncoded
@@ -221,12 +386,12 @@ final class SyncSetupTests: XCTestCase {
         let tokenHash = try Data.syncRandom().syncHash.syncEncoded
         let challenge = try Data.syncRandom().syncEncoded
         let proof = try saved.proof(challenge: challenge, tokenHash: tokenHash)
-        let key = try SyncCrypto.appKey(saved.secret).publicKey
-        let message = Data("silo-sync-v1.open.\(challenge).\(remote.record.syncEncoded).\(tokenHash)".utf8)
-        let signature = try P256.Signing.ECDSASignature(rawRepresentation: proof.syncBytes("sig", 64))
-        XCTAssertTrue(key.isValidSignature(signature, for: message))
-        XCTAssertFalse(key.isValidSignature(signature, for: message + Data([1])))
-        XCTAssertEqual(try proof.syncString("kid"), key.x963Representation.syncHash.prefix(16).syncEncoded)
+        let key = try SyncCrypto.appKey(saved.secret).commitment
+        let message = Data("silo-sync-v2.open.\(challenge).\(remote.record.syncEncoded).\(tokenHash)".utf8)
+        let signature = try proof.syncBytes("sig", 3732)
+        XCTAssertTrue(SyncSigningKey.verify(signature, for: message, commitment: key))
+        XCTAssertFalse(SyncSigningKey.verify(signature, for: message + Data([1]), commitment: key))
+        XCTAssertEqual(try proof.syncString("kid"), key.syncHash.prefix(16).syncEncoded)
         XCTAssertThrowsError(try SyncPlatformTransfer.Item("silo-recovery-v1." + saved.text))
         XCTAssertThrowsError(try SyncPlatformTransfer.Item(saved.text + ".suffix"))
         var official = remote
@@ -237,12 +402,12 @@ final class SyncSetupTests: XCTestCase {
     @MainActor
     func testIncompleteRestorationSurvivesRestartAndNeverMovesToALaterJoin() throws {
         var state = try hosted()
-        let person = P256.Signing.PrivateKey()
+        let person = try SyncSigningKey()
         var list = try state.list
         let time = "2026-01-02T03:04:05.000Z"
         let rows: [SyncJSON] = [
-            ["account_id": "a", "added_at": time, "person_key": person.rawRepresentation.syncEncoded,
-             "person_public_key": person.publicKey.x963Representation.syncEncoded],
+            ["account_id": "a", "added_at": time, "person_key": person.seed.syncEncoded,
+             "person_public_key": person.commitment.syncEncoded],
             ["account_id": "b", "added_at": time],
             ["account_id": "c", "added_at": time]
         ]
@@ -265,11 +430,8 @@ final class SyncSetupTests: XCTestCase {
         try restarted.adopt(list, remote: restarted.remote)
         let store = SyncStore(vault: restarted, persist: { _ in })
         XCTAssertEqual(store.restoringAccounts.map(\.id), ["s/b"])
-        let same = Account(serverId: "local", origin: "https://example.org", serverUserId: "a",
-                           username: "Sam", accessToken: "sample", refreshToken: nil, epoch: UUID())
-        var separate = same
-        separate.serverUserId = "another"
-        XCTAssertEqual(store.availableLogins([same, separate]).map(\.serverUserId), ["another"])
+        let renewed = try XCTUnwrap(store.accounts.first { $0.id == "s/a" })
+        XCTAssertNil(store.restoreStatus(for: renewed), "A new membership must not inherit the earlier pending request")
     }
 
     @MainActor
@@ -378,6 +540,52 @@ final class SyncSetupTests: XCTestCase {
         XCTAssertEqual(inboxes.slots.first?.removed.first?.account, "a")
     }
     #endif
+
+    @MainActor
+    func testRecoveryDraftCannotMoveBetweenServicesOrDeviceRegistrations() async throws {
+        let previous = try hosted()
+        let old = try XCTUnwrap(previous.remote)
+        let store = SyncStore(vault: previous, persist: { _ in })
+        let draft = try store.prepareRecovery(password: "")
+        store.recordRequest = { _, _, _, _ in XCTFail("A different registration cannot accept the kit"); return [:] }
+        for serviceChanged in [false, true] {
+            var next = previous
+            next.remote = try SyncVault.Remote(store: serviceChanged ? "https://other.example.org" : old.store,
+                record: old.record, token: serviceChanged ? old.token : .syncRandom(), wrappingKey: old.wrappingKey,
+                listKey: old.listKey, epoch: old.epoch, version: old.version)
+            try store.save(next)
+            do {
+                try await store.changeKit(draft, password: "", replacing: nil)
+                XCTFail("Accepted a kit for a different registration")
+            } catch SyncFailure.changed {}
+            XCTAssertNil(store.vault?.pendingRecovery)
+            XCTAssertNil(store.recoveryCode)
+        }
+    }
+
+    @MainActor
+    func testUnsentKitFailureAndCancellationLeaveNoWorkAfterRestart() async throws {
+        let state = try hosted()
+        var saved = Data()
+        let store = SyncStore(vault: state, persist: { saved = try JSONEncoder().encode($0) })
+        store.recordRequest = { _, _, _, _ in XCTFail("Unexpected write"); return [:] }
+        let draft = try store.prepareRecovery(password: "")
+        do {
+            try await store.changeKit(draft, password: "changed", replacing: nil)
+            XCTFail("Accepted a different protection mode")
+        } catch SyncFailure.changed {}
+        XCTAssertNil(try JSONDecoder().decode(SyncVault.self, from: saved).pendingRecovery)
+        let attempt = Task { @MainActor in
+            try await store.changeKit(draft, password: "", replacing: nil)
+        }
+        attempt.cancel()
+        do {
+            try await attempt.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertNil(try JSONDecoder().decode(SyncVault.self, from: saved).pendingRecovery)
+        XCTAssertNil(store.recoveryCode)
+    }
 
     @MainActor
     func testLostRecoveryResponseIsCheckedAgainstTheAcceptedIDAfterRestart() async throws {

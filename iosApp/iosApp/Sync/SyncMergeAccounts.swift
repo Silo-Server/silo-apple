@@ -2,7 +2,7 @@ import Foundation
 
 extension SyncMerge {
     static func personID(_ row: Row) -> String? {
-        guard let bytes = try? row.syncBytes("person_public_key", 65) else { return nil }
+        guard let bytes = try? row.syncBytes("person_public_key", 32) else { return nil }
         return bytes.syncHash.prefix(16).syncEncoded
     }
 

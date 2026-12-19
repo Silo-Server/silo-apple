@@ -1,5 +1,4 @@
 #if os(iOS) && DEBUG && targetEnvironment(simulator)
-import CryptoKit
 import XCTest
 @testable import Silo
 
@@ -19,8 +18,9 @@ final class SyncActivationTests: XCTestCase {
             let store = SyncStore(vault: try .fresh(), persist: { saved = $0 })
             var requests = [String]()
             let record = try Data.syncRandom(16).syncEncoded
+            let challenge = try Data.syncRandom().syncEncoded
             do {
-                try await store.enable(at: SyncServices.selected.store, post: { _, path, _ in
+                try await store.enable(at: SyncServices.selected.store, post: { _, path, body in
                     requests.append(path)
                     if path == pause {
                         try await store.edit(offline: true) { list, _ in
@@ -29,8 +29,14 @@ final class SyncActivationTests: XCTestCase {
                         }
                     }
                     if path == "/v1/records/options" {
-                        return ["record_id": record, "challenge": try Data.syncRandom().syncEncoded]
+                        return ["record_id": record, "challenge": challenge]
                     }
+                    let opener = try XCTUnwrap(body["opener"] as? SyncJSON)
+                    let proof = try XCTUnwrap(opener["app_key"] as? SyncJSON)
+                    let commitment = try proof.syncBytes("public_key", 32)
+                    let input = Data("silo-sync-v2.opener.\(challenge).\(record)".utf8)
+                    XCTAssertEqual(try opener.syncBytes("id"), commitment.syncHash.prefix(16))
+                    XCTAssertTrue(try SyncSigningKey.verify(proof.syncBytes("sig"), for: input, commitment: commitment))
                     return ["record_id": record, "version": 1, "key_epoch": 1]
                 })
                 XCTFail("Activation must not replace a newer local list")
@@ -49,14 +55,14 @@ final class SyncActivationTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SILO_SYNC_DEV_E2E"] == "1")
         var state = try SyncVault.fresh()
         let device = try SyncDeviceKey()
-        let person = P256.Signing.PrivateKey()
+        let person = try SyncSigningKey()
         let server = UUID().uuidString.lowercased()
         let account = UUID().uuidString.lowercased()
         let scope = server + "/" + account
         let fields: SyncJSON = [
             "account_id": account, "name": "Sample owner", "role": "admin",
-            "person_key": person.rawRepresentation.syncEncoded,
-            "person_public_key": person.publicKey.x963Representation.syncEncoded,
+            "person_key": person.seed.syncEncoded,
+            "person_public_key": person.commitment.syncEncoded,
             "account_created_at": "2026-11-08T02:03:04.000000Z"
         ]
         let patch: SyncJSON = [
@@ -82,7 +88,7 @@ final class SyncActivationTests: XCTestCase {
             XCTAssertEqual(review.add.map(\.id), [scope])
             XCTAssertFalse(review.canRemove)
             XCTAssertEqual(store.accounts.map(\.id), [scope])
-            XCTAssertTrue(store.accounts.first?.person == person.rawRepresentation)
+            XCTAssertTrue(store.accounts.first?.person == person.seed)
             let keys = try XCTUnwrap(store.devices.first).syncObjects("keys")
             XCTAssertEqual(try keys.first?.syncString("kid"), try patch.syncString("kid"))
         } catch {

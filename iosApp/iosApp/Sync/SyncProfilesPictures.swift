@@ -10,6 +10,17 @@ extension SyncProfilesAPI {
         return url
     }
 
+    /// Only show an upload from the local ID in this review. Its short
+    /// lived URL never goes into the encrypted list or shared settings.
+    func primaryAvatar(_ draft: SyncProfiles) async -> String? {
+        guard let primary = draft.primary, primary.mergeText("picture").hasPrefix("sha256:"),
+              let rows = try? await transport.request("GET", "/api/v2/profiles", headers: headers),
+              let row = rows.mergeRows("items").first(where: {
+                  $0.localID == primary.localID && $0["avatar_source"] as? String == "upload"
+              }) else { return nil }
+        return try? avatarURL(row).absoluteString
+    }
+
     /// An avatar URL can be a signed CDN URL. Never forward the account session.
     func picture(_ row: SyncJSON) async throws -> Data {
         let url = try avatarURL(row)

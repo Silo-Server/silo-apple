@@ -120,7 +120,7 @@ final class SyncServerRouteTests: XCTestCase {
             _ = try await SyncSignIn.request(plain, server: "server", purpose: "redeem", person: nil,
                                              device: SyncDeviceKey(), code: first.syncEncoded)
             XCTFail("Sent the redemption code over HTTP")
-        } catch { XCTAssertEqual(error as? SyncFailure, .identity) }
+        } catch { XCTAssertEqual(error as? SyncFailure, .codeTrust) }
     }
 
     func testDiscoverySkipsAnUnauthenticatedEnrollmentTransport() async throws {
@@ -171,12 +171,20 @@ final class SyncServerRouteTests: XCTestCase {
     func testSyncResponseLimitAppliesBeforeSuccessAndErrorParsing() async throws {
         let stub = StubURLProtocol.Handler()
         let request = URLRequest(url: try XCTUnwrap(URL(string: base)))
-        let limit = SyncTransport.responseLimit
-        stub.expect(StubURLProtocol.path("/media")) { _ in .init(status: 200, body: Data(count: limit)) }
         let session = stub.makeSession()
         defer { session.invalidateAndCancel() }
-        let (data, _) = try await SyncTransport.receive(request, on: session)
-        XCTAssertEqual(data.count, limit)
+        for limit in [SyncTransport.responseLimit, SyncTransport.storeResponseLimit] {
+            stub.expect(StubURLProtocol.path("/media")) { _ in .init(status: 200, body: Data(count: limit)) }
+            let (data, _) = try await SyncTransport.receive(request, on: session, limit: limit)
+            XCTAssertEqual(data.count, limit)
+            for status in [200, 403] {
+                stub.expect(StubURLProtocol.path("/media")) { _ in .init(status: status, body: Data(count: limit + 1)) }
+                do {
+                    _ = try await SyncTransport.receive(request, on: session, limit: limit)
+                    XCTFail("Accepted an oversized response")
+                } catch { XCTAssertEqual(error as? SyncFailure, .tooLarge) }
+            }
+        }
         var upload = request
         upload.httpMethod = "POST"
         let configuration = SyncTransport.configuration
@@ -184,12 +192,8 @@ final class SyncServerRouteTests: XCTestCase {
         stub.expect(StubURLProtocol.path("/media")) { _ in .json("{}") }
         let (result, _) = try await SyncTransport.upload(upload, payload: Data([1]), configuration: configuration)
         XCTAssertEqual(result, Data("{}".utf8))
+        let limit = SyncTransport.storeResponseLimit
         for status in [200, 403] {
-            stub.expect(StubURLProtocol.path("/media")) { _ in .init(status: status, body: Data(count: limit + 1)) }
-            do {
-                _ = try await SyncTransport.receive(request, on: session)
-                XCTFail("Accepted an oversized response")
-            } catch { XCTAssertEqual(error as? SyncFailure, .tooLarge) }
             stub.expect(StubURLProtocol.path("/media")) { _ in .init(status: status, body: Data(count: limit + 1)) }
             do {
                 _ = try await SyncTransport.upload(upload, payload: Data([1]), configuration: configuration)

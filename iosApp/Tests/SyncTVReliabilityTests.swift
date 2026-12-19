@@ -55,6 +55,29 @@ final class SyncTVReliabilityTests: XCTestCase {
         XCTAssertEqual(output.sent.count, 9)
     }
 
+    @MainActor
+    func testRelayIgnoresUnauthenticatedAndStaleFramesButRejectsSequenceGap() async throws {
+        // silo-sync vectors/v2/pairing-frames.json, “a sender drops a frame with seq 0”.
+        let key = "PpIAOMGEmbNuds62KWVKjAWmq3X46-Ps95gIyYP4Oxw"
+        let id = "OheCrSGXshurMXhW9ZLo9Q"
+        let stale = "AAAAAAAAAACbAih522DW1JMUw_pRmUTZ7v8m-2WOjlvIzIupIBNZSO8gkLgp2lEZVJY6OJ0l9xBig1CA155O4v3cjX0liNzK59EQerRfLyoRRLK89G2tVGECtXmHXWqQsqn29y-FJYS8JYiTDGzguC6_CKLXJAkgzALzp-0PwnvHWy2FqkE9Pg"
+        let codec = try SyncFrame(key: Data(syncEncoded: key), salt: Data(syncEncoded: id), label: "r2s")
+        let body: SyncJSON = ["type": "hello", "v": 2, "ack": 0]
+        let frames = try [stale, Data(count: 9).syncEncoded, codec.seal(body, number: 1).syncEncoded,
+                          codec.seal(body, number: 3).syncEncoded]
+        let relay = try SyncRelay(scanned: SyncRelay.prefix + id + "." + key + ".") { _, headers in
+            guard headers["Pair-After"] == "0" else { throw SyncFailure.pairExpired }
+            return ["frames": frames.enumerated().map { ["position": $0.offset + 1, "frame": $0.element] as SyncJSON }]
+        }
+        _ = try await relay.next("hello")
+        XCTAssertEqual(relay.received, 1)
+        do {
+            _ = try await relay.next()
+            XCTFail("The relay skipped the second frame")
+        } catch SyncFailure.malformed {}
+        XCTAssertEqual(relay.received, 1)
+    }
+
     func testAmbiguousOffersRetireWithoutHidingTheNextInvitation() throws {
         var reader = try slot()
         let keys = Array(reader.secrets.keys)
@@ -118,6 +141,29 @@ final class SyncTVReliabilityTests: XCTestCase {
         XCTAssertNil(saved.secrets[hashes[2]])
         XCTAssertEqual(saved.offers.map(\.id), [hashes[0]])
         XCTAssertLessThanOrEqual(try saved.noteBody.syncData.count, 1983)
+    }
+
+    func testRefreshAtRetirementLimitPreservesDelayedInvitation() throws {
+        var reader = try slot()
+        let now = try SyncTVSlot.parseTime(issued)
+        let delayed = try Data.syncRandom()
+        let fingerprint = delayed.syncHash.syncEncoded
+        reader.retired = [fingerprint: .init(secret: delayed, until: now.addingTimeInterval(60))]
+        for _ in 1..<64 {
+            let secret = try Data.syncRandom()
+            reader.retired?[secret.syncHash.syncEncoded] = .init(secret: secret, until: now.addingTimeInterval(120))
+        }
+        let active = try XCTUnwrap(reader.secrets.keys.first)
+        let refresh: SyncJSON = ["type": "refreshFingerprints", "issuedAt": issued, "expiresAt": expiry,
+                                 "fingerprints": [active]]
+        let frame = SyncFrame(key: reader.key, salt: reader.inbox, label: "entry", inbox: true)
+        try reader.consume([["position": 1, "entry": frame.seal(refresh, number: 1).syncEncoded]], now: now)
+        XCTAssertNotNil(reader.secrets[active])
+        XCTAssertEqual(reader.retired?.count, 64)
+        let invite = offer(fingerprint, account: "a")
+        try reader.consume([["position": 2, "entry": frame.seal(invite, number: 2).syncEncoded]], now: now)
+        XCTAssertEqual(reader.offers.map(\.id), [fingerprint])
+        XCTAssertEqual(reader.retired?[fingerprint]?.secret, delayed)
     }
 
     func testReaderClosureRetainsLogoutAcrossRestart() throws {
@@ -200,7 +246,7 @@ final class SyncTVReliabilityTests: XCTestCase {
     @MainActor func testPersonalRetryTracksOnlyActionableJobsForCurrentRecord() async throws {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://store.example", record: .syncRandom(16), token: .syncRandom(),
-                                          wrappingKey: .syncRandom(), listKey: .syncRandom(), epoch: 1, version: 1)
+                                          wrappingKey: .syncRandom(64), listKey: .syncRandom(), epoch: 1, version: 1)
         state.remote = remote
         let store = SyncStore(vault: state, persist: { _ in })
         XCTAssertTrue(store.shouldReadOnOpen)
@@ -242,7 +288,7 @@ final class SyncTVReliabilityTests: XCTestCase {
         let old = try codec.seal(stale, number: 8)
         var state = try SyncVault.fresh()
         state.remote = try SyncVault.Remote(store: "https://store.example", record: .syncRandom(16), token: .syncRandom(),
-                                            wrappingKey: .syncRandom(), listKey: .syncRandom(), epoch: 1, version: 1)
+                                            wrappingKey: .syncRandom(64), listKey: .syncRandom(), epoch: 1, version: 1)
         var list = try state.list
         let server: SyncJSON = ["server_id": "deployment", "addresses": [["url": "https://second.example"]],
                                 "accounts": [["account_id": "a", "added_at": issued]]]

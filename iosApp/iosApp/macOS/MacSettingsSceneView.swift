@@ -258,9 +258,9 @@ struct MacSettingsSceneView: View {
                     Button(.siloSyncAccounts) { showsSync = true }
                 } else {
                     if SyncSettings.canCreate(at: SyncServices.selected.store) {
-                        Button(.siloSyncEnable) { showsSyncEnroll = true }
+                        Button(.siloSyncTurnOnSync) { showsSyncEnroll = true }
                     }
-                    Button(.siloSyncSignIn) { showsSyncRestore = true }
+                    Button(.siloSyncSignInWithSync) { showsSyncRestore = true }
                 }
             } header: {
                 Text(.siloSyncTitle)
@@ -300,8 +300,7 @@ struct MacSettingsSceneView: View {
     }
 
     private var syncStatusValue: LocalizedStringResource {
-        if !syncStore.attention.isEmpty { return .siloSyncAttention }
-        return syncStore.enabled ? .settingsOn : .settingsOff
+        syncStore.settingsStatus
     }
 
     private var aboutPane: some View {

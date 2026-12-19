@@ -157,7 +157,7 @@ final class SyncProfilesTests: XCTestCase {
         var changed = held
         changed["items"] = rows
         var draft = try SyncProfiles(account: account, list: initial, held: changed, excluded: ["local"], review: true)
-        try draft.fold(accept: false)
+        try draft.fold(accept: true)
         XCTAssertEqual(draft.items[0]["settings"] as? [String: String], ["quality": "5", "local": "1", "reset": ""])
         draft.newPIN[kids] = "١٢٣٤"
         XCTAssertThrowsError(try draft.prepareChoice())

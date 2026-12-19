@@ -165,7 +165,7 @@ struct TVChangeAccountView: View {
             }
             Button(.commonDone, role: .cancel) {}
         } message: { alert in
-            Text(alert == .ended ? LocalizedStringResource.siloSyncTvInviteRetry : .siloSyncError)
+            Text(alert == .ended ? LocalizedStringResource.siloSyncTvInviteRetry : .siloSyncTvInvitationsUnavailable)
         }
         .onChange(of: model.servers) { _, servers in
             // The selected server was removed: show the first one.
@@ -231,6 +231,9 @@ struct TVChangeAccountView: View {
 
     private func invitationRow(_ item: SyncTVInvitationItem) -> some View {
         Button {
+            // Keep the row focusable until the reply actually removes the
+            // invitation, so the adjacent invitation can inherit focus.
+            guard !inboxes.deciding(item.slotID, offer: item.offer) else { return }
             selectedInvitation = item
         } label: {
             railRowLabel(item.offer.label) {
@@ -242,7 +245,6 @@ struct TVChangeAccountView: View {
         }
         .buttonStyle(TVChangeAccountRailRowStyle())
         .focused($railFocus, equals: .offer(item.id))
-        .disabled(inboxes.deciding(item.slotID, offer: item.offer))
     }
 
     private var syncPairingRow: some View {
