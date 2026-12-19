@@ -63,16 +63,59 @@ enum OnboardingIntroductionError: LocalizedError, Equatable {
     }
 }
 
-/// The compact introduction: the welcome, the quality limit and subtitle
-/// mode prefilled with the profile's values, and the optional actions, on
-/// one sheet. Start watching saves; Skip saves nothing.
+/// The introduction's steps, in the order the maintainer set (C2,
+/// "Three-step introduction"): playback settings, then bringing watch
+/// history, then picking favorites.
+enum OnboardingIntroStep: String, CaseIterable, Equatable {
+    case playback
+    case watchHistory = "watch_history"
+    case favorites
+
+    /// The task the step answers, or dismisses on Not now.
+    var taskID: String {
+        switch self {
+        case .playback: OnboardingTaskID.playbackPreferences
+        case .watchHistory: OnboardingTaskID.watchHistory
+        case .favorites: OnboardingTaskID.favorites
+        }
+    }
+
+    /// The steps this app can run. A step the server offers that isn't
+    /// here is left out, like one the server doesn't offer.
+    static let supported: Set<Self> = [.playback, .favorites]
+
+    /// The steps a compact flow's sheet offers, in step order: playback
+    /// when it carries a setting this app knows, then each action.
+    static func offered(settings: [OnboardingSettingSpec], actions: [OnboardingSheetAction],
+                        supported: Set<Self> = supported) -> [Self] {
+        let keys = Set(settings.map(\.key))
+        let ids = Set(actions.map(\.id))
+        return allCases.filter { step in
+            guard supported.contains(step) else { return false }
+            if step == .playback {
+                return keys.contains(OnboardingIntroductionModel.qualityKey)
+                    || keys.contains(OnboardingIntroductionModel.subtitleKey)
+            }
+            return ids.contains(step.rawValue)
+        }
+    }
+}
+
+/// The compact introduction: a welcome, then up to three steps (playback
+/// settings, Bring your watch history, Pick favorites), each left out when
+/// the server doesn't offer it. Every step has Not now, which dismisses
+/// its task and moves on, and Start watching, which ends the introduction
+/// keeping what was saved. Closing the sheet is Skip.
 ///
-/// Start watching follows the order the server documents, so a failure at
-/// any step can be recovered: with nothing to save it writes progress
-/// `completed` and then answers `playback_preferences` as a best effort.
-/// With something to save it defers `playback_preferences`, writes progress
-/// `completed`, writes the settings, and answers the task. A deferred task
-/// brings the Finish setting up card back on Home if a later step fails.
+/// Start watching on the playback step saves its choices in the order the
+/// server documents, so a failure at any point can be recovered: with
+/// nothing to save it writes progress `completed` and then answers
+/// `playback_preferences` as a best effort. With something to save it
+/// defers `playback_preferences`, writes progress `completed`, writes the
+/// settings, and answers the task. A deferred task brings the Finish
+/// setting up card back on Home if a later write fails. Next saves the
+/// same way without the progress write, which comes when the
+/// introduction ends.
 ///
 /// Progress goes first so a stale revision saves nothing: a 412 or 409, or
 /// a state found finished after a lost write, ends the sheet without
@@ -85,7 +128,7 @@ final class OnboardingIntroductionModel {
         case loading
         case ready
         case failed
-        /// Start watching or Skip went through.
+        /// The introduction ended: Start watching, the last step, or Skip.
         case finished
         /// Another device finished or skipped meanwhile; nothing was saved.
         case finishedElsewhere
@@ -100,7 +143,9 @@ final class OnboardingIntroductionModel {
     private(set) var subtitleSpec: OnboardingSettingSpec?
     var quality = "auto"
     var subtitleMode = "auto"
-    private(set) var offersFavorites = false
+    /// The steps to walk, in order. Empty leaves just the welcome.
+    private(set) var steps: [OnboardingIntroStep] = []
+    private(set) var stepIndex = 0
     private(set) var welcomeMessage = ""
     private(set) var requireAck = false
     private(set) var isSaving = false
@@ -113,6 +158,7 @@ final class OnboardingIntroductionModel {
     private let marksShown: Bool
     /// The server keeps onboarding tasks (`tasks` capability).
     private let tasks: Bool
+    private let supportedSteps: Set<OnboardingIntroStep>
     private let activeProfileId: @MainActor () -> String?
     private var session: APIv2OnboardingSession?
     private var profileId: String?
@@ -123,16 +169,27 @@ final class OnboardingIntroductionModel {
     private var progressSaved = false
 
     init(api: any OnboardingV2API = SiloAPI.shared, marksShown: Bool, tasks: Bool,
+         supportedSteps: Set<OnboardingIntroStep> = OnboardingIntroStep.supported,
          activeProfileId: @escaping @MainActor () -> String? = { AuthService.shared.profileId }) {
         self.api = api
         self.marksShown = marksShown
         self.tasks = tasks
+        self.supportedSteps = supportedSteps
         self.activeProfileId = activeProfileId
     }
 
     var anyDeviceOverride: Bool {
         qualitySpec?.deviceOverride == true || subtitleSpec?.deviceOverride == true
     }
+
+    var currentStep: OnboardingIntroStep? {
+        steps.indices.contains(stepIndex) ? steps[stepIndex] : nil
+    }
+
+    /// Not now on the last step ends the introduction, like Start watching.
+    var isLastStep: Bool { stepIndex >= steps.count - 1 }
+
+    var offersFavorites: Bool { steps.contains(.favorites) }
 
     func load() async {
         phase = .loading
@@ -146,7 +203,9 @@ final class OnboardingIntroductionModel {
             subtitleSpec = specs.first { $0.key == Self.subtitleKey }
             quality = qualitySpec.flatMap { $0.value ?? $0.default } ?? "auto"
             subtitleMode = subtitleSpec.flatMap { $0.value ?? $0.default } ?? "auto"
-            offersFavorites = step.actions?.contains { $0.id == "favorites" } == true
+            steps = OnboardingIntroStep.offered(settings: specs, actions: step.actions ?? [],
+                                                supported: supportedSteps)
+            stepIndex = 0
             welcomeMessage = step.welcomeMessage ?? ""
             requireAck = step.requireAck == true
             profileId = read.auth.profileId
@@ -174,7 +233,7 @@ final class OnboardingIntroductionModel {
         }
     }
 
-    /// What Start watching would change.
+    /// What the playback step would change.
     private var changes: [(key: String, value: String)] {
         var out: [(String, String)] = []
         if let spec = qualitySpec, quality != spec.value || spec.resolved == false { out.append((spec.key, quality)) }
@@ -184,24 +243,41 @@ final class OnboardingIntroductionModel {
         return out
     }
 
+    /// Next on the playback step: saves its choices and answers its task,
+    /// then shows the next step. On the last step it is Start watching.
+    func next() async {
+        guard !isSaving, phase == .ready, currentStep == .playback else { return }
+        if isLastStep {
+            await startWatching()
+            return
+        }
+        isSaving = true
+        saveError = nil
+        defer { isSaving = false }
+        do {
+            try await savePlayback(progressFirst: false)
+            advance()
+        } catch {
+            Self.logger.error("Onboarding playback save failed: \(String(describing: error), privacy: .public)")
+            saveError = AppLanguage.string(.onboardingIntroSaveFailed)
+        }
+    }
+
+    /// Start watching: ends the introduction now. On the playback step it
+    /// saves the choices first; later steps keep what was already saved,
+    /// and steps not reached get no task write.
     @discardableResult
     func startWatching() async -> Bool {
         guard !isSaving, phase == .ready else { return false }
         isSaving = true
         saveError = nil
         defer { isSaving = false }
-        let toSave = changes
         do {
-            if toSave.isEmpty {
-                guard try await finishProgress(skipped: false) else { return true }
-                try? await writeTask(.answered)
+            if currentStep == .playback {
+                try await savePlayback(progressFirst: true)
+                if phase == .finishedElsewhere { return true }
             } else {
-                try await writeTask(.deferred)
                 guard try await finishProgress(skipped: false) else { return true }
-                for change in toSave {
-                    try await writeSetting(key: change.key, value: change.value)
-                }
-                try await writeTask(.answered)
             }
             phase = .finished
             return true
@@ -212,8 +288,88 @@ final class OnboardingIntroductionModel {
         }
     }
 
-    /// Skip saves no choices. Skipping a replay that a TV's deferral brought
-    /// back dismisses that deferral, so the card doesn't return.
+    /// Not now: the step's task becomes `dismissed`, so Getting started can
+    /// still offer it, and the next step shows. On the last step the
+    /// introduction ends as Start watching ends it, without saving the
+    /// step. Returns true when the introduction ended.
+    @discardableResult
+    func notNow() async -> Bool {
+        guard !isSaving, phase == .ready, let step = currentStep else { return false }
+        isSaving = true
+        saveError = nil
+        defer { isSaving = false }
+        do {
+            try await writeTask(step.taskID, .dismissed)
+        } catch {
+            // Getting started still offers the step; moving on matters more.
+            Self.logger.error("Onboarding step dismissal failed: \(String(describing: error), privacy: .public)")
+        }
+        guard isLastStep else {
+            advance()
+            return false
+        }
+        return await endAfterLastStep()
+    }
+
+    /// A step's own screen (Bring your watch history, Pick favorites) did
+    /// its work and recorded the task. Shows the next step, or ends the
+    /// introduction after the last. Returns true when it ended.
+    @discardableResult
+    func stepFinished() async -> Bool {
+        guard !isSaving, phase == .ready, currentStep != nil else { return false }
+        guard isLastStep else {
+            advance()
+            return false
+        }
+        isSaving = true
+        saveError = nil
+        defer { isSaving = false }
+        return await endAfterLastStep()
+    }
+
+    private func endAfterLastStep() async -> Bool {
+        do {
+            guard try await finishProgress(skipped: false) else { return true }
+            phase = .finished
+            return true
+        } catch {
+            Self.logger.error("Onboarding introduction finish failed: \(String(describing: error), privacy: .public)")
+            saveError = AppLanguage.string(.onboardingIntroSaveFailed)
+            return false
+        }
+    }
+
+    private func advance() {
+        saveError = nil
+        stepIndex = min(stepIndex + 1, max(steps.count - 1, 0))
+    }
+
+    /// The playback step's writes. With `progressFirst` (Start watching)
+    /// the progress write follows the deferral; otherwise (Next) it waits
+    /// for the end of the introduction. A stale state sets the phase to
+    /// `.finishedElsewhere` and saves nothing.
+    private func savePlayback(progressFirst: Bool) async throws {
+        let toSave = changes
+        if toSave.isEmpty {
+            if progressFirst {
+                guard try await finishProgress(skipped: false) else { return }
+            }
+            try? await writeTask(OnboardingTaskID.playbackPreferences, .answered)
+            return
+        }
+        try await writeTask(OnboardingTaskID.playbackPreferences, .deferred)
+        if progressFirst {
+            guard try await finishProgress(skipped: false) else { return }
+        }
+        for change in toSave {
+            try await writeSetting(key: change.key, value: change.value)
+        }
+        try await writeTask(OnboardingTaskID.playbackPreferences, .answered)
+    }
+
+    /// Skip (closing the sheet) saves no choices. Skipping a replay that a
+    /// TV's deferral brought back dismisses that deferral, so the card
+    /// doesn't return.
     @discardableResult
     func skip() async -> Bool {
         guard !isSaving, !requireAck, phase == .ready else { return false }
@@ -222,7 +378,7 @@ final class OnboardingIntroductionModel {
         defer { isSaving = false }
         do {
             if isReplay {
-                try? await writeTask(.dismissed)
+                try? await writeTask(OnboardingTaskID.playbackPreferences, .dismissed)
             } else {
                 guard try await finishProgress(skipped: true) else { return true }
             }
@@ -265,10 +421,10 @@ final class OnboardingIntroductionModel {
         return true
     }
 
-    private func writeTask(_ state: OnboardingTaskState) async throws {
+    private func writeTask(_ id: String, _ state: OnboardingTaskState) async throws {
         guard tasks else { return }
         try checkOwner(profileId)
-        try await api.onboardingWriteTask(id: OnboardingTaskID.playbackPreferences, state: state, surface: nil)
+        try await api.onboardingWriteTask(id: id, state: state, surface: nil)
     }
 
     private func writeSetting(key: String, value: String) async throws {
