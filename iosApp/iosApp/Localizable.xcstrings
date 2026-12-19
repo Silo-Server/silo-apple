@@ -1015730,49 +1015730,49 @@
       }
     },
     "signIn.setupCode.continueAs" : {
-      "comment" : "Apple sign-in (iPhone, iPad, Mac), one-tap sign-in with a setup code the person brought from their computer (a scanned code, or the App Clip's setup link). Primary button that signs in with the code. {name}: the account name.",
+      "comment" : "Apple sign-in (iPhone, iPad, Mac), one-tap sign-in with a setup code the person brought from their computer (a scanned code, or the App Clip's setup link). Primary button that signs in with the code. {name}: the account name. Android phone and tablet: the main button on that one-tap sign-in screen.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "المتابعة باسم %1$@"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Продължаване като %1$@"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Continua com a %1$@"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Pokračovat jako %1$@"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Fortsæt som %1$@"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Weiter als %1$@"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Συνέχεια ως %1$@"
           }
         },
         "en" : {
@@ -1015783,236 +1015783,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Continuar como %1$@"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Jätka kasutajana %1$@"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Jatka tilillä %1$@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Continuer en tant que %1$@"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "המשך בתור %1$@"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "%1$@ के रूप में जारी रखें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Nastavi kao %1$@"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Folytatás %1$@ néven"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Lanjutkan sebagai %1$@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Continua come %1$@"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "%1$@として続行"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "%1$@ 계정으로 계속"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Tęsti kaip %1$@"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Turpināt kā %1$@"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Teruskan sebagai %1$@"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Fortsett som %1$@"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Doorgaan als %1$@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Kontynuuj jako %1$@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Continuar como %1$@"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Continuar como %1$@"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Continuați cu contul %1$@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Продолжить как %1$@"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Pokračovať ako %1$@"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Nadaljuj z računom %1$@"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Fortsätt som %1$@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "ดำเนินการต่อเป็น %1$@"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "%1$@ olarak devam et"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Продовжити як %1$@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "Tiếp tục với tên %1$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "以%1$@身份继续"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continue as %1$@"
+            "state" : "translated",
+            "value" : "以 %1$@ 身分繼續"
           }
         }
       }
     },
     "signIn.setupCode.differentAccount" : {
-      "comment" : "Apple sign-in (iPhone, iPad, Mac), one-tap sign-in with a setup code the person brought from their computer (a scanned code, or the App Clip's setup link). Button that drops the code and keeps the normal sign-in.",
+      "comment" : "Apple sign-in (iPhone, iPad, Mac), one-tap sign-in with a setup code the person brought from their computer (a scanned code, or the App Clip's setup link). Button that drops the code and keeps the normal sign-in. Android phone and tablet: the second button on that screen; drops the code and opens the normal sign-in with the server filled in.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "استخدام حساب آخر"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Използване на друг акаунт"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Utilitza un altre compte"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Použít jiný účet"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Brug en anden konto"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Anderes Konto verwenden"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Χρήση άλλου λογαριασμού"
           }
         },
         "en" : {
@@ -1016023,188 +1016023,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Usar otra cuenta"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Kasuta teist kontot"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Käytä toista tiliä"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Utiliser un autre compte"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "שימוש בחשבון אחר"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "किसी दूसरे खाते का इस्तेमाल करें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Upotrijebi drugi račun"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Másik fiók használata"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Gunakan akun lain"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Usa un altro account"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "別のアカウントを使用"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "다른 계정 사용"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Naudoti kitą paskyrą"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Izmantot citu kontu"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Gunakan akaun lain"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Bruk en annen konto"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Ander account gebruiken"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Użyj innego konta"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Usar outra conta"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Usar outra conta"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Folosiți alt cont"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Использовать другой аккаунт"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Použiť iný účet"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Uporabi drug račun"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Använd ett annat konto"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "ใช้บัญชีอื่น"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Farklı bir hesap kullan"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Використати інший обліковий запис"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "Dùng tài khoản khác"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "使用其他账户"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Use a different account"
+            "state" : "translated",
+            "value" : "使用其他帳號"
           }
         }
       }
@@ -1016215,44 +1016215,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "انتهت صلاحية هذا الرمز أو سبق استخدامه. اعرض رمزًا جديدًا على جهاز الكمبيوتر وامسحه، أو سجّل الدخول أدناه."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Този код е изтекъл или вече е използван. Покажете нов код на компютъра си и го сканирайте или влезте по-долу."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Aquest codi ha caducat o ja s’ha utilitzat. Mostra’n un de nou a l’ordinador i escaneja’l, o inicia la sessió a continuació."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Platnost tohoto kódu vypršela, nebo už byl použit. Zobrazte na počítači nový kód a naskenujte ho, nebo se přihlaste níže."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Koden er udløbet eller allerede brugt. Vis en ny på din computer, og scan den, eller log ind nedenfor."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Dieser Code ist abgelaufen oder wurde bereits verwendet. Lass dir auf deinem Computer einen neuen anzeigen und scanne ihn oder melde dich unten an."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Αυτός ο κωδικός έχει λήξει ή έχει ήδη χρησιμοποιηθεί. Εμφανίστε νέο κωδικό στον υπολογιστή σας και σαρώστε τον ή συνδεθείτε παρακάτω."
           }
         },
         "en" : {
@@ -1016263,188 +1016263,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Ese código caducó o ya se usó. Muestra uno nuevo en tu equipo y escanéalo, o inicia sesión abajo."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "See kood on aegunud või juba kasutatud. Kuvage arvutis uus kood ja skannige see või logige allpool sisse."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Koodi on vanhentunut tai jo käytetty. Näytä uusi koodi tietokoneellasi ja skannaa se tai kirjaudu sisään alla."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Ce code a expiré ou a déjà été utilisé. Affichez-en un nouveau sur votre ordinateur et scannez-le, ou connectez-vous ci-dessous."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "תוקף הקוד הזה פג או שכבר נעשה בו שימוש. אפשר להציג קוד חדש במחשב ולסרוק אותו, או להתחבר למטה."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "उस कोड की समय-सीमा खत्म हो गई है या उसका इस्तेमाल पहले ही हो चुका है। अपने कंप्यूटर पर नया कोड दिखाएँ और उसे स्कैन करें, या नीचे साइन इन करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Taj je kôd istekao ili je već iskorišten. Prikažite novi na računalu i skenirajte ga ili se prijavite u nastavku."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "A kód lejárt, vagy már felhasználták. Jelenítsen meg újat a számítógépén, és olvassa be, vagy jelentkezzen be lent."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Kode itu sudah kedaluwarsa atau sudah digunakan. Tampilkan kode baru di komputer Anda, lalu pindai kode tersebut, atau masuk di bawah."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Il codice è scaduto o è già stato usato. Mostrane uno nuovo sul computer e scansionalo, oppure accedi qui sotto."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "このコードは有効期限が切れているか、すでに使用されています。コンピューターで新しいコードを表示してスキャンするか、下からサインインしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "코드가 만료됐거나 이미 사용됐어요. 컴퓨터에서 새 코드를 표시해 스캔하거나 아래에서 로그인하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Šis kodas nebegalioja arba jau buvo panaudotas. Parodykite naują kodą kompiuteryje ir nuskaitykite jį arba prisijunkite žemiau."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Šim kodam ir beidzies derīgums, vai tas jau ir izmantots. Parādiet datorā jaunu kodu un noskenējiet to vai pierakstieties zemāk."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Kod itu telah tamat tempoh atau sudah digunakan. Tunjukkan kod baharu pada komputer anda dan imbas kod itu, atau log masuk di bawah."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Koden er utløpt eller allerede brukt. Vis en ny kode på datamaskinen og skann den, eller logg på nedenfor."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Die code is verlopen of al gebruikt. Toon een nieuwe code op je computer en scan die, of log hieronder in."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Ten kod wygasł lub został już użyty. Pokaż nowy kod na komputerze i zeskanuj go albo zaloguj się poniżej."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Esse código expirou ou já foi usado. Mostre um novo no computador e escaneie-o, ou entre abaixo."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Esse código expirou ou já foi usado. Mostre um novo código no seu computador e leia-o ou inicie sessão abaixo."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Codul a expirat sau a fost deja folosit. Afișați unul nou pe computer și scanați-l sau conectați-vă mai jos."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Срок действия этого кода истёк, или он уже использован. Покажите новый код на компьютере и отсканируйте его или войдите ниже."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Platnosť tohto kódu vypršala alebo už bol použitý. Zobrazte nový kód v počítači a naskenujte ho, alebo sa prihláste nižšie."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Ta koda je potekla ali je bila že uporabljena. V računalniku prikažite novo in jo optično preberite ali se prijavite spodaj."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Koden har gått ut eller har redan använts. Visa en ny kod på datorn och skanna den, eller logga in nedan."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "โค้ดนั้นหมดอายุหรือใช้ไปแล้ว แสดงโค้ดใหม่ในคอมพิวเตอร์แล้วสแกน หรือลงชื่อเข้าใช้ด้านล่าง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Bu kodun süresi dolmuş veya kod zaten kullanılmış. Bilgisayarınızda yeni bir kod gösterip tarayın ya da aşağıdan oturum açın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Термін дії цього коду минув, або його вже використано. Покажіть новий код на комп’ютері й відскануйте його або увійдіть нижче."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "Mã đó đã hết hạn hoặc đã được dùng. Hiển thị mã mới trên máy tính rồi quét, hoặc đăng nhập bên dưới."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "该代码已过期或已被使用。请在电脑上显示新代码并扫描，或在下方登录。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code expired or was already used. Show a new one on your computer and scan it, or sign in below."
+            "state" : "translated",
+            "value" : "該代碼已過期或已使用過。請在電腦上顯示新代碼並掃描，或在下方登入。"
           }
         }
       }
@@ -1016455,44 +1016455,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "تعذّر على Silo تسجيل الدخول بهذا الرمز. حاول مرة أخرى، أو سجّل الدخول أدناه."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo не можа да влезе с този код. Опитайте отново или влезте по-долу."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo no ha pogut iniciar la sessió amb aquest codi. Torna-ho a provar, o inicia la sessió a continuació."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Pomocí tohoto kódu se nepodařilo přihlásit. Zkuste to znovu, nebo se přihlaste níže."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo kunne ikke logge ind med den kode. Prøv igen, eller log ind nedenfor."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo konnte dich mit diesem Code nicht anmelden. Versuche es erneut oder melde dich unten an."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Το Silo δεν μπόρεσε να συνδεθεί με αυτόν τον κωδικό. Δοκιμάστε ξανά ή συνδεθείτε παρακάτω."
           }
         },
         "en" : {
@@ -1016503,188 +1016503,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo no pudo iniciar sesión con ese código. Vuelve a intentarlo, o inicia sesión abajo."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo ei saanud selle koodiga sisse logida. Proovige uuesti või logige allpool sisse."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo ei voinut kirjautua sisään tällä koodilla. Yritä uudelleen tai kirjaudu sisään alla."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo n’a pas pu se connecter avec ce code. Réessayez, ou connectez-vous ci-dessous."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "ל-Silo לא הייתה אפשרות להתחבר עם הקוד הזה. אפשר לנסות שוב, או להתחבר למטה."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo उस कोड से साइन इन नहीं कर सका। फिर से कोशिश करें, या नीचे साइन इन करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo vas nije mogao prijaviti tim kôdom. Pokušajte ponovno ili se prijavite u nastavku."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "A Silo nem tudott bejelentkezni ezzel a kóddal. Próbálja újra, vagy jelentkezzen be lent."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo tidak dapat masuk dengan kode itu. Coba lagi, atau masuk di bawah."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo non è riuscito ad accedere con quel codice. Riprova oppure accedi qui sotto."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Siloはこのコードでサインインできませんでした。もう一度お試しいただくか、下からサインインしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo에서 이 코드로 로그인할 수 없어요. 다시 시도하거나 아래에서 로그인하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "„Silo“ nepavyko prisijungti su šiuo kodu. Bandykite dar kartą arba prisijunkite žemiau."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo neizdevās pierakstīties ar šo kodu. Mēģiniet vēlreiz vai pierakstieties zemāk."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo tidak dapat log masuk dengan kod itu. Cuba lagi, atau log masuk di bawah."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo kunne ikke logge på med den koden. Prøv igjen, eller logg på nedenfor."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo kan niet inloggen met die code. Probeer het opnieuw, of log hieronder in."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Aplikacja Silo nie mogła zalogować się tym kodem. Spróbuj ponownie lub zaloguj się poniżej."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "O Silo não conseguiu entrar com esse código. Tente novamente ou entre abaixo."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "O Silo não conseguiu iniciar sessão com esse código. Tente novamente ou inicie sessão abaixo."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo nu s-a putut conecta cu acest cod. Încercați din nou sau conectați-vă mai jos."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo не удалось войти с этим кодом. Повторите попытку или войдите ниже."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo sa nedokázalo prihlásiť týmto kódom. Skúste to znova alebo sa prihláste nižšie."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Prijava s to kodo v aplikaciji Silo ni uspela. Poskusite znova ali se prijavite spodaj."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo kunde inte logga in med koden. Försök igen, eller logga in nedan."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo ลงชื่อเข้าใช้ด้วยโค้ดนั้นไม่ได้ โปรดลองอีกครั้ง หรือลงชื่อเข้าใช้ด้านล่าง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo bu kodla oturum açamadı. Tekrar deneyin veya aşağıdan oturum açın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo не вдалося ввійти за допомогою цього коду. Спробуйте ще раз або увійдіть нижче."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo không thể đăng nhập bằng mã đó. Vui lòng thử lại, hoặc đăng nhập bên dưới."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo无法使用该代码登录。请重试，或在下方登录。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't sign in with that code. Try again, or sign in below."
+            "state" : "translated",
+            "value" : "Silo 無法使用該代碼登入。請再試一次，或在下方登入。"
           }
         }
       }
@@ -1016695,44 +1016695,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "مسح الرمز المعروض على جهاز الكمبيوتر"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Сканиране на кода от компютъра"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Escaneja el codi que es mostra a l’ordinador"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Naskenovat kód z počítače"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Scan koden på din computer"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Code auf deinem Computer scannen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Σάρωση του κωδικού στον υπολογιστή σας"
           }
         },
         "en" : {
@@ -1016743,236 +1016743,236 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Escanear el código de tu equipo"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Skanni arvutis kuvatud kood"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Skannaa tietokoneella näkyvä koodi"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Scanner le code sur votre ordinateur"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "סריקת הקוד במחשב"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "अपने कंप्यूटर पर दिख रहा कोड स्कैन करें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Skeniraj kôd na računalu"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Kód beolvasása a számítógépről"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Pindai kode di komputer Anda"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Scansiona il codice sul computer"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "コンピューターのコードをスキャン"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "컴퓨터에 표시된 코드 스캔"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Nuskaityti kodą kompiuteryje"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Skenēt kodu datorā"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Imbas kod pada komputer anda"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Skann koden på datamaskinen"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "De code op je computer scannen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Zeskanuj kod z komputera"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Escanear o código no computador"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Ler o código no seu computador"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Scanați codul de pe computer"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Отсканировать код на компьютере"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Naskenovať kód v počítači"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Optično preberi kodo v računalniku"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Skanna koden på datorn"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "สแกนโค้ดในคอมพิวเตอร์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Bilgisayarınızdaki kodu tara"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Відсканувати код на комп’ютері"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "Quét mã trên máy tính"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "扫描电脑上显示的代码"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Scan the code on your computer"
+            "state" : "translated",
+            "value" : "掃描電腦上的代碼"
           }
         }
       }
     },
     "signIn.setupCode.signedInOnWeb" : {
-      "comment" : "Apple sign-in (iPhone, iPad, Mac), one-tap sign-in with a setup code the person brought from their computer (a scanned code, or the App Clip's setup link). Line above the Continue button. {name}: the account name the code belongs to.",
+      "comment" : "Apple sign-in (iPhone, iPad, Mac), one-tap sign-in with a setup code the person brought from their computer (a scanned code, or the App Clip's setup link). Line above the Continue button. {name}: the account name the code belongs to. Android phone and tablet: the card on the one-tap sign-in screen that opens after the server connects with a setup code (Play install referrer, or a scanned or pasted code).",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "تم تسجيل الدخول على الويب باسم %1$@"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Влезли сте в уеб версията като %1$@"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Sessió iniciada al web com a %1$@"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Přihlášeno na webu jako %1$@"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Logget ind på webbet som %1$@"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Im Web angemeldet als %1$@"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Συνδεθήκατε μέσω του προγράμματος περιήγησης ως %1$@"
           }
         },
         "en" : {
@@ -1016983,188 +1016983,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Sesión iniciada en la web como %1$@"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Veebis sisse logitud kasutajana %1$@"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Kirjauduttu sisään verkossa tilillä %1$@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Connecté sur le web en tant que %1$@"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "התחברת באתר בתור %1$@"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "वेब पर %1$@ के रूप में साइन इन है"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Prijavljeni ste na webu kao %1$@"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Bejelentkezve a weben: %1$@"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Sudah masuk di web sebagai %1$@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Accesso effettuato sul web come %1$@"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Webで%1$@としてサインイン済み"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "웹에서 %1$@ 계정으로 로그인됨"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Prisijungta žiniatinklyje kaip %1$@"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Jūs pierakstījāties tīmeklī kā %1$@"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Telah log masuk di web sebagai %1$@"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Logget på via nettet som %1$@"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Ingelogd op het web als %1$@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Zalogowano w przeglądarce jako %1$@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Sessão iniciada na web como %1$@"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Sessão iniciada na Web como %1$@"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "V-ați conectat pe web cu contul %1$@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Вы вошли в веб-интерфейс как %1$@"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Prihlásené na webe ako %1$@"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "V spletu prijavljeno z računom %1$@"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Inloggad på webben som %1$@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "ลงชื่อเข้าใช้บนเว็บเป็น %1$@ แล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Web’de oturum açıldı: %1$@"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Ви ввійшли у вебінтерфейсі як %1$@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "Đã đăng nhập trên web với tên %1$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "已在网页上登录为%1$@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Signed in on the web as %1$@"
+            "state" : "translated",
+            "value" : "已在網頁上用 %1$@ 登入"
           }
         }
       }
@@ -1017175,44 +1017175,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "هذا الرمز مخصص لخادم آخر. سجّل الدخول أدناه."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Този код е за друг сървър. Влезте по-долу."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Aquest codi és per a un altre servidor. Inicia la sessió a continuació."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Tento kód patří k jinému serveru. Přihlaste se níže."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Koden er til en anden server. Log ind nedenfor."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Dieser Code gehört zu einem anderen Server. Melde dich unten an."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Αυτός ο κωδικός αφορά διαφορετικό διακομιστή. Συνδεθείτε παρακάτω."
           }
         },
         "en" : {
@@ -1017223,188 +1017223,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Ese código es de otro servidor. Inicia sesión abajo."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "See kood on mõeldud teise serveri jaoks. Logige allpool sisse."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Koodi kuuluu toiselle palvelimelle. Kirjaudu sisään alla."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Ce code correspond à un autre serveur. Connectez-vous ci-dessous."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "הקוד הזה שייך לשרת אחר. יש להתחבר למטה."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "वह कोड किसी दूसरे सर्वर के लिए है। नीचे साइन इन करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Taj je kôd za drugi poslužitelj. Prijavite se u nastavku."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Ez a kód egy másik szerverhez tartozik. Jelentkezzen be lent."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Kode itu untuk server lain. Masuk di bawah."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Il codice è di un altro server. Accedi qui sotto."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "このコードは別のサーバー用です。下からサインインしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "다른 서버의 코드예요. 아래에서 로그인하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Šis kodas skirtas kitam serveriui. Prisijunkite žemiau."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Šis kods ir paredzēts citam serverim. Pierakstieties zemāk."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Kod itu untuk pelayan lain. Log masuk di bawah."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Koden gjelder en annen server. Logg på nedenfor."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Die code is voor een andere server. Log hieronder in."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Ten kod dotyczy innego serwera. Zaloguj się poniżej."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Esse código é de outro servidor. Entre abaixo."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Esse código é de outro servidor. Inicie sessão abaixo."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Codul este pentru alt server. Conectați-vă mai jos."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Этот код предназначен для другого сервера. Войдите ниже."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Tento kód patrí k inému serveru. Prihláste sa nižšie."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Ta koda je za drug strežnik. Prijavite se spodaj."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Koden gäller en annan server. Logga in nedan."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "โค้ดนั้นใช้สำหรับเซิร์ฟเวอร์อื่น โปรดลงชื่อเข้าใช้ด้านล่าง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Bu kod farklı bir sunucuya ait. Aşağıdan oturum açın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Цей код призначено для іншого сервера. Увійдіть нижче."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "Mã đó dành cho một máy chủ khác. Đăng nhập bên dưới."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "该代码属于另一台服务器。请在下方登录。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "That code is for a different server. Sign in below."
+            "state" : "translated",
+            "value" : "該代碼適用於其他伺服器。請在下方登入。"
           }
         }
       }
