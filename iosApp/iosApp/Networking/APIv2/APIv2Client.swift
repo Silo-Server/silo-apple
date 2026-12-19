@@ -467,7 +467,9 @@ struct APIv2Client: Sendable {
     /// `getOnboardingState`, then `getOnboardingFlow` when `surface` is set,
     /// both under one captured owner. The state's strong `ETag` is the only
     /// validator a later `onboardingWrite` may send.
-    func onboardingRead(surface: String? = nil) async throws -> APIv2OnboardingSession {
+    /// `compact` asks for the one-sheet introduction (`format=compact`); only
+    /// ask when the capabilities report `compact_flow`.
+    func onboardingRead(surface: String? = nil, compact: Bool = false) async throws -> APIv2OnboardingSession {
         try await gate()
         guard let auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else { throw HTTPError.requestIdentityChanged }
         let identity = Self.requestIdentity(auth, profile: profile)
@@ -484,7 +486,8 @@ struct APIv2Client: Sendable {
         if let surface {
             let response = try await tokenStore.withOwnerFence(auth) {
                 try await mapErrors {
-                    try await http.requestData(method: "GET", path: "/api/v2/onboarding/flow", query: ["surface": surface],
+                    try await http.requestData(method: "GET", path: "/api/v2/onboarding/flow",
+                        query: compact ? ["surface": surface, "format": "compact"] : ["surface": surface],
                         requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
                 }
             }

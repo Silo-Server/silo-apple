@@ -1,8 +1,10 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// Unified 7-category Settings IA shared across iOS, iPadOS, and macOS.
+/// Unified Settings IA shared across iOS, iPadOS, and macOS. Getting started
+/// shows only on servers with the compact introduction.
 enum AppleSettingsCategory: String, CaseIterable, Identifiable, Hashable {
+    case gettingStarted
     case general
     case appearance
     case playback
@@ -15,6 +17,7 @@ enum AppleSettingsCategory: String, CaseIterable, Identifiable, Hashable {
 
     var title: LocalizedStringResource {
         switch self {
+        case .gettingStarted: return .onboardingGettingStartedTitle
         case .general:       return .settingsCategoryGeneral
         case .appearance:    return .settingsCategoryAppearance
         case .playback:      return .settingsCategoryPlayback
@@ -27,6 +30,7 @@ enum AppleSettingsCategory: String, CaseIterable, Identifiable, Hashable {
 
     var subtitle: LocalizedStringResource {
         switch self {
+        case .gettingStarted: return .onboardingGettingStartedSubtitle
         case .general:       return .settingsCategoryGeneralSubtitle
         case .appearance:    return .settingsCategoryAppearanceSubtitle
         case .playback:      return .settingsCategoryPlaybackSubtitle
@@ -39,6 +43,7 @@ enum AppleSettingsCategory: String, CaseIterable, Identifiable, Hashable {
 
     var systemImage: String {
         switch self {
+        case .gettingStarted: return "sparkles"
         case .general:       return "gearshape.fill"
         case .appearance:    return "rectangle.3.group.fill"
         case .playback:      return "play.fill"
@@ -54,7 +59,7 @@ enum AppleSettingsCategory: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general, .supportAbout:
             return false
-        case .appearance, .playback, .subtitles, .downloads, .accountServer:
+        case .gettingStarted, .appearance, .playback, .subtitles, .downloads, .accountServer:
             return true
         }
     }
