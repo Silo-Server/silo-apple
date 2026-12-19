@@ -10,8 +10,6 @@ struct SyncBackupView: View {
 
     @Environment(\.scenePhase) private var phase
     @Environment(\.locale) private var locale
-    @Environment(AppRouter.self) private var router: AppRouter?
-    @State private var showingProfiles = false
 
     var body: some View {
         if onDone != nil {
@@ -72,18 +70,11 @@ struct SyncBackupView: View {
         .disabled(store.busy)
         .onChange(of: phase) { _, phase in
             if phase == .background {
-                showingProfiles = false
                 store.recoveryCode = nil
             }
         }
         if let onDone {
             Section {
-                if router != nil, SyncProfileSuggestion.candidate(in: store.verifiedAccounts) != nil {
-                    Button(.siloSyncProfileReview, systemImage: "person.2") { showingProfiles = true }
-                        .sheet(isPresented: $showingProfiles) {
-                            if let router { SyncSettings(destination: .profiles).environment(router) }
-                        }
-                }
                 if store.recoveryNeedsAttention {
                     Button(.siloSyncRemindLater) {
                         do {

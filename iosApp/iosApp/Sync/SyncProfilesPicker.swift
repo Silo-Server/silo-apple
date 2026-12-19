@@ -91,7 +91,7 @@ struct SyncProfilesPicker: View {
             .sheet(item: $libraries) { target in SyncProfilesLibraries(store: store, account: target) }
         }
         if let router, store.verifiedAccounts.contains(where: { $0.consent == true }) {
-            Button(.accountProfiles) { showing = true }
+            Button(.menuSwitchProfile, systemImage: "person.crop.circle") { showing = true }
                 .sheet(isPresented: $showing, onDismiss: { pin = ""; selected = nil; faces = [] }) {
                     NavigationStack {
                         Form {
@@ -133,7 +133,7 @@ struct SyncProfilesPicker: View {
                         }
                         .disabled(store.busy)
                         .formStyle(.grouped)
-                        .navigationTitle(.accountProfiles)
+                        .navigationTitle(.menuSwitchProfile)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button(.commonCancel) {

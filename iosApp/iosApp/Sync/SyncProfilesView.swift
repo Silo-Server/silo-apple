@@ -19,12 +19,7 @@ struct SyncProfilesEditor: View {
     }
 
     private var pendingAccounts: [SyncAccount] {
-        guard let list = try? store.profileList() else { return [] }
-        return store.accounts.filter { target in
-            guard let entry = try? list.profileAccount(target) else { return false }
-            return entry["profile_detach"] as? Bool == true ||
-                (entry["profile_deletions"] as? [String: String])?.isEmpty == false
-        }
+        store.accounts.filter { store.profileHasPendingEdits($0) }
     }
 
     var body: some View {
@@ -36,11 +31,11 @@ struct SyncProfilesEditor: View {
                             .font(.headline)
                         if current.consent == true {
                             ForEach(store.accounts.filter { $0.id != current.id && $0.consent == true }) { other in
-                                Text(verbatim: other.displayLabel).foregroundStyle(.secondary)
+                                Text(verbatim: store.profileLabel(other)).foregroundStyle(.secondary)
                             }
                         }
                     }
-                    Text(verbatim: account.displayLabel).foregroundStyle(.secondary)
+                    Text(verbatim: store.profileLabel(account)).foregroundStyle(.secondary)
                 }
                 if let deletion {
                     deletionForm(deletion)
@@ -48,7 +43,7 @@ struct SyncProfilesEditor: View {
                     if !pendingAccounts.isEmpty {
                         Section(.siloSyncProfilePending) {
                             ForEach(pendingAccounts) { target in
-                                Text(verbatim: target.displayLabel)
+                                Text(verbatim: store.profileLabel(target))
                             }
                         }
                     }
@@ -77,21 +72,22 @@ struct SyncProfilesEditor: View {
                                 review = choice
                             }
                         } label: {
-                            if current.consent == true { Text(.siloSyncProfileReview) }
-                            else { Text(.siloSyncProfileUse) }
+                            Text(.siloSyncProfileReview)
                         }
                     }
                     if current.consent == true {
                         if review == nil && !pendingAccounts.contains(where: { $0.id == current.id }) { mainPIN }
-                        Button(.siloSyncProfileSeparateThat) { detach = true }
-                    } else { Button(.siloSyncProfileSeparate) { separate() } }
+                        Section {
+                            Button(.siloSyncProfileSeparateThat) { detach = true }
+                        } footer: { Text(.siloSyncProfileDetach) }
+                    }
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
                 if store.busy { ProgressView() }
             }
             .disabled(store.busy || retryAt != nil)
             .formStyle(.grouped)
-            .navigationTitle(.accountProfiles)
+            .navigationTitle(current.consent == true ? LocalizedStringResource.siloSyncSharingManage : .siloSyncSharingAdvanced)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(.commonCancel) {
@@ -124,7 +120,11 @@ struct SyncProfilesEditor: View {
 
     private var mainPIN: some View {
         VStack(alignment: .leading) {
-            SecureField(AppLanguage.string(.siloSyncProfileMainPIN), text: $pin)
+            SecureField(AppLanguage.string(.siloSyncProfileMainPIN), text: Binding(
+                get: { pin }, set: { pin = ProfilePIN.sanitized($0) }))
+                #if os(iOS)
+                .keyboardType(.numberPad)
+                #endif
             Text(.pinForgot).font(.footnote).foregroundStyle(.secondary)
         }
     }

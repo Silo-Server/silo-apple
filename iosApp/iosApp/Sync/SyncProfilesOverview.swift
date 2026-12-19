@@ -1,143 +1,196 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// The Home entry reveals no account details until the normal Settings unlock.
-struct SyncProfileReviewEntry: View {
-    @Environment(AppRouter.self) private var router
-    @State private var showing = false
-    private let store = SyncStore.shared
+extension SyncOverview {
+    @MainActor func canShare(_ account: SyncAccount, store: SyncStore) -> Bool {
+        servers.first { $0.id == account.server }?.states[account.id]?.usableHere == true &&
+            !store.isLeavingProfile(account)
+    }
+}
 
-    private var eligible: Bool {
-        guard store.enabled, router.canOpenSyncAccount,
-              let profile = CurrentProfileStore.shared.freshProfile, !profile.isChild, profile.isPrimary,
-              AuthService.shared.profileId == profile.id,
-              let login = AuthService.shared.openAccount, login.tvOwner == nil,
-              let pair = SyncProfileSuggestion.candidate(in: store.verifiedAccounts) else { return false }
-        return [pair.source, pair.target].contains { SyncProfilesAPI.matches(login, target: $0, expectedLogin: nil) }
+extension SyncStore {
+    func profileAction(_ account: SyncAccount) -> LocalizedStringResource {
+        if profileNeedsAttention(account) { return .siloSyncSharingPending }
+        if account.consent == true { return .siloSyncSharingManage }
+        return accounts.count > 1 ? .siloSyncSharingLink : .siloSyncSharingAdvanced
     }
 
-    var body: some View {
-        Group {
-            if showing || eligible {
-                Button(.siloSyncProfileReview, systemImage: "person.2") { showing = true }
-                    .buttonStyle(.bordered)
-                    .disabled(store.busy)
-            }
-        }
-        .sheet(isPresented: $showing) { SyncSettings(destination: .profiles) }
+    func hasAmbiguousName(_ member: SyncAccount) -> Bool {
+        accounts.contains { $0.server != member.server && $0.name == member.name }
+    }
+
+    func profileLabel(_ member: SyncAccount) -> String {
+        hasAmbiguousName(member) ? member.displayLabel + " · " + member.address : member.displayLabel
     }
 }
 
 struct SyncProfilesOverview: View {
     let store: SyncStore
-    @State private var review: Review?
-
-    private struct Review: Identifiable {
-        let target: SyncAccount
-        var suggestion: SyncProfileSuggestion?
-        var id: String { target.id }
-    }
+    let overview: SyncOverview
+    @State private var review: SyncAccount?
 
     var body: some View {
         let accounts = store.accounts
-        let verified = accounts.filter { store.vault?.unverified?[$0.id] != $0.join }
+        let shared = accounts.filter { $0.consent == true }
+        let separate = accounts.filter { $0.consent != true }
         return Form {
-            if let pair = SyncProfileSuggestion.candidate(in: verified) {
+            Section {
+                Text(.siloSyncSharingIntro)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !separate.isEmpty {
                 Section {
-                    Text(.siloSyncProfileSuggest).font(.headline)
-                    ForEach([pair.source, pair.target]) { account in
-                        SyncAccountLine(identity: .init(member: account), symbol: "person.crop.circle", color: .accentColor)
-                    }
-                    Text(.siloSyncProfileOwnership).foregroundStyle(.secondary)
-                    Button(.siloSyncProfileSuggestReview) {
-                        SyncProfileAttention.shared.dismiss(pair)
-                        review = .init(target: pair.target, suggestion: pair)
-                    }
-                    Button(.siloSyncProfileSuggestDecline) { SyncProfileAttention.shared.dismiss(pair) }
+                    ForEach(separate) { row($0) }
+                } header: {
+                    if accounts.count > 1 { Text(.siloSyncSharingChooseTarget) }
+                } footer: {
+                    if accounts.count == 1 { Text(.siloSyncSharingSolo) }
                 }
             }
-            Section {
-                ForEach(accounts) { account in
-                    let canReview = verified.contains { $0.id == account.id && $0.join == account.join }
-                    Button { review = .init(target: account) } label: {
-                        HStack {
-                            SyncAccountLine(identity: .init(member: account), symbol: "person.2", color: .accentColor)
-                            if !canReview || SyncProfileAttention.shared.contains(account) {
-                                Text(.siloSyncAttention).foregroundStyle(.orange)
-                            } else if account.consent == true { Text(.siloSyncProfilesShared) }
-                            else { Text(.siloSyncProfilesSeparate).foregroundStyle(.secondary) }
-                        }
-                    }.disabled(!canReview)
+            if !shared.isEmpty {
+                Section(.siloSyncSharingParticipating) {
+                    ForEach(shared) { row($0) }
                 }
-            } header: { Text(.siloSyncAccounts) } footer: { Text(.siloSyncProfileLinkHelp) }
+            }
             SyncProfilesPicker(store: store)
         }
         .formStyle(.grouped)
         .privacySensitive()
         .disabled(store.busy)
-        .sheet(item: $review) { item in
-            SyncProfilesView(store: store, account: item.target, suggestion: item.suggestion)
+        .sheet(item: $review) { target in
+            SyncProfilesView(store: store, account: target, overview: overview)
         }
+    }
+
+    @ViewBuilder private func row(_ account: SyncAccount) -> some View {
+        if overview.canShare(account, store: store) {
+            Button { review = account } label: {
+                HStack {
+                    ProfileAccountRow(store: store, account: account, action: store.profileAction(account))
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(.plain)
+        } else {
+            let state = overview.servers.first { $0.id == account.server }?.states[account.id]
+            NavigationLink(value: SyncRoute.account(account.id)) {
+                ProfileAccountRow(store: store, account: account,
+                                  action: store.isLeavingProfile(account) ? .siloSyncRemovalPending :
+                                    state?.label ?? .siloSyncSharingSignIn)
+            }
+        }
+    }
+}
+
+private struct ProfileAccountRow: View {
+    let store: SyncStore
+    let account: SyncAccount
+    var action: LocalizedStringResource?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let identity = SyncAccountLabel(member: account)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
+            AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: identity.username).font(.body.weight(.medium))
+                Text(verbatim: identity.server).font(.subheadline).foregroundStyle(.secondary)
+                if store.hasAmbiguousName(account) {
+                    Text(verbatim: account.address).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let action {
+                Text(action).font(.subheadline.weight(.medium)).foregroundStyle(Color.accentColor)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .contentShape(Rectangle())
     }
 }
 
 struct SyncProfilesView: View {
     let store: SyncStore
     let account: SyncAccount
-    var suggestion: SyncProfileSuggestion?
+    let overview: SyncOverview
     @Environment(\.dismiss) private var dismiss
-    @State private var chosen: SyncProfileSuggestion?
+    @State private var sources = [SyncAccount]()
     @State private var showEditor = false
 
-    private var sources: [SyncAccount] {
-        guard account.consent != true else { return [] }
-        let others = store.verifiedAccounts.filter { $0.id != account.id }
-        let linked = others.filter { $0.consent == true }
-        return linked.isEmpty ? others.filter { $0.consent == nil } : linked
-    }
-
     @ViewBuilder var body: some View {
-        if showEditor || (sources.isEmpty && suggestion == nil && chosen == nil) {
+        if showEditor || account.consent == true || store.profileHasPendingEdits(account) {
             SyncProfilesEditor(store: store, account: account)
-        } else if let pair = suggestion ?? chosen {
-            SyncProfileLinkView(store: store, pair: pair, suggested: suggestion != nil, editor: { showEditor = true })
         } else {
             NavigationStack {
                 Form {
-                    Section {
-                        Text(verbatim: account.displayLabel).font(.headline)
-                        Text(.siloSyncManageProfilesOptional).foregroundStyle(.secondary)
+                    Section(.siloSyncSharingTarget) {
+                        ProfileAccountRow(store: store, account: account)
                     }
-                    Section(.siloSyncProfileChooseSource) {
-                        ForEach(sources) { source in
-                            Button { chosen = SyncProfileSuggestion(source: source, target: account) } label: {
-                                SyncAccountLine(identity: .init(member: source), symbol: "person.crop.circle", color: .accentColor)
-                            }
-                        }
-                    }
-                    Section {
-                        Button(.siloSyncProfileSeparate) { dismiss() }
-                    } footer: { Text(.siloSyncProfileOwnership) }
+                    sourceOptions(store.profileChoices(for: account, overview: overview))
+                    Button(.siloSyncSharingAdvanced) { showEditor = true }
                 }
                 .formStyle(.grouped)
-                .navigationTitle(.accountProfiles)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(.commonCancel) { dismiss() } } }
+                .navigationTitle(.siloSyncSharingTitle)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(.commonCancel) { dismiss() } }
+                }
+                .navigationDestination(isPresented: Binding(get: { !sources.isEmpty },
+                    set: { if !$0 { sources = [] } })) {
+                    SyncProfileLinkView(store: store, sources: sources, target: account,
+                                        cancel: { dismiss() }, editor: { showEditor = true })
+                }
             }
             .privacySensitive()
+            .interactiveDismissDisabled(store.busy)
+            #if os(macOS)
+            .frame(minWidth: 460, minHeight: 540)
+            #endif
+        }
+    }
+
+    @ViewBuilder private func sourceOptions(_ choices: SyncProfileChoices) -> some View {
+        if !choices.participants.isEmpty {
+            Section(.siloSyncSharingParticipating) {
+                ForEach(choices.participants) { Text(verbatim: store.profileLabel($0)) }
+                if choices.sources.isEmpty {
+                    Text(.siloSyncSharingUnavailable).foregroundStyle(.secondary)
+                } else {
+                    Button(.siloSyncSharingJoin) { sources = choices.sources }
+                }
+            }
+        } else if choices.hasSavedProfiles {
+            Text(.siloSyncSharingSaved)
+        } else if choices.sources.isEmpty {
+            Text(store.accounts.count > 1 ? LocalizedStringResource.siloSyncSharingUnavailable : .siloSyncSharingSolo)
+        } else {
+            Section {
+                ForEach(choices.sources) { source in
+                    Button { sources = [source] } label: {
+                        HStack {
+                            ProfileAccountRow(store: store, account: source)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).accessibilityHidden(true)
+                        }
+                    }
+                }
+            } header: { Text(.siloSyncSharingSource) } footer: { Text(.siloSyncSharingOngoing) }
         }
     }
 }
 
 private struct SyncProfileLinkView: View {
-    enum Step { case identity, verify, review, confirm, complete }
     let store: SyncStore
-    let pair: SyncProfileSuggestion
-    let suggested: Bool
+    let sources: [SyncAccount]
+    let target: SyncAccount
+    let cancel: () -> Void
     let editor: () -> Void
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    @State private var step = Step.identity
     @State private var draft: SyncProfileLink?
+    @State private var pending: [SyncAccount]?
     @State private var proof = [String: [String: String]]()
     @State private var pins = [String: String]()
     @State private var chosenPIN = ""
@@ -146,66 +199,49 @@ private struct SyncProfileLinkView: View {
     @State private var work: Task<Void, Never>?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let link = Binding($draft) {
-                    switch step {
-                    case .identity: identity(link)
-                    case .verify: verification(link.wrappedValue)
-                    case .review: comparison(link)
-                    case .confirm: confirmation(link.wrappedValue)
-                    case .complete:
-                        Label(.siloSyncProfileLinkComplete, systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Text(verbatim: pair.source.displayLabel)
-                        Text(verbatim: pair.target.displayLabel)
-                        Button(.commonDone) { dismiss() }
-                    }
-                }
-                if let problem {
-                    Text(problem).foregroundStyle(.red)
-                    if draft == nil {
-                        if store.accounts.contains(where: { $0.id == pair.target.id && $0.consent == true }) {
-                            Button(.commonDone) { dismiss() }
-                        } else {
-                            Button(.commonRetry) { perform(load) }
-                            Button(.siloSyncProfileReview, action: editor)
-                        }
-                    }
-                }
-                if store.busy { ProgressView() }
+        Form {
+            if let pending, let draft {
+                outcome(draft, waiting: pending)
+            } else if let link = Binding($draft) {
+                review(link)
             }
-            .disabled(store.busy || retryAt != nil)
-            .formStyle(.grouped)
-            .navigationTitle(.accountProfiles)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if step != .complete {
-                        Button(.commonCancel) { clear(); dismiss() }.disabled(store.busy)
-                    }
+            if let problem {
+                Text(problem).foregroundStyle(.red)
+                if draft == nil {
+                    Button(.commonRetry) { perform(load) }
+                    Button(.siloSyncSharingAdvanced, action: editor)
                 }
+            }
+            if store.busy { ProgressView() }
+        }
+        .disabled(store.busy)
+        .formStyle(.grouped)
+        .navigationTitle(pending == nil ? LocalizedStringResource.siloSyncSharingLink : .siloSyncProfileLinkComplete)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+        #endif
+        .navigationBarBackButtonHidden(store.busy || pending != nil)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(pending == nil ? LocalizedStringResource.commonCancel : .commonDone, action: cancel)
+                    .disabled(store.busy)
             }
         }
-        .privacySensitive()
-        .interactiveDismissDisabled(store.busy)
-        .task { await run(load) }
+        .task { if draft == nil { await run(load) } }
         .task(id: retryAt) {
             guard let until = retryAt else { return }
             do { try await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow))) } catch { return }
             if retryAt == until { retryAt = nil; problem = nil }
         }
-        .onChange(of: phase) { _, next in if next == .background { clear(); dismiss() } }
+        .onChange(of: phase) { _, next in if next == .background { clear(); cancel() } }
         .onDisappear { clear() }
-        #if os(macOS)
-        .frame(minWidth: 440, minHeight: 520)
-        #endif
     }
 
     private func load() async throws {
-        let link = try await store.profileLink(pair, suggested: suggested)
+        let link = try await store.profileLink(from: sources, to: target)
         try Task.checkCancellation()
         draft = link
-        step = .identity
     }
 
     private func clear() {
@@ -239,11 +275,15 @@ private struct SyncProfileLinkView: View {
                 } else {
                     proof = [:]
                     draft = nil
-                    switch error as? SyncFailure {
-                    case .changed, .server(409), .server(412): problem = .siloSyncProfileConflict
-                    case .server(422): problem = .siloSyncProfileLimit
-                    case .unavailable: problem = .siloSyncProfilePending
-                    default: problem = SyncSettings.error(error as? SyncFailure)
+                    if let issue = error as? SyncProfileLinkIssue {
+                        problem = issue == .adultOnly ? .siloSyncSharingOwnerOnly : .siloSyncSharingDuplicate
+                    } else {
+                        switch error as? SyncFailure {
+                        case .changed, .server(409), .server(412): problem = .siloSyncProfileConflict
+                        case .server(422): problem = .siloSyncProfileLimit
+                        case .unsupported, .identity, .renewSignIn: problem = SyncSettings.error(error as? SyncFailure)
+                        default: problem = .siloSyncSharingLoadFailed
+                        }
                     }
                 }
                 throw CancellationError()
@@ -251,69 +291,97 @@ private struct SyncProfileLinkView: View {
         }
     }
 
-    @ViewBuilder private func identity(_ link: Binding<SyncProfileLink>) -> some View {
+    @ViewBuilder private func review(_ link: Binding<SyncProfileLink>) -> some View {
         let value = link.wrappedValue
-        Text(.siloSyncProfileIdentity).font(.headline)
-        Text(.siloSyncProfileOwnership).foregroundStyle(.secondary)
-        if let profile = value.source.primary {
-            Section { face(profile, subtitle: .siloSyncProfileMain) } header: { Text(verbatim: pair.source.displayLabel) }
-        }
-        Section {
-            ForEach(value.target.locals, id: \.localID) { profile in
-                let main = profile["is_primary"] as? Bool == true
-                let child = profile["is_child"] as? Bool == true
-                Button { link.confirmed.wrappedValue.toggle() } label: {
-                    HStack {
-                        face(profile, subtitle: child ? .siloSyncProfileChildDisabled :
-                             main ? .siloSyncProfileMain : .siloSyncProfileSecondary)
-                        Spacer()
-                        Image(systemName: main && value.confirmed ? "checkmark.circle.fill" : "circle")
+        if let from = value.source.items.first, let to = value.target.primary {
+            let source = value.source.account
+            Section {
+                face(from, account: source, avatar: from["picture"] as? String == value.source.primary?["picture"] as? String
+                    ? value.sourceAvatar : nil, title: .siloSyncSharingKeep)
+                face(to, account: target, avatar: value.targetAvatar, title: .siloSyncSharingReplace)
+                Toggle(.siloSyncSharingConsent, isOn: link.confirmed)
+            }
+            if !value.protected.isEmpty && proof.isEmpty {
+                verification(value)
+            } else {
+                Section {
+                    DisclosureGroup(.siloSyncSharingDetails) {
+                        ProfileValueReview(source: from, target: to,
+                            from: store.profileLabel(source), to: store.profileLabel(target),
+                            excluded: value.target.excluded.union(value.source.excluded))
+                    }
+                    if !value.extras.isEmpty {
+                        DisclosureGroup(.siloSyncSharingExtras) {
+                            Text(.siloSyncSharingExtrasHelp).font(.footnote).foregroundStyle(.secondary)
+                            ForEach(value.extras) { extra in
+                                Toggle(isOn: Binding(get: { link.wrappedValue.included.contains(extra.id) },
+                                    set: { include in
+                                        if include { link.wrappedValue.included.insert(extra.id) }
+                                        else { link.wrappedValue.included.remove(extra.id) }
+                                    })) { Text(verbatim: extra.name) }
+                            }
+                        }
+                        ForEach(value.extras.filter { value.included.contains($0.id) }) { extra in
+                            Label { Text(verbatim: extra.name) } icon: { Image(systemName: "person.badge.plus") }
+                        }
+                        if !value.fits { Text(.siloSyncProfileLimit).foregroundStyle(.red) }
                     }
                 }
-                .disabled(!main || child)
-                .accessibilityAddTraits(main && value.confirmed ? .isSelected : [])
+                if !value.protected.isEmpty { pinChoice(link) }
+                Button { apply(value) } label: {
+                    Text(.siloSyncSharingLink).frame(maxWidth: .infinity)
+                }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .listRowBackground(Color.clear)
+                    .disabled(!value.confirmed || !value.fits || retryAt != nil ||
+                              (!value.protected.isEmpty && (value.pinSource == nil || !SyncProfiles.validPIN(chosenPIN))))
             }
-        } header: { Text(verbatim: pair.target.displayLabel) }
-        Button(.siloSyncProfileReview) {
-            if value.protected.isEmpty { perform { try await verify(value) } }
-            else { step = .verify }
-        }.disabled(!value.confirmed)
-        Button(.siloSyncProfileSeparate) {
-            SyncProfileAttention.shared.dismiss(pair)
-            dismiss()
         }
     }
 
-    private func face(_ profile: SyncJSON, subtitle: LocalizedStringResource) -> some View {
-        HStack {
-            let picture = profile.mergeText("picture")
-            ProfileAvatarView(avatar: picture.hasPrefix("preset:") ? picture : nil, name: profile.profileName, size: 38)
-            VStack(alignment: .leading) {
-                Text(verbatim: profile.profileName)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+    private func face(_ profile: SyncJSON, account: SyncAccount, avatar: String?,
+                      title: LocalizedStringResource) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                let picture = profile.mergeText("picture")
+                ProfileAvatarView(avatar: picture.hasPrefix("preset:") ? picture : nil,
+                                  imageUrl: avatar, name: profile.profileName, size: 42)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: profile.profileName).font(.headline)
+                    Text(verbatim: store.profileLabel(account)).font(.subheadline).foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 
     private func pinField(_ digits: Binding<String>) -> some View {
         SecureField(AppLanguage.string(.siloSyncProfileCurrentPIN),
                     text: Binding(get: { digits.wrappedValue },
                                   set: { digits.wrappedValue = ProfilePIN.sanitized($0) }))
+            .disabled(retryAt != nil)
             #if os(iOS)
             .keyboardType(.numberPad)
             #endif
     }
 
     @ViewBuilder private func verification(_ link: SyncProfileLink) -> some View {
-        Text(.siloSyncProfileVerifyMain).font(.headline)
-        ForEach(link.protected) { account in
-            Section {
-                pinField(Binding(get: { pins[account.id] ?? "" }, set: { pins[account.id] = $0 }))
-            } header: { Text(verbatim: account.displayLabel) }
-        }
-        Text(.pinForgot).foregroundStyle(.secondary)
-        Button(.siloSyncProfileReview) { perform { try await verify(link) } }
-            .disabled(link.protected.contains { !SyncProfiles.validPIN(pins[$0.id] ?? "") })
+        Section {
+            ForEach(link.protected) { account in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: store.profileLabel(account)).font(.subheadline.weight(.medium))
+                    pinField(Binding(get: { pins[account.id] ?? "" }, set: { pins[account.id] = $0 }))
+                        .accessibilityLabel(Text(verbatim: store.profileLabel(account)))
+                }
+            }
+            Button(.siloSyncProfileReview) { perform { try await verify(link) } }
+                .disabled(!link.confirmed || retryAt != nil ||
+                          link.protected.contains { !SyncProfiles.validPIN(pins[$0.id] ?? "") })
+        } header: { Text(.siloSyncProfileVerifyMain) } footer: { Text(.pinForgot) }
     }
 
     private func verify(_ link: SyncProfileLink) async throws {
@@ -326,133 +394,105 @@ private struct SyncProfileLinkView: View {
         }
         try Task.checkCancellation()
         proof = checked
-        step = .review
     }
 
-    @ViewBuilder private func comparison(_ link: Binding<SyncProfileLink>) -> some View {
+    @ViewBuilder private func pinChoice(_ link: Binding<SyncProfileLink>) -> some View {
         let value = link.wrappedValue
-        Text(.siloSyncProfileReviewChanges).font(.headline)
-        Section(.siloSyncProfileInclude) {
-            if let main = value.source.items.first { face(main, subtitle: .siloSyncProfileMain) }
-            ForEach(value.extras) { extra in
-                Toggle(isOn: Binding(get: { link.wrappedValue.included.contains(extra.id) },
-                                     set: { include in
-                    if include { link.wrappedValue.included.insert(extra.id) }
-                    else { link.wrappedValue.included.remove(extra.id) }
-                })) { Text(verbatim: extra.name) }
-            }
-            if !value.fits { Text(.siloSyncProfileLimit).foregroundStyle(.red) }
-        }
-        if let from = value.source.items.first, let to = value.target.primary {
-            ProfileValueReview(source: from, target: to, from: pair.source.displayLabel, to: pair.target.displayLabel,
-                               excluded: value.target.excluded.union(value.source.excluded),
-                               sourceAvatar: from["picture"] as? String == value.source.primary?["picture"] as? String
-                                   ? value.sourceAvatar : nil, targetAvatar: value.targetAvatar)
-        }
-        if !value.protected.isEmpty {
-            Section(.siloSyncProfilePinSource) {
-                ForEach(value.protected) { account in
-                    Button { link.pinSource.wrappedValue = account.id } label: {
-                        Label {
-                            Text(verbatim: account.displayLabel)
-                        } icon: { Image(systemName: account.id == value.pinSource ? "checkmark.circle.fill" : "circle") }
+        Section(.siloSyncSharingPin) {
+            ForEach(value.protected) { account in
+                if value.protected.count == 1 {
+                    Text(verbatim: store.profileLabel(account))
+                } else {
+                    Button {
+                        chosenPIN = ""
+                        link.pinSource.wrappedValue = account.id
+                    } label: {
+                        Label { Text(verbatim: store.profileLabel(account)) } icon: {
+                            Image(systemName: account.id == value.pinSource ? "checkmark.circle.fill" : "circle")
+                        }
                     }
                     .accessibilityAddTraits(account.id == value.pinSource ? .isSelected : [])
                 }
-                Text(.siloSyncProfilePinConfirm).foregroundStyle(.secondary)
-                Text(.siloSyncProfilePINWarning).foregroundStyle(.secondary)
-                ForEach(value.participants.filter { $0.id != pair.source.id }) { other in
-                    Text(verbatim: other.displayLabel)
-                }
             }
-        }
-        Button(.siloSyncProfileLink) {
-            if value.protected.isEmpty { apply(value) } else { step = .confirm }
-        }
-        .disabled(!value.fits || (!value.protected.isEmpty && value.pinSource == nil))
-    }
-
-    @ViewBuilder private func confirmation(_ link: SyncProfileLink) -> some View {
-        if let account = link.protected.first(where: { $0.id == link.pinSource }) {
-            Section {
-                Text(.siloSyncProfilePinConfirm)
+            Text(.siloSyncProfilePINWarning).foregroundStyle(.secondary)
+            if value.pinSource != nil {
+                let others = value.destinations.filter { $0.id != value.pinSource }
+                Text(.siloSyncSharingPinOthers).font(.subheadline.weight(.medium))
+                ForEach(others) { Text(verbatim: store.profileLabel($0)) }
+                Text(.siloSyncSharingConfirmPIN)
                 pinField($chosenPIN)
-                Text(.pinForgot).foregroundStyle(.secondary)
-            } header: { Text(verbatim: account.displayLabel) }
-            Button(.siloSyncProfileVerifyApply) { apply(link) }.disabled(!SyncProfiles.validPIN(chosenPIN))
-            Button(.commonBack) { chosenPIN = ""; step = .review }
+            }
         }
     }
 
     private func apply(_ link: SyncProfileLink) {
         perform {
+            if link.protected.isEmpty { try await verify(link) }
             let digits = chosenPIN
             chosenPIN = ""
-            try await store.linkProfiles(link, proof: proof, selectedPIN: digits)
-            try Task.checkCancellation()
+            pending = try await store.linkProfiles(link, proof: proof, selectedPIN: digits)
             proof = [:]
-            step = .complete
+        }
+    }
+
+    @ViewBuilder private func outcome(_ link: SyncProfileLink, waiting: [SyncAccount]) -> some View {
+        if waiting.isEmpty {
+            Label(.siloSyncSharingFinish, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            ForEach(link.destinations) { Text(verbatim: store.profileLabel($0)) }
+        } else {
+            Label(.siloSyncSharingWaiting, systemImage: "clock")
+            ForEach(waiting) { Text(verbatim: store.profileLabel($0)) }
+            Button(.commonRetry) {
+                perform {
+                    for member in waiting {
+                        try Task.checkCancellation()
+                        try? await store.syncProfiles(only: member)
+                    }
+                    pending = waiting.filter { SyncProfileAttention.shared.contains($0) }
+                    if pending?.isEmpty == false { problem = .siloSyncProfilePending }
+                }
+            }
         }
     }
 }
 
-/// The sealed list stores JSON text for settings. The server reports JSON
-/// values. Compare the displays without persisting either form in preferences.
-struct ProfileValueReview: View {
+/// Compare only settings that will change. PIN selection is shown separately.
+private struct ProfileValueReview: View {
     let source: SyncJSON
     let target: SyncJSON
     let from: String
     let to: String
     let excluded: Set<String>
-    let sourceAvatar: String?
-    let targetAvatar: String?
 
     var body: some View {
-        Section(.siloSyncProfileSourceValues) {
-            Text(verbatim: from).font(.headline)
-            profile(source, avatar: sourceAvatar, protected: source.mergeMap("pin")["clear"] as? Bool != true)
-        }
-        Section(.siloSyncProfileReplacedValues) {
-            Text(verbatim: to).font(.headline)
-            profile(target, avatar: targetAvatar, protected: target["has_pin"] as? Bool == true)
-        }
+        Text(verbatim: from).font(.headline)
+        profile(source)
+        Text(verbatim: to).font(.headline)
+        profile(target)
         let settings = source["settings"] as? [String: String] ?? [:]
-        let keys = settings.keys.filter { !excluded.contains($0) }.sorted()
-        if !keys.isEmpty {
-            DisclosureGroup(.siloSyncProfileSettings) {
-                ForEach(keys, id: \.self) { key in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: AppLanguage.serverText(key, key: "settingsManifest.\(key).label"))
-                            .font(.subheadline.weight(.medium))
-                        Text(verbatim: from + " · " + value(settings[key]))
-                        Text(verbatim: to + " · " + value(target.mergeMap("_setting_texts")[key] as? String))
-                            .foregroundStyle(.secondary)
-                    }
-                }
+        let old = target.mergeMap("_setting_texts")
+        let keys = settings.keys.filter { !excluded.contains($0) && settings[$0] != old[$0] as? String }.sorted()
+        ForEach(keys, id: \.self) { key in
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: AppLanguage.serverText(key, key: "settingsManifest.\(key).label"))
+                    .font(.subheadline.weight(.medium))
+                Text(verbatim: from + " · " + value(settings[key]))
+                Text(verbatim: to + " · " + value(old[key] as? String)).foregroundStyle(.secondary)
             }
         }
         Text(.siloSyncProfileKeepLimits).foregroundStyle(.secondary)
     }
 
-    @ViewBuilder private func profile(_ item: SyncJSON, avatar: String?, protected: Bool) -> some View {
-        LabeledContent { Text(verbatim: item.profileName) } label: { Text(.newProfileName) }
-        let picture = item.mergeText("picture")
-        LabeledContent {
-            if picture.isEmpty { Text(.siloSyncProfileNoPicture) }
-            else if picture.hasPrefix("sha256:"), avatar == nil { Text(.siloSyncProfileOffline) }
-            else {
-                ProfileAvatarView(avatar: picture.hasPrefix("preset:") ? picture : nil,
-                                  imageUrl: avatar, name: item.profileName, size: 38)
-            }
-        } label: { Text(.siloSyncProfilePhoto) }
+    @ViewBuilder private func profile(_ item: SyncJSON) -> some View {
         let rating = item.mergeText("max_content_rating")
         let age = (item["max_advisory_age"] as? Int).map { "\($0)+" } ?? ""
         let limits = [rating, age].filter { !$0.isEmpty }.joined(separator: " · ")
         LabeledContent {
             if limits.isEmpty { Text(.siloSyncProfileNotSet) } else { Text(verbatim: limits) }
         } label: { Text(.newProfileRating) }
-        Label(.newProfileRequestsAllowed, systemImage: item["requests_blocked"] as? Bool == true ? "xmark" : "checkmark")
-        if protected { Label(.siloSyncProfileProtected, systemImage: "lock.fill") }
+        LabeledContent {
+            Text(item["requests_blocked"] as? Bool == true ? LocalizedStringResource.newProfileOff : .newProfileOn)
+        } label: { Text(.newProfileRequestsAllowed) }
     }
 
     private func value(_ text: String?) -> String {

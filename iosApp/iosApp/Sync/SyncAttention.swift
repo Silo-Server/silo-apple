@@ -124,8 +124,8 @@ struct SyncOverview {
             issues.append(.init(id: "local/" + login.id, title: issue, subject: SyncAccountLabel(login: login).description,
                                 systemImage: "person.crop.circle", route: .page(.accounts)))
         }
-        if accounts.contains(where: { SyncProfileAttention.shared.contains($0) }) {
-            issues.append(.init(id: "profiles", title: .siloSyncProfileReview, note: .siloSyncProfilePending,
+        if accounts.contains(where: { store.profileNeedsAttention($0) }) {
+            issues.append(.init(id: "profiles", title: .siloSyncSharingPending, note: .siloSyncProfilePending,
                                 systemImage: "person.2", route: .page(.profiles)))
         }
         actions = issues

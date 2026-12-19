@@ -2,44 +2,25 @@
 import Foundation
 import Observation
 
-/// A suggestion identifies two memberships. It grants neither account access.
-struct SyncProfileSuggestion: Identifiable {
-    let source: SyncAccount
-    let target: SyncAccount
+/// A saved profile set can outlive its last participating account. Use
+/// the editor to rejoin it instead of overwriting it with a local profile.
+struct SyncProfileChoices {
+    let participants: [SyncAccount]
+    let sources: [SyncAccount]
+    let hasSavedProfiles: Bool
 
-    var id: String {
-        let pair = [source, target].sorted { $0.id < $1.id }.map { [$0.id, $0.join] }
-        return Data(SyncMerge.canonical(pair).utf8).syncHash.syncEncoded
-    }
-
-    static func match(in accounts: [SyncAccount], excluding dismissed: Set<String>) -> Self? {
-        let linked = accounts.filter { $0.consent == true }
-        let undecided = accounts.filter { $0.consent == nil }
-        for source in linked.isEmpty ? undecided : linked {
-            guard let name = ServerIdentity.usable(source.username), name != source.account else { continue }
-            for target in undecided where source.server != target.server {
-                guard target.username != target.account,
-                      name.caseInsensitiveCompare(target.username) == .orderedSame else { continue }
-                let pair = Self(source: source, target: target)
-                if !dismissed.contains(pair.id) { return pair }
-            }
-        }
-        return nil
-    }
-
-    @MainActor static func candidate(in accounts: [SyncAccount]) -> Self? {
-        guard accounts.count > 1, let logins = try? AccountStore.shared.accounts() else { return nil }
-        let eligible = accounts.filter { account in
-            logins.contains { SyncProfilesAPI.matches($0, target: account, expectedLogin: nil) }
-        }
-        let active = AuthService.shared.openAccount
-        let preferred = eligible.first { account in
-            active.map { SyncProfilesAPI.matches($0, target: account, expectedLogin: nil) } == true
-        }
-        let ordered = preferred.map { first in [first] + eligible.filter { $0.id != first.id } } ?? eligible
-        return match(in: ordered, excluding: SyncProfileAttention.shared.dismissed)
+    init(target: SyncAccount, accounts: [SyncAccount], hasSavedProfiles: Bool,
+         eligible: (SyncAccount) -> Bool) {
+        let others = accounts.filter { $0.id != target.id }
+        let sharing = others.filter { $0.consent == true }
+        self.hasSavedProfiles = hasSavedProfiles
+        participants = sharing
+        let candidates = sharing.isEmpty && !hasSavedProfiles ? others : sharing
+        sources = candidates.filter(eligible)
     }
 }
+
+enum SyncProfileLinkIssue: Error { case adultOnly, duplicateName }
 
 /// Persist only hashed membership IDs. PINs, tokens, names and profile values
 /// are held only by the open review or the existing encrypted list.
@@ -47,13 +28,10 @@ struct SyncProfileSuggestion: Identifiable {
 final class SyncProfileAttention {
     static let shared = SyncProfileAttention()
     private static let pendingKey = "sync.profile.pending"
-    private static let dismissedKey = "sync.profile.dismissed"
-    private(set) var dismissed = Set(UserDefaults.standard.stringArray(forKey: dismissedKey) ?? [])
     private var pending = Set(UserDefaults.standard.stringArray(forKey: pendingKey) ?? [])
 
-    func dismiss(_ pair: SyncProfileSuggestion) {
-        guard dismissed.insert(pair.id).inserted else { return }
-        UserDefaults.standard.set(dismissed.sorted(), forKey: Self.dismissedKey)
+    private init() {
+        UserDefaults.standard.removeObject(forKey: "sync.profile.dismissed")
     }
 
     private func scope(_ account: SyncAccount) -> String {
@@ -103,7 +81,7 @@ struct SyncProfileLink {
     let participants: [SyncAccount]
     var sourceAvatar: String?
     var targetAvatar: String?
-    var confirmed: Bool
+    var confirmed = false
     var included: Set<String>
     var pinSource: String?
 
@@ -111,13 +89,21 @@ struct SyncProfileLink {
         [source, target].filter(\.hasMainPIN).map(\.account)
     }
 
+    var destinations: [SyncAccount] {
+        [source.account, target.account] + participants.filter {
+            $0.id != source.account.id && $0.id != target.account.id
+        }
+    }
+
     var fits: Bool {
         included.count <= (target.available ?? Int.max) &&
             source.items.count + extras.filter { $0.isLocal && included.contains($0.id) }.count <= 64
     }
 
-    init(source: SyncProfiles, target: SyncProfiles, participants: [SyncAccount], suggested: Bool,
-         personalLocalID: String? = nil) throws {
+    init(source: SyncProfiles, target: SyncProfiles, participants: [SyncAccount]) throws {
+        if source.primary?["is_child"] as? Bool == true || target.primary?["is_child"] as? Bool == true {
+            throw SyncProfileLinkIssue.adultOnly
+        }
         guard source.account.id != target.account.id, source.revision == target.revision,
               source.active == (source.account.consent == true), !target.active, target.account.consent != true,
               !source.disconnect, !target.disconnect, source.pending.isEmpty, target.pending.isEmpty,
@@ -133,10 +119,9 @@ struct SyncProfileLink {
         self.source = source
         self.target = target
         self.participants = participants
-        self.confirmed = suggested
 
         let names = Set(target.locals.filter { $0["is_primary"] as? Bool == false }.map { $0.profileName.lowercased() })
-        guard !names.contains(main.profileName.lowercased()) else { throw SyncFailure.server(422) }
+        guard !names.contains(main.profileName.lowercased()) else { throw SyncProfileLinkIssue.duplicateName }
         // A matching name on the other server is never permission to take
         // over an existing local profile. Leave that match to the editor.
         let shared = source.items.dropFirst().filter {
@@ -145,15 +130,13 @@ struct SyncProfileLink {
                 $0.mergeMap("pin")["clear"] as? Bool == true && !$0.requiresPINRecovery &&
                 !names.contains($0.profileName.lowercased())
         }.map { Extra(id: $0.sharedID, name: $0.profileName, isLocal: false) }
-        // An adult household member isn't necessarily the account holder.
-        // Only a remembered personal profile or an existing selection starts on.
+        // A profile in use elsewhere still needs explicit permission here.
         let local = source.active ? [] : source.locals.filter {
             $0["is_primary"] as? Bool == false && $0["is_child"] as? Bool == false &&
                 $0["has_pin"] as? Bool == false && !names.contains($0.profileName.lowercased())
         }.map { Extra(id: $0.localID, name: $0.profileName, isLocal: true) }
         extras = shared + local
-        included = Set(extras.filter { !$0.isLocal || $0.id == personalLocalID }
-            .prefix(target.available ?? Int.max).map(\.id))
+        included = []
         let protected = [source, target].filter(\.hasMainPIN)
         pinSource = protected.count == 1 ? protected.first?.account.id : nil
     }
@@ -203,31 +186,65 @@ struct SyncProfileLink {
 }
 
 extension SyncStore {
-    func profileLink(_ pair: SyncProfileSuggestion, suggested: Bool) async throws -> SyncProfileLink {
+    func isLeavingProfile(_ member: SyncAccount) -> Bool {
+        vault?.departures?.values.contains { $0.account.id == member.id && $0.account.join == member.join } == true
+    }
+
+    func profileHasPendingEdits(_ account: SyncAccount) -> Bool {
+        guard let entry = try? vault?.list.profileAccount(account) else { return false }
+        return entry["profile_detach"] as? Bool == true ||
+            (entry["profile_deletions"] as? [String: String])?.isEmpty == false
+    }
+
+    func profileNeedsAttention(_ account: SyncAccount) -> Bool {
+        profileHasPendingEdits(account) || SyncProfileAttention.shared.contains(account) ||
+            (account.consent == true && SyncLibraryReminders.shared.contains(account))
+    }
+
+    func profileChoices(for target: SyncAccount, overview: SyncOverview) -> SyncProfileChoices {
+        let saved = (try? vault?.list.mergeMap("profiles").mergeRows("items").isEmpty) == false
+        return SyncProfileChoices(target: target, accounts: accounts, hasSavedProfiles: saved) { member in
+            overview.canShare(member, store: self) && !profileHasPendingEdits(member) &&
+                !SyncProfileAttention.shared.contains(member)
+        }
+    }
+
+    func profileLink(from sources: [SyncAccount], to target: SyncAccount) async throws -> SyncProfileLink {
         try await refreshIfAvailable()
         let list = try profileList()
-        let first = try await profileAPI(for: pair.source)
-        let source = try await first.read(list, review: true)
-        let second = try await profileAPI(for: pair.target)
-        let target = try await second.read(list)
-        try first.checkLogin()
-        let remembered = ProfileLaunchPreferences.shared.rememberedProfile(forAccount: first.expectedLogin?.id)
-        let personal = remembered?.accountEpoch == first.loginEpoch?.uuidString ? remembered?.profileID : nil
-        var link = try SyncProfileLink(source: source, target: target,
-            participants: accounts.filter { $0.consent == true }, suggested: suggested, personalLocalID: personal)
-        link.sourceAvatar = await first.primaryAvatar(source)
-        link.targetAvatar = await second.primaryAvatar(target)
-        try Task.checkCancellation()
-        try first.checkLogin()
-        try second.checkLogin()
-        return link
+        let second = try await profileAPI(for: target)
+        let receiving = try await second.read(list)
+        for member in sources {
+            try Task.checkCancellation()
+            let first: SyncProfilesAPI
+            let source: SyncProfiles
+            var link: SyncProfileLink
+            do {
+                first = try await profileAPI(for: member)
+                source = try await first.read(list, review: true)
+                link = try SyncProfileLink(source: source, target: receiving,
+                                           participants: accounts.filter { $0.consent == true })
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                // Only accounts already in the same shared set are interchangeable.
+                if member.consent == true && member.id != sources.last?.id { continue }
+                throw error
+            }
+            link.sourceAvatar = await first.primaryAvatar(source)
+            link.targetAvatar = await second.primaryAvatar(receiving)
+            try Task.checkCancellation()
+            try first.checkLogin()
+            try second.checkLogin()
+            return link
+        }
+        throw SyncFailure.changed
     }
 
     private func profileAPI(for target: SyncAccount) async throws -> SyncProfilesAPI {
         guard let current = verifiedAccounts.first(where: {
             $0.id == target.id && $0.join == target.join && $0.person == target.person &&
                 $0.consent == target.consent && $0.displayLabel == target.displayLabel
-        }), vault?.keyChecks?[target.id] != target.join, vault?.departures?[target.id] == nil,
+        }), vault?.keyChecks?[target.id] != target.join, !isLeavingProfile(target),
            let login = try AccountStore.shared.accounts().first(where: {
             SyncProfilesAPI.matches($0, target: current, expectedLogin: nil) &&
                 outstandingSignIn(for: current, verifiedLocalLogin: Self.matchServer($0) == current.server) == nil
@@ -244,7 +261,7 @@ extension SyncStore {
         return try await api.verifyMain(read, pin: pin)
     }
 
-    func linkProfiles(_ draft: SyncProfileLink, proof: [String: [String: String]], selectedPIN: String) async throws {
+    func linkProfiles(_ draft: SyncProfileLink, proof: [String: [String: String]], selectedPIN: String) async throws -> [SyncAccount] {
         try await refresh()
         var verified = proof
         var logins = [String: SyncLoginSelection]()
@@ -272,20 +289,19 @@ extension SyncStore {
             try draft.commit(to: &current, verifiedPIN: draft.pinSource == nil ? nil : selectedPIN)
             return [:]
         }
-        // If one server goes offline now, the encrypted list still carries
-        // both choices. Attempt both destinations and leave each retry visible.
-        let accounts = [draft.source.account, draft.target.account]
-        for account in accounts { SyncProfileAttention.shared.set(account, pending: true) }
-        var failed = false
-        for account in accounts {
+        // The choice is saved. Keep each unfinished delivery visible even
+        // after cancellation. Credentials stay scoped to the reviewed logins.
+        let affected = draft.destinations
+        for member in affected { SyncProfileAttention.shared.set(member, pending: true) }
+        for member in affected {
             try Task.checkCancellation()
             do {
-                try await syncProfiles(verifiedFor: account.id, verified: verified[account.id],
-                    expectedLogin: logins[account.id], only: account)
+                try await syncProfiles(verifiedFor: member.id, verified: verified[member.id],
+                    expectedLogin: logins[member.id], only: member)
             } catch is CancellationError { throw CancellationError() }
-            catch { failed = true }
+            catch { continue }
         }
-        if failed { throw SyncFailure.unavailable }
+        return affected.filter { SyncProfileAttention.shared.contains($0) }
     }
 }
 #endif

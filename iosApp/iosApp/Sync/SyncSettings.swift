@@ -17,7 +17,7 @@ enum SyncDestination: String, Identifiable {
         case .advanced: .siloSyncManageAdvanced
         case .privacy: .siloSyncManagePrivacy
         case .leaving: .siloSyncManageLeaving
-        case .profiles: .accountProfiles
+        case .profiles: .siloSyncSharingTitle
         case .requests: .siloSyncPendingSignIns
         case .directSignIn: .siloSyncDirectSignIn
         case .lost: .siloSyncManageSecure
@@ -295,7 +295,7 @@ struct SyncSettings: View {
             if !unlocked {
                 unlockForm
             } else if shown == .profiles {
-                SyncProfilesOverview(store: store)
+                SyncProfilesOverview(store: store, overview: overview)
             } else if shown == .requests, let member = linkedAccount, !needsSignIn(member),
                       store.vault?.keyChecks?[member.id] != member.join, !store.passwordOnly(member) {
                 SyncApprovalView(store: store, account: member)
@@ -534,7 +534,17 @@ struct SyncSettings: View {
         devices
         SyncBackupView(store: store)
         Section(.siloSyncManageOptions) {
-            linkRow(.profiles, "person.2")
+            NavigationLink(value: SyncRoute.page(.profiles)) {
+                LabeledContent {
+                    if store.accounts.contains(where: { store.profileNeedsAttention($0) }) {
+                        Text(.siloSyncAttention).foregroundStyle(.orange)
+                    } else if store.accounts.contains(where: { $0.consent == true }) {
+                        Text(.siloSyncProfilesShared)
+                    } else {
+                        Text(.siloSyncProfilesSeparate)
+                    }
+                } label: { Label(.siloSyncSharingTitle, systemImage: "person.2") }
+            }
             linkRow(.privacy, "lock")
             linkRow(.advanced, "gearshape")
             linkRow(.leaving, "power")
@@ -649,7 +659,7 @@ struct SyncSettings: View {
                 SyncPairingView(store: store, code: target.code, expected: target.expected)
             }
             .sheet(item: $profileChoice) { account in
-                SyncProfilesView(store: store, account: account)
+                SyncProfilesView(store: store, account: account, overview: overview)
             }
     }
 
@@ -958,12 +968,10 @@ struct SyncSettings: View {
             }
         } header: { Text(verbatim: account.displayLabel) }
         SyncAccountAccessSection(store: store, members: [account])
-        if valid && (state?.usableHere == true || account.consent == true || SyncProfileAttention.shared.contains(account)) {
+        if valid && overview.canShare(account, store: store) {
             Section {
                 Button { profileChoice = account } label: {
-                    LabeledContent {
-                        Text(account.consent == true ? .siloSyncProfilesShared : .siloSyncProfilesSeparate)
-                    } label: { Text(.accountProfiles) }
+                    Label(store.profileAction(account), systemImage: "person.2")
                 }
             } footer: {
                 if account.consent != true { Text(.siloSyncManageProfilesOptional) }

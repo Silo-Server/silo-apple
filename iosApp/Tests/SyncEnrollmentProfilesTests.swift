@@ -32,8 +32,9 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
     }
 
     private func pair(from source: [SyncJSON], to target: [SyncJSON], maximum: Int = 0,
-                      suggested: Bool = true, remembered: String? = nil) throws -> (SyncJSON, SyncProfileLink) {
-        let entry: SyncJSON = ["account_id": "1", "name": "Sam", "added_at": "join"]
+                      separate: Bool = false) throws -> (SyncJSON, SyncProfileLink) {
+        var entry: SyncJSON = ["account_id": "1", "name": "Sam", "added_at": "join"]
+        if separate { entry["uses_profiles"] = false }
         let servers: [SyncJSON] = ["home", "cabin"].map {
             ["server_id": $0, "addresses": [["url": "https://\($0).example.org"]], "accounts": [entry]]
         }
@@ -47,35 +48,80 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         }
         let first = try read(servers[0], locals: source, review: true)
         let second = try read(servers[1], locals: target, review: false)
-        return (list, try SyncProfileLink(source: first, target: second, participants: [],
-                                          suggested: suggested, personalLocalID: remembered))
+        return (list, try SyncProfileLink(source: first, target: second, participants: []))
     }
 
-    func testSuggestionIsScopedToBothMembershipsAndNeverUsesADeclinedAccount() throws {
+    func testSourceChoicesRespectSavedSetAndEligibilityRegardlessOfUsername() throws {
         let main = local("Main", primary: true)
-        let (_, link) = try pair(from: [main], to: [main])
-        let first = link.source.account, second = link.target.account
-        let match = try XCTUnwrap(SyncProfileSuggestion.match(in: [first, second], excluding: []))
-        XCTAssertNil(SyncProfileSuggestion.match(in: [second, first], excluding: [match.id]))
-        var row = link.target.entry
-        row["added_at"] = "later"
-        let server: SyncJSON = ["server_id": second.server, "addresses": [SyncJSON]()]
-        let replacement = try SyncAccount(server: server, account: row)
-        XCTAssertNotNil(SyncProfileSuggestion.match(in: [first, replacement], excluding: [match.id]))
-        row["uses_profiles"] = false
-        XCTAssertNil(try SyncProfileSuggestion.match(in: [first, SyncAccount(server: server, account: row)], excluding: []))
+        var (list, link) = try pair(from: [main], to: [main], separate: true)
+        let target = link.target.account
+        let other = link.source.account
+        func account(_ id: String, sharing: Bool) throws -> SyncAccount {
+            try SyncAccount(server: ["server_id": id, "addresses": [SyncJSON]()],
+                            account: ["account_id": "2", "name": "Alex", "uses_profiles": sharing])
+        }
+        let different = try account("work", sharing: false)
+        let shared = try account("travel", sharing: true)
+        let offline = try account("offline", sharing: true)
+        func choices(_ others: [SyncAccount], saved: Bool = false) -> SyncProfileChoices {
+            SyncProfileChoices(target: target, accounts: [target] + others, hasSavedProfiles: saved) { $0.id != offline.id }
+        }
+        XCTAssertTrue(choices([]).sources.isEmpty)
+        XCTAssertEqual(choices([other, different]).sources.map(\.id), [other.id, different.id])
+        XCTAssertTrue(choices([other], saved: true).sources.isEmpty)
+        XCTAssertTrue(choices([other, offline], saved: true).sources.isEmpty)
+        let existing = choices([other, offline, shared], saved: true)
+        XCTAssertEqual(existing.sources.map(\.id), [shared.id])
+        XCTAssertEqual(existing.participants.map(\.id), [offline.id, shared.id])
+        link.confirmed = true
+        try link.commit(to: &list, verifiedPIN: nil)
+        for member in [target, other] {
+            XCTAssertEqual(try list.profileAccount(member)["uses_profiles"] as? Bool, true)
+        }
     }
 
-    func testManualReviewNeedsIdentityAndSelectsOnlyRememberedAdultExtras() throws {
+    @MainActor func testOnlyUsableAccountsCanShareAndQueuedDetachNeedsAttention() throws {
+        var vault = try SyncVault.fresh()
+        var list = try vault.list
+        let name = UUID().uuidString
+        let rows: [SyncJSON] = ["home", "cabin"].map {
+            ["server_id": $0, "name": "Cinema", "sign_in": "password",
+             "addresses": [["url": "https://\($0).example.org"]], "accounts": [["account_id": name, "added_at": "join"]]]
+        }
+        list["servers"] = rows
+        vault.listBytes = try list.syncData
+        let store = SyncStore(vault: vault, persist: { _ in })
+        let home = try XCTUnwrap(store.accounts.first)
+        let cabin = try XCTUnwrap(store.accounts.last)
+        XCTAssertNotEqual(store.profileLabel(home), store.profileLabel(cabin))
+        let login = Account(serverId: cabin.server, origin: cabin.address, serverUserId: name,
+                            accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        func overview() -> SyncOverview {
+            SyncOverview(store: store, saved: [login], verifiedServer: { $0.serverId })
+        }
+        XCTAssertFalse(overview().canShare(home, store: store))
+        XCTAssertTrue(overview().canShare(cabin, store: store))
+        XCTAssertFalse(store.profileNeedsAttention(cabin))
+        var entry = try list.profileAccount(cabin)
+        entry["profile_detach"] = true
+        try list.replaceProfileAccount(cabin, entry)
+        vault.listBytes = try list.syncData
+        try store.save(vault)
+        XCTAssertTrue(store.profileChoices(for: home, overview: overview()).sources.isEmpty)
+        XCTAssertTrue(overview().actions.contains { $0.route == .page(.profiles) })
+    }
+
+    func testManualReviewRequiresExplicitIdentityAndExtraProfileChoices() throws {
         let primary = local("Sam", primary: true)
         let source = [primary, local("Travel"), local("Family"), local("Child", child: true), local("Private", pin: true)]
-        var (list, link) = try pair(from: source, to: [local("Other", primary: true)], suggested: false, remembered: "Travel")
+        var (list, link) = try pair(from: source, to: [local("Other", primary: true)])
         XCTAssertFalse(link.confirmed)
-        XCTAssertEqual(link.included, ["Travel"])
+        XCTAssertTrue(link.included.isEmpty)
         XCTAssertEqual(link.extras.map(\.name), ["Travel", "Family"])
         XCTAssertThrowsError(try link.commit(to: &list, verifiedPIN: nil))
         XCTAssertNil(try list.profileAccount(link.target.account)["uses_profiles"])
         link.confirmed = true
+        link.included.insert("Travel")
         try link.commit(to: &list, verifiedPIN: nil)
         let items = list.mergeMap("profiles").mergeRows("items")
         XCTAssertEqual(items.map(\.profileName), ["Sam", "Travel"])
@@ -93,7 +139,8 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         let main = local("Main", primary: true, pin: true)
         var (list, link) = try pair(from: [main], to: [main])
         let original = try list.syncData
-        XCTAssertTrue(link.confirmed)
+        XCTAssertFalse(link.confirmed)
+        link.confirmed = true
         XCTAssertNil(link.pinSource)
         XCTAssertThrowsError(try link.commit(to: &list, verifiedPIN: "1234"))
         link.pinSource = link.target.account.id
@@ -111,6 +158,7 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         let protected = local("Private", primary: true, pin: true)
         for first in [true, false] {
             var (list, link) = try pair(from: [first ? protected : main], to: [first ? main : protected])
+            link.confirmed = true
             XCTAssertEqual(link.pinSource, first ? link.source.account.id : link.target.account.id)
             XCTAssertThrowsError(try link.commit(to: &list, verifiedPIN: nil))
             var changed = link.target.entry
@@ -130,11 +178,12 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         review.preparePersonalReview()
         XCTAssertEqual(review.matches, [review.main: "Main"])
         XCTAssertFalse(review.followAll)
-        XCTAssertEqual(review.selection, [review.main, "shared-Travel"])
+        XCTAssertEqual(review.selection, [review.main])
         XCTAssertTrue(review.bringing.isEmpty)
         XCTAssertNil(review.entry["uses_profiles"])
         var (list, link) = try pair(from: [main, local("Other"), local("Travel")], to: [main, local("OTHER")],
-                                    maximum: 2, remembered: "Travel")
+                                    maximum: 2)
+        link.confirmed = true
         XCTAssertTrue(link.included.isEmpty)
         XCTAssertEqual(link.extras.map(\.name), ["Travel"])
         link.included.insert("Travel")
@@ -143,7 +192,12 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         link.included.removeAll()
         try link.commit(to: &list, verifiedPIN: nil)
         XCTAssertEqual(list.mergeMap("profiles").mergeRows("items").map(\.profileName), ["Main"])
-        XCTAssertThrowsError(try pair(from: [main], to: [local("Child", primary: true, child: true)]))
+        XCTAssertThrowsError(try pair(from: [main], to: [local("Child", primary: true, child: true)])) {
+            XCTAssertEqual($0 as? SyncProfileLinkIssue, .adultOnly)
+        }
+        XCTAssertThrowsError(try pair(from: [main], to: [local("User", primary: true), local("MAIN")])) {
+            XCTAssertEqual($0 as? SyncProfileLinkIssue, .duplicateName)
+        }
     }
 
     func testExplicitUndoKeepsTheSharedPictureAndCannotBeAuthorizedByAnOldToken() throws {
@@ -199,7 +253,7 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         let recovered = try draft([], shared: [restrictedShared], members: [unrestrictedMember], heldVersion: 2)
         let (_, sample) = try pair(from: [local("Sam", primary: true)], to: [local("Other", primary: true)])
         XCTAssertThrowsError(try SyncProfileLink(source: recovered, target: sample.target,
-                                                participants: [], suggested: true))
+                                                participants: []))
     }
 }
 #endif

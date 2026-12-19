@@ -12,12 +12,6 @@ extension SyncProfiles {
         matches = [main: primary.localID]
         bringing.removeAll()
         selection = [main]
-        let occupied = Set(locals.filter { $0.localID != primary.localID }.map { $0.profileName.lowercased() })
-        let eligible = items.dropFirst().filter { item in
-            item["is_child"] as? Bool == false && !item.requiresPINRecovery &&
-            !hidden.contains(item.sharedID) && !occupied.contains(item.profileName.lowercased())
-        }
-        selection.formUnion(eligible.prefix(available ?? Int.max).map(\.sharedID))
     }
 }
 #endif
