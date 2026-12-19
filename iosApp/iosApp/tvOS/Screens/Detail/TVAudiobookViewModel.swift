@@ -218,11 +218,11 @@ struct TVAudiobookViewModel {
     @MainActor
     func performPrimary(_ store: AudioPlaybackStore, libraryId: Int? = nil) {
         switch book.primaryAction {
-        case .resume(let position):
-            store.play(contentId: detail.contentId, restart: false, startPosition: position, libraryId: libraryId)
         case .playAgain:
             store.play(contentId: detail.contentId, restart: true, libraryId: libraryId)
-        case .play:
+        case .resume, .play:
+            // Resolve Resume against fresh progress. An explicit position
+            // is a chapter selection, including chapter one at zero.
             store.play(contentId: detail.contentId, restart: false, libraryId: libraryId)
         }
     }

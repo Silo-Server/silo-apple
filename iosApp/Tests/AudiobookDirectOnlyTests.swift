@@ -204,12 +204,99 @@ final class AudiobookDirectOnlyTests: XCTestCase {
         XCTAssertEqual(saves, [812], "Neither a late tick nor retry can overwrite progress after a stop")
         XCTAssertTrue(player.hasSyncLoopForTesting)
 
+        let interruption = try XCTUnwrap(AudiobookInterruption(contentId: "book-1", scope: next.scope))
+        defer { if let sample = interruption.current { interruption.clear(sample) } }
+        XCTAssertNil(interruption.current, "The successful reload retires its fallback")
+        player.streamFixture?.uploadSucceeded = false
         player.commitPlayheadForTesting(at: 914, isExplicitSeek: true)
         DirectConnectionPathStore().set(.directOnly, for: account)
         player.stopStreamForDirectOnly()
         await player.syncNowForTesting()
+        let pending = try XCTUnwrap(player.directStop)
+        stub.sequence(path: "/api/v2/catalog/items/book-1", [.json(503, "{}")])
+        let failed = try XCTUnwrap(store.retryDirectStop(pending, switchToAutomatic: true))
+        guard case .failed = await failed.value else { return XCTFail("The details request should fail") }
+        XCTAssertTrue(player.directStop === pending)
+        XCTAssertTrue(store.canRetryDirectStop(pending))
+        XCTAssertFalse(DirectConnections.shared.isDirectOnly(for: authority.owner))
+        XCTAssertEqual(interruption.current?.position, 914)
         await store.close()
         XCTAssertEqual(saves, [812, 914], "Close must join the last final save without repeating it")
+
+        // A fresh player has no last request or recovery card. Its read
+        // still sees the old server position after the failed final write.
+        let reopened = AudioPlayerViewModel(api: api)
+        reopened.streamFixture = .init(session: session("fresh"), authority: authority, load: { [unowned reopened] in
+            loads.append(reopened.currentTime)
+        }, savePosition: { _ in })
+        guard case .playing = await reopened.start(contentId: "book-1") else {
+            return XCTFail("The interrupted book should reopen")
+        }
+        XCTAssertEqual(loads.last, 914)
+        XCTAssertNil(interruption.current)
+        await reopened.close()
+
+        interruption.save(.init(position: 914, previousPositions: [0], wasPlayed: false, sampledAt: .now))
+        guard case .playing = await reopened.start(contentId: "book-1", startPosition: 0) else {
+            return XCTFail("An explicit chapter selection should open")
+        }
+        XCTAssertEqual(loads.last, 0, "Chapter one is not a Resume request")
+        await reopened.close()
+    }
+
+    func testInterruptionIsScopedAndNeverReplacesChangedServerProgress() throws {
+        let name = "AudiobookInterruption.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { UserDefaults().removePersistentDomain(forName: name) }
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        let profile = AccountScope(serverId: "server", localAccountId: "account", profileId: "listener")
+        let other = AccountScope(serverId: "server", localAccountId: "account", profileId: "other")
+        let store = try XCTUnwrap(AudiobookInterruption(contentId: "book", scope: profile, defaults: defaults))
+        let first = AudiobookInterruption.Sample(position: 345, previousPositions: [0, 10, 300], wasPlayed: false, sampledAt: .now)
+        store.save(first)
+        XCTAssertNil(AudiobookInterruption(contentId: "book", scope: other, defaults: defaults)?.current)
+        XCTAssertNil(AudiobookInterruption(contentId: "other", scope: profile, defaults: defaults)?.current)
+        XCTAssertNil(AudiobookInterruption(contentId: "book", scope: nil, defaults: defaults))
+        let saved = try XCTUnwrap(store.current)
+        XCTAssertEqual(saved.resumePosition(serverPosition: 0, played: false), 345, "Short syncs may be ignored")
+        XCTAssertEqual(saved.resumePosition(serverPosition: 10, played: false), 345)
+        XCTAssertEqual(saved.resumePosition(serverPosition: 300, played: false), 345, "A pending write can land late")
+        XCTAssertEqual(saved.resumePosition(serverPosition: 390, played: false), 390)
+        XCTAssertEqual(saved.resumePosition(serverPosition: 240, played: false), 240, "Respect a later rewind")
+        XCTAssertEqual(saved.resumePosition(serverPosition: 300, played: true), 300)
+        store.save(.init(position: 600, previousPositions: [580], wasPlayed: false, sampledAt: .now))
+        store.clear(first)
+        XCTAssertEqual(store.current?.position, 600, "A late answer cannot clear a newer interruption")
+    }
+
+    func testDirectOnlyDuringADownloadedReplacementLeavesTheLocalLoadInCharge() async throws {
+        let authority = owner(setTo: .automatic)
+        let account = try selection(authority)
+        let player = try player(streamingUnder: authority)
+        var retired: [String] = []
+        let retirement = expectation(description: "The local load retires the prior stream")
+        player.streamFixture = .init(
+            session: session("unused"), authority: authority,
+            load: { XCTFail("The replacement must not stream") },
+            stop: {
+                retired.append($0)
+                retirement.fulfill()
+            },
+            loadLocal: { [unowned player] in
+                DirectConnectionPathStore().set(.directOnly, for: account)
+                player.stopStreamForDirectOnly()
+                XCTAssertTrue(player.hasEngineSourceForTesting)
+            }
+        )
+        try await player.loadStreamForTesting()
+        XCTAssertTrue(DirectConnections.shared.isDirectOnly(for: authority.owner))
+        XCTAssertTrue(player.hasEngineSourceForTesting)
+        XCTAssertNil(player.streamedSessionIDForTesting)
+        XCTAssertNil(player.directStop)
+        XCTAssertNil(player.error)
+        await fulfillment(of: [retirement], timeout: 2)
+        XCTAssertEqual(retired, ["session-1"])
+        await player.close()
     }
 
     /// The choice is announced only when it becomes Direct only. One that

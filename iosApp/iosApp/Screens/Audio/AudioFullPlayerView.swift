@@ -257,10 +257,11 @@ struct AudioFullPlayerView: View {
     private func directStopView(_ stop: AudioPlayerViewModel.DirectStop) -> some View {
         let changesPath = audioStore.isSwitchingToAutomatic || DirectConnections.shared.connectionPath == .directOnly
         let retryTitle: LocalizedStringResource = changesPath ? .playerErrorSwitchToAutomatic : .shellErrorViewTryAgain
+        let message = audioStore.player.error?.message ?? DirectOnlyUnavailable().localizedDescription
         let retry: () -> Void = { audioStore.retryDirectStop(stop, switchToAutomatic: changesPath) }
         #if os(tvOS)
         return TVPlayerErrorCard(
-            message: DirectOnlyUnavailable().localizedDescription,
+            message: message,
             retryTitle: AppLanguage.string(retryTitle, locale: locale),
             retryChangesASetting: changesPath,
             onRetry: retry,
@@ -272,7 +273,7 @@ struct AudioFullPlayerView: View {
         return ContentUnavailableView {
             Label(.playerErrorCantPlayTitle, systemImage: "exclamationmark.triangle.fill")
         } description: {
-            Text(.playerErrorDirectUnavailable)
+            Text(verbatim: message)
         } actions: {
             Button(retryTitle, action: retry)
                 .siloPrimaryButton()

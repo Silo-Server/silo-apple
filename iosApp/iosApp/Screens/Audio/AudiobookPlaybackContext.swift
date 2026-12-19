@@ -42,6 +42,7 @@ struct AudiobookPlaybackContext {
     let posterUrl: String?
     let totalDurationSeconds: Double
     private(set) var resumePositionSeconds: Double
+    let wasPlayed: Bool
     let tracks: [AudioPlaybackTrack]
     let chapters: [AudioPlaybackChapter]
 
@@ -77,6 +78,7 @@ struct AudiobookPlaybackContext {
         let total = detail.audiobook?.totalDurationSeconds.map(Double.init) ?? offset
 
         contentId = detail.contentId
+        wasPlayed = detail.userData?.played == true
         // Same cleaned title as the detail page, so the player, mini player,
         // and lock screen don't repeat the series prefix and "(N of M)".
         title = AudiobookDetailFormatting.cleanTitle(detail.title, seriesName: detail.audiobook?.series?.name)
@@ -112,6 +114,7 @@ struct AudiobookPlaybackContext {
         guard duration > 0 else { return nil }
 
         contentId = record.contentId
+        wasPlayed = false
         title = record.title ?? manifest.title
         subtitle = record.subtitle?.nonEmpty
         self.posterUrl = posterUrl
@@ -178,4 +181,56 @@ struct AudiobookPlaybackContext {
 
 private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+/// A streamed book has no download queue. Keep a Direct interruption in
+/// the account's local data before the final write can fail or be cut off.
+/// This is a resume hint only. Never resend an unanswered progress write.
+@MainActor
+struct AudiobookInterruption {
+    struct Sample: Codable, Equatable {
+        let position: Double
+        let previousPositions: [Double]
+        let wasPlayed: Bool
+        let sampledAt: Date
+
+        /// An item detail has no progress timestamp. Trust the local sample
+        /// if the server still reports the original position or one of
+        /// this player's last writes. A different position (even a rewind)
+        /// or a change of completion state wins.
+        func resumePosition(serverPosition: Double, played: Bool) -> Double {
+            guard played == wasPlayed, let serverMs = SyncProgressItem.milliseconds(serverPosition),
+                  previousPositions.contains(where: { SyncProgressItem.milliseconds($0) == serverMs })
+            else { return serverPosition }
+            return position
+        }
+    }
+
+    private let key: String
+    private let defaults: SharedDefaults
+
+    init?(contentId: String, scope: AccountScope?, defaults: SharedDefaults = .shared) {
+        guard let scope, let profile = scope.profileId, !profile.isEmpty, !contentId.isEmpty else { return nil }
+        // A profile ID can itself contain dots. The last component cannot.
+        key = AccountScopedKeyAdoption.key(
+            "silo.audiobookInterruption", serverId: scope.serverId, localAccountId: scope.localAccountId,
+            profileId: profile, suffix: Data(contentId.utf8).base64EncodedString())
+        self.defaults = defaults
+    }
+
+    var current: Sample? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(Sample.self, from: data)
+    }
+
+    func save(_ sample: Sample) {
+        guard let data = try? JSONEncoder().encode(sample) else { return }
+        defaults.set(data, forKey: key)
+    }
+
+    func clear(_ sample: Sample) {
+        // The upload or reload can finish after a newer interruption.
+        guard current == sample else { return }
+        defaults.removeObject(forKey: key)
+    }
 }
