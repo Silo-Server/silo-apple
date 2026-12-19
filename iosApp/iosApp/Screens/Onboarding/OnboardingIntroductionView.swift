@@ -37,7 +37,7 @@ struct OnboardingIntroductionView: View {
                     content
                 }
             }
-            .background(Color.siloBackground.ignoresSafeArea())
+            .background { SettingsBackdrop() }
             .toolbar {
                 // An acknowledgment the administrator requires can't be closed.
                 if !model.requireAck {
@@ -107,14 +107,31 @@ struct OnboardingIntroductionView: View {
 
                 if let spec = model.subtitleSpec {
                     choice(.onboardingIntroSubtitlesLabel) {
-                        Picker(.onboardingIntroSubtitlesLabel, selection: $model.subtitleMode) {
-                            ForEach(spec.options ?? [], id: \.value) { option in
-                                Text(Self.subtitleLabel(option)).tag(option.value)
+                        // A filled row like the segmented control above, not loose menu text.
+                        Menu {
+                            Picker(.onboardingIntroSubtitlesLabel, selection: $model.subtitleMode) {
+                                ForEach(spec.options ?? [], id: \.value) { option in
+                                    Text(Self.subtitleLabel(option)).tag(option.value)
+                                }
                             }
+                        } label: {
+                            HStack {
+                                Text(Self.subtitleLabel(spec.options?.first { $0.value == model.subtitleMode }
+                                    ?? OnboardingSettingOption(value: model.subtitleMode, label: model.subtitleMode)))
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.1)))
+                            .contentShape(Rectangle())
                         }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .tint(.white)
+                        .accessibilityLabel(Text(.onboardingIntroSubtitlesLabel))
+                        .accessibilityValue(Text(Self.subtitleLabel(spec.options?.first { $0.value == model.subtitleMode }
+                            ?? OnboardingSettingOption(value: model.subtitleMode, label: model.subtitleMode))))
                     }
                 }
 
@@ -130,43 +147,49 @@ struct OnboardingIntroductionView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if let error = model.saveError {
-                    MarqueeErrorText(error)
-                }
-
-                VStack(spacing: 12) {
-                    Button {
-                        Task { if await model.startWatching() { onClose(true, false) } }
-                    } label: {
-                        Text(.onboardingIntroStart)
-                    }
-                    .buttonStyle(.marquee(.primary, isLoading: model.isSaving))
-                    .disabled(model.isSaving)
-
-                    if model.offersFavorites {
-                        Button {
-                            Task { if await model.startWatching() { onClose(true, true) } }
-                        } label: {
-                            Text(.onboardingIntroPickFavorites)
-                        }
-                        .buttonStyle(.marquee(.glass))
-                        .disabled(model.isSaving)
-                    }
-
-                    if !model.requireAck {
-                        Button {
-                            Task { if await model.skip() { onClose(true, false) } }
-                        } label: {
-                            Text(.onboardingIntroSkip)
-                        }
-                        .buttonStyle(.marquee(.plain))
-                        .disabled(model.isSaving)
-                    }
-                }
-                .padding(.top, 6)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 12)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
+        }
+        // The actions stay at the bottom, where a thumb reaches them.
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                if let error = model.saveError {
+                    MarqueeErrorText(error)
+                }
+                Button {
+                    Task { if await model.startWatching() { onClose(true, false) } }
+                } label: {
+                    Text(.onboardingIntroStart)
+                }
+                .buttonStyle(.marquee(.primary, isLoading: model.isSaving))
+                .disabled(model.isSaving)
+
+                if model.offersFavorites {
+                    Button {
+                        Task { if await model.startWatching() { onClose(true, true) } }
+                    } label: {
+                        Text(.onboardingIntroPickFavorites)
+                    }
+                    .buttonStyle(.marquee(.glass))
+                    .disabled(model.isSaving)
+                }
+
+                if !model.requireAck {
+                    Button {
+                        Task { if await model.skip() { onClose(true, false) } }
+                    } label: {
+                        Text(.onboardingIntroSkip)
+                    }
+                    .buttonStyle(.marquee(.plain))
+                    .disabled(model.isSaving)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
@@ -258,10 +281,12 @@ struct GettingStartedSettingsView: View {
 
     var body: some View {
         TheatreGlassScrollPage {
-            TheatreGlassSection(footer: .onboardingGettingStartedIntroCaption) {
+            TheatreGlassSection {
                 TheatreGlassActionRow(
                     title: store.isOffered ? .onboardingGettingStartedResume : .onboardingGettingStartedReplay,
-                    systemImage: "sparkles"
+                    subtitle: .onboardingGettingStartedIntroCaption,
+                    systemImage: "sparkles",
+                    showsChevron: true
                 ) {
                     store.openIntroduction()
                     onOpenIntroduction?()
