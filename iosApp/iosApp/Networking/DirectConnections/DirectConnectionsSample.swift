@@ -58,7 +58,7 @@ enum DirectConnectionsSample {
                       networkProtocol: outcome.networkProtocol, endedAtTimeLimit: outcome.endedAtTimeLimit)
     }
 
-    private struct Outcome {
+    struct Outcome {
         var bytes: Int64 = 0
         var isMedia = false
         var networkProtocol: String?
@@ -66,7 +66,7 @@ enum DirectConnectionsSample {
     }
 
     /// Counts the bytes of one data task and ends it at the byte limit.
-    private final class Reader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    final class Reader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let maxBytes: Int64
         private let lock = NSLock()
         private var outcome = Outcome()
@@ -79,8 +79,17 @@ enum DirectConnectionsSample {
 
         func run(_ task: URLSessionDataTask) async -> Outcome {
             await withCheckedContinuation { continuation in
-                lock.withLock { self.continuation = continuation }
-                task.resume()
+                // Cancellation can finish a suspended task before run registers its waiter.
+                let completed = lock.withLock { () -> Outcome? in
+                    if finished { return outcome }
+                    self.continuation = continuation
+                    return nil
+                }
+                if let completed {
+                    continuation.resume(returning: completed)
+                } else {
+                    task.resume()
+                }
             }
         }
 

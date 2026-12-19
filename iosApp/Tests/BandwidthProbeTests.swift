@@ -312,6 +312,24 @@ final class BandwidthProbeDownloadTests: XCTestCase {
             XCTFail("a cancelled probe has no result")
         } catch is CancellationError {}
     }
+
+    func testRegularSampleCompletionBeforeRegistrationReturnsWithoutStartingARead() async {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: probeURL)
+        let reader = DirectConnectionsSample.Reader(maxBytes: 1_024)
+        // Deliver the completion first, as when cancellation wins the startup race.
+        reader.urlSession(session, task: task, didCompleteWithError: URLError(.cancelled))
+        let completed = expectation(description: "Reader returns the cancellation")
+        Task {
+            let outcome = await reader.run(task)
+            XCTAssertFalse(outcome.isMedia)
+            XCTAssertEqual(outcome.bytes, 0)
+            XCTAssertEqual(task.state, .suspended)
+            completed.fulfill()
+        }
+        await fulfillment(of: [completed], timeout: 2)
+    }
 }
 
 /// When the probe runs, what it keeps, and what stops it.
@@ -520,6 +538,8 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         // The test's outcome is the regular path's, as without a direct one.
         guard case .measured(let measurement) = outcome else { return XCTFail("\(outcome)") }
         XCTAssertEqual(measurement.kbps, 115_000)
+        XCTAssertEqual(scheduler.probeReading?.kbps, 115_000, "rereading the regular connection keeps its result")
+        XCTAssertEqual(server.storedDirectProbe?.kbps, 80_000)
         XCTAssertFalse(scheduler.directSpeedUnavailable)
         XCTAssertEqual(scheduler.directReading?.kbps, 80_000)
         XCTAssertEqual(scheduler.directReading?.source, .probe(transport: "wifi"))
@@ -1549,6 +1569,7 @@ private final class FakeProbeServer: BandwidthProbeServer {
     /// The server the speed test belongs to.
     var serverId = "server"
     var stored = BandwidthStoredReadings.none
+    private(set) var storedDirectProbe: BandwidthReading?
     private(set) var storedCount = 0
     private(set) var targetCount = 0
     private(set) var modes: [BandwidthProbeMeter.Mode] = []
@@ -1648,7 +1669,9 @@ private final class FakeProbeServer: BandwidthProbeServer {
         reports.append(measurement)
         receipts.append(receipt)
         duringReport?()
-        if reportResult == .stored {
+        if reportResult == .stored, receipt == "direct-receipt" {
+            storedDirectProbe = measurement.reading
+        } else if reportResult == .stored {
             stored.probe = measurement.reading
             if measurement.manual { stored.playbackSample = nil }
         }
