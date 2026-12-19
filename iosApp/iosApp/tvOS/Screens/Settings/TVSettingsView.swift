@@ -756,6 +756,8 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsGeneralAudiobooksSubtitle, locale: locale)
         case .generalWatchParty:
             return AppLanguage.string(.settingsGeneralWatchPartySubtitle, locale: locale)
+        case .generalGettingStarted:
+            return AppLanguage.string(.settingsGettingStartedCaption, locale: locale)
         case .appearanceHome, .appearanceLibrary:
             return AppLanguage.string(.homeCustomizeSettingsDescription, locale: locale)
         case .appearancePosterSize:
@@ -848,6 +850,7 @@ enum TVSettingsDetailFocus: Hashable {
     case generalMetadataLanguage
     case generalAudiobooks
     case generalWatchParty
+    case generalGettingStarted
     case appearanceHome
     case appearanceLibrary(Int)
     case appearancePosterSize
