@@ -1765,8 +1765,8 @@ class PlayerViewModel {
     /// The local route the stream on screen was loaded over (`LocalRoute`),
     /// or nil when it came from the saved address.
     private var streamLocalRoute: LocalRoute?
-    /// Whose stream that is: the account its load was held to Direct only
-    /// for, and is held again when the choice is made while it plays.
+    /// The owner of the start, then of its stream. A start can be refused
+    /// before a stream exists, and only its own account may switch to Automatic.
     private var streamOwner: CapturedOrdinaryRequestAuth?
     /// Whether the load the engine just abandoned was to play when ready, as
     /// it stood then: Play or Pause may have changed it during the load, and
@@ -2911,9 +2911,8 @@ class PlayerViewModel {
                         ) {
                             self.finalizeTerminalPlaybackError(fallbackMessage)
                         }
-                    } else if self.answerDeferredDirectPlanAction() {
-                        // The plan this reload kept is replanned or reopened
-                        // as the client asked; that drains what is still queued.
+                    } else if self.answerDeferredPlanReplacement() {
+                        // The replacement drains any remaining track and seek requests.
                     } else if let queuedTrackChange = self.pendingProtocolV3TrackChange {
                         self.pendingProtocolV3TrackChange = nil
                         self.attemptProtocolV3Replan(
@@ -3582,13 +3581,8 @@ class PlayerViewModel {
                     // The plan that keeps playing gets live URLs again; that
                     // reload drains what is still queued.
                 } else if currentStreamLoadGeneration == self.streamLoadGeneration,
-                          self.answerDeferredDirectPlanAction() {
-                    // The plan this task left in place is replanned or
-                    // reopened as the client asked; that drains what is
-                    // still queued.
-                } else if let restore = self.deferredBufferingRestore {
-                    self.deferredBufferingRestore = nil
-                    self.issueBufferingReplan(restore)
+                          self.answerDeferredPlanReplacement() {
+                    // The replacement drains any remaining track and seek requests.
                 } else if let queuedTrackChange = self.pendingProtocolV3TrackChange {
                     // Drained before the queued seek: this replan will pick
                     // up any still-pending reanchor in its own defer, so both
@@ -3644,6 +3638,7 @@ class PlayerViewModel {
                             || classification == "output_route_changed",
                         watchParty: self.isWatchPartyPlayback, start: self.mediaTransportChoice)
                 ) else {
+                    try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
                     if self.reconnectCycle.isActive {
                         // No session left to replan: start a new one.
                         self.scheduleReconnectSessionStart()
@@ -3808,8 +3803,9 @@ class PlayerViewModel {
                 guard await self.sessionBridge.commitPendingProtocolV3Transition(prepared) else {
                     throw CancellationError()
                 }
-                self.markProtocolV3AetherLoadCommitted()
                 uncommittedPrepared = nil
+                try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
+                self.markProtocolV3AetherLoadCommitted()
                 adoptedPlan = true
                 self.settleViewerQualityChange(qualityChange, adopted: true)
                 self.adoptBufferingPlan(
@@ -3860,11 +3856,11 @@ class PlayerViewModel {
                 return
             } catch {
                 let loadFailure = self.protocolV3LoadFailureRecovery(error)
-                if let refusal = error as? PlaybackV3TerminalFailure {
-                    self.watchPartyAdapter?.onFailure?(refusal.reason, refusal.localizedDescription)
-                }
                 if let uncommittedPrepared {
-                    if loadFailure.shouldAdvanceRoute {
+                    // A Direct stop can supersede this request without cancelling
+                    // it. Retire its candidate even then, but never promote it.
+                    if !Task.isCancelled, !self.isDisposed,
+                       currentStreamLoadGeneration == self.streamLoadGeneration, loadFailure.shouldAdvanceRoute {
                         // Aether rejected the replacement before it could
                         // commit. Preserve that exact failed plan as the V3
                         // attempt being reported, then advance the bounded
@@ -3904,10 +3900,12 @@ class PlayerViewModel {
                     restoredDirectPlanEnded = await self.sessionBridge
                         .rollbackPendingProtocolV3Transition(uncommittedPrepared)
                 }
-                if currentStreamLoadGeneration == self.streamLoadGeneration {
-                    restorePriorReplanState()
-                }
+                guard currentStreamLoadGeneration == self.streamLoadGeneration else { return }
+                restorePriorReplanState()
                 guard !Task.isCancelled, !self.isDisposed else { return }
+                if let refusal = error as? PlaybackV3TerminalFailure {
+                    self.watchPartyAdapter?.onFailure?(refusal.reason, refusal.localizedDescription)
+                }
                 if let refusal = error as? PlaybackV3SubtitleRefusal {
                     // The server can't deliver the picked track. Nothing
                     // was loaded for it, so the current plan still plays.
@@ -5265,6 +5263,17 @@ class PlayerViewModel {
             || PlaybackReconnectPolicy.isConnectionLoss(load.failure, serverUnreachable: false)
     }
 
+    /// Check the actual route against the owner's choice at the time of
+    /// each open. A probe and the subsequent engine load are separate opens.
+    static func requirePermittedPlaybackRoute(_ request: StreamRequest) throws {
+        let directOnly = request.capturedAuth.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
+        if DirectOnlyUnavailable.refuses(
+            gatewayPlan: request.isGateway, onLocalRoute: request.localRoute != nil, directOnly: directOnly
+        ) {
+            throw DirectOnlyUnavailable()
+        }
+    }
+
     private func loadAetherSource(
         prepared: PreparedPlayback,
         streamRequest: StreamRequest,
@@ -5327,7 +5336,7 @@ class PlayerViewModel {
                     delivery: v3.plan.delivery,
                     hasVideo: v3.plan.effectiveRecipe.videoCodec != nil
                 )
-            let directOnly = streamRequest.capturedAuth.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false
+            streamOwner = streamRequest.capturedAuth
             // The media takes the local route only where each request's
             // credentials are refreshed and scoped to the origin it is on (the
             // authorization below), which is also what lets the engine reach a
@@ -5335,18 +5344,14 @@ class PlayerViewModel {
             // the device is set to Direct only.
             let streamRequest = PlaybackTransportChoice.streamTakesLocalRoute(
                 offered: takesLocalRoute, credentialsPerRequest: resolvesRequestCredentials,
-                watchParty: isWatchPartyPlayback, directOnly: directOnly)
+                watchParty: isWatchPartyPlayback,
+                directOnly: isWatchPartyPlayback && (streamOwner.map { DirectConnections.shared.isDirectOnly(for: $0) } ?? false))
                 ? streamRequest.routed(over: LocalRoute.active)
                 : streamRequest
             // A Direct-only device plays a regular plan only over its Local
             // route (contract v1, step 7.5).
-            if DirectOnlyUnavailable.refuses(
-                gatewayPlan: streamRequest.isGateway, onLocalRoute: streamRequest.localRoute != nil,
-                directOnly: directOnly) {
-                throw DirectOnlyUnavailable()
-            }
+            try Self.requirePermittedPlaybackRoute(streamRequest)
             streamLocalRoute = streamRequest.localRoute
-            streamOwner = streamRequest.capturedAuth
             let subtitles = streamRequest.subtitleSource
             let audioSourceStreamIndex: Int32?
             let selectedAudioOrdinal = v3.plan.selectedTracks.audio?.index
@@ -5387,6 +5392,7 @@ class PlayerViewModel {
                     throw error
                 }
                 try requireCurrentStreamLoad(expectedStreamLoadGeneration)
+                try Self.requirePermittedPlaybackRoute(streamRequest)
                 guard probe.audioTracks.indices.contains(selectedAudioOrdinal),
                       let exactStreamIndex = Int32(exactly: probe.audioTracks[selectedAudioOrdinal].id) else {
                     throw AetherLoadSpec.ValidationError.invalidAudioTrackIndex(selectedAudioOrdinal)
@@ -6500,6 +6506,7 @@ class PlayerViewModel {
         isLoading = true
         error = nil
         errorOffersAutomatic = false
+        streamOwner = nil
         errorIsRetryable = true
         noticeDismissTask?.cancel()
         noticeDismissTask = nil
@@ -7088,7 +7095,10 @@ class PlayerViewModel {
                     // can start for another one), taken over the route its
                     // media takes: an Automatic device's Watch Party keeps
                     // the saved address.
-                    let startServerId = await TokenStore.shared.captureOrdinaryRequestAuth()?.account.serverId
+                    let startOwner = await TokenStore.shared.captureOrdinaryRequestAuth()
+                    try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
+                    self.streamOwner = startOwner
+                    let startServerId = startOwner?.account.serverId
                     probeEstimateKbps = BandwidthProbeScheduler.shared.freshEstimateKbps(
                         forServer: startServerId,
                         overLocalRoute: !self.isRegularOnlyParty && startServerId != nil
@@ -8095,6 +8105,17 @@ class PlayerViewModel {
         )
     }
 
+    /// The switch belongs to the login that received the offer. A bearer
+    /// refresh preserves that login. The path setter uses the saved selection.
+    static func canSwitchToAutomatic(
+        for owner: CapturedOrdinaryRequestAuth, current: CapturedOrdinaryRequestAuth?, scope: AccountScope?
+    ) -> Bool {
+        guard owner.credentialOwner != .temporary, let scope,
+              current?.sameCredentialIdentity(as: owner) == true else { return false }
+        return scope.serverId == owner.account.serverId && scope.localAccountId == owner.account.localAccountId
+            && scope.profileId == owner.profileId
+    }
+
     /// Re-run the last `loadAndPlay` from scratch after an error. Currently a
     /// fresh session — simpler than retrying just the stream load, and
     /// tolerates stale server-side sessions that may have been reaped.
@@ -8103,14 +8124,21 @@ class PlayerViewModel {
             // The one-tap switch: the device's Connection path becomes
             // Automatic, then the same title plays again. The error stays up
             // until the device is enrolled with the new path.
-            guard !isSwitchingToAutomatic else { return }
+            guard !isSwitchingToAutomatic, let owner = streamOwner else { return }
+            let generation = streamLoadGeneration
             isSwitchingToAutomatic = true
             Task { @MainActor [weak self] in
-                await DirectConnections.shared.setConnectionPath(.automatic)
                 guard let self else { return }
-                self.isSwitchingToAutomatic = false
-                // Leaving the player, or another start, cleared the offer.
-                guard !self.isDisposed, self.errorOffersAutomatic else { return }
+                defer { self.isSwitchingToAutomatic = false }
+                @MainActor func stillOffered(_ current: CapturedOrdinaryRequestAuth?) -> Bool {
+                    !self.isDisposed && self.errorOffersAutomatic && generation == self.streamLoadGeneration
+                        && TokenStore.shared.ownerSnapshot.matches(owner)
+                        && Self.canSwitchToAutomatic(for: owner, current: current, scope: AccountScope.current)
+                }
+                guard stillOffered(await TokenStore.shared.captureOrdinaryRequestAuth()) else { return }
+                await DirectConnections.shared.setConnectionPath(.automatic)
+                guard stillOffered(await TokenStore.shared.captureOrdinaryRequestAuth()),
+                      DirectConnections.shared.connectionPath == .automatic else { return }
                 self.errorOffersAutomatic = false
                 self.retry()
             }
@@ -11254,6 +11282,16 @@ class PlayerViewModel {
         )
     }
 
+    /// A replan and a same-plan reload (including a gateway reopen) release
+    /// the same queue. A route replacement goes first and inherits any Restore.
+    private func answerDeferredPlanReplacement() -> Bool {
+        if answerDeferredDirectPlanAction() { return true }
+        guard let restore = deferredBufferingRestore else { return false }
+        deferredBufferingRestore = nil
+        issueBufferingReplan(restore)
+        return true
+    }
+
     /// Answers what Direct connections asked of the playing plan while other
     /// work held the source, once that work has ended: the hold to Direct
     /// only (``holdPlanToDirectOnly()``), or the action the client raised.
@@ -11317,12 +11355,35 @@ class PlayerViewModel {
         )
     }
 
-    /// Turns a server-supplied URL (absolute or API-rooted) into an absolute URL.
+    /// Resolves a late subtitle or font, including a sidecar restored after
+    /// a reload. A downloaded row has a synthesized API path. On the gateway
+    /// the current plan must supply its URL, identified by the stored row's
+    /// pin. Without one the download stays saved for a later plan.
+    ///
     /// Local `file://` URLs (offline downloads and their cached sidecar
     /// subtitles) pass through untouched. v2 decisions mint every media,
     /// subtitle and font URL under `/api/v2/`; a relative path without an API
     /// root is refused rather than assigned a version.
-    private func resolveServerUrl(_ raw: String, serverUrl: String) -> URL? {
+    func resolveServerUrl(_ raw: String, serverUrl: String) -> URL? {
+        // The candidate becomes active before its stream is probed. Do not
+        // register a resource on the outgoing source during that interval.
+        if let mounted = aetherPlaybackController.activeSpec {
+            let gateway = activePreparedProtocolV3?.route?.usesGateway == true
+            guard gateway == aetherPlaybackController.holdsGatewayPlan,
+                  !gateway || mounted.sourceURL.absoluteString == activePreparedProtocolV3?.plan.stream.url else {
+                return nil
+            }
+        }
+        if let active = activePreparedProtocolV3, active.route?.usesGateway == true {
+            if let rowID = Self.storedSubtitleId(fromURL: raw) {
+                let item = active.plan.subtitle.inventory.first {
+                    $0.source == "downloaded" && $0.delivery == "sidecar"
+                        && $0.url.flatMap(Self.storedSubtitleId(fromURL:)) == rowID
+                }
+                return item?.url.flatMap(PlaybackGatewayURL.admit)
+            }
+            return PlaybackGatewayURL.admit(raw)
+        }
         if raw.hasPrefix("http://") || raw.hasPrefix("https://") || raw.hasPrefix("file://") {
             return URL(string: raw)
         }

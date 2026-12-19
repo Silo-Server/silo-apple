@@ -236,8 +236,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
 
     /// `model` playing a Direct plan on the gateway.
     @MainActor
-    private func playDirectPlan(on model: PlayerViewModel) throws -> PreparedPlaybackV3 {
-        var plan = try decision().plan
+    private func playDirectPlan(on model: PlayerViewModel, using supplied: PlaybackV3Plan? = nil) throws -> PreparedPlaybackV3 {
+        var plan = try supplied ?? decision().plan
         plan.mediaTransport = "direct"
         let prepared = PreparedPlaybackV3(
             playbackAttemptId: "apple:attempt", planAttemptId: "apple-plan:attempt",
@@ -309,6 +309,45 @@ final class PlaybackMediaTransportTests: XCTestCase {
         model.installPlayingProtocolV3(watchDetail: try watchDetail(), prepared: reopened)
         await settled(model)
         XCTAssertNil(model.error)
+        XCTAssertFalse(model.isLoading)
+    }
+
+    /// The queue shared by replans and gateway reloads retires the old
+    /// open's action but still sends the viewer's Restore on the new open.
+    @MainActor
+    func testRestoreSurvivesTheGatewayOpenItWasQueuedOn() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        var reopened = try playDirectPlan(on: model)
+        model.issueBufferingReplan(.init(qualityPreference: "auto", bandwidthEstimateKbps: 5_600))
+        model.handleDirectPlanAction(.replan, planID: reopened.plan.planId)
+        model.issueBufferingReplan(.init(qualityPreference: "auto", learnedLimit: PlaybackProtocolV3.LearnedLimit.clear))
+        XCTAssertTrue(model.owesBufferingLearnedLimitClear)
+
+        reopened.route = PlaybackPlanRoute(
+            id: UUID(), planID: reopened.plan.planId, usesGateway: true, mediaTransport: .direct, requiresHTTP11: false)
+        model.installPlayingProtocolV3(watchDetail: try watchDetail(), prepared: reopened)
+        await settled(model)
+        XCTAssertNil(model.error)
+        XCTAssertFalse(model.owesBufferingLearnedLimitClear)
+    }
+
+    /// A viewer's switch would normally show its own failure if the bridge
+    /// supplied no plan. A Direct stop supersedes that switch.
+    @MainActor
+    func testDirectStopSurvivesAnUnansweredViewerQualitySwitch() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        let prepared = try playDirectPlan(on: model)
+        model.switchQuality("720p")
+        XCTAssertTrue(model.isQualitySwitching)
+        model.handleDirectPlanAction(.stop, planID: prepared.plan.planId)
+        for _ in 0..<300 where model.isQualitySwitching {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(model.isQualitySwitching)
+        XCTAssertEqual(model.error, AppLanguage.string(.playerErrorDirectUnavailable))
+        XCTAssertEqual(model.retryButtonTitle, AppLanguage.string(.playerErrorSwitchToAutomatic))
         XCTAssertFalse(model.isLoading)
     }
 
@@ -458,6 +497,86 @@ final class PlaybackMediaTransportTests: XCTestCase {
     }
 
     // MARK: Direct only
+
+    @MainActor
+    func testAProbeOnAutomaticCannotAuthorizeALaterSavedAddressOpenOnDirectOnly() throws {
+        let account = AccountSelection(serverId: "server-\(UUID().uuidString)", localAccountId: "local")
+        let settings = DirectConnectionPathStore()
+        defer { settings.set(.automatic, for: account) }
+        let owner = CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(serverId: account.serverId, serverURL: "https://silo.example",
+                                            credentialGenerationID: UUID(), localAccountId: account.localAccountId),
+            credentialOwner: .persistentServer(serverId: account.serverId), accessToken: "token", profileId: "p",
+            profileToken: nil)
+        let saved = StreamRequest(
+            url: try XCTUnwrap(URL(string: "https://silo.example/api/v2/stream/session-1")),
+            headers: [:], serverUrl: owner.account.serverURL, capturedAuth: owner)
+        try PlayerViewModel.requirePermittedPlaybackRoute(saved)
+        settings.set(.directOnly, for: account)
+        XCTAssertThrowsError(try PlayerViewModel.requirePermittedPlaybackRoute(saved)) {
+            XCTAssertTrue($0 is DirectOnlyUnavailable)
+        }
+        let local = LocalRoute(serverID: account.serverId, savedOrigin: owner.account.serverURL,
+                               localOrigin: "https://192.168.1.10:8096", generation: 1)
+        try PlayerViewModel.requirePermittedPlaybackRoute(saved.routed(over: local))
+        let gateway = try XCTUnwrap(StreamRequest.gateway(
+            rawURL: "http://127.0.0.1:54545/d/\(token)/api/v2/stream/session-1",
+            serverURL: owner.account.serverURL, capturedAuth: owner))
+        try PlayerViewModel.requirePermittedPlaybackRoute(gateway)
+    }
+
+    @MainActor
+    func testSwitchToAutomaticBelongsToTheLoginThatStopped() {
+        let stopped = owner
+        let scope = AccountScope(serverId: "server", localAccountId: "local", profileId: "p")
+        let refreshed = CapturedOrdinaryRequestAuth(
+            account: stopped.account, credentialOwner: stopped.credentialOwner, accessToken: "refreshed",
+            profileId: stopped.profileId, profileToken: stopped.profileToken)
+        XCTAssertTrue(PlayerViewModel.canSwitchToAutomatic(for: stopped, current: refreshed, scope: scope))
+        XCTAssertFalse(PlayerViewModel.canSwitchToAutomatic(for: stopped, current: nil, scope: scope))
+        XCTAssertFalse(PlayerViewModel.canSwitchToAutomatic(for: stopped, current: owner, scope: scope),
+                       "a new login under the same account has a different generation")
+        XCTAssertFalse(PlayerViewModel.canSwitchToAutomatic(
+            for: stopped, current: stopped,
+            scope: AccountScope(serverId: "server", localAccountId: "other", profileId: "p")))
+        XCTAssertFalse(PlayerViewModel.canSwitchToAutomatic(
+            for: stopped, current: stopped,
+            scope: AccountScope(serverId: "other", localAccountId: "local", profileId: "p")))
+    }
+
+    @MainActor
+    func testLateDownloadUsesOnlyTheCurrentGatewayPlansPublishedSubtitle() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        let server = "https://silo.example"
+        let session = "11111111-1111-4111-8111-111111111111"
+        let original = "/api/v2/stream/\(session)/subtitles/4.vtt?file_id=42"
+        let pinned = original + "&downloaded_subtitle_id=9"
+        let gateway = "http://127.0.0.1:54545/d/\(token)" + pinned
+        func descriptor(_ id: String) -> SidecarSubtitleDescriptor? {
+            DownloadedSubtitle(id: id, mediaFileId: 42, format: "srt").synthesizedDescriptor(
+                sessionId: session, ordinal: 4, resolveURL: { model.resolveServerUrl($0, serverUrl: server) })
+        }
+
+        try playPlan(on: model, accountSetTo: .automatic)
+        XCTAssertEqual(descriptor("9")?.url.absoluteString, server + pinned)
+        // The next plan is regular while the outgoing stream is still mounted.
+        let controller = model.aetherPlaybackController
+        controller.holdsGatewayPlan = true
+        let stream = try XCTUnwrap(URL(string: "http://127.0.0.1:54545/d/\(token)/api/v2/stream/\(session)"))
+        controller.beginLoad(try AetherLoadSpec(directURL: stream, headers: [:], startPosition: 0, audioOnly: false),
+                             shouldPlayWhenReady: false)
+        XCTAssertNil(descriptor("9"))
+        controller.stop()
+
+        let raw = String(decoding: try decision().raw, as: UTF8.self)
+        for url in [pinned, server + pinned, gateway] {
+            let rewritten = Data(raw.replacingOccurrences(of: original, with: url).utf8)
+            _ = try playDirectPlan(on: model, using: APIv2Client.playbackPlan(from: rewritten))
+            XCTAssertNil(descriptor("10"), "the plan has no URL for this new download")
+            XCTAssertEqual(descriptor("9")?.url.absoluteString, url == gateway ? gateway : nil)
+        }
+    }
 
     func testThePathLabelComesFromThePlansOwnRoute() {
         XCTAssertEqual(PlaybackConnectionPathLabel(route: route(gateway: true, transport: .direct), usesLocalRoute: false), .direct)
