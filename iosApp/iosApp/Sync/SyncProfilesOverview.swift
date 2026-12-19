@@ -30,29 +30,52 @@ extension SyncStore {
 struct SyncProfilesOverview: View {
     let store: SyncStore
     let overview: SyncOverview
-    @State private var review: SyncAccount?
+    @State private var source: SyncAccount?
+    @State private var review: Review?
+    @State private var linked = false
+
+    private struct Review: Identifiable {
+        let target: SyncAccount
+        let source: SyncAccount?
+        var id: String { target.id }
+    }
 
     var body: some View {
         let accounts = store.accounts
         let shared = accounts.filter { $0.consent == true }
         let separate = accounts.filter { $0.consent != true }
+        let candidates = store.firstProfileSources(overview: overview)
+        let chosen = candidates.first { $0.id == source?.id && $0.join == source?.join }
         return Form {
-            Section {
-                Text(.siloSyncSharingIntro)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !separate.isEmpty {
-                Section {
-                    ForEach(separate) { row($0) }
-                } header: {
-                    if accounts.count > 1 { Text(.siloSyncSharingChooseTarget) }
-                } footer: {
-                    if accounts.count == 1 { Text(.siloSyncSharingSolo) }
+            if linked && !shared.isEmpty {
+                Label(.siloSyncProfileLinkComplete, systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            } else if let chosen {
+                Section(.siloSyncSharingKeep) {
+                    Button { source = nil } label: {
+                        ProfileAccountRow(store: store, account: chosen, action: .siloSyncChangeSelection)
+                    }
+                    .buttonStyle(.plain)
                 }
+            } else {
+                Text(.siloSyncSharingIntro).fixedSize(horizontal: false, vertical: true)
             }
             if !shared.isEmpty {
                 Section(.siloSyncSharingParticipating) {
                     ForEach(shared) { row($0) }
+                }
+            }
+            if !separate.isEmpty {
+                Section {
+                    ForEach(separate.filter { $0.id != chosen?.id }) { account in
+                        row(account, candidates: candidates, chosen: chosen)
+                    }
+                } header: {
+                    if !shared.isEmpty { Text(.siloSyncProfilesSeparate) }
+                    else if chosen != nil { Text(.siloSyncSharingChooseTarget) }
+                    else if !candidates.isEmpty { Text(.siloSyncSharingSource) }
+                } footer: {
+                    if accounts.count == 1 { Text(.siloSyncSharingSolo) }
                 }
             }
             SyncProfilesPicker(store: store)
@@ -60,16 +83,29 @@ struct SyncProfilesOverview: View {
         .formStyle(.grouped)
         .privacySensitive()
         .disabled(store.busy)
-        .sheet(item: $review) { target in
-            SyncProfilesView(store: store, account: target, overview: overview)
+        .sheet(item: $review) { selection in
+            SyncProfilesView(store: store, account: selection.target, overview: overview, source: selection.source) {
+                source = nil
+                linked = true
+            }
         }
     }
 
-    @ViewBuilder private func row(_ account: SyncAccount) -> some View {
+    @ViewBuilder private func row(_ account: SyncAccount, candidates: [SyncAccount] = [],
+                                  chosen: SyncAccount? = nil) -> some View {
         if overview.canShare(account, store: store) {
-            Button { review = account } label: {
+            let selecting = candidates.contains { $0.id == account.id }
+            Button {
+                if !selecting || chosen != nil {
+                    review = Review(target: account, source: chosen)
+                } else if candidates.count == 2, let other = candidates.first(where: { $0.id != account.id }) {
+                    review = Review(target: other, source: account)
+                } else {
+                    source = account
+                }
+            } label: {
                 HStack {
-                    ProfileAccountRow(store: store, account: account, action: store.profileAction(account))
+                    ProfileAccountRow(store: store, account: account, action: selecting ? nil : store.profileAction(account))
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
                         .foregroundStyle(.tertiary).accessibilityHidden(true)
                 }
@@ -125,18 +161,28 @@ struct SyncProfilesView: View {
     @State private var sources = [SyncAccount]()
     @State private var editing: SyncAccount?
     @State private var reversed = false
-    @State private var onlySource: SyncAccount?
+    @State private var initialSources = [SyncAccount]()
+    let onLinked: () -> Void
 
-    init(store: SyncStore, account: SyncAccount, overview: SyncOverview) {
+    init(store: SyncStore, account: SyncAccount, overview: SyncOverview,
+         source: SyncAccount? = nil, onLinked: @escaping () -> Void = {}) {
+        self.onLinked = onLinked
         self.store = store
         self.account = account
         self.overview = overview
         // Keep this decision stable while a successful link updates both memberships.
         let choices = store.profileChoices(for: account, overview: overview)
-        if choices.participants.isEmpty, choices.sources.count == 1, account.consent != true,
-           !store.profileNeedsAttention(account) {
-            _onlySource = State(initialValue: choices.sources.first)
+        if let source {
+            _initialSources = State(initialValue: [source])
+        } else if account.consent != true, !store.profileNeedsAttention(account),
+                  !choices.participants.isEmpty || choices.sources.count == 1 {
+            _initialSources = State(initialValue: choices.sources)
         }
+    }
+
+    private func finish() {
+        onLinked()
+        dismiss()
     }
 
     @ViewBuilder var body: some View {
@@ -146,11 +192,11 @@ struct SyncProfilesView: View {
             SyncProfilesEditor(store: store, account: account)
         } else {
             NavigationStack {
-                if let onlySource {
-                    let target = reversed ? onlySource : account
-                    let source = reversed ? account : onlySource
-                    SyncProfileLinkView(store: store, sources: [source], target: target,
-                                        cancel: { dismiss() }, editor: { editing = $0 }, swap: { reversed.toggle() })
+                if let first = initialSources.first {
+                    let target = reversed ? first : account
+                    SyncProfileLinkView(store: store, sources: reversed ? [account] : initialSources, target: target,
+                                        cancel: { dismiss() }, finish: finish, editor: { editing = $0 },
+                                        swap: first.consent == true ? nil : { reversed.toggle() })
                         .id(target.id)
                 } else {
                     chooser
@@ -180,7 +226,7 @@ struct SyncProfilesView: View {
         .navigationDestination(isPresented: Binding(get: { !sources.isEmpty },
             set: { if !$0 { sources = [] } })) {
             SyncProfileLinkView(store: store, sources: sources, target: account,
-                                cancel: { dismiss() }, editor: { editing = $0 })
+                                cancel: { dismiss() }, finish: finish, editor: { editing = $0 })
         }
     }
 
@@ -218,9 +264,12 @@ private struct SyncProfileLinkView: View {
     let sources: [SyncAccount]
     let target: SyncAccount
     let cancel: () -> Void
+    let finish: () -> Void
     let editor: (SyncAccount) -> Void
     var swap: (() -> Void)?
     @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+    @State private var saving = false
     @State private var draft: SyncProfileLink?
     @State private var pending: [SyncAccount]?
     @State private var needsPIN = Set<String>()
@@ -233,8 +282,8 @@ private struct SyncProfileLinkView: View {
 
     var body: some View {
         Form {
-            if let pending, let draft {
-                outcome(draft, waiting: pending)
+            if let pending {
+                outcome(waiting: pending)
             } else if let link = Binding($draft) {
                 review(link)
             }
@@ -245,7 +294,7 @@ private struct SyncProfileLinkView: View {
                     Button(.siloSyncSharingAdvanced) { editor(target) }
                 }
             }
-            if store.busy { ProgressView() }
+            if store.busy && !saving { ProgressView { Text(.commonLoading) } }
         }
         .disabled(store.busy)
         .formStyle(.grouped)
@@ -259,6 +308,16 @@ private struct SyncProfileLinkView: View {
             if pending == nil {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(.commonCancel, action: cancel).disabled(store.busy)
+                }
+                if draft != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button(.siloSyncSharingAdvanced) { editor(target) }
+                        } label: {
+                            Label(.siloSyncSharingAdvanced, systemImage: "ellipsis.circle")
+                        }
+                        .disabled(store.busy)
+                    }
                 }
             } else {
                 ToolbarItem(placement: .confirmationAction) {
@@ -335,24 +394,33 @@ private struct SyncProfileLinkView: View {
         if let from = value.source.items.first, let to = value.target.primary {
             let source = value.source.account
             Section {
-                face(from, account: source, avatar: from["picture"] as? String == value.source.primary?["picture"] as? String
-                    ? value.sourceAvatar : nil, title: .siloSyncSharingKeep)
-                face(to, account: target, avatar: value.targetAvatar, title: .siloSyncSharingReplace)
-                if let swap {
-                    Picker(.siloSyncSharingSource, selection: Binding(get: { source.id }, set: { id in
-                        if id != source.id { swap() }
-                    })) {
-                        Text(verbatim: store.profileLabel(source)).tag(source.id)
-                        Text(verbatim: store.profileLabel(target)).tag(target.id)
+                let avatar = from["picture"] as? String == value.source.primary?["picture"] as? String
+                    ? value.sourceAvatar : nil
+                HStack {
+                    face(from, account: source, avatar: avatar, title: .siloSyncSharingKeep)
+                    if let swap {
+                        Spacer()
+                        Button(.siloSyncChangeSelection, action: swap)
+                            .buttonStyle(.borderless)
+                            .disabled(retryAt != nil)
+                            .accessibilityHint(Text(verbatim: store.profileLabel(target)))
                     }
-                    .pickerStyle(.menu)
-                    .disabled(retryAt != nil)
                 }
-                Toggle(.siloSyncSharingConsent, isOn: link.confirmed)
+                face(to, account: target, avatar: value.targetAvatar, title: .siloSyncSharingReplace)
+                let others = value.participants.filter { $0.id != source.id }
+                if !others.isEmpty {
+                    DisclosureGroup(.siloSyncSharingParticipating) {
+                        ForEach(others) { Text(verbatim: store.profileLabel($0)) }
+                    }
+                }
+            } footer: {
+                Text(.siloSyncProfileOwnership)
             }
             if !value.protected.isEmpty && proof.isEmpty {
                 verification(value)
             } else {
+                if !value.protected.isEmpty { pinChoice(link) }
+                linkButton(value)
                 Section {
                     DisclosureGroup(.siloSyncSharingDetails) {
                         ProfileValueReview(source: from, target: to,
@@ -376,20 +444,40 @@ private struct SyncProfileLinkView: View {
                         if !value.fits { Text(.siloSyncProfileLimit).foregroundStyle(.red) }
                     }
                 }
-                if !value.protected.isEmpty { pinChoice(link) }
-                Button { apply(value) } label: {
-                    Text(.siloSyncSharingLink).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .listRowBackground(Color.clear)
-                .disabled(!value.confirmed || !value.fits || retryAt != nil ||
-                          (!value.protected.isEmpty && (value.pinSource == nil || !SyncProfiles.validPIN(chosenPIN))))
-            }
-            if swap != nil {
-                Button(.siloSyncSharingAdvanced) { editor(target) }
             }
         }
+    }
+
+    @ViewBuilder private func linkButton(_ link: SyncProfileLink) -> some View {
+        // The surrounding sheet can tint controls white. Keep the title and
+        // progress readable in either appearance, including while saving.
+        let ink: Color = scheme == .dark ? .black : .white
+        Group {
+            if saving {
+                HStack {
+                    ProgressView().controlSize(.small).tint(ink).accessibilityHidden(true)
+                    Text(.settingsSaving)
+                }
+            } else {
+                Button {
+                    var approved = link
+                    approved.confirmed = true
+                    apply(approved)
+                } label: {
+                    Text(.siloSyncSharingLink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!link.fits || retryAt != nil ||
+                          (!link.protected.isEmpty && (link.pinSource == nil || !SyncProfiles.validPIN(chosenPIN))))
+            }
+        }
+        .fontWeight(.semibold)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .foregroundStyle(ink)
+        .background(scheme == .dark ? Color.white : .black, in: Capsule())
+        .listRowBackground(Color.clear)
     }
 
     private func face(_ profile: SyncJSON, account: SyncAccount, avatar: String?,
@@ -431,7 +519,7 @@ private struct SyncProfileLinkView: View {
                 }
             }
             Button(.setupContinue) { perform { try await verify(link) } }
-                .disabled(!link.confirmed || retryAt != nil ||
+                .disabled(retryAt != nil ||
                           link.protected.contains { !SyncProfiles.validPIN(pins[$0.id] ?? "") })
         } header: { Text(.siloSyncProfileVerifyMain) } footer: { Text(.pinForgot) }
     }
@@ -479,48 +567,48 @@ private struct SyncProfileLinkView: View {
 
     private func apply(_ link: SyncProfileLink) {
         perform {
-            if link.protected.isEmpty { try await verify(link) }
+            saving = true
+            defer { saving = false }
             let digits = chosenPIN
             chosenPIN = ""
-            pending = try await store.linkProfiles(link, proof: proof, selectedPIN: digits)
+            let waiting = try await store.linkProfiles(link, proof: proof, selectedPIN: digits)
             proof = [:]
+            if waiting.isEmpty { finish() }
+            else { pending = waiting }
         }
     }
 
-    @ViewBuilder private func outcome(_ link: SyncProfileLink, waiting: [SyncAccount]) -> some View {
-        if waiting.isEmpty {
-            Label(.siloSyncSharingFinish, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            ForEach(link.destinations) { Text(verbatim: store.profileLabel($0)) }
-        } else {
-            Label(.siloSyncSharingWaiting, systemImage: "clock")
-            ForEach(waiting) { member in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: store.profileLabel(member))
-                    if needsPIN.contains(member.id) {
-                        Label(.siloSyncProfileProtected, systemImage: "lock.fill").foregroundStyle(.secondary)
-                    }
-                    if let current = store.verifiedAccounts.first(where: {
-                        $0.id == member.id && $0.join == member.join && $0.person == member.person && $0.consent == true
-                    }) {
-                        Button(.siloSyncSharingPending) { editor(current) }
-                    }
+    @ViewBuilder private func outcome(waiting: [SyncAccount]) -> some View {
+        Label(.siloSyncSharingWaiting, systemImage: "clock")
+        ForEach(waiting) { member in
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: store.profileLabel(member))
+                if needsPIN.contains(member.id) {
+                    Label(.siloSyncProfileProtected, systemImage: "lock.fill").foregroundStyle(.secondary)
+                }
+                if let current = store.verifiedAccounts.first(where: {
+                    $0.id == member.id && $0.join == member.join && $0.person == member.person && $0.consent == true
+                }) {
+                    Button(.siloSyncSharingPending) { editor(current) }
                 }
             }
-            Button(.commonRetry) {
-                perform {
-                    for member in waiting {
-                        try Task.checkCancellation()
-                        do {
-                            try await store.syncProfiles(only: member)
-                            needsPIN.remove(member.id)
-                        } catch SyncFailure.profilePINRequired {
-                            needsPIN.insert(member.id)
-                        } catch is CancellationError { throw CancellationError() }
-                        catch { continue }
-                    }
+        }
+        Button(.commonRetry) {
+            perform {
+                for member in waiting {
                     try Task.checkCancellation()
-                    pending = waiting.filter { SyncProfileAttention.shared.contains($0) }
+                    do {
+                        try await store.syncProfiles(only: member)
+                        needsPIN.remove(member.id)
+                    } catch SyncFailure.profilePINRequired {
+                        needsPIN.insert(member.id)
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { continue }
                 }
+                try Task.checkCancellation()
+                let remaining = waiting.filter { SyncProfileAttention.shared.contains($0) }
+                if remaining.isEmpty { finish() }
+                else { pending = remaining }
             }
         }
     }

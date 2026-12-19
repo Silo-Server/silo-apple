@@ -80,6 +80,42 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         }
     }
 
+    @MainActor func testStartingProfileChoicesRequireTwoEligibleAccountsAndNoSavedGroup() throws {
+        var vault = try SyncVault.fresh()
+        var list = try vault.list
+        let ids = ["home", "cabin", "studio", "guest"]
+        let accounts = ids.map {
+            Account(serverId: $0, origin: "https://\($0).example.org", serverUserId: "1",
+                    accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        }
+        list["servers"] = accounts.map { login -> SyncJSON in
+            ["server_id": login.serverId, "sign_in": "password", "addresses": [["url": login.origin]],
+             "accounts": [["account_id": "1", "name": "admin", "added_at": "join"]]]
+        }
+        vault.listBytes = try list.syncData
+        let store = SyncStore(vault: vault, persist: { _ in })
+        func choices(_ count: Int) -> [String] {
+            let overview = SyncOverview(store: store, saved: Array(accounts.prefix(count)), verifiedServer: { $0.serverId })
+            return store.firstProfileSources(overview: overview).map(\.server)
+        }
+        XCTAssertTrue(choices(1).isEmpty)
+        XCTAssertEqual(choices(2), ["home", "cabin"])
+        XCTAssertEqual(choices(4), ids)
+        let first = try XCTUnwrap(store.accounts.first)
+        var entry = try list.profileAccount(first)
+        entry["uses_profiles"] = true
+        try list.replaceProfileAccount(first, entry)
+        vault.listBytes = try list.syncData
+        try store.save(vault)
+        XCTAssertTrue(choices(4).isEmpty)
+        entry["uses_profiles"] = false
+        try list.replaceProfileAccount(first, entry)
+        list["profiles"] = ["items": [shared("Jamie")], "main": "shared-Jamie", "version": 1] as SyncJSON
+        vault.listBytes = try list.syncData
+        try store.save(vault)
+        XCTAssertTrue(choices(4).isEmpty)
+    }
+
     @MainActor func testOnlyUsableAccountsCanShareAndQueuedDetachNeedsAttention() throws {
         var vault = try SyncVault.fresh()
         var list = try vault.list

@@ -205,11 +205,26 @@ extension SyncStore {
             (SyncProfileAttention.shared.contains(account) || SyncLibraryReminders.shared.contains(account)))
     }
 
+    private var hasSavedProfiles: Bool {
+        (try? vault?.list.mergeMap("profiles").mergeRows("items").isEmpty) == false
+    }
+
+    private func canStartSharing(_ member: SyncAccount, overview: SyncOverview) -> Bool {
+        overview.canShare(member, store: self) && !profileHasPendingEdits(member) &&
+            (member.consent != true || !SyncProfileAttention.shared.contains(member))
+    }
+
+    /// After the first link the saved set is the only starting profile.
+    func firstProfileSources(overview: SyncOverview) -> [SyncAccount] {
+        let members = accounts
+        guard !hasSavedProfiles, !members.contains(where: { $0.consent == true }) else { return [] }
+        let eligible = members.filter { canStartSharing($0, overview: overview) }
+        return eligible.count >= 2 ? eligible : []
+    }
+
     func profileChoices(for target: SyncAccount, overview: SyncOverview) -> SyncProfileChoices {
-        let saved = (try? vault?.list.mergeMap("profiles").mergeRows("items").isEmpty) == false
-        return SyncProfileChoices(target: target, accounts: accounts, hasSavedProfiles: saved) { member in
-            overview.canShare(member, store: self) && !profileHasPendingEdits(member) &&
-                (member.consent != true || !SyncProfileAttention.shared.contains(member))
+        SyncProfileChoices(target: target, accounts: accounts, hasSavedProfiles: hasSavedProfiles) { member in
+            canStartSharing(member, overview: overview)
         }
     }
 
@@ -275,8 +290,14 @@ extension SyncStore {
             let api = try await profileAPI(for: shown.account)
             let read = try await api.read(list)
             let id = shown.account.id
-            guard try read.isSameRead(as: shown), let login = api.expectedLogin,
-                  verified[id]?["Authorization"] == api.headers["Authorization"],
+            guard try read.isSameRead(as: shown), let login = api.expectedLogin else { throw SyncFailure.changed }
+            // Without a PIN, the validated final read already has the login
+            // and main profile needed for delivery. No earlier proof is needed.
+            if draft.protected.isEmpty {
+                guard !read.hasMainPIN else { throw SyncFailure.changed }
+                verified[id] = try await api.verifyMain(read, pin: "")
+            }
+            guard verified[id]?["Authorization"] == api.headers["Authorization"],
                   verified[id]?["X-Profile-Id"] == read.primary?.localID,
                   !read.hasMainPIN || verified[id]?["X-Profile-Token"] != nil else { throw SyncFailure.changed }
             if id == draft.pinSource {
