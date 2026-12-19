@@ -159,9 +159,10 @@ final class AudiobookDirectOnlyTests: XCTestCase {
         let store = AudioPlaybackStore(player: player)
         player.onStarted = nil
         var loads: [Double] = []
+        var saves: [Double] = []
         player.streamFixture = .init(session: session("fixture"), authority: authority, load: { [unowned player] in
             loads.append(player.currentTime)
-        })
+        }, savePosition: { saves.append($0) })
         DirectConnectionPathStore().set(.directOnly, for: account)
         let initial = await store.start(contentId: "book-1", restart: true)
         guard case .failed = initial else { return XCTFail("The first stream must be refused") }
@@ -169,25 +170,46 @@ final class AudiobookDirectOnlyTests: XCTestCase {
         XCTAssertTrue(loads.isEmpty)
         XCTAssertFalse(player.hasActiveSession)
         store.isShowingFullPlayer = true
+        XCTAssertTrue(store.canRetryDirectStop(first))
         defaults.set("other", forKey: SharedStorage.profileIdKey)
+        XCTAssertFalse(store.canRetryDirectStop(first), "Hide the previous profile's switch")
         XCTAssertNil(store.retryDirectStop(first, switchToAutomatic: true))
+        XCTAssertFalse(store.isShowingFullPlayer, "A press overtaken by a profile switch dismisses the stale offer")
         XCTAssertTrue(DirectConnections.shared.isDirectOnly(for: authority.owner))
         defaults.set("listener", forKey: SharedStorage.profileIdKey)
+        XCTAssertTrue(store.canRetryDirectStop(first))
+        store.isShowingFullPlayer = true
         let retry = try XCTUnwrap(store.retryDirectStop(first, switchToAutomatic: true))
         XCTAssertNil(store.retryDirectStop(first, switchToAutomatic: true), "Repeated presses start only once")
         guard case .playing = await retry.value else { return XCTFail("The switch should retry the initial start") }
         XCTAssertFalse(DirectConnections.shared.isDirectOnly(for: authority.owner))
         XCTAssertNil(player.directStop)
 
+        XCTAssertTrue(player.hasSyncLoopForTesting)
         player.commitPlayheadForTesting(at: 812, isExplicitSeek: true)
         DirectConnectionPathStore().set(.directOnly, for: account)
         player.stopStreamForDirectOnly()
         let next = try XCTUnwrap(player.directStop)
+        XCTAssertFalse(player.hasSyncLoopForTesting)
+        XCTAssertNil(player.activePlaybackAuth)
+        await player.syncNowForTesting()
+        defaults.set("other", forKey: SharedStorage.profileIdKey)
+        XCTAssertFalse(store.canRetryDirectStop(next))
+        defaults.set("listener", forKey: SharedStorage.profileIdKey)
+        XCTAssertTrue(store.canRetryDirectStop(next))
         XCTAssertNil(store.retryDirectStop(first, switchToAutomatic: true), "An earlier failure cannot retry the new one")
         let resume = try XCTUnwrap(store.retryDirectStop(next, switchToAutomatic: true))
         guard case .playing = await resume.value else { return XCTFail("The interrupted book should reload") }
         XCTAssertEqual(loads, [0, 812], "Do not replay Start Over after an interruption")
+        XCTAssertEqual(saves, [812], "Neither a late tick nor retry can overwrite progress after a stop")
+        XCTAssertTrue(player.hasSyncLoopForTesting)
+
+        player.commitPlayheadForTesting(at: 914, isExplicitSeek: true)
+        DirectConnectionPathStore().set(.directOnly, for: account)
+        player.stopStreamForDirectOnly()
+        await player.syncNowForTesting()
         await store.close()
+        XCTAssertEqual(saves, [812, 914], "Close must join the last final save without repeating it")
     }
 
     /// The choice is announced only when it becomes Direct only. One that

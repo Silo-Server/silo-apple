@@ -31,7 +31,7 @@ final class AudioPlaybackStore {
             self.showFullPlayer()
             // Play after the listener already chose Automatic in Settings
             // can resume immediately. Play alone never changes the setting.
-            if playPressed, DirectConnections.shared.connectionPath == .automatic {
+            if playPressed, self.canRetryDirectStop(stop), DirectConnections.shared.connectionPath == .automatic {
                 self.retryDirectStop(stop, switchToAutomatic: false)
             }
         }
@@ -170,14 +170,22 @@ final class AudioPlaybackStore {
         _ = startRequest(lastRequest)
     }
 
+    /// Use the same test for displaying and accepting a recovery action.
+    func canRetryDirectStop(_ stop: AudioPlayerViewModel.DirectStop) -> Bool {
+        lastRequest?.contentId == stop.contentId && player.canRecover(stop)
+    }
+
     /// Keep the original library, but resume from the interruption, even
     /// when the original command was Start Over or a chapter selection.
     @discardableResult
     func retryDirectStop(
         _ stop: AudioPlayerViewModel.DirectStop, switchToAutomatic: Bool
     ) -> Task<AudioStartOutcome, Never>? {
-        guard playbackTask == nil, let previous = lastRequest, previous.contentId == stop.contentId,
-              isShowingFullPlayer, player.canRecover(stop) else { return nil }
+        guard playbackTask == nil, isShowingFullPlayer, player.directStop === stop else { return nil }
+        guard canRetryDirectStop(stop), let previous = lastRequest else {
+            dismissFullPlayer()
+            return nil
+        }
         let request = AudioPlaybackRequest(
             contentId: stop.contentId, restart: false, startPosition: stop.position,
             libraryId: previous.libraryId, preview: previous.preview,

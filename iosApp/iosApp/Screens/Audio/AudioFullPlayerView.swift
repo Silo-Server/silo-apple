@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -230,8 +231,24 @@ struct AudioFullPlayerView: View {
     var body: some View {
         let player = audioStore.player
         if let stop = player.directStop, !player.isLoading {
-            directStopView(stop)
-                .background(AudioPlayerBackground(palette: player.palette, isPlaying: false))
+            if audioStore.canRetryDirectStop(stop) {
+                directStopView(stop)
+                    .background(AudioPlayerBackground(palette: player.palette, isPlaying: false))
+                    // A profile switch can keep the same book in the player.
+                    // The profile mirror itself isn't observable by SwiftUI.
+                    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                        .receive(on: RunLoop.main)) { _ in
+                        if player.directStop === stop, !player.canRecover(stop) {
+                            audioStore.dismissFullPlayer()
+                        }
+                    }
+            } else {
+                ErrorView(state: ErrorState(HTTPError.authorityChanged), onGoBack: minimize)
+                    .background(AudioPlayerBackground(palette: .fallback, isPlaying: false))
+                    #if os(tvOS)
+                    .onExitCommand { minimize() }
+                    #endif
+            }
         } else {
             playerView(player)
         }

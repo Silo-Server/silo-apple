@@ -17,6 +17,9 @@ final class AudioPlayerViewModel {
     private let engine = AetherAudioPlaybackController()
     private let nowPlaying = AudioNowPlayingCoordinator(supportedRates: AudioPlayerViewModel.availableRates)
     private var syncTask: Task<Void, Never>?
+    /// The retained book is a recovery surface. Its interrupted stream
+    /// already queued its one final save, even when the offer is dismissed.
+    private var streamProgressFinalized = false
     private var activeTrackIndex: Int?
     /// Standard playback session for the file currently loaded in the
     /// engine. Audiobooks get one session per file; crossing a part
@@ -455,6 +458,7 @@ final class AudioPlayerViewModel {
                 await abortStartedPlaybackWithoutSavingProgress()
                 return .superseded
             }
+            guard !streamProgressFinalized else { return .superseded }
             startSyncLoop()
             outcome = .playing(sessionGeneration: generation)
             onStarted?(context, auth)
@@ -525,7 +529,11 @@ final class AudioPlayerViewModel {
         logger.info("Direct only chosen: the streamed audiobook stops")
         // Capture this book and its position before clearing the source.
         // Profile deactivation waits for this same chain in close().
+        syncTask?.cancel()
+        syncTask = nil
         enqueuePlaybackClose()
+        streamProgressFinalized = true
+        playbackAuth = nil
         // A load in flight for the book is superseded with it.
         loadGeneration += 1
         pendingSeekTarget = nil
@@ -540,6 +548,10 @@ final class AudioPlayerViewModel {
 
     func seek(to globalTime: Double) {
         guard context != nil else { return }
+        guard !streamProgressFinalized else {
+            onDirectStop?(false)
+            return
+        }
         let target = clampGlobal(globalTime)
         let isMidLoad = isLoading || loadingEngineEpoch != nil || pendingSeekTarget != nil
         if !isMidLoad {
@@ -551,7 +563,9 @@ final class AudioPlayerViewModel {
         if engineState == .ended, let activeEngineEpoch {
             deferredTrackEndEpoch = activeEngineEpoch
         }
+        let book = startGeneration
         Task {
+            guard book == startGeneration, !streamProgressFinalized else { return }
             do {
                 try await loadTrack(at: target, isExplicitSeek: true)
                 releasePendingSeek(sequence)
@@ -695,9 +709,12 @@ final class AudioPlayerViewModel {
         var prepare: () -> Void = {}
         var load: () -> Void = {}
         var stop: (String) async -> Void = { _ in }
+        var savePosition: ((Double) -> Void)?
     }
     @ObservationIgnored var streamFixture: StreamFixture?
     var hasEngineSourceForTesting: Bool { engine.activeLoadEpoch != nil }
+    var hasSyncLoopForTesting: Bool { syncTask != nil }
+    func syncNowForTesting() async { await syncNow() }
 
     func loadStreamForTesting() async throws {
         precondition(streamFixture != nil)
@@ -770,7 +787,7 @@ final class AudioPlayerViewModel {
     }
 
     private func enqueuePlaybackClose() {
-        let closedContext = context
+        let closedContext = streamProgressFinalized ? nil : context
         let closedSession = activeSession
         let closedAuthority = activeAuthority
         let candidate = loadingStream
@@ -829,6 +846,7 @@ final class AudioPlayerViewModel {
     private func resetSessionState() {
         syncTask?.cancel()
         syncTask = nil
+        streamProgressFinalized = false
         clearSeekFilter()
         loadGeneration += 1
         requestedPlayback = false
@@ -917,7 +935,15 @@ final class AudioPlayerViewModel {
             // retired speculatively.
             let priorSession = activeSession
             let priorAuthority = activeAuthority
-            let started = try await startSession(for: track, localTime: localTime)
+            let started: StartedAudioSession
+            do {
+                started = try await startSession(for: track, localTime: localTime)
+            } catch {
+                // A Direct stop or another book may have taken over while
+                // the request was in flight. Keep its recovery state intact.
+                try requireCurrentLoad(generation)
+                throw error
+            }
             let candidate = LoadingStream(session: started.session, authority: started.authority)
             var candidateEngineEpoch: AetherAudioPlaybackController.LoadEpoch?
             do {
@@ -1482,7 +1508,7 @@ final class AudioPlayerViewModel {
     /// `disable_progress_persistence`), and `/sync/progress` gets the
     /// whole-book position that powers resume and Continue Listening.
     private func syncNow() async {
-        guard let context else { return }
+        guard let context, !streamProgressFinalized else { return }
         // The whole-book sample is taken before any await, so a newer start
         // while the session sample is on the wire can't mix into it.
         let generation = startGeneration
@@ -1514,7 +1540,7 @@ final class AudioPlayerViewModel {
                 )
             }
         }
-        guard generation == startGeneration, !Task.isCancelled else { return }
+        guard generation == startGeneration, !streamProgressFinalized, !Task.isCancelled else { return }
         await saveBookPosition(
             contentId: contentId,
             position: position,
@@ -1688,6 +1714,12 @@ final class AudioPlayerViewModel {
     private func performSaveBookPosition(contentId: String, position: Double, duration: Double, sampledAt: Date,
                                          scopeOwner: DownloadManager.ProgressOwner?,
                                          auth: CapturedOrdinaryRequestAuth?, label: String) async {
+        #if DEBUG
+        if let save = streamFixture?.savePosition {
+            save(position)
+            return
+        }
+        #endif
         let completed = AudiobookProgress.isFinished(played: false, position: position, totalDuration: duration)
         let downloads = DownloadManager.shared
         // Decided at each save, so a download that finishes mid-book counts
