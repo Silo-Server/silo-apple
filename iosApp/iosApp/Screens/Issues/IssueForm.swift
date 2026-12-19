@@ -15,12 +15,20 @@ extension IssueCategory {
 
 extension View {
     func issueForm(_ draft: Binding<IssueDraft?>, onDismiss: @escaping () -> Void = {}) -> some View {
+        #if os(tvOS)
+        fullScreenCover(item: draft, onDismiss: onDismiss) { draft in
+            IssueForm(draft: draft)
+                .preferredColorScheme(.dark)
+                .presentationBackground(.clear)
+        }
+        #else
         sheet(item: draft, onDismiss: onDismiss) { draft in
             IssueForm(draft: draft)
                 #if os(macOS)
                 .frame(minWidth: 460, idealWidth: 530, minHeight: 520, idealHeight: 620)
                 #endif
         }
+        #endif
     }
 }
 
@@ -59,55 +67,115 @@ private struct IssueForm: View {
     @State private var attempt = 0
 
     var body: some View {
+        presentation
+            .interactiveDismissDisabled(draft.sending)
+            .onChange(of: draft.session.active, initial: true) { _, active in
+                if !active { dismiss() }
+            }
+            .task(id: attempt) { await draft.refresh() }
+    }
+
+    @ViewBuilder private var presentation: some View {
+        #if os(tvOS)
+        // Let the focus effect grow inside the card, even over bright video.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text(.webIssuesReportTitle)
+                    .font(.system(size: 40, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                content
+            }
+            .padding(.horizontal, 56)
+            .padding(.vertical, 44)
+            .frame(width: draft.sent == nil ? 1120 : 700, alignment: .leading)
+            .tvPlayerGlassPanel()
+            .padding(.vertical, 24)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.center, for: .alignment)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(0.8).ignoresSafeArea())
+        .onExitCommand { if !draft.sending { dismiss() } }
+        #else
         NavigationStack {
-            List {
-                if draft.sent != nil {
-                    Section {
-                        Label(.webIssuesReportSentTitle, systemImage: "checkmark.circle.fill")
-                        #if !os(tvOS)
-                        if draft.session.ready, let id = draft.sent, IssueReport.validID(id) {
-                            NavigationLink {
-                                IssueDetail(session: draft.session, id: id, onWithdraw: { dismiss() })
-                            } label: {
-                                Text(.webIssuesReportSentView)
-                            }
+            List { content }
+                .navigationTitle(.webIssuesReportTitle)
+                .siloNavigationTitleDisplayMode(.inline)
+                #if os(iOS)
+                .toolbar {
+                    if draft.ready && draft.sent == nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            historyLink
                         }
-                        #endif
-                    }
-                } else if draft.checking || draft.session.access == .checking {
-                    IssueLoading()
-                } else if draft.ready {
-                    fields
-                    #if os(macOS)
-                    historyLink
-                    #endif
-                } else {
-                    Text(.webIssuesDetailLoadFailed)
-                    Button(.commonRetry) { attempt += 1 }
-                }
-                if draft.sending {
-                    IssueLoading()
-                } else {
-                    Button(draft.sent == nil ? .commonCancel : .commonDone) { dismiss() }
-                }
-            }
-            .navigationTitle(.webIssuesReportTitle)
-            .siloNavigationTitleDisplayMode(.inline)
-            #if os(iOS)
-            .toolbar {
-                if draft.ready && draft.sent == nil {
-                    ToolbarItem(placement: .primaryAction) {
-                        historyLink
                     }
                 }
+                #endif
+        }
+        #endif
+    }
+
+    @ViewBuilder private var content: some View {
+        if draft.sent != nil {
+            Section {
+                Label(.webIssuesReportSentTitle, systemImage: "checkmark.circle.fill")
+                #if !os(tvOS)
+                if draft.session.ready, let id = draft.sent, IssueReport.validID(id) {
+                    NavigationLink {
+                        IssueDetail(session: draft.session, id: id, onWithdraw: { dismiss() })
+                    } label: {
+                        Text(.webIssuesReportSentView)
+                    }
+                }
+                #endif
             }
+        } else if draft.checking || draft.session.access == .checking {
+            IssueLoading()
+        } else if draft.ready {
+            #if os(tvOS)
+            categoryHeader
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 32), count: 2), spacing: 20) {
+                categories
+            }
+            details
+            VStack(alignment: .leading, spacing: 6) { notices }
+                .font(.system(size: 25))
+                .fixedSize(horizontal: false, vertical: true)
+            #else
+            Section {
+                categories
+            } header: {
+                categoryHeader
+            }
+            Section { details }
+            Section {
+                notices
+                submit
+            }
+            #if os(macOS)
+            historyLink
             #endif
+            #endif
+        } else {
+            Text(.webIssuesDetailLoadFailed)
+            Button(.commonRetry) { attempt += 1 }
         }
-        .interactiveDismissDisabled(draft.sending)
-        .onChange(of: draft.session.active, initial: true) { _, active in
-            if !active { dismiss() }
+        #if os(tvOS)
+        HStack(spacing: 32) {
+            Spacer(minLength: 0)
+            if draft.ready && draft.sent == nil { submit }
+            close
         }
-        .task(id: attempt) { await draft.refresh() }
+        #else
+        close
+        #endif
+    }
+
+    @ViewBuilder private var close: some View {
+        if draft.sending {
+            IssueLoading()
+        } else {
+            Button(draft.sent == nil ? .commonCancel : .commonDone) { dismiss() }
+        }
     }
 
     #if !os(tvOS)
@@ -121,27 +189,36 @@ private struct IssueForm: View {
     }
     #endif
 
-    @ViewBuilder private var fields: some View {
-        Section {
-            ForEach(draft.session.status.choices, id: \.self) { choice in
-                Button { draft.category = choice } label: {
-                    HStack {
-                        Text(choice.label)
-                        Spacer()
-                        if choice == draft.selected { Image(systemName: "checkmark") }
-                    }
-                    .contentShape(Rectangle())
+    private var categoryHeader: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(subject)
+                #if os(tvOS)
+                .font(.system(size: 30, weight: .medium))
+                #else
+                .font(.headline)
+                #endif
+            Text(.webIssuesReportCategoryLabel)
+        }
+    }
+
+    private var categories: some View {
+        ForEach(draft.session.status.choices, id: \.self) { choice in
+            Button { draft.category = choice } label: {
+                HStack {
+                    Text(choice.label)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    if choice == draft.selected { Image(systemName: "checkmark") }
                 }
-                .accessibilityAddTraits(choice == draft.selected ? .isSelected : [])
+                .contentShape(Rectangle())
             }
-        } header: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(subject).font(.headline)
-                Text(.webIssuesReportCategoryLabel)
-            }
+            .accessibilityAddTraits(choice == draft.selected ? .isSelected : [])
         }
         .disabled(draft.sending)
-        Section {
+    }
+
+    private var details: some View {
+        Group {
             if !draft.subject.versions.isEmpty {
                 Picker(selection: $draft.fileId) {
                     Text(.webIssuesVersionAll).tag(String?.none)
@@ -149,6 +226,9 @@ private struct IssueForm: View {
                         Text(version.label).tag(Optional(version.id))
                     }
                 } label: { Text(.webIssuesReportVersionLabel) }
+                #if os(tvOS)
+                .pickerStyle(.menu)
+                #endif
             }
             IssueEditor(label: draft.selected == .other ? .webIssuesReportNoteLabelRequired : .webIssuesReportNoteLabel,
                         text: $draft.note)
@@ -157,17 +237,21 @@ private struct IssueForm: View {
             }
         }
         .disabled(draft.sending)
-        Section {
-            Text(draft.subject.playback == nil ? .webIssuesReportTitleIncluded : .webIssuesReportPlaybackIncluded)
-            if let shared = draft.session.status.shares(draft.selected) {
-                Text(shared ? .webIssuesReportDescriptionTracker : .webIssuesReportDescription)
-            }
-            if let failure = draft.failure { Text(failure).foregroundStyle(.red) }
-            Button(draft.sending ? .webIssuesReportSending : .webIssuesReportSend) {
-                Task { await draft.send() }
-            }
-            .disabled(!draft.canSend)
+    }
+
+    @ViewBuilder private var notices: some View {
+        Text(draft.subject.playback == nil ? .webIssuesReportTitleIncluded : .webIssuesReportPlaybackIncluded)
+        if let shared = draft.session.status.shares(draft.selected) {
+            Text(shared ? .webIssuesReportDescriptionTracker : .webIssuesReportDescription)
         }
+        if let failure = draft.failure { Text(failure).foregroundStyle(.red) }
+    }
+
+    private var submit: some View {
+        Button(draft.sending ? .webIssuesReportSending : .webIssuesReportSend) {
+            Task { await draft.send() }
+        }
+        .disabled(!draft.canSend)
     }
 
     private var subject: String {
