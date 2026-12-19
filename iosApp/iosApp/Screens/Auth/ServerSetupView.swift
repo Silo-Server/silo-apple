@@ -1,8 +1,9 @@
 import SwiftUI
 
 #if !os(tvOS)
-/// First screen when no server is configured: the address field over the
-/// brand light, recent servers below it, and protocol and port under
+/// First screen when no server is configured, over the brand light: Scan
+/// setup code (devices with a camera) and Paste, servers found nearby, recent
+/// servers, then the address field last, with protocol and port under
 /// "Advanced options". On iPhone the phone *is* the companion, so there is no
 /// pairing card here (it overlays from `ContentView` when a TV is nearby).
 struct ServerSetupView: View {
@@ -14,6 +15,12 @@ struct ServerSetupView: View {
     /// Whether Continue was pressed with the keyboard up. Recents stay hidden
     /// for that attempt so they don't pop in as the screen fades to sign-in.
     @State private var submittedWithKeyboard = false
+    @State private var showsScanner = false
+    /// What the scanner read. It connects once the sheet has gone, so the
+    /// connect's progress and any error show on this screen, not under the
+    /// closing sheet (a connect started in the scanner's callback was seen
+    /// to end with neither on iOS 27).
+    @State private var scannedInput: SetupInput?
 
     private enum Field: Hashable { case host, port }
 
@@ -48,6 +55,16 @@ struct ServerSetupView: View {
             viewModel.cancelConnect()
         }
         .keepsSubmittedServerInputs(viewModel)
+        #if os(iOS)
+        .sheet(isPresented: $showsScanner, onDismiss: {
+            if let input = scannedInput {
+                scannedInput = nil
+                use(input)
+            }
+        }) {
+            SetupCodeScannerSheet { scannedInput = $0 }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -116,37 +133,15 @@ struct ServerSetupView: View {
 
     @ViewBuilder
     private var setupContent: some View {
-        MarqueeHeadline(title: AppLanguage.string(.setupConnectHeadline), lead: AppLanguage.string(.setupBody))
+        MarqueeHeadline(title: AppLanguage.string(.setupConnectHeadline), lead: AppLanguage.string(leadText))
 
-        MarqueeTextField(
-            systemImage: "globe",
-            placeholder: AppLanguage.string(.setupPlaceholder),
-            text: $viewModel.host,
-            focus: $focusedField,
-            equals: .host,
-            content: .url,
-            showsClearButton: true,
-            isError: viewModel.error != nil,
-            // Not disabled while connecting: a disabled field drops the
-            // keyboard, which shifts the whole column mid-transition.
-            submitLabel: .go,
-            onSubmit: connect
-        )
-        .padding(.top, 20)
+        // Scan, paste and found servers come before typing. While the address
+        // field has the keyboard, the field and Continue need the room.
+        let showsPicks = focusedField == nil && !(viewModel.isLoading && submittedWithKeyboard)
+        if showsPicks {
+            scanAndPaste
+                .padding(.top, 20)
 
-        if let error = viewModel.error {
-            MarqueeErrorText(error.message)
-                .padding(.top, 10)
-                .padding(.leading, 4)
-        }
-
-        advancedOptions
-            .padding(.top, 12)
-
-        // Found servers and recents are for picking before typing; while
-        // the address field has the keyboard, the field and Continue need
-        // the room.
-        if focusedField == nil, !(viewModel.isLoading && submittedWithKeyboard) {
             DiscoveredServerList(
                 servers: discovery.servers,
                 isConnecting: viewModel.isLoading,
@@ -163,18 +158,43 @@ struct ServerSetupView: View {
                     .padding(.top, 10)
                     .padding(.leading, 4)
             }
+
+            if !recentServers.isEmpty {
+                Text(.setupRecent)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.siloOnSurface.opacity(0.62))
+                    .padding(.top, 22)
+                    .padding(.leading, 2)
+                    .padding(.bottom, 10)
+                recentList
+                    .disabled(viewModel.isLoading)
+            }
         }
 
-        if !recentServers.isEmpty, focusedField == nil, !(viewModel.isLoading && submittedWithKeyboard) {
-            Text(.setupRecent)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.siloOnSurface.opacity(0.62))
-                .padding(.top, 22)
-                .padding(.leading, 2)
-                .padding(.bottom, 10)
-            recentList
-                .disabled(viewModel.isLoading)
+        MarqueeTextField(
+            systemImage: "globe",
+            placeholder: AppLanguage.string(.setupPlaceholder),
+            text: $viewModel.host,
+            focus: $focusedField,
+            equals: .host,
+            content: .url,
+            showsClearButton: true,
+            isError: viewModel.error != nil,
+            // Not disabled while connecting: a disabled field drops the
+            // keyboard, which shifts the whole column mid-transition.
+            submitLabel: .go,
+            onSubmit: connect
+        )
+        .padding(.top, 22)
+
+        if let error = viewModel.error {
+            MarqueeErrorText(error.message)
+                .padding(.top, 10)
+                .padding(.leading, 4)
         }
+
+        advancedOptions
+            .padding(.top, 12)
 
         Button(action: connect) {
             Text(viewModel.isLoading ? LocalizedStringResource.setupConnecting : .setupContinue)
@@ -183,6 +203,66 @@ struct ServerSetupView: View {
         .disabled(viewModel.isLoading)
         .keyboardShortcut(.defaultAction)
         .padding(.top, 22)
+    }
+
+    private var canScan: Bool {
+        #if os(iOS)
+        SetupCodeScannerSheet.isAvailable
+        #else
+        false
+        #endif
+    }
+
+    private var leadText: LocalizedStringResource {
+        canScan ? .setupScanOrPasteBody : .setupBody
+    }
+
+    /// "Scan setup code" (devices with a camera) beside the system paste
+    /// control, which reads the clipboard only when pressed, so no paste
+    /// prompt shows. With Universal Clipboard, Copy address on a Mac pastes
+    /// here. Scan takes the rest of the row so it ends with the cards below.
+    private var scanAndPaste: some View {
+        HStack(spacing: 12) {
+            #if os(iOS)
+            if canScan {
+                Button {
+                    showsScanner = true
+                } label: {
+                    Label(.setupScanButton, systemImage: "qrcode.viewfinder")
+                }
+                .buttonStyle(.marquee(.glass))
+            }
+            MarqueePasteButton { text in use(SetupInput.pasted(text)) }
+                .fixedSize()
+                .opacity(viewModel.isLoading ? 0.45 : 1)
+            if !canScan { Spacer(minLength: 0) }
+            #else
+            PasteButton(payloadType: String.self) { strings in
+                guard let text = strings.first else { return }
+                Task { @MainActor in use(SetupInput.pasted(text)) }
+            }
+            .buttonBorderShape(.capsule)
+            .labelStyle(.titleAndIcon)
+            Spacer(minLength: 0)
+            #endif
+        }
+        .disabled(viewModel.isLoading)
+    }
+
+    /// Connects to what a scan or paste gave, as if picked or typed.
+    private func use(_ input: SetupInput) {
+        guard !viewModel.isLoading else { return }
+        focusedField = nil
+        switch input {
+        case .server(let address, _):
+            submittedWithKeyboard = false
+            viewModel.begin { await viewModel.connect(scanned: address, router: router) }
+        case .typed(let text):
+            viewModel.host = text
+            connect()
+        case .notSilo:
+            return
+        }
     }
 
     /// The keyboard stays up while connecting: dismissing it would shift the

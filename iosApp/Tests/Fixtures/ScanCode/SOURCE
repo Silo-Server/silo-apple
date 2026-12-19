@@ -1,0 +1,10 @@
+repository=https://github.com/Silo-Server/silo-server
+path=web/src/lib/scanCode.vectors.json
+copied from commit=fee449c860151ae3d347431454f47fb3c23d5628 (Silo-Server/silo-server#6305)
+
+A byte-identical copy of the scan code test vectors the web writer
+(web/src/lib/scanCode.ts) is checked against; do not hand-edit it.
+ScanCodeTests runs every case through ScanCode.parse: valid cases must give
+the case's app code and address, invalid ones the case's `error`.
+Re-vendor with `git show <commit>:web/src/lib/scanCode.vectors.json` and
+update the commit above.
