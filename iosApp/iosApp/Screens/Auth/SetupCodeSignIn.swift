@@ -1,0 +1,153 @@
+import Foundation
+import Observation
+import os
+
+/// A setup code waiting for the sign-in screen: from the App Clip's
+/// handoff, a scanned scan code, or a pasted one. Memory only, never
+/// logged, for one server, and read once.
+@MainActor
+final class PendingSetupCode {
+    static let shared = PendingSetupCode()
+    private var held: (server: String, code: String)?
+
+    func hold(_ code: String, server: String) {
+        held = (ServerRegistry.normalize(url: server), code)
+    }
+
+    /// The code for `server`, removed as it is read. A code for another server is dropped.
+    func take(server: String) -> String? {
+        defer { held = nil }
+        guard let held, held.server == ServerRegistry.normalize(url: server) else { return nil }
+        return held.code
+    }
+
+    func clear() { held = nil }
+}
+
+/// The calls one-tap sign-in makes.
+protocol SetupCodeSignInAPI: Sendable {
+    func setupCodeCapability() async throws -> APIv2SetupCodeCapability
+    func previewSetupCode(_ code: String) async throws -> APIv2SetupCodePreview
+    func signInWithSetupCode(_ code: String) async throws
+}
+
+extension AuthService: SetupCodeSignInAPI {}
+
+/// "Continue as Alex" on the sign-in screen (decision D1, contract C1): a
+/// setup code the person brought from their computer signs them in with one
+/// tap. The app checks that the server signs in with setup codes, previews
+/// whose code it is without spending it, and redeems it only when the person
+/// taps. Anything that doesn't work (no capability, an expired, used or
+/// refused code, a code for another server, a network failure) leaves the
+/// normal sign-in, with the server already filled in, and says why when it
+/// helps.
+@MainActor
+@Observable
+final class SetupCodeSignInModel {
+    enum State: Equatable {
+        case none
+        case checking
+        /// "Continue as `name`".
+        case offer(name: String)
+        case signingIn(name: String)
+        /// The code expired, was used, or was refused: scan a new one.
+        case refused
+        /// The code is for another server.
+        case wrongServer
+        /// The check couldn't finish; normal sign-in is below.
+        case failed
+    }
+
+    private static let logger = Logger(subsystem: "org.siloserver.silo", category: "setupCode")
+    private(set) var state: State = .none
+    /// The server signs in with setup codes, so the screen offers "Scan the
+    /// code on your computer".
+    private(set) var offersScan = false
+    private var code: String?
+    private let api: any SetupCodeSignInAPI
+    private let pending: PendingSetupCode
+
+    init(api: any SetupCodeSignInAPI = AuthService.shared, pending: PendingSetupCode = .shared) {
+        self.api = api
+        self.pending = pending
+    }
+
+    /// On the sign-in screen for `serverURL`, whose verified identity is
+    /// `serverId` when known: picks up a code brought here and offers it.
+    func load(serverURL: String, serverId: String?) async {
+        let held = pending.take(server: serverURL)
+        let capability: APIv2SetupCodeCapability
+        do {
+            capability = try await api.setupCodeCapability()
+        } catch {
+            // An older server, or offline: normal sign-in.
+            if held != nil { state = .failed }
+            return
+        }
+        offersScan = capability.offersOneTap
+        guard let held else { return }
+        guard capability.offersOneTap else {
+            // This server doesn't sign in with setup codes; the code is dropped unread.
+            state = .none
+            return
+        }
+        await preview(held, serverId: serverId)
+    }
+
+    /// A code scanned on the sign-in screen ("Scan the code on your computer").
+    func scanned(code: String, server: String, currentServerURL: String, serverId: String?) async {
+        guard ServerRegistry.normalize(url: server) == ServerRegistry.normalize(url: currentServerURL) else {
+            state = .wrongServer
+            return
+        }
+        await preview(code, serverId: serverId)
+    }
+
+    private func preview(_ candidate: String, serverId: String?) async {
+        state = .checking
+        do {
+            let preview = try await api.previewSetupCode(candidate)
+            // The code must name the server this screen signs in to.
+            if let serverId, let named = preview.serverId, !named.isEmpty, named != serverId {
+                state = .wrongServer
+                return
+            }
+            code = candidate
+            state = .offer(name: preview.accountName)
+        } catch SetupCodeError.invalid {
+            state = .refused
+        } catch {
+            Self.logger.error("Setup code preview failed: \(String(describing: type(of: error)), privacy: .public)")
+            state = .failed
+        }
+    }
+
+    /// The tap. Returns true once the session is installed.
+    func continueSignIn() async -> Bool {
+        guard case .offer(let name) = state, let code else { return false }
+        state = .signingIn(name: name)
+        do {
+            try await api.signInWithSetupCode(code)
+            self.code = nil
+            state = .none
+            return true
+        } catch SetupCodeError.invalid {
+            self.code = nil
+            state = .refused
+        } catch {
+            Self.logger.error("Setup code sign-in failed: \(String(describing: type(of: error)), privacy: .public)")
+            state = .offer(name: name)
+            failedOnce = true
+        }
+        return false
+    }
+
+    /// A network failure on the tap keeps the offer and says so once.
+    private(set) var failedOnce = false
+
+    /// "Use a different account": the code is dropped.
+    func useDifferentAccount() {
+        code = nil
+        state = .none
+    }
+}

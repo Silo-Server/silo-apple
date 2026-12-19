@@ -96,14 +96,19 @@ enum SetupHandoffStore {
         return handoff
     }
 
-    /// The app's first launch: the server the Clip left, if setup should
-    /// connect to it. A link the person opened in the app itself (`hasPrefill`)
-    /// wins, and the Clip's handoff is dropped. The code is deleted either
-    /// way, since nothing redeems it yet.
-    static func takeForFirstLaunch(hasPrefill: Bool, now: Date = Date(), defaults: UserDefaults? = shared) -> String? {
+    /// The app's first launch: the server the Clip left, and its one-time
+    /// code if one came and is still good, if setup should connect to it. A
+    /// link the person opened in the app itself (`hasPrefill`) wins, and the
+    /// Clip's handoff and code are dropped. The stored code is removed either
+    /// way; the caller holds it in memory for the sign-in screen.
+    static func takeForFirstLaunch(hasPrefill: Bool, now: Date = Date(),
+                                   defaults: UserDefaults? = shared) -> (server: String, code: String?)? {
         let handoff = take(now: now, defaults: defaults)
-        deleteCode(defaults: defaults)
-        return hasPrefill ? nil : handoff?.server
+        guard !hasPrefill, let handoff else {
+            deleteCode(defaults: defaults)
+            return nil
+        }
+        return (handoff.server, takeCode(for: handoff.server, now: now, defaults: defaults))
     }
 
     // MARK: One-time code
