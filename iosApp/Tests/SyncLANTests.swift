@@ -181,9 +181,9 @@ extension SyncLANTests {
                                         "ack": 1, "intent": "device", "supportedVersions": [2]]
                 try await socket.send(toPhone.seal(fields, number: 1))
                 #if !os(tvOS)
-                let info: SyncJSON = ["v": 2, "type": "deviceInfo", "ack": 1, "kind": "tablet",
+                let info: SyncJSON = try ["v": 2, "type": "deviceInfo", "ack": 1, "kind": "tablet",
                                       "name": "Test tablet", "tokenHash": key.syncHash.syncEncoded,
-                                      "wrapKey": P256.KeyAgreement.PrivateKey().publicKey.x963Representation.syncEncoded]
+                                      "wrapKey": SyncKEMKey.generate().publicKey.syncEncoded]
                 try await socket.send(toPhone.seal(info, number: 2))
                 #endif
                 let (seq, done) = try fromPhone.open(await socket.receive())

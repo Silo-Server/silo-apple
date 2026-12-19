@@ -49,19 +49,19 @@ final class SyncActivationTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SILO_SYNC_DEV_E2E"] == "1")
         var state = try SyncVault.fresh()
         let device = try SyncDeviceKey()
-        let person = P256.Signing.PrivateKey()
+        let person = try SyncSigningKey.generate()
         let server = UUID().uuidString.lowercased()
         let account = UUID().uuidString.lowercased()
         let scope = server + "/" + account
         let fields: SyncJSON = [
             "account_id": account, "name": "Sample owner", "role": "admin",
-            "person_key": person.rawRepresentation.syncEncoded,
-            "person_public_key": person.publicKey.x963Representation.syncEncoded,
+            "person_key": person.seed.syncEncoded,
+            "person_public_key": person.commitment.syncEncoded,
             "account_created_at": "2026-11-08T02:03:04.000000Z"
         ]
         let patch: SyncJSON = [
             "server_id": server, "name": "Example", "address": "https://media.example.org",
-            "fields": fields, "kid": try device.point.syncHash.prefix(16).syncEncoded, "at": SyncPlatform.now,
+            "fields": fields, "kid": try device.kid, "at": SyncPlatform.now,
             "tls_pin": try Data.syncRandom().syncEncoded, "reached": true, "matched": true,
             "endpoints": [["url": "http://192.0.2.1:8416", "kind": "local"]]
         ]
@@ -82,7 +82,7 @@ final class SyncActivationTests: XCTestCase {
             XCTAssertEqual(review.add.map(\.id), [scope])
             XCTAssertFalse(review.canRemove)
             XCTAssertEqual(store.accounts.map(\.id), [scope])
-            XCTAssertTrue(store.accounts.first?.person == person.rawRepresentation)
+            XCTAssertTrue(store.accounts.first?.person == person.seed)
             let keys = try XCTUnwrap(store.devices.first).syncObjects("keys")
             XCTAssertEqual(try keys.first?.syncString("kid"), try patch.syncString("kid"))
         } catch {

@@ -8,7 +8,7 @@ final class SyncDeviceRotationTests: XCTestCase {
     private func fixture() throws -> (SyncVault, SyncAccessEntry) {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
-            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            token: .syncRandom(), wrappingKey: SyncKEMKey.generate().seed,
             listKey: .syncRandom(), epoch: 1, version: 4)
         // The TV holds list material, so removing it requires a key rotation.
         let tv: SyncJSON = [
@@ -24,7 +24,7 @@ final class SyncDeviceRotationTests: XCTestCase {
 
     private func postedList(_ body: SyncJSON, rotated: SyncVault.Remote) throws -> SyncJSON {
         let padded = try SyncCrypto.open(body.syncBytes("sealed_list"), key: rotated.listKey,
-                                         aad: SyncCrypto.aad("list", rotated.record, rotated.epoch))
+                                         aad: SyncCrypto.listAAD(rotated.record, rotated.epoch))
         return try SyncMerge.decode(SyncListCodec.unpad(padded))
     }
 
@@ -69,9 +69,9 @@ final class SyncDeviceRotationTests: XCTestCase {
             let (initial, tv) = try fixture()
             var state = initial
             var list = try state.list
-            list["openers"] = ["retired", "survivor", "unrelated"].map { id in
+            list["openers"] = try ["retired", "survivor", "unrelated"].map { id -> SyncJSON in
                 ["type": "passkey", "id": id, "added_at": SyncPlatform.now,
-                 "public_key": P256.KeyAgreement.PrivateKey().publicKey.x963Representation.syncEncoded]
+                 "public_key": try SyncKEMKey.generate().publicKey.syncEncoded]
             }
             try state.adopt(list, remote: state.remote)
             var queued = [[String]]()

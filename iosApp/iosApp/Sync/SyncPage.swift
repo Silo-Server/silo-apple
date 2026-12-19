@@ -280,7 +280,9 @@ struct SyncPageSession: View {
                     } else { status = "declined" }
                 } catch is CancellationError { return }
                 catch { status = "failed" }
-                if let grants { try await channel.send("grants", ["id": id, "servers": grants]) }
+                if let grants {
+                    for piece in try SyncStore.grantFrames(grants, id: id) { try await channel.send("grants", piece) }
+                }
                 else {
                     var result: SyncJSON = ["id": id, "status": status]
                     if !deleting, status != "declined", store.vault?.publication != nil {

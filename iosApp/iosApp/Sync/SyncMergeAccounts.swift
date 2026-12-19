@@ -2,8 +2,8 @@ import Foundation
 
 extension SyncMerge {
     static func personID(_ row: Row) -> String? {
-        guard let bytes = try? row.syncBytes("person_public_key", 65) else { return nil }
-        return bytes.syncHash.prefix(16).syncEncoded
+        guard let commitment = try? row.syncBytes("person_public_key", SyncCrypto.commitmentLength) else { return nil }
+        return SyncCrypto.kid(commitment)
     }
 
     static func personIDs(_ row: Row) -> [String] {

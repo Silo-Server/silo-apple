@@ -88,7 +88,7 @@ extension SyncStore {
     }
 
     func stop(reviews: [String: SyncExitReview], confirmed: Set<String>, keepKeys: Bool,
-              expectedVersion: Int? = nil) async throws {
+              expectedVersion: Int? = nil, pins: [String: String] = [:]) async throws {
         guard let version = expectedVersion ?? vault?.remote?.version else { throw SyncFailure.changed }
         try await refresh(force: true)
         guard let snapshot = vault, snapshot.remote?.version == version, !hasUnpublishedChanges else { throw SyncFailure.changed }
@@ -105,7 +105,8 @@ extension SyncStore {
         }
         try await refresh(force: true)
         guard vault?.listBytes == snapshot.listBytes else { throw SyncFailure.changed }
-        try await delete(stop: true, keepKeys: keepKeys, expectedVersion: version)
+        // The main profile PINs entered for this review also retire passkey approvals.
+        try await delete(stop: true, keepKeys: keepKeys, expectedVersion: version, pins: pins)
     }
 }
 
@@ -166,7 +167,8 @@ struct SyncExitView: View {
                     Task {
                         guard let version = reviewedVersion else { return }
                         await store.run {
-                            try await store.stop(reviews: reviews, confirmed: confirmed, keepKeys: keepKeys, expectedVersion: version)
+                            try await store.stop(reviews: reviews, confirmed: confirmed, keepKeys: keepKeys, expectedVersion: version,
+                                                 pins: pins.filter { !$0.value.isEmpty })
                         }
                         if !store.enabled { dismiss() } else { error = true }
                     }

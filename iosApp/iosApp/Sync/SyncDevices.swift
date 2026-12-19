@@ -30,8 +30,8 @@ struct SyncDevicePeer {
         guard ["phone", "tablet", "computer"].contains(kind), name.utf8.count <= 256,
               try message.syncNumber("ack") == 1 else { throw SyncFailure.malformed }
         hash = try message.syncBytes("tokenHash", 32)
-        point = try message.syncBytes("wrapKey", 65)
-        _ = try P256.KeyAgreement.PublicKey(x963Representation: point)
+        // The new device's ML-KEM-768 wrapping key, checked before anything is wrapped to it.
+        point = try SyncCrypto.kemPublicKey(message.syncString("wrapKey"))
     }
 
     func register(id: String, in list: inout SyncJSON, remote: SyncVault.Remote) throws -> SyncJSON {
@@ -51,7 +51,7 @@ struct SyncDevicePeer {
 
 struct SyncDeviceChunks {
     static let size = 8192
-    static let aad = SyncCrypto.aad("list", Data(count: 16), 0)
+    static let aad = SyncCrypto.listAAD(Data(count: 16), 0)
     private var parts = [Int: Data]()
 
     mutating func append(_ frame: SyncJSON) throws {
@@ -136,7 +136,7 @@ extension SyncStore {
     }
 
     var canReceiveDevice: Bool {
-        guard let state = vault, state.remote == nil, state.pending.isEmpty,
+        guard let state = vault, state.remote == nil, state.pending.isEmpty, state.pendingAttach == nil,
               state.departures?.values.allSatisfy({ $0.manual == true && $0.access == nil }) != false else { return false }
         return true
     }
@@ -146,8 +146,8 @@ extension SyncStore {
         let nonce = try await relay.acceptSelection()
         selected()
         let token = try Data.syncRandom()
-        let wrapping = P256.KeyAgreement.PrivateKey()
-        let point = wrapping.publicKey.x963Representation.syncEncoded
+        let wrapping = try SyncKEMKey.generate()
+        let point = wrapping.publicKey.syncEncoded
         #if os(iOS)
         let kind = UIDevice.current.userInterfaceIdiom == .pad ? "tablet" : "phone"
         #else
@@ -165,7 +165,7 @@ extension SyncStore {
             guard try message.syncString("storeURL") == base, try message.syncNumber("keyEpoch") > 0
             else { throw SyncFailure.identity }
             let provisional = try SyncVault.Remote(store: base, record: message.syncBytes("recordId", 16),
-                token: token, wrappingKey: wrapping.rawRepresentation, listKey: key,
+                token: token, wrappingKey: wrapping.seed, listKey: key,
                 epoch: message.syncNumber("keyEpoch"), version: 0)
             let secret = try message.syncBytes("wrapSecret", 32)
             guard try await relay.next("done").syncNumber("ack") == 2 else { throw SyncFailure.malformed }

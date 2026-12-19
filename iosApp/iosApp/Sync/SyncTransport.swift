@@ -225,7 +225,10 @@ struct SyncTransport {
             (bytes, response) = try await send(request)
         }
         guard let http = response as? HTTPURLResponse, http.url == url else { throw SyncFailure.identity }
-        if http.statusCode == 304 { return [:] }
+        if http.statusCode == 304 {
+            guard method == "GET", headers["If-None-Match"] != nil else { throw SyncFailure.malformed }
+            return [:]
+        }
         guard (200...299).contains(http.statusCode) else {
             if http.statusCode == 429, headers["Pair-Session"] != nil,
                path == "/v1/open" || path == "/v1/receive" {
@@ -236,6 +239,9 @@ struct SyncTransport {
                 throw SyncFailure.appCheckRequired
             }
             throw Self.serverFailure(path: path, status: http.statusCode, bytes: bytes)
+        }
+        if path == "/api/v2/auth/keys/passkey-approval" {
+            guard http.statusCode == 204, bytes.isEmpty else { throw SyncFailure.malformed }
         }
         return try bytes.isEmpty ? [:] : bytes.syncObject
     }

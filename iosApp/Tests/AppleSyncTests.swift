@@ -3,7 +3,7 @@ import CryptoKit
 import XCTest
 @testable import Silo
 
-/// Public, synthetic data from silo-sync vectors/v1. The list example
+/// Public, synthetic data from silo-sync vectors/v2. The list example
 /// stores compressed bytes instead of 128 KiB of authenticated padding.
 final class AppleSyncTests: XCTestCase {
     private func fixtures() throws -> SyncJSON {
@@ -25,7 +25,7 @@ final class AppleSyncTests: XCTestCase {
         XCTAssertEqual(try SyncListCodec.unpad(body), data)
         let sealed = try AES.GCM.seal(body, using: SymmetricKey(data: v.syncBytes("list_key")),
                                       nonce: .init(data: v.syncBytes("nonce")),
-                                      authenticating: SyncCrypto.aad("list", v.syncBytes("record_id"), v.syncNumber("key_epoch")))
+                                      authenticating: SyncCrypto.listAAD(v.syncBytes("record_id"), v.syncNumber("key_epoch")))
         XCTAssertEqual(sealed.combined?.count, 131_072)
         XCTAssertEqual(sealed.combined?.syncHash.syncEncoded, try v.syncString("sealed_sha256"))
         XCTAssertEqual(try SyncListCodec.unpad(SyncListCodec.pad(data)), data)
@@ -57,13 +57,25 @@ final class AppleSyncTests: XCTestCase {
     }
 
     func testSharedReplies() throws {
-        for v in try fixtures().syncObjects("sealed-reply") {
+        let cases = try fixtures().syncObjects("sealed-reply")
+        XCTAssertEqual(cases.count, 7)
+        for v in cases {
+            let name = try v.syncString("name")
+            let key = try SyncKEMKey(seed: v.syncBytes("reply_private_key", SyncCrypto.kemSeedLength))
+            XCTAssertEqual(key.publicKey, try v.syncBytes("reply_public_key", SyncCrypto.kemPublicKeyLength), name)
             let box = try XCTUnwrap(v["sealed"] as? SyncJSON)
+            let open: () throws -> Data = {
+                let bytes = try box.syncBytes("epk", SyncCrypto.kemCiphertextLength) + box.syncBytes("nonce", 12) +
+                    box.syncBytes("ciphertext")
+                return try SyncCrypto.unseal(bytes, with: key, salt: v.syncBytes("challenge"))
+            }
+            guard v["valid"] as? Bool == true else {
+                XCTAssertThrowsError(try open(), name)
+                continue
+            }
+            XCTAssertEqual(try open(), try Data(v.syncString("plaintext_json").utf8), name)
             let bytes = try box.syncBytes("epk") + box.syncBytes("nonce") + box.syncBytes("ciphertext")
-            let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: v.syncBytes("reply_private_key"))
-            XCTAssertEqual(try SyncCrypto.unseal(bytes, with: key, salt: v.syncBytes("challenge")),
-                           try Data(v.syncString("plaintext_json").utf8))
-            XCTAssertThrowsError(try SyncCrypto.unseal(bytes, with: key, salt: Data(count: 32)))
+            XCTAssertThrowsError(try SyncCrypto.unseal(bytes, with: key, salt: Data(count: 32)), name)
         }
     }
 
@@ -382,7 +394,7 @@ final class AppleSyncTests: XCTestCase {
             try await secondary.newSession(synced: restored)
             let primaryKey = try XCTUnwrap(primary.vault?.keys[first.id])
             let secondaryKey = try XCTUnwrap(secondary.vault?.keys[first.id])
-            XCTAssertNotEqual(try primaryKey.point, try secondaryKey.point)
+            XCTAssertNotEqual(try primaryKey.commitment, try secondaryKey.commitment)
             try await primary.refresh(force: true)
             try await primary.newSession(synced: first)
             XCTAssertEqual(primary.accounts.count, 1)
@@ -391,7 +403,7 @@ final class AppleSyncTests: XCTestCase {
                 $0.serverUserId == first.account && $0.origin == first.address
             })
             XCTAssertTrue(local.isSignedIn)
-            XCTAssertEqual(try key.point.count, 65)
+            XCTAssertEqual(try key.commitment.count, SyncCrypto.commitmentLength)
             XCTAssertTrue(try primary.vault?.listBytes.range(of: Data((local.accessToken ?? "").utf8)) == nil)
             var phase = "read"
             do {
@@ -449,11 +461,11 @@ final class AppleSyncTests: XCTestCase {
 
     func testPageAndGrantProjectionExcludeAccountSecretsAndAdmins() throws {
         var vault = try SyncVault.fresh()
-        let key = P256.Signing.PrivateKey()
+        let key = try SyncSigningKey.generate()
         let now = SyncPlatform.now
         let user: SyncJSON = ["account_id": "one", "name": "Example", "added_at": now, "role": "user",
-                              "person_key": key.rawRepresentation.syncEncoded,
-                              "person_public_key": key.publicKey.x963Representation.syncEncoded]
+                              "person_key": key.seed.syncEncoded,
+                              "person_public_key": key.commitment.syncEncoded]
         var admin = user
         admin["account_id"] = "two"
         admin["role"] = "admin"
@@ -468,18 +480,20 @@ final class AppleSyncTests: XCTestCase {
         let displayed = try projection.syncObjects("servers")[0].syncObjects("accounts")
         XCTAssertEqual(displayed.map { $0["canGrant"] as? Bool }, [true, false])
         let text = try String(decoding: projection.syncData, as: UTF8.self)
-        for privateField in ["person_key", "wrap_secret", "pin", "sha256:custom", key.rawRepresentation.syncEncoded] {
+        for privateField in ["person_key", "wrap_secret", "pin", "sha256:custom", key.seed.syncEncoded] {
             XCTAssertFalse(text.contains(privateField))
         }
         let options = try SyncGrantTarget.choices([server])
         XCTAssertEqual(options.count, 1)
-        let app = P256.Signing.PrivateKey().publicKey.x963Representation
+        let app = try SyncSigningKey.generate().commitment
         let grant = try options[0].sign(for: "Example", key: app, time: 100)
         let fields = try grant.syncBytes("payload").syncObject
         XCTAssertEqual(try fields.syncNumber("exp"), 400)
         XCTAssertEqual(fields["origins"] as? [String], ["https://example.org"])
-        let message = try Data(("silo-sync-v1.grant." + grant.syncString("payload")).utf8)
-        XCTAssertTrue(try key.publicKey.isValidSignature(.init(rawRepresentation: grant.syncBytes("sig")), for: message))
+        let message = try Data(("silo-sync-v2.grant." + grant.syncString("payload")).utf8)
+        XCTAssertEqual(grant["kid"] as? String, key.kid)
+        XCTAssertEqual(try fields.syncString("app_key"), app.syncEncoded)
+        XCTAssertTrue(SyncCrypto.verify(try grant.syncBytes("sig", SyncCrypto.signatureLength), of: message, by: key.commitment))
         XCTAssertThrowsError(try SyncPage.selected([["serverId": "fixture", "accountId": "two"]], options: options))
         XCTAssertEqual(try SyncSignIn.accountTime("2026-01-02T03:04:05.1Z"), "2026-01-02T03:04:05.100000Z")
     }

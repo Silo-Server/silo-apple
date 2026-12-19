@@ -17,7 +17,7 @@ final class SyncEnrollmentTests: XCTestCase {
         let device = try SyncDeviceKey()
         let patch: SyncJSON = ["server_id": "s", "address": origin, "name": "Example",
                                "fields": ["account_id": "a"], "at": "2026-01-02T03:04:05.000Z",
-                               "kid": try device.point.syncHash.prefix(16).syncEncoded]
+                               "kid": try device.kid]
         return try SyncEnrollment(patch: patch.syncData, device: device, deviceID: snapshot.id,
             record: snapshot.remote?.record, serverID: ServerRegistry.serverId(for: origin), slot: "slot",
             epoch: epoch, credentialCommit: Data("committed".utf8).syncHash, installed: true, forgetPrior: false)
@@ -43,7 +43,7 @@ final class SyncEnrollmentTests: XCTestCase {
         try await restarted.flushPending { [self.login("committed")] }
         XCTAssertEqual(restarted.accounts.map(\.id), [scope])
         XCTAssertEqual(restarted.vault?.sessionEpochs?[scope], epoch)
-        XCTAssertEqual(try restarted.vault?.keys[scope]?.point, try work.device.point)
+        XCTAssertEqual(try restarted.vault?.keys[scope]?.commitment, try work.device.commitment)
         XCTAssertTrue(restarted.vault?.pending.isEmpty == true)
     }
 
@@ -87,7 +87,7 @@ final class SyncEnrollmentTests: XCTestCase {
                                   credentialStore: reopened, persist: { _ in })
         try await restarted.flushPending { try reopened.accounts() }
         XCTAssertEqual(restarted.vault?.sessionEpochs?[scope], previous.epoch)
-        XCTAssertEqual(try restarted.vault?.keys[scope]?.point, try work.device.point)
+        XCTAssertEqual(try restarted.vault?.keys[scope]?.commitment, try work.device.commitment)
         XCTAssertTrue(restarted.vault?.pending.isEmpty == true)
         let fresh = try Account.$installingEnrollment.withValue(work.credentialCommit) { try signIn("committed") }
         XCTAssertEqual(fresh.enrollmentReceipt, work.credentialCommit)

@@ -8,16 +8,25 @@ struct SyncGrantRequest: Identifiable {
     let keys: [Data]
     let callback: URL?
     let relay: String?
+    // A scanned page can deliver to a callback or a player on a second relay.
+    let viaRelay: Bool
 
     init(frame: SyncJSON) throws {
+        if let flag = frame["viaRelay"] {
+            guard let value = flag as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else {
+                throw SyncFailure.malformed
+            }
+            viaRelay = value.boolValue
+        } else {
+            viaRelay = false
+        }
         name = try frame.syncString("appName")
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.unicodeScalars.count <= 128,
               frame["appKeys"] == nil || frame["appKeys"] is [String] else { throw SyncFailure.malformed }
         let points = try [frame.syncString("appKey")] + (frame["appKeys"] as? [String] ?? [])
         guard points.count <= 32, Set(points).count == points.count else { throw SyncFailure.malformed }
-        keys = try points.map {
-            try P256.Signing.PublicKey(x963Representation: Data(syncEncoded: $0, length: 65)).x963Representation
-        }
+        // Each app key is a 32-byte ML-DSA-44 commitment.
+        keys = try points.map { try Data(syncEncoded: $0, length: SyncCrypto.commitmentLength) }
         callback = nil
         relay = nil
     }
@@ -32,14 +41,14 @@ struct SyncGrantRequest: Identifiable {
               (request["return"] == nil) != (request["relay"] == nil) else { throw SyncFailure.malformed }
         let points = try [request.syncString("key")] + (request["keys"] as? [String] ?? [])
         guard points.count <= 32, Set(points).count == points.count else { throw SyncFailure.malformed }
-        keys = try points.map {
-            try P256.Signing.PublicKey(x963Representation: Data(syncEncoded: $0, length: 65)).x963Representation
-        }
+        // Each app key is a 32-byte ML-DSA-44 commitment.
+        keys = try points.map { try Data(syncEncoded: $0, length: SyncCrypto.commitmentLength) }
         if let target = request["return"] as? String {
             guard let url = URL(string: target), let scheme = url.scheme?.lowercased(), url.fragment == nil,
                   !["javascript", "data", "file"].contains(scheme) else { throw SyncFailure.malformed }
             callback = url
             relay = nil
+            viaRelay = false
         } else {
             guard let info = request["relay"] as? SyncJSON,
                   info["url"] == nil || info["url"] is String,
@@ -49,6 +58,7 @@ struct SyncGrantRequest: Identifiable {
             let secret = try info.syncBytes("key", 32).syncEncoded
             relay = "https://siloserver.org/pair#v2.\(session).\(secret)."
             callback = nil
+            viaRelay = true
         }
     }
 }
@@ -90,7 +100,7 @@ struct SyncGrantTarget: Identifiable {
 
     func sign(for name: String, key app: Data, time: Int) throws -> SyncJSON {
         guard let account, let key else { throw SyncFailure.malformed }
-        let person = try P256.Signing.PrivateKey(rawRepresentation: key)
+        let person = try SyncSigningKey(seed: key)
         let origins = try Set(addresses.map { address -> String in
             try SyncTransport(serverAddress: address).origin
         })
@@ -98,16 +108,41 @@ struct SyncGrantTarget: Identifiable {
                                 "app_name": name, "app_key": app.syncEncoded, "iat": time, "exp": time + 300,
                                 "grant_id": try Data.syncRandom(16).syncEncoded]
         let encoded = try fields.syncData.syncEncoded
-        let signature = try person.signature(for: Data(("silo-sync-v1.grant." + encoded).utf8))
-        return ["kid": person.publicKey.x963Representation.syncHash.prefix(16).syncEncoded,
-                "payload": encoded, "sig": signature.rawRepresentation.syncEncoded]
+        let signature = try person.sign(Data((SyncCrypto.protocolName + ".grant." + encoded).utf8))
+        return ["kid": person.kid, "payload": encoded, "sig": signature.syncEncoded]
     }
 }
 
 extension SyncStore {
-    // Reserve room for the pairing frame header, authentication tag and request ID.
-    nonisolated static func validateGrantSize(_ results: [SyncJSON]) throws {
-        guard try (["servers": results] as SyncJSON).syncData.count <= 16_384 - 256 else { throw SyncFailure.tooLarge }
+    static let grantChunkBytes = 8192
+    static let maxGrantChunks = 23
+
+    /// A v2 grant is several kilobytes, so a larger answer travels as up to 23
+    /// `grants` frames of 8,192 bytes of its JSON (sync-page.md, `grants`).
+    nonisolated static func validateGrantSize(_ results: [SyncJSON], viaRelay: Bool) throws {
+        // Return links have room for 32,768 Base64URL characters.
+        let limit = viaRelay ? grantChunkBytes * maxGrantChunks : 24_576
+        guard try (["servers": results] as SyncJSON).syncData.count <= limit else { throw SyncFailure.tooLarge }
+    }
+
+    /// The `grants` messages for one answer: the whole answer when it fits in
+    /// one frame, otherwise consecutive pieces with the same `id`.
+    nonisolated static func grantFrames(_ results: [SyncJSON], id: String? = nil) throws -> [SyncJSON] {
+        try validateGrantSize(results, viaRelay: true)
+        let bytes = try (["servers": results] as SyncJSON).syncData
+        if bytes.count <= grantChunkBytes {
+            var frame: SyncJSON = ["servers": results]
+            frame["id"] = id
+            return [frame]
+        }
+        let count = (bytes.count + grantChunkBytes - 1) / grantChunkBytes
+        return (0..<count).map { index in
+            let start = bytes.startIndex + index * grantChunkBytes
+            let piece = bytes[start..<min(start + grantChunkBytes, bytes.endIndex)]
+            var frame: SyncJSON = ["index": index, "count": count, "data": Data(piece).syncEncoded]
+            frame["id"] = id
+            return frame
+        }
     }
 
     @discardableResult
@@ -227,7 +262,7 @@ extension SyncStore {
             return
         }
         guard let relay else { throw SyncFailure.malformed }
-        try await relay.send("grants", answer)
+        for frame in try Self.grantFrames(result) { try await relay.send("grants", frame) }
         try await relay.finish()
     }
 
@@ -252,7 +287,7 @@ extension SyncStore {
                     guard index < request.keys.count else { throw SyncFailure.malformed }
                     let point = request.keys[index]
                     index += 1
-                    let id = point.syncHash.prefix(16).syncEncoded
+                    let id = SyncCrypto.kid(point)
                     guard !(apps + deleted).contains(where: { $0["id"] as? String == id }) else { throw SyncFailure.changed }
                     item["accountId"] = account
                     item["grant"] = try target.sign(for: request.name, key: point, time: Int(Date().timeIntervalSince1970))
@@ -261,7 +296,7 @@ extension SyncStore {
                 }
                 result.append(item)
             }
-            try Self.validateGrantSize(result)
+            try Self.validateGrantSize(result, viaRelay: request.viaRelay)
             list["apps"] = apps
             return [:]
         }
@@ -280,7 +315,7 @@ struct SyncGrantView: View {
 
     private var recordedApproval: Bool {
         guard failure != nil, let key = request.keys.first else { return false }
-        let id = key.syncHash.prefix(16).syncEncoded
+        let id = SyncCrypto.kid(key)
         return store.connectedApps.contains { $0.id == id }
     }
 

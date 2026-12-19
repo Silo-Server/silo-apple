@@ -26,7 +26,7 @@ struct SyncDeviceWork {
         else { throw SyncFailure.changed }
         retired = Set(entry["retired_person_key_ids"] as? [String] ?? [])
         if account.person != nil {
-            personID = try entry.syncBytes("person_public_key", 65).syncHash.prefix(16).syncEncoded
+            personID = SyncCrypto.kid(try entry.syncBytes("person_public_key", SyncCrypto.commitmentLength))
         }
         for record in try removed.syncObjects("devices") {
             let held = record["keys"] as? [SyncJSON] ?? []
@@ -155,25 +155,24 @@ struct SyncDeviceWork {
         return changed
     }
 
-    func finishRotation(_ key: P256.Signing.PrivateKey, in list: inout SyncJSON) throws {
+    func finishRotation(_ key: SyncSigningKey, in list: inout SyncJSON) throws {
         var servers = try list.syncObjects("servers")
         guard let i = servers.firstIndex(where: { $0["server_id"] as? String == account.server }),
               let removed = list["removed"] as? SyncJSON else { throw SyncFailure.changed }
         var entries = try servers[i].syncObjects("accounts")
         guard let j = entries.firstIndex(where: { $0["account_id"] as? String == account.account }),
               try entries[j].syncString("added_at") == account.join,
-              try entries[j].syncBytes("person_key", 32) == account.person,
+              try entries[j].syncBytes("person_key", SyncCrypto.seedLength) == account.person,
               let personID else { throw SyncFailure.changed }
         var retired = Set(entries[j]["retired_person_key_ids"] as? [String] ?? [])
         retired.insert(personID)
-        let point = key.publicKey.x963Representation
-        guard !retired.contains(point.syncHash.prefix(16).syncEncoded) else { throw SyncFailure.changed }
+        guard !retired.contains(key.kid) else { throw SyncFailure.changed }
         var changes = entries[j]["changed"] as? [String: String] ?? [:]
         let latest = try removed.syncObjects("devices").map { try $0.syncString("at") }.max() ?? ""
         let stamp = try Self.stamp(after: max(latest, changes["person_key"] ?? ""))
         changes["person_key"] = max(stamp, account.join)
-        entries[j]["person_key"] = key.rawRepresentation.syncEncoded
-        entries[j]["person_public_key"] = point.syncEncoded
+        entries[j]["person_key"] = key.seed.syncEncoded
+        entries[j]["person_public_key"] = key.commitment.syncEncoded
         entries[j]["retired_person_key_ids"] = retired.sorted()
         entries[j]["changed"] = changes
         servers[i]["accounts"] = entries
@@ -306,7 +305,7 @@ extension SyncStore {
         for (id, issued) in work.grants where !seen.contains(id) {
             if SyncDeviceWork.confirmsAbsence(issued: issued, readStarted: readStarted) { settled.insert(id) }
         }
-        let localKid = try vault?.keys[account.id]?.point.syncHash.prefix(16).syncEncoded
+        let localKid = try vault?.keys[account.id]?.kid
         var revoked = Set<String>()
         for item in active {
             let kid = try item.syncString("kid")
@@ -366,30 +365,28 @@ extension SyncStore {
         guard var state = vault, let latest = accounts.first(where: { $0.id == account.id }),
               latest.person == account.person, latest.join == account.join else { throw SyncFailure.changed }
         let pending = try state.pendingPersonKeys?[account.id].map { try $0.syncObject }
-        let candidate: P256.Signing.PrivateKey?
+        let candidate: SyncSigningKey?
         if let pending, pending["join"] as? String == account.join, pending["prior"] as? String == current {
-            candidate = try .init(rawRepresentation: pending.syncBytes("key", 32))
+            candidate = try SyncSigningKey(seed: pending.syncBytes("key", SyncCrypto.seedLength))
         } else { candidate = nil }
-        guard held == nil || held == current || work.retired.contains(held ?? "") ||
-                held == candidate?.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
+        guard held == nil || held == current || work.retired.contains(held ?? "") || held == candidate?.kid
         else { throw SyncFailure.identity }
-        let key: P256.Signing.PrivateKey
+        let key: SyncSigningKey
         if work.rotate {
-            key = candidate ?? P256.Signing.PrivateKey()
+            key = try candidate ?? SyncSigningKey.generate()
             if candidate == nil {
                 // A lost PUT reply is resolved by comparing this candidate
                 // with GET /auth/keys on the next run, before another PUT.
                 var pendingKeys = state.pendingPersonKeys ?? [:]
-                let entry: SyncJSON = ["join": account.join, "prior": current, "key": key.rawRepresentation.syncEncoded]
+                let entry: SyncJSON = ["join": account.join, "prior": current, "key": key.seed.syncEncoded]
                 pendingKeys[account.id] = try entry.syncData
                 state.pendingPersonKeys = pendingKeys
                 try save(state)
             }
         } else {
-            key = try P256.Signing.PrivateKey(rawRepresentation: person)
+            key = try SyncSigningKey(seed: person)
         }
-        let point = key.publicKey.x963Representation
-        let kid = point.syncHash.prefix(16).syncEncoded
+        let kid = key.kid
         if held != kid {
             try await refresh(force: true)
             guard accounts.contains(where: { $0.id == account.id && $0.join == account.join && $0.person == account.person }),
@@ -399,7 +396,7 @@ extension SyncStore {
             let check = try await readCheckedKeys(account, server: server, headers: verified)
             guard try (check["person_key"] as? SyncJSON)?.syncString("kid") == held else { throw SyncFailure.changed }
             let result = try await server.request("PUT", "/api/v2/auth/keys/person", headers: verified,
-                                                  body: ["person_key": point.syncEncoded])
+                                                  body: ["person_key": key.commitment.syncEncoded])
             guard try result.syncString("person_key_id") == kid else { throw SyncFailure.identity }
         }
         if work.rotate {

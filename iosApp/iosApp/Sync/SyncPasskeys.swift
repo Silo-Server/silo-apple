@@ -9,6 +9,49 @@ import UIKit
 import AppKit
 #endif
 
+/// The passkey's PRF output, kept in memory only for the restore in progress
+/// so admin devices can be approved on fresh challenges. Never persisted.
+struct SyncApprovalSecret {
+    static let lifetime: Duration = .seconds(300)
+    let prf: Data
+    let credential: Data
+    let record: Data
+    /// The admin memberships of the list this passkey opened, captured
+    /// before local accounts were merged in.
+    let memberships: [SyncApprovalMembership]
+    let expires: ContinuousClock.Instant
+}
+
+/// One server account as a list holds it: both join times and the full
+/// person key commitment. A later join or another person key is another
+/// membership, even under the same account ID.
+struct SyncApprovalMembership: Equatable {
+    let server: String
+    let account: String
+    let serverJoin: String
+    let join: String
+    let commitment: String
+
+    static func all(in list: SyncJSON, where admit: (SyncJSON) -> Bool) -> [Self] {
+        let rows = (try? list.syncObjects("servers")) ?? []
+        return rows.flatMap { row -> [Self] in
+            // A missing stamp reads as the earliest time, as SyncAccount reads it.
+            guard let server = row["server_id"] as? String else { return [] }
+            let serverJoin = row["added_at"] as? String ?? SyncMerge.earliest
+            return ((try? row.syncObjects("accounts")) ?? []).compactMap { entry in
+                let join = entry["added_at"] as? String ?? SyncMerge.earliest
+                guard admit(entry), let account = entry["account_id"] as? String,
+                      entry["person_key"] is String, let commitment = entry["person_public_key"] as? String,
+                      (try? Data(syncEncoded: commitment, length: SyncCrypto.commitmentLength)) != nil else { return nil }
+                return Self(server: server, account: account, serverJoin: serverJoin, join: join, commitment: commitment)
+            }
+        }
+    }
+
+    /// Accounts whose role is admin: the only ones a passkey can approve for.
+    static func admins(in list: SyncJSON) -> [Self] { all(in: list) { $0.syncAccountRole == .admin } }
+}
+
 /// WebAuthn proof and PRF output have different destinations. Only the
 /// proof goes to the store. Use the PRF output locally to open the box.
 @MainActor
@@ -31,23 +74,29 @@ private final class SyncPasskeys: NSObject, ASAuthorizationControllerDelegate,
         challenge = try options.syncBytes("challenge")
     }
 
-    func register(record: Data) async throws -> (id: String, secret: Data, proof: SyncJSON) {
+    func register(record: Data) async throws -> (id: String, credential: Data, secret: Data, proof: SyncJSON) {
         let request = provider.createCredentialRegistrationRequest(challenge: challenge, name: AppLanguage.string(.siloSyncTitle),
                                                                    userID: record)
         request.userVerificationPreference = .required
         request.prf = .inputValues(.saltInput1(salt))
         guard let credential = try await authorize(request).credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration,
               let attestation = credential.rawAttestationObject, credential.prf?.isSupported == true else { throw SyncFailure.unsupported }
-        let proof = ["challenge": challenge.syncEncoded, "attestation_object": attestation.syncEncoded,
-                     "client_data_json": credential.rawClientDataJSON.syncEncoded]
+        // The store saves `pq_key` beside the ES256 key and later requires an
+        // ML-DSA-44 proof made from the same PRF output (sync-store.md).
+        func result(_ secret: Data) throws -> (id: String, credential: Data, secret: Data, proof: SyncJSON) {
+            let proof = try ["challenge": challenge.syncEncoded, "attestation_object": attestation.syncEncoded,
+                             "client_data_json": credential.rawClientDataJSON.syncEncoded,
+                             "pq_key": SyncCrypto.passkeyKey(secret, record: record).commitment.syncEncoded]
+            return (credential.credentialID.syncEncoded, credential.credentialID, secret, proof)
+        }
         if let secret = credential.prf?.first {
-            return (credential.credentialID.syncEncoded, secret.withUnsafeBytes { Data($0) }, proof)
+            return try result(secret.withUnsafeBytes { Data($0) })
         }
         let assertion = try await assert(credential: credential.credentialID)
         guard assertion.userID == record, assertion.credentialID == credential.credentialID
         else { throw SyncFailure.identity }
         guard let secret = assertion.prf?.first else { throw SyncFailure.unsupported }
-        return (credential.credentialID.syncEncoded, secret.withUnsafeBytes { Data($0) }, proof)
+        return try result(secret.withUnsafeBytes { Data($0) })
     }
 
     func assert(credential: Data? = nil) async throws -> ASAuthorizationPlatformPublicKeyCredentialAssertion {
@@ -119,10 +168,25 @@ extension SyncStore {
             list["openers"] = try list.syncObjects("openers") + [entry]
             return ["add_openers": [opener]]
         }
+        // Registering a passkey binds no approval key: binding needs the
+        // admin's explicit choice of passkey and accounts (client/src/sync.ts
+        // bindPasskey), which this app does not offer. Remember the passkey
+        // so a later removal can tell whether only this device ever knew it.
+        if var state = vault, state.remote?.record == remote.record {
+            if !(state.localPasskeys ?? []).contains(registration.id) {
+                state.localPasskeys = (state.localPasskeys ?? []) + [registration.id]
+            }
+            try save(state)
+        }
         markActivation(nil)
     }
 
     func usePasskey(store: String) async throws {
+        // A new ceremony replaces any earlier restore's secret.
+        discardApprovalSecret()
+        // An earlier unanswered registration is settled first. Its passkey
+        // secret was never kept, so a confirmed one restores without approvals.
+        if try await resolvePendingAttach() { return }
         guard canReceiveDevice else { throw SyncFailure.changed }
         let transport = try SyncTransport(store)
         markActivation("U01")
@@ -131,19 +195,227 @@ extension SyncStore {
         let passkeys = try SyncPasskeys(options, base: store)
         markActivation("U03")
         let credential = try await passkeys.assert()
+        // One monotonic deadline, from the moment the PRF output arrives.
+        let expires = ContinuousClock.now.advanced(by: SyncApprovalSecret.lifetime)
         guard credential.userID.count == 16 else { throw SyncFailure.identity }
         guard let prf = credential.prf?.first else { throw SyncFailure.unsupported }
+        let secret = prf.withUnsafeBytes { Data($0) }
         let device = try Data.syncRandom()
-        let proof = ["type": "passkey", "credential_id": credential.credentialID.syncEncoded,
+        let challenge = try options.syncString("challenge")
+        let tokenHash = device.syncHash.syncEncoded
+        let credentialID = credential.credentialID.syncEncoded
+        let pqSig = try SyncCrypto.passkeyOpenProof(secret, record: credential.userID, challenge: challenge,
+                                                    credential: credentialID, tokenHash: tokenHash)
+        let proof = ["type": "passkey", "credential_id": credentialID,
                      "client_data_json": credential.rawClientDataJSON.syncEncoded, "signature": credential.signature.syncEncoded,
-                     "authenticator_data": credential.rawAuthenticatorData.syncEncoded, "user_handle": credential.userID.syncEncoded]
+                     "authenticator_data": credential.rawAuthenticatorData.syncEncoded, "user_handle": credential.userID.syncEncoded,
+                     "pq_sig": pqSig.syncEncoded]
         markActivation("U04")
         let response = try await transport.request("POST", "/v1/open", body: [
-            "challenge": options.syncString("challenge"), "proof": proof, "device": ["token_hash": device.syncHash.syncEncoded]
+            "challenge": challenge, "proof": proof, "device": ["token_hash": tokenHash]
         ])
+        // The memberships the passkey itself opened, before any local
+        // account is merged in. Only these can ever be approved.
+        var opened = [SyncApprovalMembership]()
         try await attach(transport, record: response, id: credential.userID, device: device,
-                         secret: prf.withUnsafeBytes { Data($0) }, type: "passkey", credential: credential.credentialID.syncEncoded)
+                         secret: secret, type: "passkey", credential: credentialID) { list in
+            opened = SyncApprovalMembership.admins(in: list)
+        }
+        if !opened.isEmpty, ContinuousClock.now < expires {
+            holdApprovalSecret(.init(prf: secret, credential: credential.credentialID, record: credential.userID,
+                                     memberships: opened, expires: expires))
+        }
         markActivation(nil)
+    }
+
+    /// Replaces any earlier secret and drops this one at its deadline.
+    func holdApprovalSecret(_ secret: SyncApprovalSecret) {
+        approvalSecret = secret
+        let expires = secret.expires
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(until: expires, clock: .continuous)
+            if self?.approvalSecret?.expires == expires { self?.approvalSecret = nil }
+        }
+    }
+
+    func discardApprovalSecret() { approvalSecret = nil }
+
+    /// The restore's approval signer for one account, or nil. The scope is
+    /// fixed when the passkey opens the record and never widens: the account
+    /// must be an admin membership the passkey's own list held, with the same
+    /// server and account join times and the same full person key commitment,
+    /// and the passkey must still be an opener of the same record. A sign-in
+    /// carries an approval only for a device key that is still waiting.
+    func passkeyApproval(for account: SyncAccount, purpose: String, pendingKey: Bool) -> SyncSignIn.Approval? {
+        guard purpose == "introduce" || (purpose == "sign-in" && pendingKey),
+              approvalScope(for: account) != nil else { return nil }
+        return { [weak self] signed, deviceKey, challenge, replyKey in
+            // Checked again at signing time: a retry on a fresh challenge
+            // gets no wider scope and no longer deadline.
+            guard signed == purpose, let self, let found = self.approvalScope(for: account) else { return nil }
+            let (secret, scope) = found
+            return try scope.approve(purpose: signed, deviceKey: deviceKey, challenge: challenge, replyKey: replyKey,
+                                     credential: secret.credential, prf: secret.prf, record: secret.record)
+        }
+    }
+
+    private func approvalScope(for account: SyncAccount) -> (SyncApprovalSecret, SyncPasskeyApproval)? {
+        guard let secret = approvalSecret else { return nil }
+        guard ContinuousClock.now < secret.expires else {
+            approvalSecret = nil
+            return nil
+        }
+        guard let state = vault, state.remote?.record == secret.record, let list = try? state.list,
+              (try? list.syncObjects("openers"))?.contains(where: {
+                  $0["type"] as? String == "passkey" && $0["id"] as? String == secret.credential.syncEncoded
+              }) == true,
+              let held = secret.memberships.first(where: { $0.server == account.server && $0.account == account.account }),
+              SyncApprovalMembership.admins(in: list).contains(held),
+              account.join == held.join, let seed = account.person,
+              let person = try? SyncSigningKey(seed: seed), person.commitment.syncEncoded == held.commitment,
+              let scope = try? SyncPasskeyApproval(server: held.server, account: held.account, personKid: person.kid)
+        else { return nil }
+        return (secret, scope)
+    }
+
+    /// Retires every approval tag owed by a passkey removal that this device
+    /// can confirm now. A task stays queued, in the encrypted vault, until its
+    /// own server confirms the retirement or the replacement of the person
+    /// key it was bound to. A membership that left the list is retired by its
+    /// departure, before that departure signs out.
+    /// Answers why each task still waits.
+    @discardableResult
+    func settlePasskeyRetirements(pins: [String: String] = [:]) async throws -> [SyncFailure] {
+        guard let tasks = vault?.passkeyRetirements, !tasks.isEmpty else { return [] }
+        var waiting = [SyncFailure]()
+        for task in tasks {
+            try Task.checkCancellation()
+            guard vault?.departures?.values.contains(where: { task.covers($0.account) }) != true else {
+                waiting.append(.changed)
+                continue
+            }
+            do {
+                guard try await retire(task, pin: pins[task.server + "/" + task.account] ?? "") else {
+                    waiting.append(.unavailable)
+                    continue
+                }
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                waiting.append(error as? SyncFailure ?? .unavailable)
+                continue
+            }
+            guard var state = vault else { throw SyncFailure.storage }
+            state.passkeyRetirements?.removeAll { $0 == task }
+            if state.passkeyRetirements?.isEmpty == true { state.passkeyRetirements = nil }
+            try save(state)
+        }
+        pruneLocalPasskeys()
+        return waiting
+    }
+
+    private func pruneLocalPasskeys() {
+        guard var state = vault, let local = state.localPasskeys, let list = try? state.list else { return }
+        let active = Set(((try? list.syncObjects("openers")) ?? []).compactMap {
+            $0["type"] as? String == "passkey" ? $0["id"] as? String : nil
+        })
+        let kept = local.filter { id in active.contains(id) || state.passkeyRetirements?.contains { $0.credential == id } == true }
+        guard kept != local else { return }
+        state.localPasskeys = kept.isEmpty ? nil : kept
+        try? save(state)
+    }
+
+    /// One task on this device's own live login for the same membership.
+    /// Nothing is retired for a membership this device can't match exactly.
+    private func retire(_ task: SyncPasskeyRetirement, pin: String) async throws -> Bool {
+        guard let list = try vault?.list,
+              let row = try list.syncObjects("servers").first(where: { $0["server_id"] as? String == task.server }),
+              (row["added_at"] as? String ?? SyncMerge.earliest) == task.serverJoin,
+              let account = accounts.first(where: { $0.server == task.server && $0.account == task.account && $0.join == task.join })
+        else { return false }
+        // A changed person key is settled by the server's own key list (below).
+        let (server, session) = try await removalSession(account)
+        return try await retire(task, server: server, session: session, pin: pin)
+    }
+
+    /// `PUT /auth/keys/passkey-approval` without `key`, on a session already
+    /// authenticated for this membership. False when it can't be confirmed now.
+    func retire(_ task: SyncPasskeyRetirement, server: SyncTransport, session: [String: String], pin: String) async throws -> Bool {
+        // Only over validated HTTPS or the held TLS pin.
+        guard server.proof == .validated || server.proof == .matched else { return false }
+        let capability = try await server.request("GET", "/api/v2/auth/keys/capability")
+        guard capability["server_id"] as? String == task.server else { throw SyncFailure.identity }
+        guard SyncSignIn.offersApproval(capability) else {
+            // A missing suite or route cannot prove that no binding exists,
+            // unless only this device ever knew the passkey.
+            return capability["state"] as? String == "available" && onlyThisDeviceKnew(task.credential)
+        }
+        let me = try await server.request("GET", "/api/v2/account/me", headers: session)
+        guard try me.syncString("id") == task.account,
+              me["impersonation"] == nil || me["impersonation"] is NSNull else { throw SyncFailure.identity }
+        // A demoted account's person key, and every binding on it, is gone.
+        if me.syncAccountRole == .user { return true }
+        // Bindings live only under the account's current person key. Once the
+        // server holds another one, nothing under the old key can approve.
+        let listed = try await server.request("GET", "/api/v2/auth/keys", headers: session)
+        if try Self.personKeyGone(task.personKid, in: listed) { return true }
+        guard let main = try await mainProfileHeaders(server: server, session: session, pin: pin)
+        else { throw SyncFailure.profilePINRequired }
+        let scope = try SyncPasskeyApproval(server: task.server, account: task.account, personKid: task.personKid)
+        _ = try await server.request("PUT", "/api/v2/auth/keys/passkey-approval", headers: main,
+                                     body: scope.retirement(credential: Data(syncEncoded: task.credential)))
+        return true
+    }
+
+    /// A keyless account omits person_key from a complete key list.
+    /// Explicit null or a truncated ID cannot confirm retirement.
+    nonisolated static func personKeyGone(_ original: String, in listed: SyncJSON) throws -> Bool {
+        _ = try listed.syncObjects("devices")
+        guard let person = listed["person_key"] else { return true }
+        guard let key = person as? SyncJSON else { throw SyncFailure.malformed }
+        return try key.syncBytes("kid", 16).syncEncoded != original
+    }
+
+    private func onlyThisDeviceKnew(_ credential: String) -> Bool {
+        guard let state = vault, state.localPasskeys?.contains(credential) == true, let list = try? state.list,
+              let devices = try? list.syncObjects("devices"), devices.count == 1,
+              devices.first?["id"] as? String == state.id,
+              list.mergeMap("removed").mergeRows("devices").isEmpty else { return false }
+        return true
+    }
+
+    /// A departing membership's owed tags, on that departure's own session.
+    /// False while any of them still waits.
+    func retireDeparting(_ account: SyncAccount, server: SyncTransport, session: [String: String]) async throws -> Bool {
+        guard let tasks = vault?.passkeyRetirements?.filter({ $0.covers(account) }), !tasks.isEmpty else { return true }
+        for task in tasks {
+            guard try await retire(task, server: server, session: session, pin: "") else { return false }
+            guard var state = vault else { throw SyncFailure.storage }
+            state.passkeyRetirements?.removeAll { $0 == task }
+            if state.passkeyRetirements?.isEmpty == true { state.passkeyRetirements = nil }
+            try save(state)
+        }
+        return true
+    }
+
+    /// Before the record is deleted, every passkey opener it holds is about to
+    /// disappear, so each one owes its retirements first. Deletion waits until
+    /// all of them are confirmed.
+    func retirePasskeysBeforeDeletion(pins: [String: String]) async throws {
+        func refuse(_ waiting: [SyncFailure]) -> SyncFailure {
+            waiting.contains(.profilePINRequired) ? .profilePINRequired : .unavailable
+        }
+        let earlier = try await settlePasskeyRetirements(pins: pins)
+        guard var state = vault else { throw SyncFailure.storage }
+        if state.passkeyRetirements?.isEmpty == false { throw refuse(earlier) }
+        let list = try state.list
+        let passkeys = try list.syncObjects("openers").filter { $0["type"] as? String == "passkey" }
+        guard !passkeys.isEmpty else { return }
+        for opener in passkeys {
+            state.enqueue(try SyncPasskeyRetirement.targets(in: list, credential: opener.syncString("id")))
+        }
+        try save(state)
+        let waiting = try await settlePasskeyRetirements(pins: pins)
+        if vault?.passkeyRetirements?.isEmpty == false { throw refuse(waiting) }
     }
 
     // Custom stores can disable proof. Only contact Apple if the selected

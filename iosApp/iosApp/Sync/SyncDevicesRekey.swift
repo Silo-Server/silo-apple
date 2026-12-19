@@ -22,7 +22,7 @@ enum SyncDeviceRemoval {
             for server in try list.syncObjects("servers") {
                 for account in try server.syncObjects("accounts") {
                     if account["person_public_key"] != nil {
-                        ids.insert(try account.syncBytes("person_public_key", 65).syncHash.prefix(16).syncEncoded)
+                        ids.insert(SyncCrypto.kid(try account.syncBytes("person_public_key", SyncCrypto.commitmentLength)))
                     }
                     ids.formUnion(account["retired_person_key_ids"] as? [String] ?? [])
                 }
@@ -109,8 +109,8 @@ extension SyncVault.Remote {
             let hash = try device.syncBytes("token_hash", 32)
             var entry: SyncJSON = ["token_hash": hash.syncEncoded]
             if device["wrap_key"] != nil {
-                let point = try device.syncBytes("wrap_key", 65)
-                if hash == token.syncHash, point != (try wrapping.publicKey.x963Representation) {
+                let point = try SyncCrypto.kemPublicKey(device.syncString("wrap_key"))
+                if hash == token.syncHash, point != (try wrapping.publicKey) {
                     throw SyncFailure.identity
                 }
                 entry["wrapped"] = try copy(point)
@@ -124,7 +124,7 @@ extension SyncVault.Remote {
         for entry in entries {
             let type = try entry.syncString("type")
             let id = try entry.syncString("id")
-            openers.append(["type": type, "id": id, "wrapped": try copy(entry.syncBytes("public_key", 65))])
+            openers.append(["type": type, "id": id, "wrapped": try copy(SyncCrypto.kemPublicKey(entry.syncString("public_key")))])
         }
         if let adding {
             let (entry, registration) = try adding(self, secret)
@@ -140,10 +140,7 @@ extension SyncVault.Remote {
 extension SyncStore {
     func rekey(removing target: SyncAccessEntry? = nil, opener: String? = nil,
                adding: ((SyncVault.Remote, Data) throws -> (SyncJSON, SyncJSON))? = nil) async throws {
-        try await performRekey(removing: target, opener: opener, adding: adding) { remote, body in
-            try await SyncTransport(remote.store).request("POST", remote.path + "/rekey",
-                                                         headers: remote.headerForWrite, body: body)
-        }
+        try await performRekey(removing: target, opener: opener, adding: adding, post: rekeyRequest)
     }
 
     func performRekey(removing target: SyncAccessEntry?, opener: String? = nil,
@@ -154,13 +151,13 @@ extension SyncStore {
         var addition = adding
         for attempt in 0..<5 {
             guard var state = vault else { throw SyncFailure.storage }
-            var skip = Set(state.skippedOpeners ?? [])
-            if removing == nil, replacing == nil, skip.isEmpty, addition == nil { return }
             if attempt > 0 {
-                try await refresh(force: true, settle: false)
-                guard let current = vault else { throw SyncFailure.storage }
+                try await refresh(force: true, settle: false, requireRecord: true)
+                guard let current = vault, current.remote?.record == state.remote?.record else { throw SyncFailure.changed }
                 state = current
             }
+            var skip = Set(state.skippedOpeners ?? [])
+            if removing == nil, replacing == nil, skip.isEmpty, addition == nil, state.publication != .rekey { return }
             guard state.uncertainDelete == nil else { throw SyncFailure.changed }
             var list = try state.list
             if let replacing {
@@ -209,9 +206,7 @@ extension SyncStore {
                     guard live.version == original.version, live.epoch == original.epoch,
                           live.listKey == original.listKey else { throw SyncFailure.changed }
                     if edited {
-                        let merged = try SyncMerge.combine(local: current.list, remote: list)
-                        state.publication = try merged.syncData == list.syncData ? nil : (current.publication ?? .ordinary)
-                        list = merged
+                        list = try state.mergeForPublication(list)
                     } else {
                         state.publication = nil
                     }
@@ -236,7 +231,7 @@ extension SyncStore {
                 // A refresh sees the list but only the POST receipt names skipped openers.
                 try save(state)
             }
-            if state.skippedOpeners == nil { return }
+            if state.skippedOpeners == nil, state.publication != .rekey { return }
             removing = nil
             replacing = nil
             addition = nil

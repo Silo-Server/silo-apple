@@ -241,7 +241,7 @@ extension SyncVault {
     /// The TV may have been paired on another device while our removal
     /// was offline. Add its missing notice to the same pending publication.
     func completePendingNotices(_ list: inout SyncJSON) throws {
-        guard publication == .removal, let departures, !departures.isEmpty else { return }
+        guard publication == .removal || publication == .rekey, let departures, !departures.isEmpty else { return }
         let tvs = list.mergeRows("devices").compactMap(SyncPairedTV.init)
         guard !tvs.isEmpty else { return }
         var removed = list.mergeMap("removed")
@@ -287,7 +287,7 @@ extension SyncVault {
             replacements?[account.id] = nil
             let key = keys.removeValue(forKey: account.id)
             let epoch = sessionEpochs?.removeValue(forKey: account.id)
-            let own = (try? key?.point.syncHash.prefix(16).syncEncoded) ?? ""
+            let own = (try? key?.kid) ?? ""
             if departures == nil { departures = [:] }
             var cleanup = account
             cleanup.person = nil
@@ -404,7 +404,9 @@ extension SyncStore {
         records[i]["at"] = max(time, records[i].mergeText("at"))
         var ids = Set(records[i]["person_key_ids"] as? [String] ?? [])
         ids.formUnion(old["retired_person_key_ids"] as? [String] ?? [])
-        if let point = try? old.syncBytes("person_public_key", 65) { ids.insert(point.syncHash.prefix(16).syncEncoded) }
+        if let commitment = try? old.syncBytes("person_public_key", SyncCrypto.commitmentLength) {
+            ids.insert(SyncCrypto.kid(commitment))
+        }
         if !ids.isEmpty { records[i]["person_key_ids"] = ids.sorted() }
         try SyncDeparture.queueNotices(for: account, at: time, mark: &records[i],
                                        tvs: list.mergeRows("devices").compactMap(SyncPairedTV.init))
@@ -533,6 +535,9 @@ extension SyncStore {
                try AccountStore.shared.accounts().contains(where: { $0.isSignedIn && $0.epoch != work.epoch &&
                    $0.serverUserId == work.account.account && work.account.contains($0.origin) }) {
                 let (server, headers) = try await removalSession(work.account, excluding: work.epoch)
+                guard try vault?.permitsObserver(work) == true else { throw SyncFailure.changed }
+                // Owed passkey retirements come before any key is revoked.
+                guard try await retireDeparting(work.account, server: server, session: headers) else { return }
                 guard let state = vault, try state.permitsObserver(work) else { throw SyncFailure.changed }
                 let authority = try SyncPairingAuthority(state: state, account: work.account, headers: headers, departure: work)
                 try authority.validate(state)
@@ -592,6 +597,10 @@ extension SyncStore {
         }
         guard let bearer = work.access else { return }
         let headers = ["Authorization": "Bearer " + bearer]
+        // Passkey approval tags owed on this membership are retired first:
+        // revoking this device's key, or signing out, ends the session that
+        // is the only authority for them. Until then the job waits.
+        guard try await retireDeparting(work.account, server: server, session: headers) else { return }
         if work.sharedDone != true {
             do {
                 if !work.bindings.isEmpty || work.legacyIDs != nil {

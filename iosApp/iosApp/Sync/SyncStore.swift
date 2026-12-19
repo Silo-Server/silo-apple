@@ -14,6 +14,10 @@ final class SyncStore {
     var recordRequest: RecordRequest = { remote, method, headers, body in
         try await SyncTransport(remote.store).request(method, remote.path, headers: headers, body: body)
     }
+    var rekeyRequest: @MainActor (SyncVault.Remote, SyncJSON) async throws -> SyncJSON = { remote, body in
+        try await SyncTransport(remote.store).request("POST", remote.path + "/rekey",
+                                                     headers: remote.headerForWrite, body: body)
+    }
     private let persist: ((SyncVault) throws -> Void)?
     private let credentialStore: AccountStore?
     @ObservationIgnored private var vaultRevision: UInt64 = 0
@@ -44,6 +48,8 @@ final class SyncStore {
         }
     }
     var keyReview: SyncReplacement.Review?
+    /// In memory only, for at most five minutes (cryptography.md, admin device approval).
+    @ObservationIgnored var approvalSecret: SyncApprovalSecret?
     var identityReview: SyncAccountReview?
     private var cleanupScheduled = false
     @ObservationIgnored var openingTVReaders = Set<String>()
@@ -190,7 +196,8 @@ final class SyncStore {
                     try await $0.request("POST", $1, body: $2)
                 }) async throws {
         markActivation("01")
-        guard var state = vault, state.remote == nil else { throw SyncFailure.changed }
+        // No new record while a registration with another one is unresolved.
+        guard var state = vault, state.remote == nil, state.pendingAttach == nil else { throw SyncFailure.changed }
         guard base == SyncServices.selected.store else { throw SyncFailure.identity }
         let transport = try SyncTransport(base)
         markActivation("02")
@@ -219,18 +226,17 @@ final class SyncStore {
         let challenge = try options.syncString("challenge")
         let secret = try Data.syncRandom()
         let signing = try SyncCrypto.appKey(secret)
-        let point = signing.publicKey.x963Representation
-        let proof = Data("silo-sync-v1.opener.\(challenge).\(id.syncEncoded)".utf8)
+        let proof = Data("\(SyncCrypto.protocolName).opener.\(challenge).\(id.syncEncoded)".utf8)
         let remote = try SyncVault.Remote(store: base, record: id, token: .syncRandom(),
-                                          wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+                                          wrappingKey: SyncKEMKey.generate().seed,
                                           listKey: .syncRandom(), epoch: 1, version: 1, appSecret: secret)
         var list = try state.list
         let wrapSecret = try list.syncBytes("wrap_secret", 32)
         markActivation("04")
         let (opener, registration) = try remote.makeOpener(
-            type: "app-key", id: point.syncHash.prefix(16).syncEncoded, secret: secret, wrapSecret: wrapSecret,
-            proof: ["challenge": challenge, "public_key": point.syncEncoded,
-                    "sig": signing.signature(for: proof).rawRepresentation.syncEncoded], device: state.id)
+            type: "app-key", id: signing.kid, secret: secret, wrapSecret: wrapSecret,
+            proof: ["challenge": challenge, "public_key": signing.commitment.syncEncoded,
+                    "sig": signing.sign(proof).syncEncoded], device: state.id)
         markActivation("05")
         var devices = try list.syncObjects("devices")
         let own = devices.first { $0["id"] as? String == state.id }
@@ -268,6 +274,7 @@ final class SyncStore {
     // expiry cleanup, without polling its status throughout that wait.
     var hasRetryableSyncWork: Bool {
         if hasUnpublishedChanges || hasRetryableRemovalWork { return true }
+        if vault?.passkeyRetirements?.isEmpty == false || vault?.appKeyRotation != nil || vault?.pendingAttach != nil { return true }
         guard let state = vault, let remote = state.remote, state.uncertainDelete == nil else { return false }
         if state.skippedOpeners?.isEmpty == false || !pendingNotices.isEmpty { return true }
         if state.tvOffers?.values.contains(where: { !$0.delivered || $0.expiry <= Date() || !$0.matchesApproval }) == true { return true }
@@ -312,6 +319,7 @@ final class SyncStore {
             catch SyncFailure.storage { failure = SyncFailure.storage }
             catch { failure = failure ?? error }
         }
+        try await attempt { try await resolvePendingAttach() }
         try await attempt { try await detachDepartures() }
         try await attempt { try await refresh() }
         if let failure, !Self.storeUnavailable(failure) {
@@ -319,6 +327,8 @@ final class SyncStore {
             throw failure
         }
         try await attempt { try await flushPending() }
+        try await attempt { try await finishAppKeyRotation() }
+        try await attempt { try await settlePasskeyRetirements() }
         try await attempt { try await settleDepartures() }
         if vault?.publication == nil && vault?.uncertainDelete == nil {
             try await attempt { try await settleRemovedDevices() }
@@ -334,21 +344,30 @@ final class SyncStore {
         if !force && state.uncertainDelete == nil { headers["If-None-Match"] = remote.headerForWrite["If-Match"] }
         let response = try await recordRequest(remote, "GET", headers, nil)
         if requireRecord && response.isEmpty { throw SyncFailure.changed }
-        guard vault?.listBytes == state.listBytes, vault?.remote?.version == remote.version,
-              vault?.remote?.record == remote.record, let latest = vault else { throw SyncFailure.changed }
+        guard let latest = vault, latest.id == state.id, latest.remote == remote, latest.listBytes == state.listBytes,
+              latest.publication == state.publication, latest.uncertainDelete == state.uncertainDelete,
+              latest.pendingRecovery == state.pendingRecovery else { throw SyncFailure.changed }
         state = latest
         if !response.isEmpty {
             let (updated, incoming) = try remote.open(response, secret: state.list.syncBytes("wrap_secret", 32))
-            guard try incoming.syncObjects("devices").contains(where: {
-                $0["id"] as? String == state.id && $0["token_hash"] as? String == remote.token.syncHash.syncEncoded
-            }) else { throw SyncFailure.changed }
-            // The outer record version and the encrypted list version
-            // advance independently. Only a clean list is a committed floor.
-            if state.publication == nil, try incoming.syncNumber("version") < state.list.syncNumber("version") {
-                throw SyncFailure.changed
+            let point = try remote.wrapping.publicKey.syncEncoded
+            let hash = remote.token.syncHash.syncEncoded
+            let id = state.id
+            func authorized(_ list: SyncJSON) -> Bool {
+                list.mergeRows("devices").contains {
+                    $0.mergeText("id") == id && $0.mergeText("token_hash") == hash && $0.mergeText("wrap_key") == point
+                } && !list.mergeMap("removed").mergeRows("devices").contains { $0.mergeText("id") == id }
             }
-            let list = try state.publication == nil ? incoming : SyncMerge.combine(local: state.list, remote: incoming)
-            if try list.syncData == incoming.syncData { state.publication = nil }
+            // The local copy cannot put this device back into the record.
+            guard authorized(incoming) else { throw SyncFailure.changed }
+            let stale = try incoming.syncNumber("version") < state.list.syncNumber("version")
+            // Recovery probes must observe the server's actual state. Otherwise
+            // merge even at equal list versions: two writers may have observed
+            // different removals before this record version was assigned.
+            let probing = state.uncertainDelete != nil || state.pendingRecovery != nil
+            if stale && probing { throw SyncFailure.changed }
+            let list = try probing ? incoming : state.mergeForPublication(incoming)
+            guard authorized(list) else { throw SyncFailure.changed }
             state.uncertainDelete = nil
             try state.adopt(list, remote: updated)
             try save(state)
@@ -374,14 +393,14 @@ final class SyncStore {
     private func publish() async throws {
         for attempt in 0..<4 {
             guard var state = vault, let pending = state.publication, var remote = state.remote else { return }
-            guard state.uncertainDelete == nil else { throw SyncFailure.changed }
+            guard state.uncertainDelete == nil, pending != .rekey else { throw SyncFailure.changed }
             let padded = try await admit(state.listBytes, revoking: pending == .removal)
             let body = try ["sealed_list": remote.sealAdmitted(padded)]
             do {
                 let response = try await recordRequest(remote, "PUT", remote.headerForWrite, body)
                 guard try response.syncNumber("version") == remote.version + 1,
-                      vault?.listBytes == state.listBytes, vault?.remote?.version == remote.version,
-                      let latest = vault else { throw SyncFailure.changed }
+                      let latest = vault, latest.listBytes == state.listBytes, latest.remote == remote,
+                      latest.publication == pending, latest.uncertainDelete == nil else { throw SyncFailure.changed }
                 state = latest
                 remote.version += 1
                 state.remote = remote
@@ -389,7 +408,9 @@ final class SyncStore {
                 try save(state)
                 return
             } catch SyncFailure.server(let code) where (code == 409 || code == 412) && attempt < 3 {
-                try await refresh(force: true, settle: false)
+                try await refresh(force: true, settle: false, requireRecord: true)
+                guard let latest = vault?.remote, latest.record == remote.record, latest.version > remote.version
+                else { throw SyncFailure.changed }
                 try await rekey()
             }
         }
@@ -405,7 +426,7 @@ final class SyncStore {
             guard try apply(&list, state).isEmpty else { throw SyncFailure.changed }
             list["version"] = try list.syncNumber("version") + 1
             _ = try await admit(list.syncData, revoking: revoking)
-            if state.remote != nil {
+            if state.remote != nil, state.publication != .rekey {
                 state.publication = revoking || state.publication == .removal ? .removal : .ordinary
             }
             try state.adopt(list, remote: state.remote)
@@ -422,7 +443,7 @@ final class SyncStore {
         for attempt in 0..<4 {
             if attempt > 0 { try await refresh(force: true) }
             guard var state = vault else { throw SyncFailure.storage }
-            guard state.uncertainDelete == nil else { throw SyncFailure.changed }
+            guard state.uncertainDelete == nil, state.publication != .rekey else { throw SyncFailure.changed }
             var list = try state.list
             var body = try apply(&list, state)
             list["version"] = try list.syncNumber("version") + 1
@@ -503,6 +524,8 @@ final class SyncStore {
     }
 
     func recover(item: String, password: String) async throws {
+        // A retry first settles an earlier unanswered registration.
+        if try await resolvePendingAttach() { return }
         let parts = item.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: ".")
         guard canReceiveDevice,
               [3, 4].contains(parts.count), ["silo-recovery-v1", "silo-recovery-v2"].contains(parts[0])
@@ -522,11 +545,15 @@ final class SyncStore {
         try await attach(transport, record: record, id: id, device: device, secret: secret, type: "recovery")
     }
 
+    /// `opened` sees the list exactly as the opener opened it, verified and
+    /// before any local account is merged in.
     func attach(_ transport: SyncTransport, record: SyncJSON, id: Data, device: Data,
-                secret: Data, type: String, credential: String? = nil) async throws {
+                secret: Data, type: String, credential: String? = nil,
+                transfer: SyncAppKeyRotation? = nil,
+                opened: (SyncJSON) -> Void = { _ in }) async throws {
         guard var state = vault, canReceiveDevice else { throw SyncFailure.changed }
-        let provisional = SyncVault.Remote(store: transport.base, record: id, token: device,
-                                           wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+        let provisional = try SyncVault.Remote(store: transport.base, record: id, token: device,
+                                           wrappingKey: SyncKEMKey.generate().seed,
                                            listKey: Data(), epoch: 0, version: 0,
                                            appSecret: type == "app-key" ? secret : nil)
         var response = record
@@ -534,19 +561,26 @@ final class SyncStore {
             guard let opener = try response.syncObjects("openers").first(where: {
                 $0["type"] as? String == type && (credential == nil || $0["id"] as? String == credential)
             }) else { throw SyncFailure.identity }
-            let boxKey = SyncCrypto.derive(secret, id, "silo-sync-v1.opener." + type)
-            let box = try SyncCrypto.open(opener.syncBytes("box", 157), key: boxKey, aad: Data("silo-sync-v1.opener-key".utf8))
-            let pair = try P256.KeyAgreement.PrivateKey(rawRepresentation: box.prefix(32))
-            guard pair.publicKey.x963Representation == box.dropFirst(32).prefix(65) else { throw SyncFailure.identity }
+            guard ["passkey", "app-key", "recovery"].contains(type) else { throw SyncFailure.malformed }
+            let boxKey = SyncCrypto.derive(secret, id, "silo-sync-v2.opener." + type)
+            let box = try SyncCrypto.open(opener.syncBytes("box", SyncCrypto.boxLength), key: boxKey,
+                                          aad: Data("silo-sync-v1.opener-key".utf8))
+            guard box.count == SyncCrypto.kemSeedLength + SyncCrypto.kemPublicKeyLength + 32 else { throw SyncFailure.identity }
+            let pair = try SyncKEMKey(seed: Data(box.prefix(SyncCrypto.kemSeedLength)))
+            guard pair.publicKey == Data(box.dropFirst(SyncCrypto.kemSeedLength).prefix(SyncCrypto.kemPublicKeyLength))
+            else { throw SyncFailure.identity }
             let wrapSecret = Data(box.suffix(32))
             var (remote, list) = try provisional.open(response, secret: wrapSecret, opener: pair,
-                                                       wrapped: opener.syncBytes("wrapped", 125))
+                                                       wrapped: opener.syncBytes("wrapped", SyncCrypto.wrappedLength))
             let openerID = try opener.syncString("id")
             guard try list.syncObjects("openers").contains(where: {
                 $0["type"] as? String == type && $0["id"] as? String == openerID &&
-                    $0["public_key"] as? String == pair.publicKey.x963Representation.syncEncoded
+                    $0["public_key"] as? String == pair.publicKey.syncEncoded
             }) else { throw SyncFailure.identity }
-            if hasLocalData { list = try SyncMerge.importLocal(local: state.list, remote: list) }
+            opened(list)
+            let incoming = list
+            if hasLocalData { list = try SyncMerge.importLocal(local: state.list, remote: incoming) }
+            let rotate = SyncVault.needsRotation(list, since: incoming)
             var devices = try list.syncObjects("devices")
             if devices.contains(where: { $0["id"] as? String == state.id }) {
                 state.id = try Data.syncRandom(16).syncEncoded
@@ -554,26 +588,150 @@ final class SyncStore {
             devices.append(try remote.device(state.id))
             list["devices"] = devices
             list["version"] = try list.syncNumber("version") + 1
+            // A rekey must precede all other writes if a local removal survived
+            // import. Persist before either request so an interrupted rekey
+            // can still be followed by the PUT that registers our token.
+            guard var staged = vault, staged.remote == nil, staged.pendingAttach == nil,
+                  staged.listBytes == state.listBytes else { throw SyncFailure.changed }
+            let pending = SyncPendingAttach(attempt: UUID(), remote: remote, deviceID: state.id, wrapSecret: wrapSecret,
+                                            local: state.listBytes, transfer: transfer, needsPromotion: rotate)
+            let body = try rotate ? remote.rotate(&list) : [
+                "sealed_list": remote.seal(list), "add_devices": [remote.deviceCopy(wrapSecret)]
+            ] as SyncJSON
+            staged.pendingAttach = pending
+            try save(staged)
             do {
-                let result = try await transport.request("PUT", remote.path, headers: remote.headerForWrite,
-                    body: ["sealed_list": remote.seal(list), "add_devices": [remote.deviceCopy(wrapSecret)]])
+                if rotate {
+                    let result = try await rekeyRequest(remote, body)
+                    guard try result.syncNumber("version") == remote.version + 1,
+                          try result.syncNumber("key_epoch") == remote.epoch else { throw SyncFailure.changed }
+                    guard try await resolvePendingAttach() else { throw SyncFailure.changed }
+                    return
+                }
+                let result = try await recordRequest(remote, "PUT", remote.headerForWrite, body)
                 guard try result.syncNumber("version") == remote.version + 1 else { throw SyncFailure.changed }
                 remote.version += 1
             } catch SyncFailure.server(412) {
-                response = try await transport.request("GET", provisional.path, headers: provisional.headers)
+                // A promotion conflict can follow a successful rekey.
+                if rotate, try await resolvePendingAttach() { return }
+                try clearPendingAttach(pending)
+                response = try await recordRequest(provisional, "GET", provisional.headers, nil)
                 continue
+            } catch SyncFailure.server(let status) where (400..<500).contains(status) && status != 408 && status != 429 {
+                if !rotate { try clearPendingAttach(pending) }
+                throw SyncFailure.server(status)
             }
-            try state.adopt(list, remote: remote)
-            try state.queueIntroductions()
-            try save(state)
+            try adoptAttached(list, remote: remote, pending: pending)
             try await detachDepartures()
             return
         }
         throw SyncFailure.changed
     }
 
-    func delete(stop: Bool = false, keepKeys: Bool = true, expectedVersion: Int? = nil) async throws {
-        guard var state = vault, let remote = state.remote else { throw SyncFailure.changed }
+    /// Settles a registration whose answer was lost. Answers true when the
+    /// store confirms it: this device is in the store's list with its exact
+    /// device ID, token hash and wrapping key, and the list then is adopted.
+    /// A registration the store never took is cleared, so opening can start over.
+    @discardableResult
+    func resolvePendingAttach(read: (@MainActor (SyncVault.Remote) async throws -> SyncJSON)? = nil) async throws -> Bool {
+        guard let pending = vault?.pendingAttach else { return false }
+        let provisional = pending.remote
+        let fetch: @MainActor (SyncVault.Remote) async throws -> SyncJSON = read ?? { remote in
+            try await SyncTransport(remote.store).request("GET", remote.path, headers: remote.headers)
+        }
+        let response: SyncJSON
+        do {
+            response = try await fetch(provisional)
+        } catch SyncFailure.server(let status) where [401, 403, 404, 410].contains(status) {
+            // The provisional token reads nothing: the PUT never made it lasting.
+            try clearPendingAttach(pending)
+            return false
+        }
+        // Only a valid record with an explicit null can establish that this
+        // token did not receive a copy. Keep the attempt on malformed replies.
+        guard try response.syncBytes("record_id", 16) == provisional.record,
+              try response.syncNumber("version") >= provisional.version,
+              try response.syncNumber("key_epoch") >= provisional.epoch else { throw SyncFailure.changed }
+        if response["device_wrapped"] is NSNull {
+            try clearPendingAttach(pending)
+            return false
+        }
+        var (remote, list) = try provisional.open(response, secret: pending.wrapSecret)
+        let hash = provisional.token.syncHash.syncEncoded
+        let wrapKey = try provisional.wrapping.publicKey.syncEncoded
+        guard try list.syncObjects("devices").contains(where: {
+            $0["id"] as? String == pending.deviceID && $0["token_hash"] as? String == hash &&
+                $0["wrap_key"] as? String == wrapKey
+        }) else {
+            try clearPendingAttach(pending)
+            return false
+        }
+        if pending.needsPromotion {
+            guard remote.epoch > provisional.epoch, vault?.pendingAttach == pending else { throw SyncFailure.changed }
+            let held = try Set(response.syncObjects("openers").map(SyncDeviceRemoval.openerID))
+            let skipped = try Set(list.syncObjects("openers").map(SyncDeviceRemoval.openerID)).subtracting(held)
+            if !skipped.isEmpty {
+                try SyncDeviceRemoval.apply(to: &list, own: pending.deviceID, removing: nil,
+                                            openers: skipped, now: SyncPlatform.now)
+                list["version"] = try list.syncNumber("version") + 1
+                let rotation = try remote.rotate(&list)
+                let answer = try await rekeyRequest(remote, rotation)
+                guard try answer.syncNumber("version") == remote.version + 1,
+                      try answer.syncNumber("key_epoch") == remote.epoch,
+                      try answer.syncObjects("skipped_openers").isEmpty else { throw SyncFailure.changed }
+                remote.version += 1
+            }
+            let body: SyncJSON = try ["sealed_list": remote.seal(list),
+                                      "add_devices": [remote.deviceCopy(pending.wrapSecret)]]
+            let result = try await recordRequest(remote, "PUT", remote.headerForWrite, body)
+            guard try result.syncNumber("version") == remote.version + 1 else { throw SyncFailure.changed }
+            remote.version += 1
+        }
+        try adoptAttached(list, remote: remote, pending: pending)
+        try await detachDepartures()
+        return true
+    }
+
+    func clearPendingAttach(_ pending: SyncPendingAttach) throws {
+        guard var state = vault, state.pendingAttach == pending else { return }
+        state.pendingAttach = nil
+        try save(state)
+    }
+
+    /// Adopts a confirmed registration on the latest vault. Local edits made
+    /// since the PUT was built are merged in and published, and a transfer
+    /// rotation starts in the same save.
+    private func adoptAttached(_ list: SyncJSON, remote: SyncVault.Remote, pending: SyncPendingAttach) throws {
+        guard var state = vault, state.pendingAttach == pending, state.remote == nil else { throw SyncFailure.changed }
+        var adopted = list
+        if state.listBytes != pending.local {
+            adopted = try SyncMerge.importLocal(local: state.list, remote: list)
+            if try adopted.syncData != list.syncData {
+                state.publication = SyncVault.needsRotation(adopted, since: list) ? .rekey : .ordinary
+            }
+        }
+        state.id = pending.deviceID
+        state.pendingAttach = nil
+        if let transfer = pending.transfer { state.appKeyRotation = transfer }
+        try state.adopt(adopted, remote: remote)
+        try state.queueIntroductions()
+        try save(state)
+    }
+
+    func delete(stop: Bool = false, keepKeys: Bool = true, expectedVersion: Int? = nil,
+                pins: [String: String] = [:]) async throws {
+        guard let snapshot = vault?.remote else { throw SyncFailure.changed }
+        // An uncertain earlier DELETE is first resolved by the forced read
+        // below, never retried and never preceded by new server work.
+        if vault?.uncertainDelete == nil {
+            guard expectedVersion == nil || expectedVersion == snapshot.version, canTurnOffSync else { throw SyncFailure.changed }
+            // Deleting the record removes every passkey opener with it. Their
+            // approval tags are retired first, and nothing is deleted until each
+            // server confirms (server-api.md, `PUT /auth/keys/passkey-approval`).
+            try await retirePasskeysBeforeDeletion(pins: pins)
+        }
+        guard var state = vault, let remote = state.remote, remote.record == snapshot.record,
+              state.uncertainDelete != nil || remote.version == snapshot.version else { throw SyncFailure.changed }
         var list = try state.list
         if stop {
             var servers = try list.syncObjects("servers")

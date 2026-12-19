@@ -74,9 +74,7 @@ enum SyncRefresh {
               store.accounts.contains(where: { $0.id == member.id && $0.join == member.join && $0.person == member.person }),
               var latest = store.vault, latest.sessionEpochs?[member.id] == epoch,
               !Task.isCancelled else { throw SyncFailure.identity }
-        let expected = try member.person.map {
-            try P256.Signing.PrivateKey(rawRepresentation: $0).publicKey.x963Representation.syncHash.prefix(16).syncEncoded
-        }
+        let expected = try member.person.map { try SyncSigningKey(seed: $0).kid }
         if expected != nil && reply["person_key_id"] as? String != expected || expected == nil && reply["person_key_id"] is String {
             latest.requireKeyCheck(member.id, join: member.join)
             try store.save(latest)

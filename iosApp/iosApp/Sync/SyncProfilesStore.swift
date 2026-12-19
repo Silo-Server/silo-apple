@@ -64,8 +64,10 @@ struct SyncProfilesAPI {
         let me = try await transport.request("GET", "/api/v2/account/me", headers: headers)
         try revalidate(token: token)
         guard me["id"] as? String == target.account else { throw SyncFailure.identity }
-        let signed = target.person != nil && me.syncAccountRole == .user &&
-            info["state"] as? String == "available" && info["profile_set"] as? Bool == true
+        let keyed = info["state"] as? String == "available" && info["profile_set"] as? Bool == true
+        // A signed change is only ever made for the v2 suites, never downgraded.
+        if keyed && target.person != nil && me.syncAccountRole == .user { try SyncSignIn.requireSuites(info) }
+        let signed = target.person != nil && me.syncAccountRole == .user && keyed
         return Self(target: target, transport: transport, headers: headers, signed: signed, loginEpoch: local.epoch,
                     expectedLogin: expectedLogin)
     }
@@ -132,11 +134,10 @@ struct SyncProfilesAPI {
             body["challenge"] = try challenge.syncBytes("challenge", 32).syncEncoded
             body["iat"] = now
             body["exp"] = now + 120
-            let key = try P256.Signing.PrivateKey(rawRepresentation: person)
+            let key = try SyncSigningKey(seed: person)
             let payload = try body.syncData.syncEncoded
-            let message = Data("silo-sync-v1.profile-set.\(payload)".utf8)
-            body = ["payload": payload, "kid": key.publicKey.x963Representation.syncHash.prefix(16).syncEncoded,
-                    "sig": try key.signature(for: message).rawRepresentation.syncEncoded]
+            let message = Data("\(SyncCrypto.protocolName).profile-set.\(payload)".utf8)
+            body = ["payload": payload, "kid": key.kid, "sig": try key.sign(message).syncEncoded]
             auth = [:]
         } else if verified == nil {
             auth = try await verifyMain(draft, pin: "")

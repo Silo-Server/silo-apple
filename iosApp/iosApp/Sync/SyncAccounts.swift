@@ -43,11 +43,12 @@ struct SyncAccount: Identifiable, Codable {
         address = candidates.first?.url ?? ""
         routes = candidates
         if let value = entry["person_key"] as? String {
-            let secret = try Data(syncEncoded: value, length: 32)
-            let point = try P256.Signing.PrivateKey(rawRepresentation: secret).publicKey.x963Representation
+            // The list keeps the ML-DSA-44 seed and the commitment to its key.
+            let secret = try Data(syncEncoded: value, length: SyncCrypto.seedLength)
+            let key = try SyncSigningKey(seed: secret)
             let retired = entry["retired_person_key_ids"] as? [String] ?? []
-            guard try entry.syncBytes("person_public_key", 65) == point,
-                  !retired.contains(point.syncHash.prefix(16).syncEncoded) else { throw SyncFailure.identity }
+            guard try entry.syncBytes("person_public_key", SyncCrypto.commitmentLength) == key.commitment,
+                  !retired.contains(key.kid) else { throw SyncFailure.identity }
             person = secret
         } else {
             person = nil
@@ -111,8 +112,27 @@ enum SyncSignIn {
         guard proof == .validated || proof == .matched else { throw SyncFailure.identity }
     }
 
+    /// The suites this client speaks. Anything else is unsupported, and the
+    /// exchange is never retried under v1 (server-api.md, capability).
+    static func requireSuites(_ capability: SyncJSON) throws {
+        guard capability["protocol"] as? String == SyncCrypto.protocolName,
+              (capability["signature_suites"] as? [String])?.contains(SyncCrypto.signatureSuite) == true,
+              (capability["sealed_reply_suites"] as? [String])?.contains(SyncCrypto.replySuite) == true
+        else { throw SyncFailure.unsupported }
+    }
+
+    static func offersApproval(_ capability: SyncJSON) -> Bool {
+        (capability["signature_suites"] as? [String])?.contains(SyncCrypto.approvalSuite) == true
+    }
+
+    /// Signs one request's `passkey_approval` from the payload's own fields,
+    /// rechecking the restore's scope at that moment, or answers nil.
+    typealias Approval = @MainActor (_ purpose: String, _ deviceKey: String, _ challenge: String,
+                                     _ replyKey: String) throws -> SyncJSON?
+
     static func request(_ transport: SyncTransport, server: String, purpose: String,
-                        person: P256.Signing.PrivateKey?, device: SyncDeviceKey, code: String? = nil,
+                        person: SyncSigningKey?, device: SyncDeviceKey, code: String? = nil,
+                        approval: Approval? = nil,
                         authorization: () async throws -> [String: String] = { [:] }) async throws -> SyncJSON {
         if purpose == "redeem" || code != nil { try requireRedemptionTransport(transport.proof) }
         let capability: SyncJSON
@@ -123,45 +143,51 @@ enum SyncSignIn {
         if ["disabled", "unsupported", "not_configured"].contains(capability.mergeText("state")) {
             throw CapabilityError.passwordOnly
         }
-        guard capability["state"] as? String == "available", capability[operation] as? Bool == true,
-              (capability["signature_suites"] as? [String])?.contains("ES256") == true,
-              (capability["sealed_reply_suites"] as? [String])?.contains("P256-HKDF-SHA256-AES256GCM") == true
+        guard capability["state"] as? String == "available", capability[operation] as? Bool == true
         else { throw SyncFailure.unsupported }
+        try requireSuites(capability)
         let headers = try await authorization()
         let challenge = try await transport.request("POST", "/api/v2/auth/keys/challenge", body: [:])
         guard try challenge.syncString("server_id") == server else { throw SyncFailure.identity }
         let timestamp = try challenge.syncNumber("server_time")
         let salt = try challenge.syncBytes("challenge", 32)
-        let reply = P256.KeyAgreement.PrivateKey()
-        let key = try device.point
+        // A fresh ML-KEM-768 key for this one reply. The signature covers it.
+        let reply = try SyncKEMKey.generate()
+        let key = try device.commitment
+        let replyKey = reply.publicKey.syncEncoded
         var payload: SyncJSON = ["purpose": purpose, "server_id": server, "iat": timestamp, "exp": timestamp + 120,
-                                 "origin": transport.origin, "reply_key": reply.publicKey.x963Representation.syncEncoded,
-                                 "challenge": salt.syncEncoded]
+                                 "origin": transport.origin, "reply_key": replyKey, "challenge": salt.syncEncoded]
         if purpose != "sign-in" {
             payload["device_key"] = key.syncEncoded
             payload["device_name"] = SyncPlatform.name
             payload["device_platform"] = SyncPlatform.id
         }
         payload["code"] = code
+        // An approval goes only to a server authenticated by validated HTTPS or its held pin.
+        if let approval, ["introduce", "sign-in"].contains(purpose), offersApproval(capability),
+           transport.proof == .validated || transport.proof == .matched {
+            payload["passkey_approval"] = try await approval(purpose, key.syncEncoded, salt.syncEncoded, replyKey)
+        }
         let content = try payload.syncData.syncEncoded
-        let message = Data("silo-sync-v1.\(purpose).\(content)".utf8)
+        let message = Data("\(SyncCrypto.protocolName).\(purpose).\(content)".utf8)
         var envelope: SyncJSON = ["payload": content]
         if let person, purpose != "sign-in" {
-            envelope["kid"] = person.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
-            envelope["sig"] = try person.signature(for: message).rawRepresentation.syncEncoded
+            envelope["kid"] = person.kid
+            envelope["sig"] = try person.sign(message).syncEncoded
             envelope["device_sig"] = try device.sign(message).syncEncoded
         } else {
             guard purpose == "sign-in" else { throw SyncFailure.identity }
-            envelope["kid"] = key.syncHash.prefix(16).syncEncoded
+            envelope["kid"] = SyncCrypto.kid(key)
             envelope["sig"] = try device.sign(message).syncEncoded
         }
         var body = envelope
         if let person, purpose == "redeem" || purpose == "enroll" {
-            body = ["message": envelope, "person_key": person.publicKey.x963Representation.syncEncoded]
+            body = ["message": envelope, "person_key": person.commitment.syncEncoded]
         }
         let route = purpose == "redeem" ? "app-codes/redeem" : "keys/" + purpose
         let response = try await transport.request("POST", "/api/v2/auth/" + route, headers: headers, body: body)
-        let sealed = try response.syncBytes("epk", 65) + response.syncBytes("nonce", 12) + response.syncBytes("ciphertext")
+        let sealed = try response.syncBytes("epk", SyncCrypto.kemCiphertextLength) + response.syncBytes("nonce", 12) +
+            response.syncBytes("ciphertext")
         return try SyncCrypto.unseal(sealed, with: reply, salt: salt).syncObject
     }
 
@@ -245,8 +271,8 @@ extension SyncStore {
         let ownKey = reset || replacePersonKey || recovering || needsReview ? nil : existing.flatMap { state.keys[$0.id] }
         let device = try ownKey ?? SyncDeviceKey()
         let scalar = recovering ? previous?.key : ((reset || replacePersonKey) ? nil : existing?.person)
-        let person = try scalar.map { try P256.Signing.PrivateKey(rawRepresentation: $0) } ?? P256.Signing.PrivateKey()
-        let personID = person.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
+        let person = try scalar.map { try SyncSigningKey(seed: $0) } ?? SyncSigningKey.generate()
+        let personID = person.kid
         if replacePersonKey && local == nil { throw SyncFailure.changed }
         var enrollment: Account?
         let purpose: String
@@ -264,7 +290,14 @@ extension SyncStore {
         do {
             markActivation("E04")
             reply = try await SyncSignIn.request(transport, server: server, purpose: purpose, person: person,
-                                                 device: device, code: link?.code) {
+                                                 device: device, code: link?.code,
+                                                 approval: synced.flatMap { account in
+                                                     // On sign-in, only a device key still waiting for approval.
+                                                     let waiting = state.restoration?[account.id].map {
+                                                         $0.status == .approval && $0.join == account.join
+                                                     } == true
+                                                     return passkeyApproval(for: account, purpose: purpose, pendingKey: waiting)
+                                                 }) {
                 guard let local, purpose == "enroll" else { return [:] }
                 guard transport.proof == .matched || transport.proof == .validated else { throw SyncFailure.identity }
                 markActivation("E03")
@@ -293,12 +326,12 @@ extension SyncStore {
                     else { throw SyncFailure.changed }
                     state = try enrollmentState(state, scope: scopeID)
                     if state.replacements == nil { state.replacements = [:] }
-                    state.replacements?[scopeID] = SyncReplacement(review: review, key: person.rawRepresentation)
+                    state.replacements?[scopeID] = SyncReplacement(review: review, key: person.seed)
                     try save(state)
                     let checked = try await readCheckedKeys(existing, server: transport, headers: main)
                     guard checked.mergeMap("person_key").mergeText("kid") == held else { throw SyncFailure.changed }
                     let result = try await transport.request("PUT", "/api/v2/auth/keys/person", headers: main,
-                        body: ["person_key": person.publicKey.x963Representation.syncEncoded])
+                        body: ["person_key": person.commitment.syncEncoded])
                     guard try result.syncString("person_key_id") == personID else { throw SyncFailure.identity }
                 } else if replacePersonKey && !recovering {
                     throw SyncFailure.changed
@@ -375,25 +408,25 @@ extension SyncStore {
         let installed = reply["person_key_id"] as? String == personID
         if uncertain && !installed { throw SyncFailure.identity }
         let replacement = (purpose == "redeem" || purpose == "enroll") && installed && prior?.person != nil &&
-            prior?.person != person.rawRepresentation
+            prior?.person != person.seed
         // A live device key remains usable when another device has
         // changed the person key. Never install an unconfirmed scalar.
         if !installed && purpose == "enroll" { throw SyncFailure.identity }
 
         // The list edit contains only the confirmed person key and public device ID.
         let now = SyncPlatform.now
-        let kid = try device.point.syncHash.prefix(16).syncEncoded
+        let kid = try device.kid
         var fields: SyncJSON = ["account_id": account, "name": credentials.username ?? account]
         fields["role"] = user?["role"] as? String
         fields["account_created_at"] = replace ? created : prior?.created ?? created
         if installed {
-            fields["person_key"] = person.rawRepresentation.syncEncoded
-            fields["person_public_key"] = person.publicKey.x963Representation.syncEncoded
+            fields["person_key"] = person.seed.syncEncoded
+            fields["person_public_key"] = person.commitment.syncEncoded
         }
         var patch: SyncJSON = ["server_id": server, "address": address, "name": credentials.fetchedName ?? transport.origin,
                                "fields": fields, "kid": kid, "at": now]
         patch["prior"] = prior?.join
-        if let confirmed = state.replacements?[scope], installed, confirmed.key == person.rawRepresentation {
+        if let confirmed = state.replacements?[scope], installed, confirmed.key == person.seed {
             patch["retired"] = confirmed.review.serverKey
         }
         if let prior, uncertain || replacement {
@@ -573,10 +606,9 @@ extension SyncStore {
         guard patch.mergeText("server_id") == prior.server, fields.mergeText("account_id") == prior.account,
               patch.mergeText("prior") == prior.join, fields["account_created_at"] as? String == prior.created,
               let held else { throw SyncFailure.changed }
-        let person = try P256.Signing.PrivateKey(rawRepresentation: fields.syncBytes("person_key", 32))
-        let point = person.publicKey.x963Representation
-        guard try fields.syncBytes("person_public_key", 65) == point,
-              held == point.syncHash.prefix(16).syncEncoded else { throw SyncFailure.changed }
+        let person = try SyncSigningKey(seed: fields.syncBytes("person_key", SyncCrypto.seedLength))
+        guard try fields.syncBytes("person_public_key", SyncCrypto.commitmentLength) == person.commitment,
+              held == person.kid else { throw SyncFailure.changed }
         var repaired = patch
         repaired["reviewed"] = try JSONEncoder().encode(prior).syncEncoded
         repaired["replace"] = false
@@ -719,7 +751,7 @@ extension SyncStore {
             accounts[j]["retired_person_key_ids"] = ids.sorted()
         }
         if fields["person_public_key"] != nil {
-            let id = try fields.syncBytes("person_public_key", 65).syncHash.prefix(16).syncEncoded
+            let id = SyncCrypto.kid(try fields.syncBytes("person_public_key", SyncCrypto.commitmentLength))
             guard !accounts[j].mergeStrings("retired_person_key_ids").contains(id) else { throw SyncFailure.changed }
         }
         let mode = password ? "password" : "key"

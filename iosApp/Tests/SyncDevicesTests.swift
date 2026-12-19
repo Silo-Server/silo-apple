@@ -176,24 +176,24 @@ final class SyncDevicesTests: XCTestCase {
         let fresh = try SyncVault.fresh()
         var list = try fresh.list
         var remote = try SyncVault.Remote(store: "https://example.org", record: .syncRandom(16), token: .syncRandom(),
-            wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation, listKey: .syncRandom(), epoch: 1, version: 1)
+            wrappingKey: SyncKEMKey.generate().seed, listKey: .syncRandom(), epoch: 1, version: 1)
         let old = remote
         let token = try Data.syncRandom()
-        let pair = P256.KeyAgreement.PrivateKey()
+        let pair = try SyncKEMKey.generate()
         let secret = try list.syncBytes("wrap_secret", 32)
         list["devices"] = [try remote.device(fresh.id)]
         var message: SyncJSON = ["name": "Second", "ack": 1, "kind": "tv", "tokenHash": token.syncHash.syncEncoded,
-                                 "wrapKey": pair.publicKey.x963Representation.syncEncoded]
+                                 "wrapKey": pair.publicKey.syncEncoded]
         XCTAssertThrowsError(try SyncDevicePeer(message))
         message["kind"] = "tablet"
         let peer = try SyncDevicePeer(message)
         let add = try peer.register(id: "second", in: &list, remote: remote)
         XCTAssertThrowsError(try peer.register(id: "duplicate", in: &list, remote: remote))
-        let copy = try add.syncObjects("add_devices")[0].syncBytes("wrapped", 125)
+        let copy = try add.syncObjects("add_devices")[0].syncBytes("wrapped", SyncCrypto.wrappedLength)
         let unwrapped = try SyncCrypto.unseal(copy, with: pair, salt: remote.record, wrap: (secret, 1))
         XCTAssertTrue(unwrapped == remote.listKey)
         let provisional = SyncVault.Remote(store: remote.store, record: remote.record, token: token,
-            wrappingKey: pair.rawRepresentation, listKey: remote.listKey, epoch: 1, version: 0)
+            wrappingKey: pair.seed, listKey: remote.listKey, epoch: 1, version: 0)
         let body = try remote.rotate(&list)
         let devices = try body.syncObjects("devices")
         let entry = try XCTUnwrap(devices.first { $0["token_hash"] as? String == token.syncHash.syncEncoded })
@@ -202,7 +202,7 @@ final class SyncDevicesTests: XCTestCase {
         let (adopted, _) = try provisional.open(response, secret: secret)
         XCTAssertTrue(adopted.listKey == remote.listKey && adopted.listKey != old.listKey)
         XCTAssertThrowsError(try SyncCrypto.open(body.syncBytes("sealed_list"), key: old.listKey,
-                                                aad: SyncCrypto.aad("list", remote.record, 2)))
+                                                aad: SyncCrypto.listAAD(remote.record, 2)))
         try SyncDeviceRemoval.apply(to: &list, own: fresh.id, removing: "second", openers: [], now: time)
         let revoked = try remote.rotate(&list)
         let survivors = try revoked.syncObjects("devices")
@@ -212,9 +212,9 @@ final class SyncDevicesTests: XCTestCase {
 
     func testRemovalPreservesPastKeysAndReopensRevivedKeys() throws {
         var list = try SyncVault.fresh().list
-        let person = P256.Signing.PrivateKey()
-        let entry: SyncJSON = ["account_id": "a", "added_at": time, "person_key": person.rawRepresentation.syncEncoded,
-                               "person_public_key": person.publicKey.x963Representation.syncEncoded]
+        let person = try SyncSigningKey.generate()
+        let entry: SyncJSON = ["account_id": "a", "added_at": time, "person_key": person.seed.syncEncoded,
+                               "person_public_key": person.commitment.syncEncoded]
         let row: SyncJSON = ["server_id": "s", "accounts": [entry], "addresses": [SyncJSON]()]
         let account = try SyncAccount(server: row, account: entry)
         list["servers"] = [row]
@@ -230,7 +230,7 @@ final class SyncDevicesTests: XCTestCase {
         let work = try SyncDeviceWork(account, list: list)
         XCTAssertEqual(work.keys, ["now", "past"])
         XCTAssertTrue(work.rotate)
-        let next = P256.Signing.PrivateKey()
+        let next = try SyncSigningKey.generate()
         try work.finishRotation(next, in: &list)
         XCTAssertTrue(try work.updateMarks(in: &list, ids: ["now"], done: true))
         let current = try XCTUnwrap(SyncAccount.all(list.syncObjects("servers")).first)
@@ -263,19 +263,35 @@ final class SyncDevicesTests: XCTestCase {
     func testOversizedGrantLeavesNoApprovalsAndSamePlayerCanRetry() async throws {
         var state = try SyncVault.fresh()
         var list = try state.list
-        let keys = (0..<32).map { _ in P256.Signing.PrivateKey().publicKey.x963Representation.syncEncoded }
-        let people = (0..<32).map { index -> SyncJSON in
-            let key = P256.Signing.PrivateKey()
-            return ["account_id": String(index), "role": "user", "person_key": key.rawRepresentation.syncEncoded,
-                    "person_public_key": key.publicKey.x963Representation.syncEncoded]
+        let keys = try (0..<32).map { _ in try SyncSigningKey.generate().commitment.syncEncoded }
+        let people = try (0..<32).map { index -> SyncJSON in
+            let key = try SyncSigningKey.generate()
+            return ["account_id": String(index), "role": "user", "person_key": key.seed.syncEncoded,
+                    "person_public_key": key.commitment.syncEncoded]
         }
-        let server: SyncJSON = ["server_id": "s", "sign_in": "key", "accounts": people,
-                                "addresses": [["url": "https://example.org", "source": "reached", "seen_at": time]]]
+        // With 20 origins per grant, 32 approvals exceed even the relay limit.
+        // Five fit on the relay but exceed the return link limit.
+        let addresses = (0..<20).map { ["url": "https://media-\($0).example.org", "source": "reached", "seen_at": time] }
+        let server: SyncJSON = ["server_id": "s", "sign_in": "key", "accounts": people, "addresses": addresses]
         list["servers"] = [server]
         state.listBytes = try list.syncData
         let store = SyncStore(vault: state, persist: { _ in })
-        let player = try SyncGrantRequest(frame: ["appName": "Example", "appKey": keys[0], "appKeys": Array(keys.dropFirst())])
+        let frame: SyncJSON = ["appName": "Example", "appKey": keys[0], "appKeys": Array(keys.dropFirst())]
+        let callback: SyncJSON = ["name": "Example", "key": keys[0], "keys": Array(keys.dropFirst()), "return": "example://approved"]
+        let direct = try SyncGrantRequest(SyncServices.defaults.page + "/allow#v1." + callback.syncData.syncEncoded, services: .defaults)
         let targets = try SyncGrantTarget.choices([server])
+        for request in [direct, try SyncGrantRequest(frame: frame)] {
+            do {
+                _ = try await store.grantList(request, targets: Array(targets.prefix(5)))
+                XCTFail("Oversized callback saved grants")
+            } catch SyncFailure.tooLarge {}
+            XCTAssertEqual(store.vault?.listBytes, state.listBytes)
+        }
+        var scanned = frame
+        scanned["viaRelay"] = 1
+        XCTAssertThrowsError(try SyncGrantRequest(frame: scanned))
+        scanned["viaRelay"] = true
+        let player = try SyncGrantRequest(frame: scanned)
         do {
             _ = try await store.grantList(player, targets: targets)
             XCTFail("A reply too large for the relay must fail before recording any grants")
@@ -290,10 +306,10 @@ final class SyncDevicesTests: XCTestCase {
     func testRejectedCallbackLeavesApprovalAvailableForDisconnectAndFreshRequest() async throws {
         var state = try SyncVault.fresh()
         var list = try state.list
-        let person = P256.Signing.PrivateKey()
+        let person = try SyncSigningKey.generate()
         let account: SyncJSON = ["account_id": "one", "role": "user", "added_at": time,
-                                 "person_key": person.rawRepresentation.syncEncoded,
-                                 "person_public_key": person.publicKey.x963Representation.syncEncoded]
+                                 "person_key": person.seed.syncEncoded,
+                                 "person_public_key": person.commitment.syncEncoded]
         let server: SyncJSON = ["server_id": "s", "sign_in": "key", "accounts": [account],
                                 "addresses": [["url": "https://example.org", "source": "reached", "seen_at": time]]]
         list["servers"] = [server]
@@ -301,8 +317,8 @@ final class SyncDevicesTests: XCTestCase {
         let store = SyncStore(vault: state, persist: { _ in })
         let targets = try SyncGrantTarget.choices([server])
         func player() throws -> SyncGrantRequest {
-            let payload: SyncJSON = ["name": "Example", "return": "example://player",
-                                     "key": P256.Signing.PrivateKey().publicKey.x963Representation.syncEncoded]
+            let payload: SyncJSON = try ["name": "Example", "return": "example://player",
+                                     "key": SyncSigningKey.generate().commitment.syncEncoded]
             return try SyncGrantRequest(SyncServices.defaults.page + "/allow#v1." + payload.syncData.syncEncoded,
                                         services: .defaults)
         }
@@ -339,10 +355,10 @@ final class SyncDevicesTests: XCTestCase {
     func testUnansweredGrantDeliveryRepeatsOneSealedFrameAndOneApproval() async throws {
         var state = try SyncVault.fresh()
         var list = try state.list
-        let person = P256.Signing.PrivateKey()
+        let person = try SyncSigningKey.generate()
         let account: SyncJSON = ["account_id": "one", "role": "user", "added_at": time,
-                                 "person_key": person.rawRepresentation.syncEncoded,
-                                 "person_public_key": person.publicKey.x963Representation.syncEncoded]
+                                 "person_key": person.seed.syncEncoded,
+                                 "person_public_key": person.commitment.syncEncoded]
         let server: SyncJSON = ["server_id": "s", "sign_in": "key", "accounts": [account],
                                 "addresses": [["url": "https://example.org", "source": "reached", "seen_at": time]]]
         list["servers"] = [server]
@@ -351,7 +367,7 @@ final class SyncDevicesTests: XCTestCase {
         let store = SyncStore(vault: state, persist: { _ in writes += 1 })
         let targets = try SyncGrantTarget.choices([server])
         func player() throws -> SyncGrantRequest {
-            try SyncGrantRequest(frame: ["appName": "Example", "appKey": P256.Signing.PrivateKey().publicKey.x963Representation.syncEncoded])
+            try SyncGrantRequest(frame: ["appName": "Example", "appKey": SyncSigningKey.generate().commitment.syncEncoded])
         }
         let request = try player()
         let grants = try await store.grantList(request, targets: targets)
@@ -415,7 +431,7 @@ final class SyncDevicesTests: XCTestCase {
     func testTVRemovalStopsWhenConflictAddsBinding() async throws {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
-            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            token: .syncRandom(), wrappingKey: SyncKEMKey.generate().seed,
             listKey: .syncRandom(), epoch: 1, version: 4)
         var list = try state.list
         let own = try remote.device(state.id)
@@ -451,7 +467,7 @@ final class SyncDevicesTests: XCTestCase {
     private func rekeyFixture() throws -> (SyncVault, SyncAccessEntry, SyncAccount) {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
-            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            token: .syncRandom(), wrappingKey: SyncKEMKey.generate().seed,
             listKey: .syncRandom(), epoch: 1, version: 4)
         let member: SyncJSON = ["account_id": "a", "added_at": time]
         let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](), "accounts": [member]]
@@ -507,7 +523,7 @@ final class SyncDevicesTests: XCTestCase {
                 if method == "GET" { return [:] }
                 XCTAssertEqual(headers["If-Match"], "\"5\"")
                 let sealed = try XCTUnwrap(body).syncBytes("sealed_list")
-                let padded = try SyncCrypto.open(sealed, key: acceptedKey, aad: SyncCrypto.aad("list", remote.record, 2))
+                let padded = try SyncCrypto.open(sealed, key: acceptedKey, aad: SyncCrypto.listAAD(remote.record, 2))
                 let sent = try SyncMerge.decode(SyncListCodec.unpad(padded))
                 let row = try XCTUnwrap(sent.mergeRows("devices").first { $0.mergeText("id") == owner.id })
                 XCTAssertTrue(row.mergeRows("tv_bindings").first?.mergeText("binding") == binding)

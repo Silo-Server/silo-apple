@@ -111,6 +111,16 @@ extension SyncStore {
     @discardableResult
     func introducePending() async throws -> [String: SyncFailure] {
         var failures = [String: SyncFailure]()
+        // The restore's PRF output is needed only while accounts wait for it,
+        // and never past a cancellation.
+        defer {
+            if Task.isCancelled || !restoringAccounts.contains(where: { account in
+                let status = vault?.restoration?[account.id]?.status
+                return status == .pending || status == .approval
+            }) {
+                discardApprovalSecret()
+            }
+        }
         for account in restoringAccounts {
             try Task.checkCancellation()
             switch vault?.restoration?[account.id]?.status {
@@ -125,6 +135,10 @@ extension SyncStore {
     }
 
     func openTransferred(_ item: SyncPlatformTransfer.Item) async throws {
+        if try await resolvePendingAttach() {
+            try await finishAppKeyRotation()
+            return
+        }
         guard canReceiveDevice, item.store == SyncServices.selected.store else { throw SyncFailure.identity }
         let transport = try SyncTransport(item.store)
         let options = try await transport.request("POST", "/v1/open/options", body: [:])
@@ -134,8 +148,103 @@ extension SyncStore {
         let body: SyncJSON = ["challenge": challenge, "proof": try item.proof(challenge: challenge, tokenHash: hash),
                               "device": ["token_hash": hash]]
         let record = try await transport.request("POST", "/v1/open", body: body)
+        // The platform transfer left the same secret on two phones. This one
+        // makes its own secret and opener and drops the transferred opener in
+        // a rekey (list.md, "App-held key"). The plan is saved with the
+        // registration, so it starts with the adoption, after a restart too,
+        // and resumes on the next reconcile without opening this device again.
+        let plan = SyncAppKeyRotation(record: item.record, store: try SyncTransport(item.store).base,
+                                      retired: try item.keyID, secret: try .syncRandom())
         try await attach(transport, record: record, id: item.record, device: token, secret: item.secret,
-                         type: "app-key", credential: item.keyID)
+                         type: "app-key", credential: item.keyID, transfer: plan)
+        guard let remote = vault?.remote, remote.record == item.record, remote.appSecret == item.secret,
+              vault?.appKeyRotation == plan else { throw SyncFailure.changed }
+        try await finishAppKeyRotation()
+    }
+
+    /// Completes a pending transfer rotation. The transferred secret stays in
+    /// use, locally and in the transfer item, until the store's list shows
+    /// this device's new opener and no longer shows the transferred one.
+    /// `challenge` and `post` default to the store; tests inject them.
+    func finishAppKeyRotation(
+        challenge: (@MainActor (SyncVault.Remote) async throws -> String)? = nil,
+        post: (@MainActor (SyncVault.Remote, SyncJSON) async throws -> SyncJSON)? = nil
+    ) async throws {
+        guard let pending = vault?.appKeyRotation else { return }
+        guard let remote = vault?.remote, remote.record == pending.record, remote.store == pending.store else {
+            // Sync was turned off or moved to another record: nothing of this
+            // record remains here to rotate.
+            guard var state = vault, state.appKeyRotation == pending else { throw SyncFailure.changed }
+            state.appKeyRotation = nil
+            try save(state)
+            return
+        }
+        let key = try SyncCrypto.appKey(pending.secret)
+        let retired = "app-key/" + pending.retired
+        // Decide from the store's current copy: an earlier attempt whose
+        // answer was lost may already have landed.
+        try await refresh(force: true, settle: false)
+        guard let state = vault, state.appKeyRotation == pending, state.remote?.record == pending.record else {
+            throw SyncFailure.changed
+        }
+        let (added, stale) = try pending.status(in: state.list, own: state.id, kid: key.kid)
+        if added && !stale { return try confirmAppKeyRotation(pending) }
+        var adding: ((SyncVault.Remote, Data) throws -> (SyncJSON, SyncJSON))?
+        if !added {
+            let opener: @MainActor (SyncVault.Remote) async throws -> String = challenge ?? { remote in
+                try await SyncTransport(remote.store).request("POST", "/v1/open/options", body: [:]).syncString("challenge")
+            }
+            let proofChallenge = try await opener(remote)
+            let input = "\(SyncCrypto.protocolName).opener.\(proofChallenge).\(pending.record.syncEncoded)"
+            let proof: SyncJSON = ["challenge": proofChallenge, "public_key": key.commitment.syncEncoded,
+                                   "sig": try key.sign(Data(input.utf8)).syncEncoded]
+            let own = state.id
+            // The new opener rides in the same rekey that drops the transferred
+            // one: the new epoch's list key is never wrapped to the transferred opener.
+            adding = { rotated, wrapSecret in
+                try rotated.makeOpener(type: "app-key", id: key.kid, secret: pending.secret, wrapSecret: wrapSecret,
+                                       proof: proof, device: own)
+            }
+        }
+        try await performRekey(removing: nil, opener: stale ? retired : nil, adding: adding, post: post ?? { remote, body in
+            try await SyncTransport(remote.store).request("POST", remote.path + "/rekey", headers: remote.headerForWrite, body: body)
+        })
+        guard let current = vault, current.appKeyRotation == pending else { throw SyncFailure.changed }
+        let (landed, remains) = try pending.status(in: current.list, own: current.id, kid: key.kid)
+        guard landed && !remains else { throw SyncFailure.changed }
+        try confirmAppKeyRotation(pending)
+    }
+
+    private func confirmAppKeyRotation(_ pending: SyncAppKeyRotation) throws {
+        guard var state = vault, state.appKeyRotation == pending, var remote = state.remote,
+              remote.record == pending.record, remote.store == pending.store else { throw SyncFailure.changed }
+        remote.appSecret = pending.secret
+        state.remote = remote
+        state.appKeyRotation = nil
+        try save(state)
+        // Only now does the transfer item move to this device's own secret.
+        if usesKeychain { try SyncPlatformTransfer.store(remote) }
+    }
+}
+
+/// A transfer rotation in progress: the record it belongs to, the key ID of
+/// the transferred app-held key it retires, and the replacement secret.
+/// Stored only in the encrypted vault.
+struct SyncAppKeyRotation: Codable, Equatable {
+    let record: Data
+    let store: String
+    let retired: String
+    let secret: Data
+
+    /// Whether this device's new opener is in the list, and whether the
+    /// transferred opener still is.
+    func status(in list: SyncJSON, own: String, kid: String) throws -> (added: Bool, stale: Bool) {
+        let openers = try list.syncObjects("openers")
+        let added = openers.contains {
+            $0["type"] as? String == "app-key" && $0["id"] as? String == kid && $0["device"] as? String == own
+        }
+        let stale = openers.contains { $0["type"] as? String == "app-key" && $0["id"] as? String == retired }
+        return (added, stale)
     }
 }
 
@@ -171,13 +280,14 @@ enum SyncPlatformTransfer {
         }
 
         var keyID: String {
-            get throws { try SyncCrypto.appKey(secret).publicKey.x963Representation.syncHash.prefix(16).syncEncoded }
+            get throws { try SyncCrypto.appKey(secret).kid }
         }
 
+        /// `silo-sync-v2.open.<challenge>.<record ID>.<device token_hash>`, signed by the app-held key.
         func proof(challenge: String, tokenHash: String) throws -> SyncJSON {
-            let bytes = Data("silo-sync-v1.open.\(challenge).\(record.syncEncoded).\(tokenHash)".utf8)
-            let sig = try SyncCrypto.appKey(secret).signature(for: bytes)
-            return try ["type": "app-key", "record_id": record.syncEncoded, "kid": keyID, "sig": sig.rawRepresentation.syncEncoded]
+            let key = try SyncCrypto.appKey(secret)
+            let bytes = Data("\(SyncCrypto.protocolName).open.\(challenge).\(record.syncEncoded).\(tokenHash)".utf8)
+            return try ["type": "app-key", "record_id": record.syncEncoded, "kid": key.kid, "sig": key.sign(bytes).syncEncoded]
         }
     }
 

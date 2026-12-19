@@ -13,7 +13,7 @@ final class SyncMatchTests: XCTestCase {
     private func vault(_ logins: [Account]) throws -> SyncVault {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
-            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            token: .syncRandom(), wrappingKey: SyncKEMKey.generate().seed,
             listKey: .syncRandom(), epoch: 1, version: 4)
         var list = try state.list
         list["devices"] = [try remote.device(state.id)]

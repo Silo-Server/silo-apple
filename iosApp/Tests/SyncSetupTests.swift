@@ -116,14 +116,14 @@ final class SyncSetupTests: XCTestCase {
     func testLocalTransferRestartsAndPicksFirstConnectedAccountInListOrder() throws {
         var state = try SyncVault.fresh()
         var list = try state.list
-        let person = P256.Signing.PrivateKey()
+        let person = try SyncSigningKey.generate()
         let logins = ["a", "b"].map { id in
             Account(serverId: id, origin: "https://\(id).example.org", serverUserId: id,
                     accessToken: "synthetic", refreshToken: nil, epoch: UUID())
         }
         list["servers"] = logins.map { login -> SyncJSON in
-            let account: SyncJSON = ["account_id": login.serverId, "person_key": person.rawRepresentation.syncEncoded,
-                                     "person_public_key": person.publicKey.x963Representation.syncEncoded]
+            let account: SyncJSON = ["account_id": login.serverId, "person_key": person.seed.syncEncoded,
+                                     "person_public_key": person.commitment.syncEncoded]
             return ["server_id": login.serverId, "accounts": [account], "addresses": [["url": login.origin]]]
         }
         try state.adopt(list, remote: nil)
@@ -175,7 +175,7 @@ final class SyncSetupTests: XCTestCase {
     private func hosted() throws -> SyncVault {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
-            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            token: .syncRandom(), wrappingKey: SyncKEMKey.generate().seed,
             listKey: .syncRandom(), epoch: 1, version: 4, appSecret: .syncRandom())
         var list = try state.list
         list["devices"] = [try remote.device(state.id)]
@@ -221,12 +221,12 @@ final class SyncSetupTests: XCTestCase {
         let tokenHash = try Data.syncRandom().syncHash.syncEncoded
         let challenge = try Data.syncRandom().syncEncoded
         let proof = try saved.proof(challenge: challenge, tokenHash: tokenHash)
-        let key = try SyncCrypto.appKey(saved.secret).publicKey
-        let message = Data("silo-sync-v1.open.\(challenge).\(remote.record.syncEncoded).\(tokenHash)".utf8)
-        let signature = try P256.Signing.ECDSASignature(rawRepresentation: proof.syncBytes("sig", 64))
-        XCTAssertTrue(key.isValidSignature(signature, for: message))
-        XCTAssertFalse(key.isValidSignature(signature, for: message + Data([1])))
-        XCTAssertEqual(try proof.syncString("kid"), key.x963Representation.syncHash.prefix(16).syncEncoded)
+        let key = try SyncCrypto.appKey(saved.secret)
+        let message = Data("silo-sync-v2.open.\(challenge).\(remote.record.syncEncoded).\(tokenHash)".utf8)
+        let signature = try proof.syncBytes("sig", SyncCrypto.signatureLength)
+        XCTAssertTrue(SyncCrypto.verify(signature, of: message, by: key.commitment))
+        XCTAssertFalse(SyncCrypto.verify(signature, of: message + Data([1]), by: key.commitment))
+        XCTAssertEqual(try proof.syncString("kid"), key.kid)
         XCTAssertThrowsError(try SyncPlatformTransfer.Item("silo-recovery-v1." + saved.text))
         XCTAssertThrowsError(try SyncPlatformTransfer.Item(saved.text + ".suffix"))
         var official = remote
@@ -237,12 +237,12 @@ final class SyncSetupTests: XCTestCase {
     @MainActor
     func testIncompleteRestorationSurvivesRestartAndNeverMovesToALaterJoin() throws {
         var state = try hosted()
-        let person = P256.Signing.PrivateKey()
+        let person = try SyncSigningKey.generate()
         var list = try state.list
         let time = "2026-01-02T03:04:05.000Z"
         let rows: [SyncJSON] = [
-            ["account_id": "a", "added_at": time, "person_key": person.rawRepresentation.syncEncoded,
-             "person_public_key": person.publicKey.x963Representation.syncEncoded],
+            ["account_id": "a", "added_at": time, "person_key": person.seed.syncEncoded,
+             "person_public_key": person.commitment.syncEncoded],
             ["account_id": "b", "added_at": time],
             ["account_id": "c", "added_at": time]
         ]
