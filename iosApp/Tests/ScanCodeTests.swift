@@ -54,10 +54,13 @@ final class ScanCodeTests: XCTestCase {
                        .server(address: "https://media.example.com", appCode: "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o"))
         XCTAssertEqual(SetupInput.scanned("http://192.168.1.20:8090"),
                        .server(address: "http://192.168.1.20:8090", appCode: nil))
+        XCTAssertEqual(SetupInput.scanned("https://Media.Example.com/"),
+                       .server(address: "https://media.example.com", appCode: nil))
         // A stray QR code never fills the field.
         XCTAssertEqual(SetupInput.scanned("WIFI:S:home;T:WPA;P:secret;;"), .notSilo)
         XCTAssertEqual(SetupInput.scanned("https://user:pw@media.example.com"), .notSilo)
         XCTAssertEqual(SetupInput.scanned("https://example.com/menu?table=4"), .notSilo)
+        XCTAssertEqual(SetupInput.scanned("https://example.com/promo"), .notSilo)
         XCTAssertEqual(SetupInput.scanned("media.example.com"), .notSilo)
     }
 
@@ -65,6 +68,8 @@ final class ScanCodeTests: XCTestCase {
         XCTAssertEqual(SetupInput.pasted(scanText),
                        .server(address: "https://media.example.com", appCode: "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o"))
         XCTAssertEqual(SetupInput.pasted("  media.example.com\nsecond line"), .typed("media.example.com"))
+        XCTAssertEqual(SetupInput.pasted("\n  " + scanText + " \n"),
+                       .server(address: "https://media.example.com", appCode: "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o"))
         XCTAssertEqual(SetupInput.pasted(" \n "), .notSilo)
     }
 
@@ -77,5 +82,55 @@ final class ScanCodeTests: XCTestCase {
         XCTAssertFalse(ScanCode.isServerAddress("https://1.2.3"))
         XCTAssertFalse(ScanCode.isServerAddress("https://media.0x1f"))
         XCTAssertFalse(ScanCode.isServerAddress("https://media.example.com:0443"))
+        // One Character, two code units: the writer's regexes refuse these.
+        XCTAssertFalse(ScanCode.isServerAddress("https://b\u{308}.example.com"))
+        XCTAssertFalse(ScanCode.isServerAddress("https://media.example.com/%A\u{20DD}B"))
     }
+}
+
+/// Connecting to the address a setup code named.
+@MainActor
+final class ScannedServerConnectTests: XCTestCase {
+    /// The code names the exact address: no other scheme or port is tried.
+    func testTriesOnlyTheScannedAddress() async {
+        let tried = TriedAddresses()
+        let viewModel = ServerSetupViewModel(
+            checkServer: { url in
+                await tried.add(url)
+                throw URLError(.cannotConnectToHost)
+            },
+            hasSession: { false }
+        )
+        await viewModel.connect(scanned: "https://media.example.com", router: AppRouter())
+        let addresses = await tried.all
+        XCTAssertEqual(addresses, ["https://media.example.com"])
+        XCTAssertNotNil(viewModel.error)
+        XCTAssertNil(viewModel.insecurePrompt)
+    }
+
+    /// Plain HTTP from a scan asks first, as a found server does; declining
+    /// isn't an error.
+    func testPlainHTTPAsksFirst() async throws {
+        let router = AppRouter()
+        let viewModel = ServerSetupViewModel(
+            checkServer: { _ in APIv2SetupStatus(needsSetup: false) },
+            hasSession: { false }
+        )
+        await viewModel.connect(scanned: "http://192.168.1.20:8090", router: router)
+        let prompt = try XCTUnwrap(viewModel.insecurePrompt)
+        XCTAssertNotEqual(router.authState, .needsLogin)
+        XCTAssertEqual(viewModel.host, "http://192.168.1.20:8090")
+
+        viewModel.cancelInsecure(prompt)
+        XCTAssertNil(viewModel.error)
+
+        await viewModel.connect(scanned: "http://192.168.1.20:8090", router: router)
+        await viewModel.confirmInsecure(try XCTUnwrap(viewModel.insecurePrompt), router: router)
+        XCTAssertEqual(router.authState, .needsLogin)
+    }
+}
+
+private actor TriedAddresses {
+    private(set) var all: [String] = []
+    func add(_ url: String) { all.append(url) }
 }

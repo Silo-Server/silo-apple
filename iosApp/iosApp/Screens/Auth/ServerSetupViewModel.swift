@@ -81,12 +81,16 @@ class ServerSetupViewModel {
         self.resolveBareName = resolveBareName
     }
 
-    /// Where a connect started: the address field, or a found server.
+    /// Where a connect started: the address field, a found server, or a
+    /// setup code.
     fileprivate enum Source: Equatable {
         /// `bareName` is a typed machine name whose overlay redirect is
         /// looked up once HTTPS fails, before plain HTTP is offered.
         case typed(bareName: String?)
         case discovered(DiscoveredServer.ID)
+        /// The exact address a scanned or pasted setup code named. Errors
+        /// show on the address field, which holds that address.
+        case scanned
     }
 
     /// Set when every secure address failed and the next one is plain HTTP.
@@ -158,6 +162,18 @@ class ServerSetupViewModel {
         insecurePrompt = nil
         await run(candidates: [server.url], attempted: [], allowInsecure: false,
                   source: .discovered(server.id), router: router)
+    }
+
+    /// Connects to the address a setup code carried, shown in the address
+    /// field. The code names the server's exact address, so no other scheme
+    /// or port is tried, and plain HTTP still asks first: unlike a typed
+    /// `http://`, nobody chose it.
+    func connect(scanned address: String, router: AppRouter) async {
+        guard !isLoading else { return }
+        useRecent(address)
+        insecurePrompt = nil
+        await run(candidates: [address], attempted: [], allowInsecure: false,
+                  source: .scanned, router: router)
     }
 
     /// Fills in a saved server's address. Its URL already names the scheme
@@ -335,7 +351,7 @@ class ServerSetupViewModel {
 
     private func fail(_ failure: FormError, source: Source) {
         switch source {
-        case .typed: error = failure
+        case .typed, .scanned: error = failure
         case .discovered: discoveryError = failure
         }
     }
