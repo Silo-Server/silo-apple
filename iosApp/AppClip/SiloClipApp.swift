@@ -78,8 +78,13 @@ struct ClipSetupView: View {
             ProgressView()
                 .tint(.white)
                 .padding(.top, 24)
-        case .ready(let name):
+        case .ready(let name, let host):
             headline(Text(.appClipReadyTitle(name)), lead: Text(.appClipReadyBody))
+            // The name is the server's own; the address is where Silo will go.
+            Label { Text(verbatim: host) } icon: { Image(systemName: "server.rack") }
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.white.opacity(0.8))
+                .padding(.top, 14)
             getSilo
         case .pending(let host):
             headline(Text(.appClipPendingTitle), lead: Text(.appClipPendingBody(host)))
