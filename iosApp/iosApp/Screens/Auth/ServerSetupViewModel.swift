@@ -38,6 +38,9 @@ class ServerSetupViewModel {
     /// The running connect, kept so `cancelConnect` can stop it.
     @ObservationIgnored private var connectTask: Task<Void, Never>?
     var showsAdvancedOptions: Bool = false
+    /// The address a setup code or paste named, while the field still holds
+    /// it unchanged. Continue then retries exactly that address.
+    @ObservationIgnored private var exactAddress: String?
     var isLoading: Bool = false
     /// A failure for the typed address; the address field shows it.
     private(set) var error: FormError?
@@ -129,6 +132,14 @@ class ServerSetupViewModel {
             error = FormError(AppLanguage.string(.setupErrorEmpty))
             return
         }
+        // Continue on a scanned or pasted address nobody has edited retries
+        // it as that exact address, with the same policy.
+        if let exact = exactAddress, host == exact, selectedScheme == .auto,
+           port.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            await connect(scanned: exact, router: router)
+            return
+        }
+        exactAddress = nil
 
         var candidates: [String]
         do {
@@ -171,6 +182,7 @@ class ServerSetupViewModel {
     func connect(scanned address: String, router: AppRouter) async {
         guard !isLoading else { return }
         useRecent(address)
+        exactAddress = address
         insecurePrompt = nil
         await run(candidates: [address], attempted: [], allowInsecure: false,
                   source: .scanned, router: router)

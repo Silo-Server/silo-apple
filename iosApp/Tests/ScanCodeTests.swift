@@ -71,6 +71,12 @@ final class ScanCodeTests: XCTestCase {
         XCTAssertEqual(SetupInput.pasted("\n  " + scanText + " \n"),
                        .server(address: "https://media.example.com", appCode: "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o"))
         XCTAssertEqual(SetupInput.pasted(" \n "), .notSilo)
+        // A whole address is that exact address, path prefix included.
+        XCTAssertEqual(SetupInput.pasted("https://Media.Example.com/"),
+                       .server(address: "https://media.example.com", appCode: nil))
+        XCTAssertEqual(SetupInput.pasted("http://192.168.1.20:8090/silo/"),
+                       .server(address: "http://192.168.1.20:8090/silo", appCode: nil))
+        XCTAssertEqual(SetupInput.pasted("https://media.example.com/?q=1"), .typed("https://media.example.com/?q=1"))
     }
 
     func testServerAddressSpellings() {
@@ -106,6 +112,29 @@ final class ScannedServerConnectTests: XCTestCase {
         XCTAssertEqual(addresses, ["https://media.example.com"])
         XCTAssertNotNil(viewModel.error)
         XCTAssertNil(viewModel.insecurePrompt)
+    }
+
+    /// Continue on the unchanged scanned address retries only that address.
+    func testContinueRetriesTheExactAddress() async {
+        let tried = TriedAddresses()
+        let viewModel = ServerSetupViewModel(
+            checkServer: { url in
+                await tried.add(url)
+                throw URLError(.cannotConnectToHost)
+            },
+            hasSession: { false }
+        )
+        await viewModel.connect(scanned: "https://media.example.com", router: AppRouter())
+        await viewModel.connect(router: AppRouter())
+        let addresses = await tried.all
+        XCTAssertEqual(addresses, ["https://media.example.com", "https://media.example.com"])
+
+        XCTAssertNil(viewModel.insecurePrompt)
+
+        // Once edited, it is typed input again, with the usual HTTP fallback.
+        viewModel.host = "media.example.com"
+        await viewModel.connect(router: AppRouter())
+        XCTAssertNotNil(viewModel.insecurePrompt)
     }
 
     /// Plain HTTP from a scan asks first, as a found server does; declining

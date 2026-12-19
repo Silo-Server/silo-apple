@@ -24,8 +24,9 @@ enum SetupInput: Equatable {
         return .notSilo
     }
 
-    /// A paste: a scan code gives its address; any other text goes into the
-    /// address field as if typed, so the usual checks and errors apply.
+    /// A paste: a scan code, or a whole `http(s)://` server address, is
+    /// that exact address. Any other text goes into the address field as if
+    /// typed, so the usual checks and errors apply.
     static func pasted(_ text: String) -> SetupInput {
         // A paste is one address; only its first line counts, without the
         // white space around it (Live Text and notes add both).
@@ -35,7 +36,29 @@ enum SetupInput: Equatable {
         if case .success(let code) = ScanCode.parse(firstLine) {
             return .server(address: code.serverAddress, appCode: code.appCode)
         }
+        if let address = serverAddress(firstLine) {
+            return .server(address: address, appCode: nil)
+        }
         return firstLine.isEmpty ? .notSilo : .typed(firstLine)
+    }
+
+    /// An `http(s)` URL with a host, an optional port and an optional path
+    /// prefix (a server behind a reverse proxy), and nothing else.
+    private static func serverAddress(_ text: String) -> String? {
+        guard let components = URLComponents(string: text),
+              let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = components.host?.lowercased(), !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil
+        else { return nil }
+        var address = URLComponents()
+        address.scheme = scheme
+        address.host = host
+        address.port = components.port
+        var path = components.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        address.percentEncodedPath = path
+        return address.string
     }
 
     /// The origin an `http(s)` URL names when it is nothing more: a host and
@@ -71,6 +94,7 @@ struct SetupCodeScannerSheet: View {
     /// The camera could not start scanning (in use elsewhere, say).
     @State private var startFailed = false
     @State private var cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
+    @Environment(\.scenePhase) private var scenePhase
 
     /// Whether this device can scan at all. Simulators can't.
     @MainActor static var isAvailable: Bool {
@@ -90,6 +114,10 @@ struct SetupCodeScannerSheet: View {
                         Button(.commonCancel) { dismiss() }
                     }
                 }
+        }
+        // Back from Settings with camera access turned on.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { cameraAccess = AVCaptureDevice.authorizationStatus(for: .video) }
         }
         .task {
             #if DEBUG
@@ -182,6 +210,7 @@ private struct QRScannerView: UIViewControllerRepresentable {
     /// earlier can fail.
     func updateUIViewController(_ controller: DataScannerViewController, context: Context) {
         context.coordinator.onPayload = onPayload
+        context.coordinator.onFailure = onStartFailure
         guard !controller.isScanning, !context.coordinator.startAttempted else { return }
         context.coordinator.startAttempted = true
         let failed = onStartFailure
@@ -194,16 +223,25 @@ private struct QRScannerView: UIViewControllerRepresentable {
         controller.stopScanning()
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(onPayload: onPayload) }
+    func makeCoordinator() -> Coordinator { Coordinator(onPayload: onPayload, onFailure: onStartFailure) }
 
     @MainActor
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         var onPayload: (String) -> Void
+        /// Scanning couldn't start, or stopped (the camera was taken away).
+        var onFailure: () -> Void
         var startAttempted = false
         /// The last payload handed over, so a code held in view reports once.
         private var lastPayload: String?
 
-        init(onPayload: @escaping (String) -> Void) { self.onPayload = onPayload }
+        init(onPayload: @escaping (String) -> Void, onFailure: @escaping () -> Void) {
+            self.onPayload = onPayload
+            self.onFailure = onFailure
+        }
+
+        func dataScanner(_ dataScanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+            onFailure()
+        }
 
         func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
             for item in addedItems {
