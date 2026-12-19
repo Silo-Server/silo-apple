@@ -332,6 +332,19 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertFalse(model.owesBufferingLearnedLimitClear)
     }
 
+    /// Both a gateway reload and a replan use the same completion gate.
+    /// A previous load unwinding here must leave Restore queued on its successor.
+    @MainActor
+    func testLateReplacementCompletionLeavesTheCurrentReplanBusy() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        _ = try playDirectPlan(on: model)
+        model.issueBufferingReplan(.init(qualityPreference: "auto", bandwidthEstimateKbps: 5_600))
+        XCTAssertFalse(model.finishProtocolV3Replacement(generation: 0))
+        model.issueBufferingReplan(.init(qualityPreference: "auto", learnedLimit: PlaybackProtocolV3.LearnedLimit.clear))
+        XCTAssertTrue(model.owesBufferingLearnedLimitClear)
+    }
+
     /// A viewer's switch would normally show its own failure if the bridge
     /// supplied no plan. A Direct stop supersedes that switch.
     @MainActor

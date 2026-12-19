@@ -259,6 +259,56 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertTrue(h.stub.requests.isEmpty)
     }
 
+    func testCancelledStartRetiresTheRouteAndSessionReturnedAfterTeardown() async throws {
+        let h = try await makeHarness()
+        let stopped = expectation(description: "The late session is stopped")
+        let handler = StubURLProtocol.Handler()
+        handler.route(StubURLProtocol.any) { _ in
+            stopped.fulfill()
+            return .json(#"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#, status: 200)
+        }
+        let api = APIv2Client(http: HTTPClient(session: handler.makeSession(), tokenStore: h.tokens),
+                              tokenStore: h.tokens, isUpdateRequired: { false })
+        let bridge = PlaybackSessionBridge()
+        let issuingAuthority = authority(h)
+        let allocated = session
+        let route = PlaybackPlanRoute(id: UUID(), planID: "opened", usesGateway: true,
+                                      mediaTransport: .direct, requiresHTTP11: false)
+        let closed = expectation(description: "The late gateway route is closed")
+        let start = Task {
+            // Teardown cannot stop a session that has not yet been adopted.
+            withUnsafeCurrentTask { $0?.cancel() }
+            await bridge.stopSession(position: 0, isPaused: true)
+            try await bridge.checkStartCancellation(allocated, route: route, authority: issuingAuthority, api: api) {
+                XCTAssertFalse(Task.isCancelled)
+                XCTAssertEqual($0, route)
+                closed.fulfill()
+            }
+        }
+        do {
+            try await start.value
+            XCTFail("A cancelled start must not hand the route to the player")
+        } catch is CancellationError {}
+        await fulfillment(of: [closed, stopped], timeout: 2)
+        let request = try XCTUnwrap(handler.requests.single)
+        XCTAssertEqual(request.method, "DELETE")
+        XCTAssertEqual(request.path, "/api/v2/playback/\(allocated)")
+        XCTAssertEqual(request.headers["x-profile-id"], "profile-one")
+        let sent = try body(request)
+        XCTAssertEqual(sent["installation_id"] as? String, installation)
+        XCTAssertEqual(Set(sent.keys), ["installation_id", "stop_id"])
+    }
+
+    func testLiveStartKeepsItsRouteAndSessionForAdoption() async throws {
+        let h = try await makeHarness()
+        let route = PlaybackPlanRoute(id: UUID(), planID: "current", usesGateway: true,
+                                      mediaTransport: .direct, requiresHTTP11: false)
+        try await PlaybackSessionBridge().checkStartCancellation(session, route: route, authority: authority(h), api: h.api) { _ in
+            XCTFail("The current route must be left open")
+        }
+        XCTAssertTrue(h.stub.requests.isEmpty)
+    }
+
     func testAReplanNamesItsTransportOnlyWhenItHasOne() async throws {
         func replan(_ transport: String?) -> PlaybackV3ReplanRequest {
             let snapshot = ApplePlaybackV3Capabilities.snapshot()

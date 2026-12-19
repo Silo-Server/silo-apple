@@ -1266,6 +1266,25 @@ class PlayerViewModel {
     /// reload whose only change is a refreshed bearer. Reusing this gate keeps
     /// credential recovery from racing route replans, seeks, or track changes.
     private var protocolV3ReplanTask: Task<Void, Never>?
+
+    /// A fresh load can cancel a replacement and start another before the
+    /// first one unwinds. Only the current owner may release or drain the queue.
+    func finishProtocolV3Replacement(generation: UInt64) -> Bool {
+        guard generation == streamLoadGeneration, protocolV3ReplanTask != nil else { return false }
+        protocolV3ReplanTask = nil
+        protocolV3ReplanIsReport = false
+        protocolV3LocalPickDuringReport = false
+        return true
+    }
+
+    private func cancelProtocolV3Replacement() {
+        protocolV3ReplanTask?.cancel()
+        protocolV3ReplanTask = nil
+        protocolV3ReplanIsReport = false
+        protocolV3LocalPickDuringReport = false
+        protocolV3FailureDuringReport = nil
+    }
+
     /// The replan in flight only reports a subtitle switch the player
     /// already made on the running stream (`keepsPlaying`).
     private var protocolV3ReplanIsReport = false
@@ -2895,14 +2914,12 @@ class PlayerViewModel {
         }
 
         protocolV3ReplanTask = Task { @MainActor [weak self] in
-            guard let self, !self.isDisposed else { return }
+            guard let self, !self.isDisposed, recoveryGeneration == self.streamLoadGeneration else { return }
             var shouldFallbackToReplan = true
             defer {
-                self.protocolV3ReplanTask = nil
-                self.syncBufferingQualitySignals()
-                defer { self.publishWatchPartySnapshot() }
-                if !self.isDisposed,
-                   recoveryGeneration == self.streamLoadGeneration {
+                if self.finishProtocolV3Replacement(generation: recoveryGeneration), !self.isDisposed {
+                    self.syncBufferingQualitySignals()
+                    defer { self.publishWatchPartySnapshot() }
                     if shouldFallbackToReplan {
                         if !self.attemptProtocolV3Replan(
                             position: resumePosition,
@@ -3444,7 +3461,7 @@ class PlayerViewModel {
         let qualityChange = viewerQualityChange ? sendViewerQualityChange() : nil
         protocolV3ReplanIsReport = keepsPlaying
         protocolV3ReplanTask = Task { @MainActor [weak self] in
-            guard let self, !self.isDisposed else { return }
+            guard let self, !self.isDisposed, currentStreamLoadGeneration == self.streamLoadGeneration else { return }
             let priorActivePlaybackSessionId = self.activePlaybackSessionId
             let priorAetherLoadEpoch = self.activeAetherLoadEpoch
             let priorWatchDetail = self.currentWatchDetail
@@ -3528,13 +3545,11 @@ class PlayerViewModel {
             // The plan a rollback restored is a Direct plan whose gateway
             // open ended when the abandoned plan was opened.
             var restoredDirectPlanEnded = false
-            defer {
+            @MainActor func finishReplan() {
+                guard self.finishProtocolV3Replacement(generation: currentStreamLoadGeneration) else { return }
                 if let subtitlePick, !refusedSubtitlePick {
                     self.settleSubtitlePick(subtitlePick, adopted: adoptedPlan)
                 }
-                self.protocolV3ReplanTask = nil
-                self.protocolV3ReplanIsReport = false
-                self.protocolV3LocalPickDuringReport = false
                 if keepsCurrentPlan {
                     // Undo what the request set up: the old load still plays.
                     self.isLoading = self.currentPhaseIsLoading()
@@ -3614,6 +3629,7 @@ class PlayerViewModel {
                     self.reapplyDeferredAutoSubtitlePolicyIfNeeded()
                 }
             }
+            defer { finishReplan() }
             do {
                 guard let prepared = try await self.sessionBridge.replanProtocolV3(
                     watchDetail: watchDetail,
@@ -6921,8 +6937,7 @@ class PlayerViewModel {
         progressTask?.cancel()
         progressTask = nil
         freshLoadTask?.cancel()
-        protocolV3ReplanTask?.cancel()
-        protocolV3ReplanTask = nil
+        cancelProtocolV3Replacement()
         freshLoadGeneration &+= 1
         let currentFreshLoadGeneration = freshLoadGeneration
         freshLoadBeganAt = .now
@@ -7123,12 +7138,14 @@ class PlayerViewModel {
                             ? nil : Self.autoplayStartSessionTimeout
                     )
                 }
+                // The bridge may already have staged a session when the
+                // cancelled start returns. Retain it for the rollback below.
+                if prepared.protocolV3 != nil {
+                    uncommittedPrepared = prepared
+                }
                 try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
                 guard currentFreshLoadGeneration == self.freshLoadGeneration else {
                     throw CancellationError()
-                }
-                if prepared.protocolV3 != nil {
-                    uncommittedPrepared = prepared
                 }
                 // A reconnect's new session ends the reconnect; it plays only
                 // if the viewer was playing when the connection dropped.
@@ -7447,7 +7464,11 @@ class PlayerViewModel {
         defer { timeoutTask.cancel() }
 
         do {
-            return try await startTask.value
+            return try await withTaskCancellationHandler {
+                try await startTask.value
+            } onCancel: {
+                startTask.cancel()
+            }
         } catch is CancellationError {
             if Task.isCancelled {
                 throw CancellationError()
@@ -10619,8 +10640,7 @@ class PlayerViewModel {
         freshLoadTask?.cancel()
         freshLoadOwnsFailureHandling = false
         streamLoadGeneration &+= 1
-        protocolV3ReplanTask?.cancel()
-        protocolV3ReplanTask = nil
+        cancelProtocolV3Replacement()
         seekReplanTask?.cancel()
         seekReplanTask = nil
         networkQuality?.stop()
@@ -10768,7 +10788,7 @@ class PlayerViewModel {
             freshLoadTask?.cancel()
             markerReconcileTask?.cancel()
             streamLoadGeneration &+= 1
-            protocolV3ReplanTask?.cancel()
+            cancelProtocolV3Replacement()
             seekReplanTask?.cancel()
             staleSessionRecoveryTask?.cancel()
             disposeAetherPlayback()
@@ -11225,6 +11245,9 @@ class PlayerViewModel {
             deferredDirectPlanAction = nil
             // Whatever is loading for the plan stops with it.
             streamLoadGeneration &+= 1
+            cancelProtocolV3Replacement()
+            isQualitySwitching = false
+            settleViewerQualityChange(pendingViewerQualityChange, adopted: false)
             progressTask?.cancel()
             // A party's room says why this member stopped, as it does for a
             // stop at the start, and sees that it no longer plays.

@@ -1331,6 +1331,9 @@ actor PlaybackSessionBridge {
             // new attempt, and the viewer is shown no error for it.
             staged = try await stage(mediaTransport)
         }
+        // There is another actor handoff after the plan was staged. Do not
+        // yield between this last ownership check and adoption.
+        try checkStartCancellation(staged.sessionId, route: staged.route, authority: staged.authority)
         return adoptProtocolV3Start(staged, watchDetail: watchDetail)
     }
 
@@ -1414,6 +1417,20 @@ actor PlaybackSessionBridge {
     private func forgetRoute(_ route: PlaybackPlanRoute?, unless kept: PlaybackPlanRoute? = nil) {
         guard let route, route != kept else { return }
         Task { await DirectConnections.shared.closePlan(route) }
+    }
+
+    /// The shield hands the POST result to the start before Direct opens
+    /// the plan. Until adoption, stopSession cannot see either resource.
+    /// Both cleanups must outlive cancellation of the start itself.
+    func checkStartCancellation(
+        _ allocated: String, route: PlaybackPlanRoute?, authority: PlaybackV2SessionAuthority,
+        api: APIv2Client = SiloAPI.shared.apiV2Client,
+        close: @escaping @Sendable (PlaybackPlanRoute) async -> Void = { await DirectConnections.shared.closePlan($0) }
+    ) throws {
+        guard Task.isCancelled else { return }
+        if let route { Task { await close(route) } }
+        stopStaleSession(allocated, authority: authority, reason: "cancelled_start", api: api)
+        throw CancellationError()
     }
 
     /// The session a start/replan decision allocated, if any. A terminal
@@ -1564,6 +1581,7 @@ actor PlaybackSessionBridge {
                 displayMessage: AppLanguage.string(.playerErrorIncompatiblePlan)
             )
         case .playable(let serverPlan, let resolvedSessionId):
+            try checkStartCancellation(resolvedSessionId, route: nil, authority: authority)
             if fixedSource, serverPlan.effectiveMediaFileId != selectedVersion.fileId {
                 await retireAbandonedSession(resolvedSessionId, reason: "room_source_changed", authority: authority)
                 throw Self.fixedSourceFailure()
@@ -1590,12 +1608,14 @@ actor PlaybackSessionBridge {
             do {
                 (plan, route) = try await Self.openPlan(serverPlan, raw: response.rawPlaybackPlan, owner: authority.owner)
             } catch {
+                try checkStartCancellation(resolvedSessionId, route: nil, authority: authority)
                 await retireAbandonedSession(
                     resolvedSessionId,
                     reason: error is CancellationError ? "cancelled_start" : "direct_plan_not_runnable",
                     authority: authority)
                 throw error
             }
+            try checkStartCancellation(resolvedSessionId, route: route, authority: authority)
             do {
                 try ApplePlaybackV3PlanAdapter.validate(plan)
             } catch {
