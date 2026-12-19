@@ -400,19 +400,15 @@ struct MediaCard: View {
                 .episodeSpoilerBlur(hidesEpisodeStill)
                 .frame(width: cardWidth, height: cardHeight)
 
-            // Server / user-customized overlays (resolution, HDR, ratings, …)
-            // sit under the progress bar, and leave the top-right corner to
-            // the watch status below.
-            if let overlayData, overlayStore.enabled {
-                CardOverlays(
-                    data: overlayData,
-                    prefs: overlayStore.prefs,
-                    variant: .poster,
-                    images: overlayStore.images,
-                    hasProgressBar: (progress ?? 0) > 0
-                )
-                .frame(width: cardWidth, height: cardHeight)
-            }
+            CardOverlays(
+                data: overlayStore.enabled ? overlayData : nil,
+                played: isPlayed,
+                episodesLeft: personalState.episodesLeft(userState),
+                prefs: overlayStore.prefs,
+                images: overlayStore.images,
+                hasProgressBar: (progress ?? 0) > 0
+            )
+            .frame(width: cardWidth, height: cardHeight)
 
             if let boxSet {
                 BoxSetCardBadges(boxSet: boxSet)
@@ -422,13 +418,6 @@ struct MediaCard: View {
             if let progress, progress > 0 {
                 ProgressBar(value: progress, belowCornerLabel: boxSet != nil)
             }
-
-            // Shown whether or not badges are on.
-            CardWatchStatus(
-                played: isPlayed,
-                episodesLeft: personalState.episodesLeft(userState),
-                cardWidth: cardWidth
-            )
 
             #if !os(tvOS)
             DownloadedBadgeOverlay(contentId: contentId, padding: 6, clearsProgressBar: (progress ?? 0) > 0)

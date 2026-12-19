@@ -273,32 +273,21 @@ struct EpisodeThumbCard: View {
             .allowsHitTesting(false)
             #endif
 
-            // Server / user-customized overlay badges. `wide` variant
-            // gives the bottom corners enough headroom for the progress bar.
-            if overlayStore.enabled {
-                CardOverlays(
-                    data: resolvedOverlayData,
-                    prefs: overlayStore.prefs,
-                    variant: .wide,
-                    images: overlayStore.images
-                )
-                .frame(width: cardWidth, height: cardHeight)
-                .clipShape(shape)
-            }
+            CardOverlays(
+                data: overlayStore.enabled ? resolvedOverlayData : nil,
+                played: isPlayed,
+                prefs: overlayStore.prefs,
+                variant: .wide,
+                images: overlayStore.images
+            )
+            .frame(width: cardWidth, height: cardHeight)
+            .clipShape(shape)
 
             // Progress bar (resume)
             if let p = barProgress, p > 0 {
                 ProgressBar(value: p)
                     .frame(width: cardWidth, height: cardHeight)
             }
-
-            // Unified emerald watched check across all poster and still cards.
-            CardWatchStatus(
-                played: isPlayed,
-                episodesLeft: nil,
-                cardWidth: cardWidth,
-                variant: .wide
-            )
 
             #if !os(tvOS)
             DownloadedBadgeOverlay(contentId: item.contentId, padding: 6, clearsProgressBar: (barProgress ?? 0) > 0)

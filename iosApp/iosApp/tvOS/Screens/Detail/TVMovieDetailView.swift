@@ -43,9 +43,7 @@ struct TVMovieDetailView: View {
     let onNavigateToItem: (String) -> Void
     /// On-view description translation status, drawn inside the synopsis.
     var synopsisStatus: DescriptionTranslationStatus? = nil
-    /// Translate Description in the More menu; nil hides it. A More-menu
-    /// item keeps the action reachable without adding a focus stop to the
-    /// hero, whose synopsis is deliberately not focusable.
+    /// Translate Description in the More menu; nil hides it.
     var onTranslateDescription: (() -> Void)? = nil
     /// The viewer's rating, 1...10, nil when unrated.
     var userRating: Int? = nil
@@ -81,6 +79,14 @@ struct TVMovieDetailView: View {
                         overlayData: OverlayData.from(detail),
                         overview: detail.overview,
                         synopsisStatus: synopsisStatus,
+                        descriptionReader: {
+                            TVDescriptionView(
+                                detail: detail,
+                                status: synopsisStatus,
+                                runtime: SelectedMediaRuntime.minutes(detail: detail, selectedVersion: currentVersion)
+                            )
+                        },
+                        isRatingEditing: isRatingEditing,
                         factsLine: DetailHeroMetadata.movieFactsLine(from: detail, version: currentVersion),
                         ratings: detail.displayRatings,
                         personalRating: TVHeroPersonalRating(score: userRating, isSeries: false),

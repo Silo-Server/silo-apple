@@ -87,6 +87,8 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     let overview: String?
     /// On-view translation status drawn inside the synopsis block.
     var synopsisStatus: DescriptionTranslationStatus? = nil
+    var descriptionReader: (() -> TVDescriptionView)? = nil
+    var isRatingEditing = false
     /// Inline facts row shown above the action buttons. Mixes plain text
     /// (year / runtime / maturity) and outlined quality chips
     /// (4K / HDR / ATMOS / CC).
@@ -130,9 +132,8 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// This keeps the selector and season tabs from moving when summaries have
     /// different lengths.
     var synopsisReservedHeight: CGFloat = 0
-    /// A row drawn as the synopsis block's last line, in place of its third
-    /// line of text, so it moves nothing below it: a multi-episode video's
-    /// episode tabs.
+    /// The episode tabs take one line above the overview. This keeps the
+    /// description directly above the actions, including for a shared file.
     var synopsisAccessory: AnyView? = nil
     /// Keeps the playback summary on one baseline whether the Show credit is
     /// present or the focused episode has no credit of its own.
@@ -356,7 +357,6 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
         if synopsisReservedHeight > 0 {
             synopsisContent
                 .frame(height: synopsisReservedHeight, alignment: .topLeading)
-                .clipped()
         } else {
             synopsisContent
         }
@@ -364,16 +364,18 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
 
     @ViewBuilder
     private var synopsisContent: some View {
-        if let synopsisAccessory {
-            VStack(alignment: .leading, spacing: 8) {
-                if let overview, !overview.isEmpty {
-                    TVHeroSynopsis(overview: overview, status: synopsisStatus, maxLines: 2)
-                }
-                synopsisAccessory
+        VStack(alignment: .leading, spacing: 8) {
+            synopsisAccessory
+            if let overview, !overview.isEmpty {
+                TVHeroSynopsis(
+                    overview: overview,
+                    status: synopsisStatus,
+                    maxLines: synopsisAccessory == nil ? 3 : 2,
+                    reader: descriptionReader
+                )
             }
-        } else if let overview, !overview.isEmpty {
-            TVHeroSynopsis(overview: overview, status: synopsisStatus)
         }
+        .disabled(isRatingEditing)
     }
 
     @ViewBuilder

@@ -858,6 +858,7 @@ private struct EpisodeCardLabel: View {
 
     @Environment(\.isFocused) private var isFocused
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: TVEpisodeCardCaptionMetrics.gap) {
@@ -957,15 +958,18 @@ private struct EpisodeCardLabel: View {
             if isPlayed {
                 Color.black.opacity(0.35)
                     .frame(width: cardWidth, height: stillHeight)
-
-                VStack {
-                    HStack {
-                        Spacer()
-                        watchedBadge.padding(12)
+                    .overlay(alignment: .topTrailing) {
+                        CardWatchStatus(
+                            played: true,
+                            episodesLeft: nil,
+                            metrics: WatchStatusMetrics(
+                                artwork: CGSize(width: cardWidth, height: stillHeight),
+                                variant: .wide,
+                                dynamicTypeSize: dynamicTypeSize
+                            )
+                        )
                     }
-                    Spacer()
-                }
-                .frame(width: cardWidth, height: stillHeight)
+                    .environment(\.layoutDirection, .leftToRight)
             }
 
             if let progress = progressFraction {
@@ -989,18 +993,6 @@ private struct EpisodeCardLabel: View {
             isFocused: isFocused,
             reduceMotion: reduceMotion
         )
-    }
-
-    private var watchedBadge: some View {
-        ZStack {
-            Circle()
-                .fill(Color.white)
-                .frame(width: 40, height: 40)
-                .shadow(color: .black.opacity(0.3), radius: 3)
-            Image(systemName: "checkmark")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundColor(.black)
-        }
     }
 
     private var progressFraction: Double? {

@@ -205,6 +205,10 @@ struct APIv2Profile: Decodable, Hashable, Sendable {
     let isChild: Bool
     let isPrimary: Bool
     let maxContentRating: String?
+    let maxAdvisoryAge: Int?
+    let requireAdvisoryAge: Bool?
+    let maxPlaybackQuality: String?
+    let libraryRestrictionsEnabled: Bool?
     let preferredMetadataLanguage: String
     let subtitleLanguage: String
     let subtitleMode: String
@@ -228,6 +232,9 @@ struct APIv2ProfileCollection: Decodable {
     /// that predates the per-profile requests switch.
     let requestsAllowedSupported: Bool?
     let farmAvatarsSupported: Bool?
+    let avatarUploadEnabled: Bool?
+    let maxAdvisoryAgeSupported: Bool?
+    let requireAdvisoryAgeSupported: Bool?
     /// How many profiles the account may have. Absent on a remote-playback
     /// handoff session, when the server could not read the limit, and on a
     /// server that predates it.
@@ -250,12 +257,15 @@ enum APIv2Patch<Value: Encodable & Sendable>: Sendable {
 /// Only the `APIv2Patch` members accept `null` (which clears them); the server
 /// answers 422 `invalid_type` for `null` on any other member, so those are
 /// plain optionals that cannot encode `null` at all.
-struct APIv2ProfilePatch: Encodable, Sendable {
+struct APIv2ProfilePatch: Encodable, Sendable, Equatable {
     var name: String?
     var avatar: APIv2Patch<String> = .unchanged
     var pin: APIv2Patch<String> = .unchanged
     var isChild: Bool?
     var maxContentRating: APIv2Patch<String> = .unchanged
+    var maxAdvisoryAge: APIv2Patch<Int> = .unchanged
+    var requireAdvisoryAge: Bool?
+    var requestsAllowed: Bool?
     var qualityPreference: APIv2QualityPreference?
     var language: APIv2Patch<String> = .unchanged
     var preferredMetadataLanguage: APIv2Patch<String> = .unchanged
@@ -280,6 +290,9 @@ struct APIv2ProfilePatch: Encodable, Sendable {
         case pin
         case isChild = "is_child"
         case maxContentRating = "max_content_rating"
+        case maxAdvisoryAge = "max_advisory_age"
+        case requireAdvisoryAge = "require_advisory_age"
+        case requestsAllowed = "requests_allowed"
         case qualityPreference = "quality_preference"
         case language
         case preferredMetadataLanguage = "preferred_metadata_language"
@@ -302,6 +315,9 @@ struct APIv2ProfilePatch: Encodable, Sendable {
         try container.encodePatch(pin, forKey: .pin)
         try container.encodeIfPresent(isChild, forKey: .isChild)
         try container.encodePatch(maxContentRating, forKey: .maxContentRating)
+        try container.encodePatch(maxAdvisoryAge, forKey: .maxAdvisoryAge)
+        try container.encodeIfPresent(requireAdvisoryAge, forKey: .requireAdvisoryAge)
+        try container.encodeIfPresent(requestsAllowed, forKey: .requestsAllowed)
         try container.encodeIfPresent(qualityPreference, forKey: .qualityPreference)
         try container.encodePatch(language, forKey: .language)
         try container.encodePatch(preferredMetadataLanguage, forKey: .preferredMetadataLanguage)
