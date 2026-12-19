@@ -104,6 +104,8 @@ extension ItemDetail {
         self.seriesBackdropThumbhash = value.seriesBackdropThumbhash
         self.seasonPosterUrl = value.seasonPosterUrl
         self.seasonPosterThumbhash = value.seasonPosterThumbhash
+        self.playContentId = value.playContentId
+        self.playSeasonNumber = try value.playSeasonNumber.map(catalogLegacyInt)
     }
 }
 
@@ -133,6 +135,7 @@ extension PlaybackVariantPart {
 extension Season {
     init(catalog value: APIv2CatalogRead.Season) throws {
         self.contentId = value.contentId
+        self.playContentId = value.playContentId
         self.seasonNumber = try catalogLegacyInt(value.seasonNumber)
         self.isSpecials = value.isSpecials
         self.title = value.title

@@ -41,6 +41,9 @@ struct TVItemDetailView: View {
     /// after the player closes, including when the row holds focus.
     @State private var seriesEpisodeSelectionRequest = 0
     @State private var isPageVisible = false
+    /// Set when the item-detail cache family is invalidated while hidden
+    /// (for example after toggling `ui.next_up_rewatch` in Home Options).
+    @State private var needsRefreshOnAppear = false
     /// Set when this page starts playback, so it only acts on its own return.
     @State private var awaitsPlaybackReturn = false
     /// A Resume/Play press's in-flight watch-state read. A second press
@@ -110,6 +113,14 @@ struct TVItemDetailView: View {
             Self.focusLogger.debug("itemDetail.appear contentId=\(contentId, privacy: .public) pathDepth=\(router.path.count, privacy: .public)")
             allowRemoteTrailers = TVTrailerLaunch.canDisplayRemoteCards()
             seedSubtitleOverrideIfNeeded()
+            if needsRefreshOnAppear, hasStartedDetailLoad {
+                needsRefreshOnAppear = false
+                Task {
+                    viewModel.initialResumeSeasonNumber = nil
+                    await viewModel.loadDetail(contentId: contentId, coalescesMetadataRequests: false)
+                    seedSubtitleOverrideIfNeeded()
+                }
+            }
             // Returning from the player (or an extra) resumes a poll that
             // `onDisappear` cancelled — without re-POSTing, since the server
             // already spent the item's weekly slot. Precedent:
@@ -166,6 +177,8 @@ struct TVItemDetailView: View {
                 viewModel.selection.editionId = nil
                 viewModel.nextUpSelection.editionId = nil
             }
+            let invalidatedWhileHidden = needsRefreshOnAppear
+            needsRefreshOnAppear = false
             if let seasonNumber = entryContext?.seasonNumber {
                 viewModel.prepareInitialSeriesSeason(
                     seasonNumber, seriesId: contentId
@@ -174,11 +187,18 @@ struct TVItemDetailView: View {
                 if isReturning, let playback = takePlaybackReturn() {
                     await applySeriesPlaybackReturn(playback)
                 }
-                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
-                    ?? viewModel.initialResumeSeasonNumber
+                if invalidatedWhileHidden {
+                    viewModel.initialResumeSeasonNumber = nil
+                } else {
+                    viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
+                        ?? viewModel.initialResumeSeasonNumber
+                }
             }
             hasStartedDetailLoad = true
-            await viewModel.loadDetail(contentId: contentId)
+            await viewModel.loadDetail(
+                contentId: contentId,
+                coalescesMetadataRequests: !invalidatedWhileHidden
+            )
             seedSubtitleOverrideIfNeeded()
         }
         .onReceive(NotificationCenter.default.publisher(for: .seriesPlaybackDidReturn)) { _ in
@@ -190,6 +210,18 @@ struct TVItemDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .collectionItemsDidChange)) { _ in
             guard hasStartedDetailLoad else { return }
             viewModel.reloadItemCollections()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .responseCacheItemFamilyDropped)) { _ in
+            guard hasStartedDetailLoad else { return }
+            if isPageVisible {
+                Task {
+                    viewModel.initialResumeSeasonNumber = nil
+                    await viewModel.loadDetail(contentId: contentId, coalescesMetadataRequests: false)
+                    seedSubtitleOverrideIfNeeded()
+                }
+            } else {
+                needsRefreshOnAppear = true
+            }
         }
     }
 
@@ -724,7 +756,10 @@ struct TVItemDetailView: View {
            let active = viewModel.seriesEpisodeWindow.episodes.row(for: activeSeriesEpisodeContentId) {
             return active
         }
-        return viewModel.episodes.preferredResumeEpisode()
+        return viewModel.episodes.preferredResumeEpisode(
+            preferring: detail.playContentId,
+            seasonPlayContentId: viewModel.selectedSeason?.playContentId
+        )
     }
 
     private func seriesNextUpEpisodeContentId(for detail: ItemDetail) -> String? {

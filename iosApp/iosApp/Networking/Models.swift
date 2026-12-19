@@ -875,6 +875,12 @@ struct ItemDetail: Codable {
     /// edits. `var` with a default for the same memberwise-initializer reason
     /// as `videos`.
     var userRating: Int? = nil
+    /// Server-resolved primary play target for a series or season
+    /// (`play_content_id` / `play_season_number`), honoring watch history and
+    /// profile settings such as `ui.next_up_rewatch`. Absent on older servers
+    /// or when the item plays itself.
+    var playContentId: String? = nil
+    var playSeasonNumber: Int? = nil
 }
 
 extension ItemDetail {
@@ -1070,6 +1076,7 @@ struct Person: Identifiable, Hashable {
 
 struct Season: Codable, Identifiable, Hashable {
     let contentId: String
+    var playContentId: String? = nil
     let seasonNumber: Int
     let isSpecials: Bool?
     let title: String?
@@ -1086,6 +1093,7 @@ struct Season: Codable, Identifiable, Hashable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         contentId = try c.decode(String.self, forKey: .contentId)
+        playContentId = try c.decodeIfPresent(String.self, forKey: .playContentId)
         seasonNumber = try c.decode(Int.self, forKey: .seasonNumber)
         isSpecials = try c.decodeIfPresent(Bool.self, forKey: .isSpecials)
         title = try c.decodeIfPresent(String.self, forKey: .title)
@@ -1148,10 +1156,20 @@ extension Array where Element == Season {
 }
 
 extension Array where Element == EpisodeListItem {
-    /// The episode a viewer resumes with: the one in progress, then the first
-    /// unwatched, then the first.
-    func preferredResumeEpisode() -> EpisodeListItem? {
-        first { $0.userData?.isInProgress == true }
+    /// The episode a viewer resumes with: the server-chosen `playContentId`
+    /// (or the selected season's `seasonPlayContentId`) when present in this
+    /// list, else the one in progress, then the first unwatched, then the first.
+    func preferredResumeEpisode(
+        preferring playContentId: String? = nil,
+        seasonPlayContentId: String? = nil
+    ) -> EpisodeListItem? {
+        if let playContentId, let preferred = row(for: playContentId) {
+            return preferred
+        }
+        if let seasonPlayContentId, let preferred = row(for: seasonPlayContentId) {
+            return preferred
+        }
+        return first { $0.userData?.isInProgress == true }
             ?? first { !($0.userData?.played ?? false) }
             ?? first
     }

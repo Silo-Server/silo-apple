@@ -48,6 +48,8 @@ enum APIv2CatalogRead {
         let overlaySummary: CatalogItemOverlay?
         let overview: String?
         let pendingTranslationLanguage: String?
+        let playContentId: String?
+        let playSeasonNumber: Int64?
         let playbackVariants: [PlaybackVariant]?
         let posterThumbhash: String?
         @ArtworkURL var posterUrl: String?
@@ -97,6 +99,7 @@ enum APIv2CatalogRead {
     struct Season: Decodable {
         let airDate: String?
         let contentId: String
+        let playContentId: String?
         let episodeCount: Int64
         let isSpecials: Bool?
         let machineTranslatedFields: [String]?

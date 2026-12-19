@@ -75,6 +75,10 @@ extension SettingKey {
             return Self.nextUpEnabledRevision
         case .uiCardUnstartedEpisodeCounts:
             return 34
+        case .uiCustomCardOverlays:
+            return 38
+        case .uiNextUpRewatch:
+            return 39
         case .catalogMetadataLanguage, .downloadsDefaultQuality, .downloadsKeepWatched,
              .downloadsWifiOnly, .navShowAudiobooks, .playbackAudioLanguage,
              .playbackAutoPlayNext, .playbackAutoPlayNextPreview, .playbackAutoSkipCredits,

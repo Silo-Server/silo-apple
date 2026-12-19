@@ -149,6 +149,8 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case uiCardQuickActionsEnabled = "ui.card_quick_actions_enabled"
     /// Episode counts on unstarted shows
     case uiCardUnstartedEpisodeCounts = "ui.card_unstarted_episode_counts"
+    /// Custom poster badges
+    case uiCustomCardOverlays = "ui.custom_card_overlays"
     /// Custom CSS
     case uiCustomCss = "ui.custom_css"
     /// Custom theme variables
@@ -167,6 +169,8 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case uiNextUpMode = "ui.next_up_mode"
     /// Show new episodes first
     case uiNextUpNewReleasesFirst = "ui.next_up_new_releases_first"
+    /// Show rewatches in Next Up
+    case uiNextUpRewatch = "ui.next_up_rewatch"
     /// Remember library view
     case uiRememberLibraryPageState = "ui.remember_library_page_state"
     /// Pinned sidebar items
@@ -190,7 +194,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
 }
 
 public extension SettingKey {
-    static let revision = 37
+    static let revision = 39
 
     /// Keys the server stores. The rest never leave the device.
     static let remote: [SettingKey] = [
@@ -247,6 +251,7 @@ public extension SettingKey {
         .uiCardQuickActions,
         .uiCardQuickActionsEnabled,
         .uiCardUnstartedEpisodeCounts,
+        .uiCustomCardOverlays,
         .uiCustomCss,
         .uiCustomThemeVars,
         .uiDateFormat,
@@ -256,6 +261,7 @@ public extension SettingKey {
         .uiLibraryPageState,
         .uiNextUpMode,
         .uiNextUpNewReleasesFirst,
+        .uiNextUpRewatch,
         .uiRememberLibraryPageState,
         .uiSidebarPins,
         .uiTextScale,
@@ -295,6 +301,7 @@ public extension SettingKey {
     static let serverLocal: Set<SettingKey> = [
         .navShortcuts,
         .uiCardOverlays,
+        .uiCustomCardOverlays,
         .uiDisabledLibraryIds,
         .uiLibraryOrder,
         .uiSidebarPins,

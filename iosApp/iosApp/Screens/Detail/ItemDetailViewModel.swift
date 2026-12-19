@@ -348,6 +348,7 @@ class ItemDetailViewModel {
         // first-ever visit) leaves the corresponding fields nil and the
         // view falls back to its skeleton.
         hydrateFromCache(contentId: contentId)
+        let startSeasonChoiceGen = seasonChoiceGeneration
 
         #if os(tvOS)
         // Home / library focus may already have warmed this Series hierarchy.
@@ -463,6 +464,22 @@ class ItemDetailViewModel {
             #if os(tvOS)
             if cachedDetailForRelatedStructure != nil {
                 await cachedRelatedStructureLoad
+                if !preserveSeasonSelection,
+                   initialResumeSeasonNumber == nil,
+                   seasonChoiceGeneration == startSeasonChoiceGen,
+                   !Task.isCancelled,
+                   generation == detailGeneration,
+                   enriched.type == "series",
+                   let desired = preferredInitialSeason(seasons: seasons),
+                   desired.seasonNumber != selectedSeason?.seasonNumber {
+                    openingSeasonNumber = desired.seasonNumber
+                    await selectSeason(
+                        desired,
+                        forceRefresh: true,
+                        coalescesMetadataRequest: coalescesMetadataRequests,
+                        fetchEpisodes: fetchEpisodes
+                    )
+                }
             } else {
                 await loadRelatedStructure(
                     for: enriched,
@@ -481,6 +498,22 @@ class ItemDetailViewModel {
                 resetSeriesState()
             } else if earlySeriesDetail != nil {
                 await earlySeriesStructure
+                if !preserveSeasonSelection,
+                   initialResumeSeasonNumber == nil,
+                   seasonChoiceGeneration == startSeasonChoiceGen,
+                   !Task.isCancelled,
+                   generation == detailGeneration,
+                   enriched.type == "series",
+                   let desired = preferredInitialSeason(seasons: seasons),
+                   desired.seasonNumber != selectedSeason?.seasonNumber {
+                    openingSeasonNumber = desired.seasonNumber
+                    await selectSeason(
+                        desired,
+                        forceRefresh: true,
+                        coalescesMetadataRequest: coalescesMetadataRequests,
+                        fetchEpisodes: fetchEpisodes
+                    )
+                }
             } else if resumeSeason != nil {
                 let didLoadResumeStructure = await resumeStructure
                 // The catalog and hierarchy must both succeed before consuming
@@ -1302,7 +1335,8 @@ class ItemDetailViewModel {
     }
     #endif
 
-    /// Season to auto-land on: the requested resume season, then one with an
+    /// Season to auto-land on: the requested resume season, then the server's
+    /// `playSeasonNumber` (or season carrying `playContentId`), then one with an
     /// episode in progress, then the first partially watched season, then the
     /// first unplayed numbered season (Specials only once every numbered
     /// season is played), then the first season.
@@ -1310,6 +1344,14 @@ class ItemDetailViewModel {
         if let initialResumeSeasonNumber,
            let requested = seasons.first(where: { $0.seasonNumber == initialResumeSeasonNumber }) {
             return requested
+        }
+        if let playSeasonNumber = detail?.playSeasonNumber,
+           let target = seasons.first(where: { $0.seasonNumber == playSeasonNumber }) {
+            return target
+        }
+        if let playContentId = detail?.playContentId,
+           let target = seasons.first(where: { $0.playContentId == playContentId }) {
+            return target
         }
         return seasons.preferredResumeSeason()
     }
@@ -2326,7 +2368,9 @@ extension ItemDetail {
             extras: extras,
             machineTranslatedFields: machineTranslatedFields,
             themes: themes,
-            userRating: userRating
+            userRating: userRating,
+            playContentId: playContentId,
+            playSeasonNumber: playSeasonNumber
         )
     }
 }

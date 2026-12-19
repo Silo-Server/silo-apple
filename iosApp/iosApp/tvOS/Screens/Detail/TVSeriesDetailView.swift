@@ -1418,7 +1418,10 @@ struct TVSeriesDetailView: View {
     // MARK: - Episode state and version selection
 
     private var suggestedEpisode: EpisodeListItem? {
-        episodes.preferredResumeEpisode()
+        episodes.preferredResumeEpisode(
+            preferring: detail.playContentId,
+            seasonPlayContentId: selectedSeason?.playContentId
+        )
     }
 
     /// The episode the More menu's episode actions act on: none while a gap

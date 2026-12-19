@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import XCTest
 @testable import Silo
 
@@ -1610,20 +1612,111 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
         XCTAssertTrue(stub.requests.filter { $0.method == "PUT" }.isEmpty)
     }
+
+    @MainActor
+    func testHomePreferencesRewatchNextUpLoadToggleRollbackAndCacheInvalidation() async {
+        let identity = HTTPRequestIdentity(
+            serverId: "rewatch-srv",
+            serverURL: "https://rewatch.example",
+            profileId: "p1",
+            clientFamily: "mobile",
+            localAccountId: nil
+        )
+        let transport = FakeHomePreferencesTransport()
+        transport.capabilities = .available(FakeHomePreferencesTransport.makeCapabilities(manifestRevision: 39))
+        transport.rewatchNextUp = true
+        let writeTransport = FakeHomePreferencesWriteTransport()
+        let writer = ProfileSettingsWriter(transport: writeTransport, sleep: { _ in })
+        let model = HomePreferencesModel(
+            transport: transport,
+            writer: writer,
+            requestIdentity: { identity }
+        )
+
+        let observedCanEditChange = OSAllocatedUnfairLock(initialState: false)
+        let initialCanEdit = withObservationTracking {
+            model.canEdit(.uiNextUpRewatch)
+        } onChange: {
+            observedCanEditChange.withLock { $0 = true }
+        }
+        XCTAssertFalse(initialCanEdit)
+
+        await model.load()
+        XCTAssertTrue(observedCanEditChange.withLock { $0 })
+        XCTAssertTrue(model.isAuthorized)
+        XCTAssertTrue(model.canEdit(.uiNextUpRewatch))
+        XCTAssertTrue(model.rewatchNextUp)
+
+        // Seed a cached series detail so toggling ui.next_up_rewatch must invalidate it.
+        let seriesKey = CacheKey.itemDetail("series-format-lab")
+        ResponseCache.shared.set("stale-detail", for: seriesKey)
+        defer { ResponseCache.shared.remove(seriesKey) }
+
+        model.setRewatchNextUp(false)
+        XCTAssertFalse(model.rewatchNextUp)
+        let firstSettled = await model.waitForPendingWrites()
+        XCTAssertTrue(firstSettled)
+        XCTAssertFalse(model.rewatchNextUp)
+        XCTAssertEqual(writeTransport.writtenKeys, [.uiNextUpRewatch])
+        XCTAssertEqual(writeTransport.writtenValues, [.bool(false)])
+        XCTAssertNil(ResponseCache.shared.get(seriesKey) as String?)
+
+        // A server refusal rolls back to the confirmed value (false) and surfaces the error.
+        writeTransport.queuedErrors = [SettingsAPIError.scopeNotAllowed(key: SettingKey.uiNextUpRewatch.rawValue, scope: .profile)]
+        model.setRewatchNextUp(true)
+        XCTAssertTrue(model.rewatchNextUp)
+        let secondSettled = await model.waitForPendingWrites()
+        XCTAssertFalse(secondSettled)
+        XCTAssertFalse(model.rewatchNextUp)
+        XCTAssertNotNil(model.errorMessage)
+    }
+
+    @MainActor
+    func testHomePreferencesRewatchNextUpGatedOnOlderServerRevision() async {
+        let identity = HTTPRequestIdentity(
+            serverId: "rewatch-old-srv",
+            serverURL: "https://rewatch-old.example",
+            profileId: "p1",
+            clientFamily: "mobile",
+            localAccountId: nil
+        )
+        let transport = FakeHomePreferencesTransport()
+        transport.capabilities = .available(FakeHomePreferencesTransport.makeCapabilities(manifestRevision: 38))
+        let writeTransport = FakeHomePreferencesWriteTransport()
+        let writer = ProfileSettingsWriter(transport: writeTransport, sleep: { _ in })
+        let model = HomePreferencesModel(
+            transport: transport,
+            writer: writer,
+            requestIdentity: { identity }
+        )
+
+        await model.load()
+        XCTAssertTrue(model.isAuthorized)
+        XCTAssertTrue(model.canEdit(.uiNextUpNewReleasesFirst))
+        XCTAssertFalse(model.canEdit(.uiNextUpRewatch))
+        XCTAssertFalse(model.rewatchNextUp)
+
+        model.setRewatchNextUp(true)
+        let settled = await model.waitForPendingWrites()
+        XCTAssertTrue(settled)
+        XCTAssertFalse(model.rewatchNextUp)
+        XCTAssertTrue(writeTransport.writtenValues.isEmpty)
+    }
 }
 
 @MainActor
 private final class FakeHomePreferencesTransport: ProfileScopedSettingTransport, @unchecked Sendable {
     var capabilities: SettingsCapabilitiesResult = .available(FakeHomePreferencesTransport.makeCapabilities())
     var hideWatchedItems = false
+    var rewatchNextUp = false
     private(set) var effectiveValuesReadCount = 0
 
-    static func makeCapabilities() -> APIv2SettingsContractCapabilities {
+    static func makeCapabilities(manifestRevision: Int = 20) -> APIv2SettingsContractCapabilities {
         APIv2SettingsContractCapabilities(
-            revision: "capabilities-20",
+            revision: "capabilities-\(manifestRevision)",
             state: "available",
             allowed: true,
-            manifestRevision: 20,
+            manifestRevision: manifestRevision,
             clientFamilies: ["tv", "mobile", "tablet", "desktop", "web"],
             supportsBatchedEffective: true
         )
@@ -1639,9 +1732,9 @@ private final class FakeHomePreferencesTransport: ProfileScopedSettingTransport,
         keys: [SettingKey],
         requestIdentity: HTTPRequestIdentity
     ) async throws -> EffectiveSettingValuesResponse {
-        let hideWatched = await MainActor.run {
+        let (hideWatched, rewatch) = await MainActor.run {
             self.effectiveValuesReadCount += 1
-            return hideWatchedItems
+            return (hideWatchedItems, rewatchNextUp)
         }
         let rows: [[String: Any]] = keys.map { key in
             switch key {
@@ -1649,6 +1742,8 @@ private final class FakeHomePreferencesTransport: ProfileScopedSettingTransport,
                 return ["key": key.rawValue, "value": "combined", "source": "profile"]
             case .uiNextUpNewReleasesFirst:
                 return ["key": key.rawValue, "value": false, "source": "profile"]
+            case .uiNextUpRewatch:
+                return ["key": key.rawValue, "value": rewatch, "source": "profile"]
             case .homeHideWatchedItems:
                 return ["key": key.rawValue, "value": hideWatched, "source": "profile"]
             default:
@@ -1668,6 +1763,7 @@ private final class FakeHomePreferencesTransport: ProfileScopedSettingTransport,
 
 @MainActor
 private final class FakeHomePreferencesWriteTransport: ProfileSettingsTransport, @unchecked Sendable {
+    private(set) var writtenKeys: [SettingKey] = []
     private(set) var writtenValues: [SettingJSONValue] = []
     var queuedErrors: [Error] = []
     private var shouldHoldNext = false
@@ -1723,6 +1819,7 @@ private final class FakeHomePreferencesWriteTransport: ProfileSettingsTransport,
             await waitUntilReleased()
         }
         let nextError: Error? = await MainActor.run {
+            writtenKeys.append(key)
             writtenValues.append(value)
             return queuedErrors.isEmpty ? nil : queuedErrors.removeFirst()
         }

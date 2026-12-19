@@ -302,7 +302,7 @@ final class SessionConfiguration {
         // A gap alone calls for comparison. An explicit edit always invalidates Home.
         var home: Bool {
             !keys.isDisjoint(with: [.uiDisabledLibraryIds, .catalogMetadataLanguage, .catalogMetadataLanguageOverrides,
-                                    .homeHideWatchedItems, .uiNextUpMode, .uiNextUpNewReleasesFirst])
+                                    .homeHideWatchedItems, .uiNextUpMode, .uiNextUpNewReleasesFirst, .uiNextUpRewatch])
         }
         var overlays: Bool { contains(.uiCardOverlays) || contains(.uiCardOverlaysEnabled) }
         var theme: Bool { contains(.uiThemeMusicEnabled) || contains(.uiThemeMusicLoop) }
@@ -320,6 +320,11 @@ final class SessionConfiguration {
         if changes.keys.contains(.catalogMetadataLanguageOverrides) {
             overrides = nil
             invalidateMetadata()
+        } else if changes.keys.contains(.uiNextUpRewatch) {
+            ResponseCache.shared.invalidateAllItemMetadata()
+            #if os(tvOS)
+            ItemDetailCache.shared.clearAll()
+            #endif
         }
         if changes.home { PersonalStateSync.invalidateDerivedLists() }
         await withTaskGroup(of: Void.self) { group in

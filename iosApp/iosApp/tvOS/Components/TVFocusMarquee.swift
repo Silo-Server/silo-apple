@@ -1196,8 +1196,13 @@ final class TVFocusMarqueeModel {
         }
 
         let seasons = seasonsResponse.seasons.sortedForDisplay()
+        let cachedDetail: ItemDetail? = ResponseCache.shared.get(CacheKey.itemDetail(seriesId, libraryId: libraryId))
         let targetSeason = seasonNumber.flatMap { number in
             seasons.first(where: { $0.seasonNumber == number })
+        } ?? cachedDetail?.playSeasonNumber.flatMap { number in
+            seasons.first(where: { $0.seasonNumber == number })
+        } ?? cachedDetail?.playContentId.flatMap { playId in
+            seasons.first(where: { $0.playContentId == playId })
         } ?? seasons.preferredResumeSeason()
         guard let targetSeason else { return }
 

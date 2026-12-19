@@ -1414,7 +1414,8 @@ final class HomeSectionsEditorModel {
 // MARK: - Home Preferences Model
 
 /// Reads and updates the profile's Home display preferences:
-/// `ui.next_up_mode`, `ui.next_up_new_releases_first`, and `home.hide_watched_items`.
+/// `ui.next_up_mode`, `ui.next_up_new_releases_first`, `ui.next_up_rewatch`,
+/// and `home.hide_watched_items`.
 @Observable
 @MainActor
 final class HomePreferencesModel {
@@ -1449,6 +1450,7 @@ final class HomePreferencesModel {
 
     var nextUpMode: NextUpMode = .combined
     var newReleasesFirst = false
+    var rewatchNextUp = false
     var hideWatchedItems = false
     private(set) var isLoading = false
     private(set) var isSaving = false
@@ -1485,10 +1487,11 @@ final class HomePreferencesModel {
     @ObservationIgnored private let transport: ProfileScopedSettingTransport
     @ObservationIgnored private let writer: ProfileSettingsWriter
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
-    @ObservationIgnored private var loadedIdentity: HTTPRequestIdentity?
+    private var loadedIdentity: HTTPRequestIdentity?
     @ObservationIgnored private var loadSequence = 0
     @ObservationIgnored private var confirmedNextUpMode: NextUpMode = .combined
     @ObservationIgnored private var confirmedNewReleasesFirst = false
+    @ObservationIgnored private var confirmedRewatchNextUp = false
     @ObservationIgnored private var confirmedHideWatchedItems = false
     @ObservationIgnored private var keyGeneration: [KeyScope: Int] = [:]
     @ObservationIgnored private var pendingWrites: [KeyScope: Int] = [:]
@@ -1505,6 +1508,7 @@ final class HomePreferencesModel {
     private static let preferenceKeys: [SettingKey] = [
         .uiNextUpMode,
         .uiNextUpNewReleasesFirst,
+        .uiNextUpRewatch,
         .homeHideWatchedItems,
     ]
 
@@ -1648,6 +1652,7 @@ final class HomePreferencesModel {
             var resolvedKeys = Set<SettingKey>()
             var deferredToDispatch: [(SettingKey, DeferredWrite)] = []
             var reconciledConfirmedValueChanged = false
+            var reconciledRewatchChanged = false
 
             func isUntouched(_ key: SettingKey) -> Bool {
                 let scope = KeyScope(identity: identity, key: key)
@@ -1696,6 +1701,27 @@ final class HomePreferencesModel {
                     }
                 }
             }
+            if keysSupportedByContract.contains(.uiNextUpRewatch), response.servesAll([.uiNextUpRewatch]) {
+                resolvedKeys.insert(.uiNextUpRewatch)
+                if isUntouched(.uiNextUpRewatch) {
+                    let serverVal = byKey[.uiNextUpRewatch]?.value.boolValue ?? false
+                    let scope = KeyScope(identity: identity, key: .uiNextUpRewatch)
+                    if (reconcilingKeys.contains(scope) || uncertainConfirmedKeys.contains(scope))
+                        && confirmedRewatchNextUp != serverVal {
+                        reconciledConfirmedValueChanged = true
+                        reconciledRewatchChanged = true
+                    }
+                    confirmedRewatchNextUp = serverVal
+                    uncertainConfirmedKeys.remove(scope)
+                    reconcilingKeys.remove(scope)
+                    if let deferred = deferredWrites.removeValue(forKey: scope),
+                       deferred.generation == keyGeneration[scope] {
+                        deferredToDispatch.append((.uiNextUpRewatch, deferred))
+                    } else {
+                        rewatchNextUp = serverVal
+                    }
+                }
+            }
             if keysSupportedByContract.contains(.homeHideWatchedItems), response.servesAll([.homeHideWatchedItems]) {
                 resolvedKeys.insert(.homeHideWatchedItems)
                 if isUntouched(.homeHideWatchedItems) {
@@ -1722,6 +1748,9 @@ final class HomePreferencesModel {
             loadedIdentity = identity
             supportedKeys = resolvedKeys
             isAuthorized = !resolvedKeys.isEmpty
+            if reconciledRewatchChanged {
+                Self.invalidateCatalogDetailPlayTargets()
+            }
             if reconciledConfirmedValueChanged {
                 HomeSectionsEditorModel.refreshScope(.home)
             }
@@ -1777,6 +1806,10 @@ final class HomePreferencesModel {
             if let enabled = value.boolValue {
                 newReleasesFirst = enabled
             }
+        case .uiNextUpRewatch:
+            if let enabled = value.boolValue {
+                rewatchNextUp = enabled
+            }
         case .homeHideWatchedItems:
             if let enabled = value.boolValue {
                 hideWatchedItems = enabled
@@ -1796,6 +1829,10 @@ final class HomePreferencesModel {
             if let enabled = value.boolValue {
                 confirmedNewReleasesFirst = enabled
             }
+        case .uiNextUpRewatch:
+            if let enabled = value.boolValue {
+                confirmedRewatchNextUp = enabled
+            }
         case .homeHideWatchedItems:
             if let enabled = value.boolValue {
                 confirmedHideWatchedItems = enabled
@@ -1811,6 +1848,8 @@ final class HomePreferencesModel {
             nextUpMode = confirmedNextUpMode
         case .uiNextUpNewReleasesFirst:
             newReleasesFirst = confirmedNewReleasesFirst
+        case .uiNextUpRewatch:
+            rewatchNextUp = confirmedRewatchNextUp
         case .homeHideWatchedItems:
             hideWatchedItems = confirmedHideWatchedItems
         default:
@@ -1836,6 +1875,23 @@ final class HomePreferencesModel {
             value: .bool(enabled),
             identity: identity
         )
+    }
+
+    func setRewatchNextUp(_ enabled: Bool) {
+        guard canEdit(.uiNextUpRewatch), enabled != rewatchNextUp, let identity = loadedIdentity else { return }
+        rewatchNextUp = enabled
+        enqueueWrite(
+            key: .uiNextUpRewatch,
+            value: .bool(enabled),
+            identity: identity
+        )
+    }
+
+    private static func invalidateCatalogDetailPlayTargets() {
+        ResponseCache.shared.invalidateAllItemMetadata()
+        #if os(tvOS)
+        ItemDetailCache.shared.clearAll()
+        #endif
     }
 
     func setHideWatchedItems(_ enabled: Bool) {
@@ -1973,6 +2029,9 @@ final class HomePreferencesModel {
                     }
                 )
                 if self.requestIdentity() == identity {
+                    if key == .uiNextUpRewatch {
+                        Self.invalidateCatalogDetailPlayTargets()
+                    }
                     HomeSectionsEditorModel.refreshScope(.home)
                 }
                 guard self.isAuthorizedForWrite(key, identity: identity) else {

@@ -603,6 +603,19 @@ struct IOSHomeOptionsSheet: View {
                         .disabled(isFinishingDone || !preferences.canEdit(.uiNextUpNewReleasesFirst))
 
                         Toggle(isOn: Binding(
+                            get: { preferences.rewatchNextUp },
+                            set: { preferences.setRewatchNextUp($0) }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(.settingsManifestUiNextUpRewatchLabel)
+                                Text(.settingsManifestUiNextUpRewatchDescription)
+                                    .font(.caption)
+                                    .foregroundStyle(Color.siloSecondaryText)
+                            }
+                        }
+                        .disabled(isFinishingDone || !preferences.canEdit(.uiNextUpRewatch))
+
+                        Toggle(isOn: Binding(
                             get: { preferences.hideWatchedItems },
                             set: { preferences.setHideWatchedItems($0) }
                         )) {
