@@ -45,6 +45,7 @@ struct PlayerSettingsSheet: View {
     #if os(iOS)
     var onRotate: (() -> Void)?
     let onLockTouches: () -> Void
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
 
     @Environment(\.dismiss) private var dismiss
@@ -55,6 +56,10 @@ struct PlayerSettingsSheet: View {
             List {
                 #if os(iOS)
                 playbackSection
+                    .listRowInsets(verticalSizeClass == .compact
+                        ? EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)
+                        : nil)
+                    .environment(\.defaultMinListRowHeight, 44)
                 videoSection
                 #else
                 videoSection
@@ -64,6 +69,7 @@ struct PlayerSettingsSheet: View {
                 statsSection
             }
             #if os(iOS)
+            .contentMargins(.top, verticalSizeClass == .compact ? 0 : nil, for: .scrollContent)
             .navigationTitle(Text(.playerHudPlayback))
             #else
             .navigationTitle(Text(.playerSettingsSheetTitle))
@@ -510,6 +516,7 @@ struct PlayerSettingsSheet: View {
                     } icon: {
                         Image(systemName: "list.bullet")
                     }
+                    .foregroundStyle(.white)
                 }
                 .menuOrder(.fixed)
             }
@@ -534,6 +541,7 @@ struct PlayerSettingsSheet: View {
                     } icon: {
                         Image(systemName: "rectangle.landscape.rotate")
                     }
+                    .foregroundStyle(.white)
                 }
                 .accessibilityHint(Text(.playerOrientationRotateHint))
                 .accessibilityIdentifier("player.rotate")
@@ -545,6 +553,7 @@ struct PlayerSettingsSheet: View {
                 } icon: {
                     Image(systemName: "lock.fill")
                 }
+                .foregroundStyle(.white)
             }
             .accessibilityIdentifier("player.touch-lock")
 

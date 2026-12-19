@@ -50,6 +50,9 @@ struct PlayerView: View {
     /// Set while an iPhone Duo is half-folded with its fold across the screen.
     @State private var tabletopLayout: PlayerTabletopLayout?
     @State private var touchesLocked = false
+    // Touch lock removes the controls, but preserves these display choices.
+    @State private var showsRemainingTime = true
+    @State private var showsStats = false
     @State private var mobileBottomInset: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
     #endif
@@ -312,6 +315,8 @@ struct PlayerView: View {
                             MobilePlayerControls(
                                 viewModel: viewModel,
                                 showsLoadingSpinner: showsLoadingSpinner,
+                                showsRemainingTime: $showsRemainingTime,
+                                showsStats: $showsStats,
                                 onDismiss: { dismissPlayer() },
                                 onLockTouches: {
                                     touchesLocked = true

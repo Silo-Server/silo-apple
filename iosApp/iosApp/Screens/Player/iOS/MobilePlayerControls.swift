@@ -30,19 +30,16 @@ struct MobilePlayerControls: View {
     /// The player's loading spinner is up; it takes the play/pause button's
     /// place while the controls show.
     let showsLoadingSpinner: Bool
+    @Binding var showsRemainingTime: Bool
+    @Binding var showsStats: Bool
     let onDismiss: () -> Void
     let onLockTouches: () -> Void
 
     @State private var activeSheet: PlayerSheet?
-    @State private var showsRemainingTime = true
     @State private var tracksDetent: PresentationDetent = .medium
     @State private var tracksNestedSheetCovers = false
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     @State private var orientationCoordinator = PlayerOrientationCoordinator.shared
-    /// Floating stats card. Kept here rather than on the view model because
-    /// it is purely presentation, and kept outside the `showControls` gate
-    /// below so the auto-hide takes the transport away without it.
-    @State private var showsStats = false
     /// Height of the time row, scrubber and action row while the controls
     /// show, so the skip pill can sit clear of them; 0 until first measured.
     @State private var bottomStackHeight: CGFloat = 0
@@ -650,14 +647,23 @@ private struct MobilePlayerTimeline: View {
             progressSlider
                 .mediaLayoutDirection()
                 .disabled(!viewModel.canBeginScrub)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+                .opacity(viewModel.canBeginScrub ? 1 : 0.55)
+                .onChange(of: viewModel.canBeginScrub) { _, allowed in
+                    // Losing seek permission can cancel a drag without onEnded.
+                    if !allowed { cancelPreview() }
+                }
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                // The playhead updates between scheduled ticks. Sample the same
+                // instant for the finish clock so it doesn't flicker a minute.
+                let now = Date()
                 ViewThatFits(in: .horizontal) {
-                    singleRow(now: context.date, showsClock: true, labeled: true)
-                    singleRow(now: context.date, showsClock: false, labeled: true)
+                    singleRow(now: now, showsClock: true, labeled: true)
+                    singleRow(now: now, showsClock: false, labeled: true)
+                    singleRow(now: now, showsClock: false, labeled: true, symbols: false)
                     if compactHeight {
-                        singleRow(now: context.date, showsClock: false, labeled: false)
+                        singleRow(now: now, showsClock: false, labeled: false)
                     }
-                    stackedRows(now: context.date)
+                    stackedRows(now: now)
                 }
                 .frame(maxWidth: .infinity)
                 .opacity(viewModel.showsScrubPreview ? 0.12 : 1)
@@ -673,12 +679,12 @@ private struct MobilePlayerTimeline: View {
         }
     }
 
-    private func singleRow(now: Date, showsClock: Bool, labeled: Bool) -> some View {
+    private func singleRow(now: Date, showsClock: Bool, labeled: Bool, symbols: Bool = true) -> some View {
         HStack(spacing: 0) {
             timeRow(now: now, showsClock: showsClock)
                 .fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 12)
-            actions(labeled: labeled)
+            actions(labeled: labeled, symbols: symbols)
         }
     }
 
@@ -778,8 +784,21 @@ private struct MobilePlayerTimeline: View {
             }
         }
         .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(verbatim: currentTrackLabel(for: menu)))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("player.\(menu)")
+    }
+
+    private func currentTrackLabel(for menu: PlayerSheet) -> String {
+        switch menu {
+        case .audio:
+            viewModel.audioTracks.first { $0.trackId == viewModel.selectedAudioId }?.singleLineLabel ?? ""
+        case .subtitles:
+            viewModel.subtitleTracks.first { $0.trackId == viewModel.selectedSubtitleId }?.singleLineLabel
+                ?? AppLanguage.string(.playerTracksSubtitlesOff, locale: locale)
+        case .playback:
+            ""
+        }
     }
 
     private func statusChip(systemImage: String, text: String) -> some View {
@@ -855,11 +874,13 @@ private struct MobilePlayerTimeline: View {
                     opacity: 0.45
                 )
 
-                Circle()
-                    .fill(.white)
-                    .frame(width: 12, height: 12)
-                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
-                    .offset(x: max(0, min(width - 12, width * progress - 6)))
+                if viewModel.canBeginScrub {
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 12, height: 12)
+                        .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                        .offset(x: max(0, min(width - 12, width * progress - 6)))
+                }
             }
             .frame(height: 48, alignment: .center)
             .animation(.snappy(duration: 0.22), value: showsPreview)
@@ -867,7 +888,7 @@ private struct MobilePlayerTimeline: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($scrubDrag) { value, drag, _ in
-                        guard width > 0 else { return }
+                        guard width > 0, viewModel.canBeginScrub else { return }
                         let startsDrag = drag == nil
                         var next = drag ?? MobileScrubDrag(startX: value.startLocation.x, width: width)
                         next.move(toX: value.location.x, heightAboveBar: -value.translation.height, width: width)
@@ -882,7 +903,11 @@ private struct MobilePlayerTimeline: View {
                         }
                     }
                     .onEnded { _ in
-                        viewModel.endScrub()
+                        if viewModel.canBeginScrub {
+                            viewModel.endScrub()
+                        } else {
+                            cancelPreview()
+                        }
                     }
             )
             .scrubTickFeedback(
@@ -927,6 +952,13 @@ private struct MobilePlayerTimeline: View {
             }
         }
         .frame(height: 48)
+    }
+
+    private func cancelPreview() {
+        // A skip can have its own pending seek even without a scrub preview.
+        guard viewModel.showsScrubPreview else { return }
+        viewModel.cancelScrub()
+        viewModel.resumeAutoHide()
     }
 
     private var bufferedFraction: Double? {
@@ -978,17 +1010,24 @@ private struct MobilePlayerTimeline: View {
 /// and an explicit second tap unlocks. Keep it available for assistive input.
 struct MobilePlayerTouchLock: View {
     let unlock: () -> Void
-    @State private var revealID: UUID?
+    @State private var showsUnlock = true
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
     var body: some View {
-        ZStack {
+        let visible = showsUnlock || voiceOver || switchControl
+        ZStack(alignment: .bottom) {
             Color.clear
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
-                .onTapGesture { revealID = UUID() }
-                .accessibilityHidden(true)
+                .onTapGesture { showsUnlock.toggle() }
+                // A touch only reveals the prompt. Voice Control and other
+                // assistive actions can unlock even after the prompt fades.
+                .accessibilityRepresentation {
+                    Button(.playerControlsUnlockTouches, action: unlock)
+                        .accessibilityAction(.escape, unlock)
+                }
+                .accessibilityHidden(visible)
 
             Button(action: unlock) {
                 Label {
@@ -1004,14 +1043,14 @@ struct MobilePlayerTouchLock: View {
             .keyboardShortcut(.cancelAction)
             .accessibilityIdentifier("player.unlock-touches")
             .accessibilityAction(.escape, unlock)
-            .modifier(MobilePlayerChromeVisibility(isVisible: revealID != nil || voiceOver || switchControl))
+            .modifier(MobilePlayerChromeVisibility(isVisible: visible))
+            .padding(24)
         }
-        .task(id: revealID) {
-            guard revealID != nil else { return }
-            do {
-                try await Task.sleep(for: .seconds(4))
-                revealID = nil
-            } catch { return }
+        .task(id: showsUnlock) {
+            guard showsUnlock else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            showsUnlock = false
         }
     }
 }

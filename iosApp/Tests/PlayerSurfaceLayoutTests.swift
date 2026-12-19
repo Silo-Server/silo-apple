@@ -250,8 +250,12 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
     private func mobileControlsWindow(model: PlayerViewModel, size: CGSize, insets: EdgeInsets) -> UIWindow {
         let content = ZStack {
             Color(red: 0.2, green: 0.3, blue: 0.4)
-            MobilePlayerControls(viewModel: model, showsLoadingSpinner: false, onDismiss: {}, onLockTouches: {})
-                .safeAreaPadding(insets)
+            MobilePlayerControls(
+                viewModel: model, showsLoadingSpinner: false,
+                showsRemainingTime: .constant(true), showsStats: .constant(false),
+                onDismiss: {}, onLockTouches: {}
+            )
+            .safeAreaPadding(insets)
         }
         .frame(width: size.width, height: size.height)
         .ignoresSafeArea()
@@ -318,9 +322,13 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         model.showControls = true
         let frames = MobileFrames()
         let window = makeWindow(
-            MobilePlayerControls(viewModel: model, showsLoadingSpinner: false, onDismiss: {}, onLockTouches: {})
-                .onPreferenceChange(MobilePlayerBottomInsetKey.self) { frames.bottomInset = $0 }
-                .frame(width: 667, height: 375)
+            MobilePlayerControls(
+                viewModel: model, showsLoadingSpinner: false,
+                showsRemainingTime: .constant(true), showsStats: .constant(false),
+                onDismiss: {}, onLockTouches: {}
+            )
+            .onPreferenceChange(MobilePlayerBottomInsetKey.self) { frames.bottomInset = $0 }
+            .frame(width: 667, height: 375)
         )
         defer { window.isHidden = true; window.rootViewController = nil }
 
@@ -331,6 +339,34 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         model.dismissControls()
         try await settle(window, until: { frames.bottomInset == 0 })
         XCTAssertEqual(frames.bottomInset, 0)
+    }
+
+    func testRevokingGuestSeekCancelsTheVisibleScrubWithoutSeeking() async throws {
+        let model = PlayerViewModel()
+        let adapter = WatchPartyPlaybackAdapter(player: model)
+        defer { adapter.stop() }
+        adapter.prepare(WatchPartyPlaybackContext(
+            roomId: "room", selectionRevision: 1, contentId: "movie",
+            fileId: 42, libraryId: nil, startPosition: 0
+        ))
+        adapter.canSeek = true
+        adapter.onUserTransport = { _, _, _ in
+            XCTFail("Revoking controls sent a room command")
+            return false
+        }
+        model.duration = 180
+        model.currentTime = 25
+        model.showControls = true
+        let window = mobileControlsWindow(model: model, size: CGSize(width: 667, height: 375), insets: EdgeInsets())
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await settle(window)
+
+        model.beginScrub(fraction: 0.5)
+        XCTAssertTrue(model.showsScrubPreview)
+        adapter.canSeek = false
+        try await settle(window, until: { !model.isScrubbing })
+        XCTAssertFalse(model.isScrubbing)
+        XCTAssertEqual(model.scrubPreviewTime, 25)
     }
 
     func testTwentyPreviewCyclesKeepOneActualAetherView() async throws {
