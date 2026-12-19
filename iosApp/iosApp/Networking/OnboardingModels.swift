@@ -130,6 +130,7 @@ struct OnboardingTaskWrite: Codable {
 enum OnboardingTaskID {
     static let playbackPreferences = "playback_preferences"
     static let favorites = "favorites"
+    static let watchHistory = "watch_history"
     static let finishSetupTip = "tip.finish_setup"
 }
 

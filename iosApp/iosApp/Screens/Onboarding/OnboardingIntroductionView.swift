@@ -1,14 +1,14 @@
 import SwiftUI
 
 #if !os(tvOS)
-/// The compact introduction on iPhone, iPad and Mac: the welcome, the
-/// quality limit and subtitle mode prefilled with real values, and Pick
-/// favorites when the server offers it, on one screen. It replaces the
-/// multi-step tour on servers with `compact_flow`.
+/// The compact introduction on iPhone, iPad and Mac: the welcome, then
+/// the steps the server offers (playback settings prefilled with real
+/// values, then Pick favorites), each with Not now and Start watching.
+/// It replaces the multi-step tour on servers with `compact_flow`.
 struct OnboardingIntroductionView: View {
     @State private var model: OnboardingIntroductionModel
-    /// `answered` is true after Start watching or Skip went through;
-    /// `openForYou` after Pick favorites.
+    /// `answered` is true once the introduction ended (Start watching, the
+    /// last step, or Skip went through); `openForYou` after Pick favorites.
     let onClose: (_ answered: Bool, _ openForYou: Bool) -> Void
 
     init(marksShown: Bool, onClose: @escaping (_ answered: Bool, _ openForYou: Bool) -> Void) {
@@ -42,8 +42,12 @@ struct OnboardingIntroductionView: View {
                 // An acknowledgment the administrator requires can't be closed.
                 if !model.requireAck {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button { onClose(false, false) } label: {
-                            Label(.commonDone, systemImage: "xmark")
+                        // Closing is Skip. If the skip can't be saved the
+                        // sheet still closes, and Home offers Finish setting up.
+                        Button {
+                            Task { onClose(await model.skip(), false) }
+                        } label: {
+                            Label(.onboardingIntroSkip, systemImage: "xmark")
                         }
                         .labelStyle(.iconOnly)
                         .disabled(model.isSaving)
@@ -55,6 +59,12 @@ struct OnboardingIntroductionView: View {
         // Another device finished first: nothing was saved here.
         .onChange(of: model.phase) { _, phase in
             if phase == .finishedElsewhere { onClose(true, false) }
+        }
+        // A swipe down is Skip too. The gate has already closed the sheet
+        // as unanswered; a skip that goes through retires that.
+        .onDisappear {
+            guard model.phase == .ready, !model.isSaving else { return }
+            Task { if await model.skip() { onClose(true, false) } }
         }
         .interactiveDismissDisabled(model.isSaving || model.requireAck)
         .preferredColorScheme(.dark)
@@ -74,114 +84,54 @@ struct OnboardingIntroductionView: View {
     private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(title)
-                        .font(.largeTitle.weight(.heavy))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(.onboardingIntroLead)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if !model.welcomeMessage.isEmpty {
-                    Text(verbatim: model.welcomeMessage)
-                        .font(.callout)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
-                }
-
-                if let spec = model.qualitySpec {
-                    choice(.onboardingIntroQualityLabel) {
-                        Picker(.onboardingIntroQualityLabel, selection: $model.quality) {
-                            ForEach(spec.options ?? [], id: \.value) { option in
-                                Text(Self.qualityLabel(option)).tag(option.value)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                    }
-                }
-
-                if let spec = model.subtitleSpec {
-                    choice(.onboardingIntroSubtitlesLabel) {
-                        // A filled row like the segmented control above, not loose menu text.
-                        Menu {
-                            Picker(.onboardingIntroSubtitlesLabel, selection: $model.subtitleMode) {
-                                ForEach(spec.options ?? [], id: \.value) { option in
-                                    Text(Self.subtitleLabel(option)).tag(option.value)
-                                }
-                            }
-                        } label: {
-                            HStack {
-                                Text(Self.subtitleLabel(spec.options?.first { $0.value == model.subtitleMode }
-                                    ?? OnboardingSettingOption(value: model.subtitleMode, label: model.subtitleMode)))
-                                Spacer(minLength: 8)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.1)))
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel(Text(.onboardingIntroSubtitlesLabel))
-                        .accessibilityValue(Text(Self.subtitleLabel(spec.options?.first { $0.value == model.subtitleMode }
-                            ?? OnboardingSettingOption(value: model.subtitleMode, label: model.subtitleMode))))
-                    }
-                }
-
-                if model.anyDeviceOverride {
-                    Label { Text(.onboardingIntroDeviceOverride) } icon: { Image(systemName: "iphone") }
-                        .font(.footnote)
+                if model.steps.count > 1 {
+                    Text(.onboardingIntroStepCount(model.stepIndex + 1, model.steps.count))
+                        .font(.footnote.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-
-                if model.offersFavorites {
-                    Text(.onboardingIntroFavorites)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                if model.stepIndex == 0 {
+                    welcome
                 }
-
+                switch model.currentStep {
+                case .playback, nil:
+                    playbackStep
+                case .favorites:
+                    favoritesStep
+                case .watchHistory:
+                    // Not offered until this app can bring watch history.
+                    EmptyView()
+                }
             }
+            .id(model.stepIndex)
+            .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                    removal: .opacity))
             .padding(.horizontal, 24)
             .padding(.vertical, 12)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
+        .animation(.snappy, value: model.stepIndex)
         // The actions stay at the bottom, where a thumb reaches them.
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 12) {
                 if let error = model.saveError {
                     MarqueeErrorText(error)
                 }
-                Button {
-                    Task { if await model.startWatching() { onClose(true, false) } }
-                } label: {
-                    Text(.onboardingIntroStart)
-                }
-                .buttonStyle(.marquee(.primary, isLoading: model.isSaving))
-                .disabled(model.isSaving)
-
-                if model.offersFavorites {
+                primaryButton
+                if !primaryEndsIntroduction {
                     Button {
-                        Task { if await model.startWatching() { onClose(true, true) } }
+                        Task { if await model.startWatching() { onClose(true, false) } }
                     } label: {
-                        Text(.onboardingIntroPickFavorites)
+                        Text(.onboardingIntroStart)
                     }
                     .buttonStyle(.marquee(.glass))
                     .disabled(model.isSaving)
                 }
-
-                if !model.requireAck {
+                if model.currentStep != nil {
                     Button {
-                        Task { if await model.skip() { onClose(true, false) } }
+                        Task { if await model.notNow() { onClose(true, false) } }
                     } label: {
-                        Text(.onboardingIntroSkip)
+                        Text(.onboardingIntroNotNow)
                     }
                     .buttonStyle(.marquee(.plain))
                     .disabled(model.isSaving)
@@ -193,6 +143,127 @@ struct OnboardingIntroductionView: View {
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    /// The server name, the profile's name and the administrator's message.
+    @ViewBuilder
+    private var welcome: some View {
+        Text(title)
+            .font(.largeTitle.weight(.heavy))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+        if !model.welcomeMessage.isEmpty {
+            Text(verbatim: model.welcomeMessage)
+                .font(.callout)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
+        }
+    }
+
+    /// Start watching stands in for the step's own button on the playback
+    /// step when it is the last one, and when there are no steps.
+    private var primaryEndsIntroduction: Bool {
+        switch model.currentStep {
+        case nil: true
+        case .playback: model.isLastStep
+        case .favorites, .watchHistory: false
+        }
+    }
+
+    @ViewBuilder
+    private var primaryButton: some View {
+        switch model.currentStep {
+        case .playback where !model.isLastStep:
+            Button { Task { await model.next() } } label: { Text(.firstRunTourNext) }
+                .buttonStyle(.marquee(.primary, isLoading: model.isSaving))
+                .disabled(model.isSaving)
+        case .favorites:
+            // Apple has no standalone favorites picker yet; For You stands in,
+            // after the introduction ends.
+            Button {
+                Task { if await model.startWatching() { onClose(true, true) } }
+            } label: {
+                Text(.onboardingIntroPickFavorites)
+            }
+            .buttonStyle(.marquee(.primary, isLoading: model.isSaving))
+            .disabled(model.isSaving)
+        default:
+            Button {
+                Task { if await model.startWatching() { onClose(true, false) } }
+            } label: {
+                Text(.onboardingIntroStart)
+            }
+            .buttonStyle(.marquee(.primary, isLoading: model.isSaving))
+            .disabled(model.isSaving)
+        }
+    }
+
+    @ViewBuilder
+    private var playbackStep: some View {
+        Text(.onboardingIntroLead)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+        if let spec = model.qualitySpec {
+            choice(.onboardingIntroQualityLabel) {
+                Picker(.onboardingIntroQualityLabel, selection: $model.quality) {
+                    ForEach(spec.options ?? [], id: \.value) { option in
+                        Text(Self.qualityLabel(option)).tag(option.value)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+        }
+
+        if let spec = model.subtitleSpec {
+            choice(.onboardingIntroSubtitlesLabel) {
+                // A filled row like the segmented control above, not loose menu text.
+                Menu {
+                    Picker(.onboardingIntroSubtitlesLabel, selection: $model.subtitleMode) {
+                        ForEach(spec.options ?? [], id: \.value) { option in
+                            Text(Self.subtitleLabel(option)).tag(option.value)
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Text(Self.subtitleLabel(spec.options?.first { $0.value == model.subtitleMode }
+                            ?? OnboardingSettingOption(value: model.subtitleMode, label: model.subtitleMode)))
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.1)))
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text(.onboardingIntroSubtitlesLabel))
+                .accessibilityValue(Text(Self.subtitleLabel(spec.options?.first { $0.value == model.subtitleMode }
+                    ?? OnboardingSettingOption(value: model.subtitleMode, label: model.subtitleMode))))
+            }
+        }
+
+        if model.anyDeviceOverride {
+            Label { Text(.onboardingIntroDeviceOverride) } icon: { Image(systemName: "iphone") }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var favoritesStep: some View {
+        Label { Text(.onboardingIntroFavoritesTitle) } icon: { Image(systemName: "heart.fill") }
+            .font(.title2.weight(.bold))
+            .accessibilityAddTraits(.isHeader)
+        Text(.onboardingIntroFavorites)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func choice<Control: View>(_ label: LocalizedStringResource,

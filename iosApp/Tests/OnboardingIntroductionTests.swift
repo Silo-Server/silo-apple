@@ -16,7 +16,8 @@ final class OnboardingIntroductionTests: XCTestCase {
         sheet(quality: "1080p", subtitles: "auto")
     }
 
-    private func sheet(quality: String, subtitles: String, qualityResolved: Bool = true) {
+    private func sheet(quality: String, subtitles: String, qualityResolved: Bool = true,
+                       actions: String = #"[{"id":"favorites","route":"/taste-seed"}]"#) {
         let resolved = qualityResolved ? "" : #","resolved":false"#
         server.setFlow(steps: """
         [{"id":"introduction","kind":"sheet",
@@ -27,7 +28,7 @@ final class OnboardingIntroductionTests: XCTestCase {
             {"target":"setting","key":"playback.subtitle_mode","control":"select",
              "options":[{"value":"auto","label":"Only for foreign audio"},{"value":"always","label":"Always on"}],
              "default":"auto","value":"\(subtitles)"}],
-          "actions":[{"id":"favorites","route":"/taste-seed"}],
+          "actions":\(actions),
           "welcome_message":"","require_ack":false}]
         """)
     }
@@ -48,7 +49,115 @@ final class OnboardingIntroductionTests: XCTestCase {
         XCTAssertEqual(model.quality, "1080p")
         XCTAssertEqual(model.subtitleMode, "auto")
         XCTAssertTrue(model.offersFavorites)
+        XCTAssertEqual(model.steps, [.playback, .favorites])
+        XCTAssertEqual(model.currentStep, .playback)
         XCTAssertEqual(server.events, ["progress:introduction:progress"])
+    }
+
+    // MARK: Steps
+
+    /// Playback, then watch history, then favorites, whatever order the
+    /// actions come in; a step the server or the app doesn't offer is left out.
+    func testStepsFollowTheFixedOrderAndWhatIsOffered() throws {
+        let quality = try JSONDecoder().decode(OnboardingSettingSpec.self, from: Data(#"""
+        {"target":"setting","key":"playback.preferred_quality","control":"segmented","default":"auto"}
+        """#.utf8))
+        let actions = [OnboardingSheetAction(id: "favorites", route: "/taste-seed"),
+                       OnboardingSheetAction(id: "watch_history", route: "/history-import"),
+                       OnboardingSheetAction(id: "something_new", route: "/x")]
+        XCTAssertEqual(OnboardingIntroStep.offered(settings: [quality], actions: actions,
+                                                   supported: Set(OnboardingIntroStep.allCases)),
+                       [.playback, .watchHistory, .favorites])
+        XCTAssertEqual(OnboardingIntroStep.offered(settings: [quality], actions: actions,
+                                                   supported: [.playback, .favorites]),
+                       [.playback, .favorites])
+        XCTAssertEqual(OnboardingIntroStep.offered(settings: [], actions: actions,
+                                                   supported: Set(OnboardingIntroStep.allCases)),
+                       [.watchHistory, .favorites])
+        XCTAssertEqual(OnboardingIntroStep.offered(settings: [quality], actions: [],
+                                                   supported: Set(OnboardingIntroStep.allCases)),
+                       [.playback])
+    }
+
+    /// Next saves the playback step without finishing; the introduction
+    /// finishes when it ends.
+    func testNextSavesPlaybackThenStartWatchingFinishes() async throws {
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        await model.load()
+        model.quality = "2160p"
+        await model.next()
+        XCTAssertEqual(model.currentStep, .favorites)
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertEqual(server.events, [
+            "progress:introduction:progress",
+            "task:playback_preferences:deferred",
+            "setting:playback.preferred_quality=2160p",
+            "task:playback_preferences:answered",
+        ])
+        let ended = await model.startWatching()
+        XCTAssertTrue(ended)
+        XCTAssertEqual(model.phase, .finished)
+        XCTAssertEqual(server.events.last, "progress:none:completed")
+        XCTAssertFalse(server.events.contains("task:favorites:dismissed"))
+    }
+
+    /// A failed save keeps the step on screen to try again.
+    func testAFailedNextStaysOnTheStep() async throws {
+        let failing = try await api(failingSettings: true)
+        let model = OnboardingIntroductionModel(api: failing, marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        await model.load()
+        model.subtitleMode = "always"
+        await model.next()
+        XCTAssertEqual(model.currentStep, .playback)
+        XCTAssertNotNil(model.saveError)
+        XCTAssertFalse(server.events.contains { $0.hasSuffix(":completed") })
+    }
+
+    /// Not now dismisses the step and moves on; on the last step it ends
+    /// the introduction as Start watching does, saving nothing.
+    func testNotNowDismissesEachStepAndTheLastEnds() async throws {
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        await model.load()
+        model.quality = "2160p"
+        let endedFirst = await model.notNow()
+        XCTAssertFalse(endedFirst)
+        XCTAssertEqual(model.currentStep, .favorites)
+        let endedLast = await model.notNow()
+        XCTAssertTrue(endedLast)
+        XCTAssertEqual(model.phase, .finished)
+        XCTAssertEqual(server.events, [
+            "progress:introduction:progress",
+            "task:playback_preferences:dismissed",
+            "task:favorites:dismissed",
+            "progress:none:completed",
+        ])
+    }
+
+    /// A step's own screen finishing the last step ends the introduction.
+    func testFinishingTheLastStepEndsTheIntroduction() async throws {
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        await model.load()
+        await model.next()
+        let ended = await model.stepFinished()
+        XCTAssertTrue(ended)
+        XCTAssertEqual(model.phase, .finished)
+        XCTAssertEqual(server.events.last, "progress:none:completed")
+    }
+
+    /// With only the playback step, Next is Start watching.
+    func testNextOnTheOnlyStepFinishes() async throws {
+        sheet(quality: "1080p", subtitles: "auto", actions: "[]")
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        await model.load()
+        XCTAssertEqual(model.steps, [.playback])
+        XCTAssertTrue(model.isLastStep)
+        await model.next()
+        XCTAssertEqual(model.phase, .finished)
+        XCTAssertEqual(server.events, [
+            "progress:introduction:progress",
+            "progress:none:completed",
+            "task:playback_preferences:answered",
+        ])
     }
 
     func testStartWatchingWithNothingChangedFinishesThenAnswers() async throws {
