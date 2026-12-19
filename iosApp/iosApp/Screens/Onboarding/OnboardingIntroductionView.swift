@@ -12,7 +12,8 @@ struct OnboardingIntroductionView: View {
     let onClose: (_ answered: Bool, _ openForYou: Bool) -> Void
 
     init(marksShown: Bool, onClose: @escaping (_ answered: Bool, _ openForYou: Bool) -> Void) {
-        _model = State(initialValue: OnboardingIntroductionModel(marksShown: marksShown))
+        _model = State(initialValue: OnboardingIntroductionModel(
+            marksShown: marksShown, tasks: OnboardingFinishSetupStore.shared.tasksAvailable))
         self.onClose = onClose
     }
 
@@ -32,23 +33,30 @@ struct OnboardingIntroductionView: View {
                     }
                     .padding(24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .ready, .finished:
+                case .ready, .finished, .finishedElsewhere:
                     content
                 }
             }
             .background(Color.siloBackground.ignoresSafeArea())
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { onClose(false, false) } label: {
-                        Label(.commonDone, systemImage: "xmark")
+                // An acknowledgment the administrator requires can't be closed.
+                if !model.requireAck {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { onClose(false, false) } label: {
+                            Label(.commonDone, systemImage: "xmark")
+                        }
+                        .labelStyle(.iconOnly)
+                        .disabled(model.isSaving)
                     }
-                    .labelStyle(.iconOnly)
-                    .disabled(model.isSaving)
                 }
             }
         }
         .task { await model.load() }
-        .interactiveDismissDisabled(model.isSaving)
+        // Another device finished first: nothing was saved here.
+        .onChange(of: model.phase) { _, phase in
+            if phase == .finishedElsewhere { onClose(true, false) }
+        }
+        .interactiveDismissDisabled(model.isSaving || model.requireAck)
         .preferredColorScheme(.dark)
     }
 
@@ -244,6 +252,8 @@ struct OnboardingFinishSetupCard: View {
 struct GettingStartedSettingsView: View {
     let onOpenPlayback: () -> Void
     let onOpenForYou: () -> Void
+    /// The Mac also brings the main window forward, where the sheet opens.
+    var onOpenIntroduction: (() -> Void)? = nil
     @State private var store = OnboardingFinishSetupStore.shared
 
     var body: some View {
@@ -252,7 +262,10 @@ struct GettingStartedSettingsView: View {
                 TheatreGlassActionRow(
                     title: store.isOffered ? .onboardingGettingStartedResume : .onboardingGettingStartedReplay,
                     systemImage: "sparkles"
-                ) { store.openIntroduction() }
+                ) {
+                    store.openIntroduction()
+                    onOpenIntroduction?()
+                }
             }
             TheatreGlassSection {
                 TheatreGlassActionRow(title: .onboardingGettingStartedPlayback,

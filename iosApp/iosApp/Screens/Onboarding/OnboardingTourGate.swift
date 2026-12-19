@@ -78,10 +78,23 @@ final class OnboardingTourGateModel {
         }
 
         // A server with the compact introduction gets it instead of the tour.
-        if let capabilities = try? await v2.onboardingCapabilities(), capabilities.hasCompactFlow {
+        // Only a server without the capabilities document (404) gets the
+        // tour; any other failure shows nothing and checks again next time,
+        // so an unanswered introduction never falls back to the full tour.
+        do {
+            let capabilities = try await v2.onboardingCapabilities()
             guard activeProfileId() == profileId else { return }
-            finishSetup.isAvailable = true
-            await checkCompact(profileId: profileId, tasks: capabilities.hasTasks)
+            if capabilities.hasCompactFlow {
+                finishSetup.isAvailable = true
+                finishSetup.tasksAvailable = capabilities.hasTasks
+                await checkCompact(profileId: profileId, tasks: capabilities.hasTasks)
+                return
+            }
+        } catch where Self.isMissing(error) {
+            // An older server: the tour below.
+        } catch {
+            Self.logger.error("Onboarding capabilities read failed: \(String(describing: error), privacy: .public)")
+            checkedScope = nil
             return
         }
 
@@ -105,17 +118,25 @@ final class OnboardingTourGateModel {
         showTour = false
     }
 
-    /// The introduction closed, finished or not. The Home card follows the
-    /// stored state on the next check; an unanswered sheet shows it now.
+    /// The introduction closed, finished or not. An unanswered first sheet
+    /// offers Finish setting up now; later visits follow the stored state.
     func introductionClosed(finished: Bool) {
         showIntroduction = false
-        if !finished { finishSetup.offer() }
+        if !finished { finishSetup.offer(.interrupted) }
+    }
+
+    private static func isMissing(_ error: Error) -> Bool {
+        switch error {
+        case APIv2Error.problem(let problem): return problem.status == 404
+        case APIv2Error.httpStatus(let status): return status == 404
+        default: return false
+        }
     }
 
     /// Not done and never shown: the sheet. Not done but shown before
     /// (`last_step` set): it was left unanswered, so Home offers Finish
     /// setting up instead. Done, with `playback_preferences` deferred (a TV
-    /// welcome): Home asks once too, unless that card was dismissed.
+    /// welcome): Home asks once too. The card needs the `tasks` capability.
     private func checkCompact(profileId: String, tasks: Bool) async {
         let state: OnboardingState
         do {
@@ -124,6 +145,7 @@ final class OnboardingTourGateModel {
             state = session.state
         } catch {
             Self.logger.error("Onboarding state read failed: \(String(describing: error), privacy: .public)")
+            checkedScope = nil
             return
         }
         guard !Task.isCancelled, activeProfileId() == profileId else { return }
@@ -131,10 +153,7 @@ final class OnboardingTourGateModel {
             showIntroduction = true
             return
         }
-        guard tasks else {
-            if !state.done { finishSetup.offer() }
-            return
-        }
+        guard tasks else { return }
         let list: [OnboardingTask]
         do {
             list = try await v2.onboardingTasks()
@@ -143,7 +162,7 @@ final class OnboardingTourGateModel {
             return
         }
         guard !Task.isCancelled, activeProfileId() == profileId else { return }
-        if OnboardingFinishSetupStore.shouldOffer(state: state, tasks: list) { finishSetup.offer() }
+        if let reason = OnboardingFinishSetupStore.reason(state: state, tasks: list) { finishSetup.offer(reason) }
     }
 
     /// Retries the completion of a tour this client could not render. The
