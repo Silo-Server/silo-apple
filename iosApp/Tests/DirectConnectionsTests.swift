@@ -1,5 +1,5 @@
 @testable import Silo
-@_spi(Testing) import SiloDirect
+@_spi(Testing) @testable import SiloDirect
 import XCTest
 
 // MARK: - Fixtures
@@ -183,6 +183,11 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
     var openError: Error?
     /// Runs inside `openPlan` before it answers.
     var duringOpen: (@Sendable () async -> Void)?
+    /// Runs before an authorization write reaches its route.
+    var duringAuthorization: (@Sendable (String) async -> Void)?
+    /// Synthetic credentials in the order they reached each gateway handle.
+    private var bearerHistory: [String: [String]] = [:]
+    var bearers: [String: [String]] { lock.withLock { bearerHistory } }
     private var opens = 0
 
     func status() async throws -> SiloDirect.Status { lock.withLock { latest } ?? defaultStatus }
@@ -214,13 +219,19 @@ private final class FakeEngine: DirectConnectionsEngine, @unchecked Sendable {
         }
         let opened = executor == .gateway
             ? Data(#"{"plan_id":"\#(planID)","stream":{"url":"\#(Self.gatewayURL(n))","headers":{}}}"#.utf8) : plan
+        let handle = "handle-\(n)"
+        if executor == .gateway {
+            lock.withLock { bearerHistory[handle] = [authorization.bearer] }
+        }
         return SiloDirect.PlanRoute(plan: opened, planID: planID, executor: executor, mediaTransport: transport,
-                                    requireHTTP11: false, handle: "handle-\(n)")
+                                    requireHTTP11: false, handle: handle)
     }
 
     func closePlan(_ route: SiloDirect.PlanRoute) async { log.add("\(name).closePlan \(route.planID) \(route.handle)") }
 
     func updateAuthorization(_ route: SiloDirect.PlanRoute, _ authorization: SiloDirect.MediaAuthorization) async throws {
+        await lock.withLock { duringAuthorization }?(authorization.bearer)
+        lock.withLock { bearerHistory[route.handle, default: []].append(authorization.bearer) }
         log.add("\(name).authorization \(route.handle)")
     }
 
@@ -469,8 +480,13 @@ final class DirectConnectionsCoordinatorTests: XCTestCase {
     func testSigningOutWithdrawsTheEnrollmentThenClosesTheClient() async {
         engine.publish(status(actions: [enrollAction()]))
         await settled({ self.engine.calls.count == 1 }, "the device enrolls")
-        await coordinator.signOut()
+        await coordinator.signOut(expectedGeneration: session?.account.credentialGenerationID)
         XCTAssertEqual(Array(log.all.suffix(2)), ["server.withdraw", "engine.close"])
+    }
+
+    func testADetachedClientNeverWithdrawsWithAReplacementLogin() async {
+        await coordinator.signOut(expectedGeneration: UUID())
+        XCTAssertEqual(log.all, ["engine.close"])
     }
 
     /// Withdrawing ends the engine's ticket, and the engine answers by
@@ -793,6 +809,54 @@ final class DirectConnectionsTests: XCTestCase {
         XCTAssertNil(direct.coordinator)
     }
 
+    func testRefusingServerRemovalLeavesTheClientAndItsRoutesIntact() async throws {
+        await direct.refresh(reason: "session_hydrate")
+        let client = try XCTUnwrap(direct.coordinator)
+        engines[0].routes = (.gateway, .direct)
+        let opened = try await client.openPlan(serverPlan())
+        let route = try XCTUnwrap(opened).route
+        XCTAssertTrue(route.usesGateway)
+        let accepted = await direct.signOut(registryServerID: "registry-1", localAccountID: nil, onlyIf: { false })
+        XCTAssertFalse(accepted)
+        XCTAssertTrue(direct.coordinator === client)
+        XCTAssertFalse(server.calls.contains("withdraw"))
+        XCTAssertFalse(engines[0].calls.contains("close"))
+        await client.closePlan(route.id)
+        XCTAssertEqual(engines[0].calls.last, "closePlan plan-1 handle-1")
+    }
+
+    func testServerRemovalJoinsAccountSignOut() async {
+        await assertSharedWithdrawal(firstAccount: "local-1", secondAccount: nil)
+    }
+
+    func testAccountSignOutJoinsServerRemoval() async {
+        await assertSharedWithdrawal(firstAccount: nil, secondAccount: "local-1")
+    }
+
+    private func assertSharedWithdrawal(firstAccount: String?, secondAccount: String?) async {
+        let direct = direct!
+        await direct.refresh(reason: "session_hydrate")
+        let (wait, release) = AsyncStream.makeStream(of: Void.self)
+        server.duringWithdrawal = { for await _ in wait {} }
+        let first = Task { await direct.signOut(registryServerID: "registry-1", localAccountID: firstAccount) }
+        await settled({ self.server.calls.contains("withdraw") }, "the first withdrawal is in flight")
+        let entered = Answered()
+        let second = Task {
+            await direct.signOut(registryServerID: "registry-1", localAccountID: secondAccount, onlyIf: {
+                entered.isSet = true
+                return true
+            })
+            self.log.add("second returned")
+        }
+        await settled({ entered.isSet }, "the overlapping sign-out reached its guard")
+        XCTAssertFalse(log.all.contains("second returned"))
+        release.finish()
+        _ = await first.value
+        await second.value
+        XCTAssertEqual(Array(log.all.suffix(3)), ["server.withdraw", "engine1.close", "second returned"])
+        XCTAssertEqual(server.calls.filter { $0 == "withdraw" }.count, 1)
+    }
+
     /// Between the withdrawal and the moment the credentials go, the account
     /// is still signed in. A refresh that lands there must not bring its
     /// client back.
@@ -855,6 +919,18 @@ final class DirectConnectionsTests: XCTestCase {
         await direct.refresh(reason: "session_hydrate")
         await direct.signOut(registryServerID: "registry-1", localAccountID: nil)
         XCTAssertEqual(engines[0].calls.last, "close")
+    }
+
+    func testADelayedTokenNotificationUsesTheCurrentAccountBearer() async throws {
+        await direct.refresh(reason: "session_hydrate")
+        let client = try XCTUnwrap(direct.coordinator)
+        engines[0].routes = (.gateway, .direct)
+        _ = try await client.openPlan(serverPlan())
+        resolution = .identified(pair(), auth: auth(token: "first"))
+        direct.accessTokenRefreshed(registryServerID: "registry-1", localAccountID: "local-1")
+        resolution = .identified(pair(), auth: auth(token: "latest"))
+        await settled({ self.engines[0].calls.contains("authorization handle-1") }, "the gateway received the refresh")
+        XCTAssertEqual(engines[0].bearers["handle-1"], ["token", "latest"])
     }
 
     func testTheLocalRouteIsHandedOverWhenItChanges() async {
@@ -1938,7 +2014,37 @@ final class DirectConnectionsPlanTests: XCTestCase {
             await MainActor.run { self.session = auth(token: "rotated") }
         }
         _ = try await open("plan-1")
+        XCTAssertEqual(engine.bearers["handle-1"], ["token", "rotated"])
         XCTAssertEqual(engine.calls.filter { $0.hasPrefix("authorization") }, ["authorization handle-1"])
+    }
+
+    func testAPlanFinishingAfterCloseIsRefused() async {
+        engine.duringOpen = { [weak coordinator] in await coordinator?.close() }
+        do {
+            _ = try await open()
+            XCTFail("a closed gateway cannot serve this route")
+        } catch {
+            XCTAssertTrue(error is DirectConnectionsClosed, "\(error)")
+        }
+        XCTAssertEqual(engine.calls, ["open plan-1", "close"])
+    }
+
+    func testAPlanFinishingDuringSignOutIsRetiredBeforeWithdrawalEnds() async {
+        let (wait, release) = AsyncStream.makeStream(of: Void.self)
+        engine.duringOpen = { for await _ in wait {} }
+        let opening = Task { try await self.open() }
+        await settled({ self.engine.calls == ["open plan-1"] }, "the engine is opening the plan")
+        server.duringWithdrawal = {
+            release.finish()
+            do {
+                _ = try await opening.value
+                XCTFail("a client signing out cannot offer a new route")
+            } catch {
+                XCTAssertTrue(error is DirectConnectionsClosed, "\(error)")
+            }
+        }
+        await coordinator.signOut()
+        XCTAssertEqual(engine.calls, ["open plan-1", "closePlan plan-1 handle-1", "close"])
     }
 
     func testAPlanThatCannotRunOnADirectOnlyDeviceStops() async throws {
@@ -2260,7 +2366,8 @@ final class DirectConnectionsPlanTests: XCTestCase {
         session = auth(token: "rotated")
         _ = try await open("plan-1")
         // Told again of the token it already has, the gateway is not called.
-        await coordinator.updateAuthorization(bearer: "rotated")
+        _ = await coordinator.refreshAuthorization()
+        XCTAssertEqual(engine.bearers["handle-1"], ["rotated"])
         XCTAssertEqual(engine.calls.filter { $0.hasPrefix("authorization") }, [])
         XCTAssertEqual(coordinator.authorizationGeneration, 0)
     }
@@ -2269,13 +2376,74 @@ final class DirectConnectionsPlanTests: XCTestCase {
         _ = try await open("plan-1")
         _ = try await open("plan-2")
         _ = try await open("plan-3", gateway: false)
-        await coordinator.updateAuthorization(bearer: "rotated")
+        session = auth(token: "rotated")
+        _ = await coordinator.refreshAuthorization()
+        XCTAssertEqual(engine.bearers, ["handle-1": ["token", "rotated"], "handle-2": ["token", "rotated"]])
         XCTAssertEqual(Set(engine.calls.filter { $0.hasPrefix("authorization") }),
                        ["authorization handle-1", "authorization handle-2"], "a regular route holds no credential")
         XCTAssertEqual(coordinator.authorizationGeneration, 1)
 
-        await coordinator.updateAuthorization(bearer: "rotated")
+        _ = await coordinator.refreshAuthorization()
         XCTAssertEqual(coordinator.authorizationGeneration, 1, "the same token again changes nothing")
+    }
+
+    func testOverlappingRefreshesReadTheLatestTokenAfterEarlierWritesFinish() async throws {
+        _ = try await open("plan-1")
+        _ = try await open("plan-2")
+        let (wait, release) = AsyncStream.makeStream(of: Void.self)
+        let log = log!
+        engine.duringAuthorization = { bearer in
+            guard bearer == "first" else { return }
+            log.add("write started")
+            for await _ in wait {}
+        }
+        let coordinator = coordinator!
+        session = auth(token: "first")
+        let first = Task { await coordinator.refreshAuthorization() }
+        await settled({ log.all.contains("write started") }, "the first write has not landed yet")
+        session = auth(token: "second")
+        let queued = Answered()
+        let second = Task {
+            queued.isSet = true
+            return await coordinator.refreshAuthorization()
+        }
+        await settled({ queued.isSet }, "a second refresh is waiting")
+        // A further rotation overtakes the notification still in the queue.
+        session = auth(token: "latest")
+        release.finish()
+        _ = await first.value
+        let generation = await second.value
+        XCTAssertEqual(generation, 2)
+        let history = ["token", "first", "latest"]
+        XCTAssertEqual(engine.bearers, ["handle-1": history, "handle-2": history])
+    }
+
+    func testAnOlderRefreshCannotDowngradeARouteOpenedDuringItsTokenRead() async throws {
+        let (wait, release) = AsyncStream.makeStream(of: Void.self)
+        let reading = Answered()
+        let client = DirectConnectionsCoordinator(
+            pair: pair(), engine: engine, server: server,
+            currentAuth: { [unowned self] in
+                let captured = self.session
+                if captured?.accessToken == "first" {
+                    reading.isSet = true
+                    for await _ in wait {}
+                }
+                return captured
+            })
+        engine.routes = (.gateway, .direct)
+        _ = try await client.openPlan(serverPlan())
+        session = auth(token: "first")
+        let refresh = Task { await client.refreshAuthorization() }
+        await settled({ reading.isSet }, "the account read has captured its token")
+        session = auth(token: "latest")
+        let opening = Task { try await client.openPlan(serverPlan("plan-2")) }
+        await settled({ self.engine.bearers["handle-2"] != nil }, "the new route opened with its own token")
+        release.finish()
+        _ = await refresh.value
+        _ = try await opening.value
+        XCTAssertEqual(engine.bearers["handle-1"], ["token", "first", "latest"])
+        XCTAssertEqual(engine.bearers["handle-2"], ["latest"])
     }
 
     /// What a player does after a media request was refused: it retries only
@@ -2287,6 +2455,7 @@ final class DirectConnectionsPlanTests: XCTestCase {
         session = auth(token: "rotated")
         let changed = await coordinator.refreshAuthorization()
         XCTAssertEqual(changed, 1)
+        XCTAssertEqual(engine.bearers["handle-1"], ["token", "rotated"])
         XCTAssertEqual(engine.calls.filter { $0.hasPrefix("authorization") }, ["authorization handle-1"])
     }
 }

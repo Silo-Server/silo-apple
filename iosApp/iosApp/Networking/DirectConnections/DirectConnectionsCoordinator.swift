@@ -121,6 +121,9 @@ final class DirectConnectionsCoordinator {
     /// The last hand-over of the Local route's state to the engine
     /// (``setLocalRoute(_:)``).
     private var localRouteSend: Task<Void, Never>?
+    /// Each refresh reads the account token and updates every gateway route
+    /// only after the preceding refresh has finished its writes.
+    private var authorizationSend: Task<Void, Never>?
     /// The actions already started, so a status change does not start one
     /// twice. An ID leaves when its action leaves the status.
     private var startedActions: Set<String> = []
@@ -580,25 +583,39 @@ final class DirectConnectionsCoordinator {
     func openPlan(_ plan: Data) async throws -> OpenedPlaybackPlan? {
         guard !isClosed, !isEnding else { throw DirectConnectionsClosed() }
         // The token now, not the one the playback session started with.
-        guard let bearer = await currentAuth()?.accessToken, !bearer.isEmpty else { return nil }
+        let bearer = await currentAuth()?.accessToken
+        guard !isClosed, !isEnding else { throw DirectConnectionsClosed() }
+        guard let bearer, !bearer.isEmpty else { return nil }
         let facts = Self.facts(ofPlan: plan)
         let route: SiloDirect.PlanRoute
         do {
             route = try await engine.openPlan(plan, authorization: MediaAuthorization(bearer: bearer))
-        } catch let error as SiloDirectError where error.code == .planNotRunnable {
+        } catch {
+            guard !isClosed, !isEnding else { throw DirectConnectionsClosed() }
+            guard (error as? SiloDirectError)?.code == .planNotRunnable else { throw error }
             throw await declineActions(ofUnopenedPlan: facts.planID)
+        }
+        // An open can finish while sign-out is withdrawing the enrollment,
+        // or after closing the engine has already retired every route.
+        guard !isClosed, !isEnding else {
+            if !isClosed { await engine.closePlan(route) }
+            throw DirectConnectionsClosed()
         }
         let id = UUID()
         openPlans[id] = OpenPlan(route: route, media: facts.media, bearer: bearer)
-        // A token that rotated while the plan opened missed this route.
-        if let current = await currentAuth()?.accessToken, !current.isEmpty, current != bearer {
-            await updateAuthorization(bearer: current)
+        let usesGateway = route.executor == .gateway
+        if usesGateway {
+            // A rotation while the engine opened this route may have missed it.
+            _ = await refreshAuthorization()
+        } else {
+            await lifetime?.regularPlanOpened()
         }
-        guard openPlans[id] != nil else { throw DirectConnectionsClosed() }
+        guard !isClosed, !isEnding, openPlans[id] != nil else {
+            await closePlan(id)
+            throw DirectConnectionsClosed()
+        }
         Self.logger.info(
             "plan opened: executor=\(route.executor.rawValue, privacy: .public) transport=\(route.mediaTransport.rawValue, privacy: .public)")
-        let usesGateway = route.executor == .gateway
-        if !usesGateway { await lifetime?.regularPlanOpened() }
         return OpenedPlaybackPlan(plan: route.plan, route: PlaybackPlanRoute(
             id: id, planID: route.planID, usesGateway: usesGateway,
             mediaTransport: route.mediaTransport == .direct ? .direct : .regular,
@@ -690,29 +707,40 @@ final class DirectConnectionsCoordinator {
         if claimed != !backgroundPlans.isEmpty { await engine.setBackgroundMedia(!claimed) }
     }
 
-    /// The account's access token was refreshed: every gateway route sends
-    /// the new one on the requests that start from now on.
-    func updateAuthorization(bearer: String) async {
+    /// Store notifications can arrive out of order. Read the token inside
+    /// the same queue that updates the engine, including for a newly opened
+    /// route and a player retrying a refused request.
+    func refreshAuthorization() async -> Int {
+        let earlier = authorizationSend
+        let send = Task {
+            await earlier?.value
+            await self.sendCurrentAuthorization()
+        }
+        authorizationSend = send
+        await send.value
+        return authorizationGeneration
+    }
+
+    private func sendCurrentAuthorization() async {
+        // A route opened during the read may already have a newer token.
+        // Its own refresh follows this one.
+        let routes = openPlans.filter { $0.value.route.executor == .gateway }
+        guard !isClosed, !isEnding, !routes.isEmpty,
+              let bearer = await currentAuth()?.accessToken, !bearer.isEmpty else { return }
         var changed = false
-        for (id, open) in openPlans where open.route.executor == .gateway && open.bearer != bearer {
+        for (id, open) in routes where open.bearer != bearer {
+            guard !isClosed, !isEnding else { return }
+            guard openPlans[id] != nil else { continue }
             do {
                 try await engine.updateAuthorization(open.route, MediaAuthorization(bearer: bearer))
+                guard openPlans[id] != nil else { continue }
                 openPlans[id]?.bearer = bearer
                 changed = true
             } catch {
                 // `stale`: a newer open replaced the route, or it has ended.
             }
         }
-        if changed { authorizationGeneration += 1 }
-    }
-
-    /// Gives the gateway routes the account's token as it is now, and
-    /// returns ``authorizationGeneration`` after that.
-    func refreshAuthorization() async -> Int {
-        if let bearer = await currentAuth()?.accessToken, !bearer.isEmpty {
-            await updateAuthorization(bearer: bearer)
-        }
-        return authorizationGeneration
+        if changed, !isClosed, !isEnding { authorizationGeneration += 1 }
     }
 
     // MARK: - Status
@@ -1048,6 +1076,12 @@ final class DirectConnectionsCoordinator {
         sentEnrollment || status?.adviceReason != .capabilityUnavailable
     }
 
+    /// Stop admitting plans and answering actions in the same turn that
+    /// detaches this client, before the shared withdrawal task starts.
+    func beginSignOut() {
+        isEnding = true
+    }
+
     /// The first two parts of signing out, in the contract's order: withdraw
     /// the enrollment with the login session, then close the client. The
     /// caller discards the credentials after this returns.
@@ -1055,8 +1089,9 @@ final class DirectConnectionsCoordinator {
     /// The withdrawal is profile-scoped on the server. With no profile
     /// selected it cannot be sent, and the server withdraws the enrollment
     /// itself when the session's logout reaches it.
-    func signOut() async {
-        isEnding = true
+    func signOut(expectedGeneration: UUID? = nil) async {
+        guard !isClosed else { return }
+        beginSignOut()
         // An enrollment still on its way would land after the withdrawal:
         // end it first, for as long as the withdrawal itself may take.
         let running = Array(answers.values)
@@ -1067,7 +1102,10 @@ final class DirectConnectionsCoordinator {
                 for answer in running { await answer.value }
             }
         }
-        if mayHoldEnrollment, !isClosed, let auth = await currentAuth() {
+        // A new login may have replaced the detached client's session while
+        // its in-flight answers were ending. Never withdraw with that login.
+        if mayHoldEnrollment, let auth = await currentAuth(), !isClosed,
+           expectedGeneration == nil || auth.account.credentialGenerationID == expectedGeneration {
             let server = server
             await Self.bounded(Self.withdrawalTimeout, sleep: sleep) {
                 do {
