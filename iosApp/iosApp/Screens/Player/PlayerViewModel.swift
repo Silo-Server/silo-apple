@@ -5347,9 +5347,7 @@ class PlayerViewModel {
             }
             streamLocalRoute = streamRequest.localRoute
             streamOwner = streamRequest.capturedAuth
-            // Its subtitle files and font bundles are the plan's media too,
-            // so there they follow the stream onto the Local route.
-            let subtitles = streamRequest.subtitleSource(directOnly: directOnly)
+            let subtitles = streamRequest.subtitleSource
             let audioSourceStreamIndex: Int32?
             let selectedAudioOrdinal = v3.plan.selectedTracks.audio?.index
             let catalogAudioTracks = prepared.selectedVersion.audioTracks ?? []

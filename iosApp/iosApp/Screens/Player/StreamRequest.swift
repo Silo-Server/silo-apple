@@ -9,9 +9,7 @@ struct StreamRequest {
     /// access-token rotations. Never recapture a new owner during playback.
     let capturedAuth: CapturedOrdinaryRequestAuth?
     /// The local route `url` was moved to, if any (`LocalRoute`). `serverUrl`
-    /// stays the saved address: it owns the credentials, and the subtitle and
-    /// font routes too unless the device is set to Direct only
-    /// (``subtitleSource(directOnly:)``).
+    /// stays the saved address and owns the credentials on both routes.
     var localRoute: LocalRoute? = nil
     /// `url` is the Direct gateway's loopback URL for an opened plan
     /// (``PlaybackGatewayURL``). The gateway sends the media authorization,
@@ -43,13 +41,11 @@ struct StreamRequest {
         return StreamRequest(url: local, headers: headers, serverUrl: serverUrl, capturedAuth: capturedAuth, localRoute: route)
     }
 
-    /// Where a plan's subtitle files and font bundles are fetched from. They
-    /// are API routes of the saved address, and stay there when the stream
-    /// moves to a proxy or to the Local route. A Direct-only device is the
-    /// exception: it fetches nothing of a regular plan from the saved address
-    /// (`docs/direct-connections-api.md` in silo-server, client rules 4 and
-    /// 5), so its subtitle and font requests follow the stream onto the Local
-    /// route. A plan on the Direct gateway names them on the gateway.
+    /// Keep a Local stream's subtitles and fonts on its route for the entire
+    /// load. Switching to Direct only keeps that load, including its registered
+    /// tracks and their credential scope (Silo rule 5). A proxy stream's
+    /// sidecars stay on the API server. Gateway plans name their sidecars
+    /// on the gateway itself.
     struct SubtitleSource: Sendable, Equatable {
         /// The saved address, which owns the credentials.
         let serverURL: String
@@ -82,8 +78,8 @@ struct StreamRequest {
         }
     }
 
-    func subtitleSource(directOnly: Bool) -> SubtitleSource {
-        SubtitleSource(serverURL: serverUrl, route: directOnly ? localRoute : nil, usesGateway: isGateway)
+    var subtitleSource: SubtitleSource {
+        SubtitleSource(serverURL: serverUrl, route: localRoute, usesGateway: isGateway)
     }
 
     /// Resolve the server's engine-neutral transport without allowing the

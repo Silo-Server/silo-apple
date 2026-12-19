@@ -41,23 +41,20 @@ final class MediaAuthorizationPlaybackTests: XCTestCase {
         try await assertPlaybackContinues(rotation: .progressRequest)
     }
 
-    /// A Direct-only device's subtitle and font requests take the Local
-    /// route with the stream. The saved address's credentials are then
-    /// admitted for the route's address and for no other.
-    func testADirectOnlyDevicesSubtitleCredentialsAreAdmittedForTheLocalRouteAndNoOtherAddress() async throws {
+    func testSubtitleCredentialsFollowTheMountedStreamAndExcludeOtherOrigins() async throws {
         let saved = "https://saved.example", local = "https://192.168.1.20:8443"
         let media = try XCTUnwrap(URL(string: saved + "/api/v2/stream/session-one"))
         let auth = try await authorizationHarness(sourceURL: media)
         let route = LocalRoute(serverID: auth.owner.account.serverId, savedOrigin: saved, localOrigin: local, generation: 1)
-        let stream = StreamRequest(url: media, headers: [:], serverUrl: auth.serverURL, capturedAuth: auth.owner)
-            .routed(over: route)
+        let original = StreamRequest(url: media, headers: [:], serverUrl: auth.serverURL, capturedAuth: auth.owner)
+        let stream = original.routed(over: route)
         XCTAssertEqual(stream.localRoute, route)
         let path = "/api/v2/stream/session-one/subtitles/3/fonts"
         let onRoute = try XCTUnwrap(URL(string: local + path)), onSavedAddress = try XCTUnwrap(URL(string: saved + path))
 
-        func resolver(directOnly: Bool) throws -> HTTPRequestAuthorization.Resolver {
+        func resolver(for request: StreamRequest) throws -> HTTPRequestAuthorization.Resolver {
             try PlaybackMediaAuthorization.makeSubtitleResolver(
-                source: stream.subtitleSource(directOnly: directOnly), sessionID: "session-one",
+                source: request.subtitleSource, sessionID: "session-one",
                 expectedAuth: auth.owner, baseHeaders: [:], http: auth.http)
         }
         func assertCredentials(for url: URL, from resolver: HTTPRequestAuthorization.Resolver,
@@ -76,16 +73,16 @@ final class MediaAuthorizationPlaybackTests: XCTestCase {
             }
         }
 
-        let directOnly = try resolver(directOnly: true)
-        try await assertCredentials(for: onRoute, from: directOnly)
-        await assertNoCredentials(for: onSavedAddress, from: directOnly)
+        let routed = try resolver(for: stream)
+        try await assertCredentials(for: onRoute, from: routed)
+        await assertNoCredentials(for: onSavedAddress, from: routed)
         // Another private address is not the route.
-        await assertNoCredentials(for: try XCTUnwrap(URL(string: "https://192.168.1.21:8443" + path)), from: directOnly)
+        await assertNoCredentials(for: try XCTUnwrap(URL(string: "https://192.168.1.21:8443" + path)), from: routed)
 
-        // An Automatic account's stay with the saved address, as before.
-        let automatic = try resolver(directOnly: false)
-        try await assertCredentials(for: onSavedAddress, from: automatic)
-        await assertNoCredentials(for: onRoute, from: automatic)
+        // A load on the saved address admits only that origin.
+        let unrouted = try resolver(for: original)
+        try await assertCredentials(for: onSavedAddress, from: unrouted)
+        await assertNoCredentials(for: onRoute, from: unrouted)
 
         // The route has to be the owner's own: of its server, and of its
         // saved address. No other source gets a resolver.

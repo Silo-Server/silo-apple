@@ -291,37 +291,28 @@ final class LocalRouteTests: XCTestCase {
         )
     }
 
-    /// A plan's subtitle files and font bundles are API routes of the saved
-    /// address and stay there when the stream moves to the route. A
-    /// Direct-only device fetches nothing of a regular plan from the saved
-    /// address, so there they follow the stream.
-    func testOnlyADirectOnlyDevicesSubtitlesAndFontsFollowTheStreamOntoTheRoute() throws {
+    func testSubtitlesAndFontsFollowTheStreamOntoTheRoute() throws {
         let media = try XCTUnwrap(URL(string: savedOrigin + "/api/v2/stream/session-one"))
         let request = StreamRequest(url: media, headers: [:], serverUrl: savedOrigin, capturedAuth: owner())
         let routed = request.routed(over: route())
         let subtitle = "/api/v2/stream/session-one/subtitles/3"
         let fonts = "/api/v2/stream/session-one/subtitles/3/fonts"
 
-        let automatic = routed.subtitleSource(directOnly: false)
-        XCTAssertEqual(automatic.origin, savedOrigin)
-        XCTAssertEqual(automatic.resolve(subtitle)?.absoluteString, savedOrigin + subtitle)
-        XCTAssertEqual(automatic.resolve(fonts)?.absoluteString, savedOrigin + fonts)
-
-        let directOnly = routed.subtitleSource(directOnly: true)
-        XCTAssertEqual(directOnly.origin, localOrigin)
-        XCTAssertEqual(directOnly.resolve(subtitle)?.absoluteString, localOrigin + subtitle)
-        XCTAssertEqual(directOnly.resolve(fonts)?.absoluteString, localOrigin + fonts)
+        let source = routed.subtitleSource
+        XCTAssertEqual(source.origin, localOrigin)
+        XCTAssertEqual(source.resolve(subtitle)?.absoluteString, localOrigin + subtitle)
+        XCTAssertEqual(source.resolve(fonts)?.absoluteString, localOrigin + fonts)
         // A route the player resolved itself, as for a subtitle picked later.
         let later = try XCTUnwrap(URL(string: savedOrigin + subtitle))
-        XCTAssertEqual(directOnly.routed(later).absoluteString, localOrigin + subtitle)
+        XCTAssertEqual(source.routed(later).absoluteString, localOrigin + subtitle)
         // What is not the saved address's stays where it is, and what the
         // stream's resolver refuses is still refused.
         let elsewhere = try XCTUnwrap(URL(string: "https://subtitles.example/movie.srt"))
-        XCTAssertEqual(directOnly.routed(elsewhere), elsewhere)
-        XCTAssertNil(directOnly.resolve("https://subtitles.example/movie.srt"))
+        XCTAssertEqual(source.routed(elsewhere), elsewhere)
+        XCTAssertNil(source.resolve("https://subtitles.example/movie.srt"))
 
         // A stream that stayed on the saved address has no route to follow.
-        let unrouted = request.subtitleSource(directOnly: true)
+        let unrouted = request.subtitleSource
         XCTAssertEqual(unrouted.origin, savedOrigin)
         XCTAssertEqual(unrouted.resolve(subtitle)?.absoluteString, savedOrigin + subtitle)
     }
