@@ -808,9 +808,16 @@ final class ServerRegistry {
         if turnsPushOff {
             await unregisterPush(serverId)
         }
-        // Withdrawn and closed while the account's login session can still
-        // do it (see `AuthService.signOut`).
-        await DirectConnections.shared.signOut(registryServerID: serverId, localAccountID: nil)
+        // Withdrawal uses ordinary HTTP dispatch, which the identity lease
+        // closes. Check eligibility here after the push wait, then again
+        // under the lease in case it changed during withdrawal.
+        let began = await DirectConnections.shared.signOut(registryServerID: serverId, localAccountID: nil) {
+            self.entries.contains(where: { $0.id == serverId }) && stillRemovable?() != false
+        }
+        guard began else {
+            if turnsPushOff { await restorePush(serverId) }
+            return false
+        }
         defer { DirectConnections.signOutEnded(registryServerID: serverId, localAccountID: nil) }
         let removed = await removeEntry(serverId: serverId, resolveFallbackProfile: resolveFallbackProfile,
                                         onlyIf: stillRemovable)

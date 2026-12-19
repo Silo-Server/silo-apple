@@ -114,6 +114,9 @@ final class DirectConnections {
     /// made for an account one of them covers: its enrollment was withdrawn
     /// and its credentials are about to go.
     private var signOuts: [SignOut] = []
+    /// A detached client can still be withdrawing. An overlapping removal
+    /// must join its task before discarding the credentials it uses.
+    private var withdrawals: [(pair: DirectConnectionsCoordinator.Pair, task: Task<Void, Never>)] = []
 
     /// Rises when the Connection path the screens show may have changed: a
     /// new choice was kept, or another account came into use. The choice
@@ -579,17 +582,17 @@ final class DirectConnections {
 
     /// The account got a new access token. Gateway routes send it on the
     /// requests that start from now on.
-    func accessTokenRefreshed(_ bearer: String, registryServerID: String, localAccountID: String?) {
+    func accessTokenRefreshed(registryServerID: String, localAccountID: String?) {
         guard let coordinator, coordinator.pair.registryServerID == registryServerID,
               coordinator.pair.localAccountID == localAccountID else { return }
-        Task { await coordinator.updateAuthorization(bearer: bearer) }
+        Task { _ = await coordinator.refreshAuthorization() }
     }
 
-    /// ``accessTokenRefreshed(_:registryServerID:localAccountID:)`` for the
+    /// ``accessTokenRefreshed(registryServerID:localAccountID:)`` for the
     /// token store, which is not on the main actor.
-    nonisolated static func accessTokenRefreshed(_ bearer: String, registryServerID: String, localAccountID: String?) {
+    nonisolated static func accessTokenRefreshed(registryServerID: String, localAccountID: String?) {
         Task { @MainActor in
-            shared.accessTokenRefreshed(bearer, registryServerID: registryServerID, localAccountID: localAccountID)
+            shared.accessTokenRefreshed(registryServerID: registryServerID, localAccountID: localAccountID)
         }
     }
 
@@ -631,19 +634,33 @@ final class DirectConnections {
     /// saved account's enrollment, if it holds one, was made within the last
     /// ten minutes and ends with its lease or with the session's logout,
     /// whichever is first.
-    func signOut(registryServerID: String, localAccountID: String?) async {
+    ///
+    /// Check the caller's removal or login guard in the same main-actor
+    /// turn that detaches the client. A refusal leaves existing routes up.
+    @discardableResult
+    func signOut(registryServerID: String, localAccountID: String?, expectedGeneration: UUID? = nil,
+                 onlyIf: @MainActor () -> Bool = { true }) async -> Bool {
+        guard !Task.isCancelled, onlyIf() else { return false }
         let signOut = SignOut(registryServerID: registryServerID, localAccountID: localAccountID)
         signOuts.append(signOut)
         retry?.cancel()
         retry = nil
-        guard let coordinator, signOut.covers(coordinator.pair) else { return }
-        forgetClient()
-        await coordinator.signOut()
+        let pending = withdrawals.filter { signOut.covers($0.pair) }
+        if let coordinator, signOut.covers(coordinator.pair) {
+            coordinator.beginSignOut()
+            forgetClient()
+            let task = Task { await coordinator.signOut(expectedGeneration: expectedGeneration) }
+            withdrawals.append((coordinator.pair, task))
+            await task.value
+            withdrawals.removeAll { $0.task == task }
+        }
+        for withdrawal in pending { await withdrawal.task.value }
+        return true
     }
 
     /// The sign-out ``signOut`` began has finished, or was refused and left
-    /// the account signed in. Must follow every ``signOut``. A refused one
-    /// gets its client back from the read this starts.
+    /// the account signed in. Must follow each ``signOut`` that returned true.
+    /// A refused one gets its client back from the read this starts.
     func signOutEnded(registryServerID: String, localAccountID: String?) {
         let signOut = SignOut(registryServerID: registryServerID, localAccountID: localAccountID)
         guard let index = signOuts.firstIndex(of: signOut) else { return }
