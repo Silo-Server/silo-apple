@@ -7,44 +7,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "جارٍ التحقق من الخادم"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Проверява се вашият сървър…"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "S’està comprovant el servidor…"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Kontrolujeme váš server"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Kontrollerer din server"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Dein Server wird geprüft"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Έλεγχος του διακομιστή σας…"
           }
         },
         "en" : {
@@ -55,188 +55,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Comprobando tu servidor"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Teie serveri kontrollimine…"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Tarkistetaan palvelintasi"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Vérification de votre serveur"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "מתבצעת בדיקה של השרת שלך…"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "आपके सर्वर की जाँच हो रही है…"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Provjera vašeg poslužitelja"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Szerver ellenőrzése…"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Memeriksa server Anda"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Verifica del server in corso"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "サーバーを確認しています"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "서버 확인 중"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Tikrinamas jūsų serveris"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Notiek servera pārbaude…"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Menyemak pelayan anda"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Sjekker serveren din"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Je server wordt gecontroleerd"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Sprawdzanie serwera"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Verificando seu servidor"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "A verificar o seu servidor"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Se verifică serverul dvs.…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Проверка сервера"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Kontroluje sa váš server…"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Preverjanje strežnika …"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Kontrollerar din server"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "กำลังตรวจสอบเซิร์ฟเวอร์…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Sunucunuz kontrol ediliyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Перевірка вашого сервера"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "Đang kiểm tra máy chủ…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "正在检查你的服务器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Checking your server"
+            "state" : "translated",
+            "value" : "正在檢查你的伺服器"
           }
         }
       }
@@ -247,44 +247,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "الحصول على Silo"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Изтегляне на Silo"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Obtén Silo"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Získat Silo"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Hent Silo"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Silo laden"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Λήψη του Silo"
           }
         },
         "en" : {
@@ -295,188 +295,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Obtener Silo"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Hangi Silo"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Hanki Silo"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Obtenir Silo"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "הורדת Silo"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Silo पाएँ"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Preuzmi Silo"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Silo letöltése"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Dapatkan Silo"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Scarica Silo"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Siloを入手"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Silo 받기"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Gauti „Silo“"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Iegūt Silo"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Dapatkan Silo"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Last ned Silo"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Silo downloaden"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Pobierz Silo"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Baixar o Silo"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Obter o Silo"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Obțineți Silo"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Установить Silo"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Získať Silo"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Prenesi Silo"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Hämta Silo"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "รับ Silo"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Silo’yu indir"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Отримати Silo"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "Tải Silo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "获取Silo"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo"
+            "state" : "translated",
+            "value" : "取得 Silo"
           }
         }
       }
@@ -487,44 +487,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "افتح رابط الإعداد على خادم Silo مرة أخرى، أو احصل على Silo وأدخل عنوان الخادم."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Отворете отново връзката за настройка от вашия сървър Silo или изтеглете Silo и въведете адреса му."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Torna a obrir l’enllaç de configuració del teu servidor Silo, o bé obtén Silo i introdueix l’adreça del servidor."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Znovu otevřete odkaz pro nastavení na svém serveru Silo, nebo získejte Silo a zadejte adresu serveru."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Åbn opsætningslinket på din Silo-server igen, eller hent Silo, og indtast serverens adresse."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Öffne den Einrichtungslink auf deinem Silo-Server erneut oder lade Silo und gib dort die Adresse des Servers ein."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Ανοίξτε ξανά τον σύνδεσμο ρύθμισης στον διακομιστή Silo σας ή κατεβάστε το Silo και εισαγάγετε τη διεύθυνση του διακομιστή."
           }
         },
         "en" : {
@@ -535,188 +535,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Vuelve a abrir el enlace de configuración en tu servidor de Silo, u obtén Silo e introduce su dirección."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Avage oma Silo serveri seadistuslink uuesti või hankige Silo ja sisestage serveri aadress."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Avaa Silo-palvelimesi asennuslinkki uudelleen tai hanki Silo ja anna palvelimen osoite."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Ouvrez à nouveau le lien de configuration sur votre serveur Silo, ou obtenez Silo et saisissez son adresse."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "יש לפתוח שוב את קישור ההגדרה בשרת ה-Silo שלך, או להוריד את Silo ולהזין את כתובת השרת."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "अपने Silo सर्वर पर सेटअप लिंक फिर से खोलें, या Silo पाएँ और सर्वर का पता डालें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Ponovno otvorite poveznicu za postavljanje na svojem Silo poslužitelju ili preuzmite Silo i unesite njegovu adresu."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Nyissa meg újra a beállítási hivatkozást a Silo szerverén, vagy töltse le a Silót, és adja meg a szerver címét."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Buka lagi tautan penyiapan di server Silo Anda, atau dapatkan Silo dan masukkan alamat server itu."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Apri di nuovo il link di configurazione sul tuo server Silo, oppure scarica Silo e inserisci il suo indirizzo."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Siloサーバーのセットアップリンクをもう一度開くか、Siloを入手してサーバーのアドレスを入力してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Silo 서버의 설정 링크를 다시 열거나, Silo를 받아 서버 주소를 입력하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Dar kartą atidarykite sąrankos nuorodą savo „Silo“ serveryje arba gaukite „Silo“ ir įveskite serverio adresą."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Vēlreiz atveriet iestatīšanas saiti savā Silo serverī vai iegūstiet Silo un ievadiet servera adresi."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Buka semula pautan persediaan pada pelayan Silo anda, atau dapatkan Silo dan masukkan alamat pelayan itu."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Åpne oppsettlenken på Silo-serveren din igjen, eller last ned Silo og skriv inn adressen."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Open de installatielink op je Silo-server opnieuw, of download Silo en voer het adres van de server in."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Otwórz ponownie link konfiguracji na serwerze Silo albo pobierz Silo i wpisz adres serwera."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Abra novamente o link de configuração no seu servidor Silo ou baixe o Silo e digite o endereço dele."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Abra novamente o link de configuração no seu servidor Silo ou obtenha o Silo e introduza o endereço do servidor."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Deschideți din nou linkul de configurare de pe serverul dvs. Silo sau obțineți Silo și introduceți adresa serverului."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Снова откройте ссылку для настройки на вашем сервере Silo или установите Silo и введите адрес сервера."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Znova otvorte odkaz na nastavenie na vašom serveri Silo alebo získajte Silo a zadajte adresu servera."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Znova odprite povezavo za nastavitev na svojem strežniku Silo ali prenesite Silo in vnesite naslov strežnika."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Öppna konfigurationslänken på din Silo-server igen, eller hämta Silo och ange serverns adress."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "เปิดลิงก์ตั้งค่าบนเซิร์ฟเวอร์ Silo อีกครั้ง หรือรับ Silo แล้วป้อนที่อยู่ของเซิร์ฟเวอร์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Silo sunucunuzdaki kurulum bağlantısını tekrar açın veya Silo’yu indirip sunucunun adresini girin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Знову відкрийте посилання для налаштування на своєму сервері Silo або отримайте Silo й введіть його адресу."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "Mở lại liên kết thiết lập trên máy chủ Silo của bạn, hoặc tải Silo và nhập địa chỉ máy chủ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "请再次打开你的Silo服务器上的设置链接，或获取Silo并输入服务器地址。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link on your Silo server again, or get Silo and enter its address."
+            "state" : "translated",
+            "value" : "請再次開啟你 Silo 伺服器上的設定連結，或取得 Silo 並輸入伺服器位址。"
           }
         }
       }
@@ -727,44 +727,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "هذا ليس رابط إعداد Silo"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Това не е връзка за настройка на Silo"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Això no és un enllaç de configuració de Silo"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Toto není odkaz pro nastavení Silo"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Dette er ikke et opsætningslink til Silo"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Das ist kein Silo-Einrichtungslink"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Αυτός δεν είναι σύνδεσμος ρύθμισης του Silo"
           }
         },
         "en" : {
@@ -775,188 +775,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Este no es un enlace de configuración de Silo"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "See pole Silo seadistuslink"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Tämä ei ole Silon asennuslinkki"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Ce n’est pas un lien de configuration Silo"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "זה לא קישור הגדרה של Silo"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "यह Silo का सेटअप लिंक नहीं है"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Ovo nije Silo poveznica za postavljanje"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Ez nem a Silo beállítási hivatkozása"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Ini bukan tautan penyiapan Silo"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Questo non è un link di configurazione di Silo"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Siloのセットアップリンクではありません"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Silo 설정 링크가 아니에요"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Tai ne „Silo“ sąrankos nuoroda"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Šī nav Silo iestatīšanas saite"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Ini bukan pautan persediaan Silo"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Dette er ikke en Silo-oppsettlenke"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Dit is geen installatielink van Silo"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "To nie jest link konfiguracji Silo"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Este não é um link de configuração do Silo"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Este não é um link de configuração do Silo"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Acesta nu este un link de configurare Silo"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Это не ссылка для настройки Silo"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Toto nie je odkaz na nastavenie aplikácie Silo"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "To ni povezava za nastavitev aplikacije Silo"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Det här är ingen konfigurationslänk för Silo"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "นี่ไม่ใช่ลิงก์ตั้งค่า Silo"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Bu bir Silo kurulum bağlantısı değil"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Це не посилання для налаштування Silo"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "Đây không phải liên kết thiết lập Silo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "这不是Silo设置链接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This isn't a Silo setup link"
+            "state" : "translated",
+            "value" : "這不是 Silo 設定連結"
           }
         }
       }
@@ -967,44 +967,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "تعذّر على Silo الوصول إلى %1$@ من هنا. احصل على Silo وسيحاول مرة أخرى عند فتحه."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo не можа да се свърже със сървъра %1$@ оттук. Изтеглете Silo – приложението ще опита отново, когато се отвори."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo no ha pogut accedir a %1$@ des d’aquí. Obtén Silo i ho tornarà a provar quan s’obri."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo se odsud nepodařilo připojit k serveru %1$@. Získejte Silo – po spuštění to zkusí znovu."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo kunne ikke få forbindelse til %1$@ herfra. Hent Silo, så prøver appen igen, når den åbnes."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo konnte %1$@ von hier aus nicht erreichen. Lade Silo – beim Öffnen versucht die App es erneut."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Δεν ήταν δυνατή η σύνδεση του Silo με τον διακομιστή %1$@ από εδώ. Κατεβάστε το Silo και θα δοκιμάσει ξανά μόλις ανοίξει."
           }
         },
         "en" : {
@@ -1015,188 +1015,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo no pudo conectar con %1$@ desde aquí. Obtén Silo y volverá a intentarlo al abrirse."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo ei saanud siit ühendust serveriga %1$@. Hankige Silo – avamisel proovib see uuesti."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo ei saanut täältä yhteyttä osoitteeseen %1$@. Hanki Silo, niin se yrittää uudelleen avautuessaan."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo n’a pas pu joindre %1$@ d’ici. Obtenez Silo, qui réessaiera à son ouverture."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "ל-Silo לא הייתה גישה מכאן לשרת %1$@. יש להוריד את Silo, והוא ינסה שוב כשייפתח."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo यहाँ से %1$@ तक नहीं पहुँच सका। Silo पाएँ, खुलने पर यह फिर से कोशिश करेगा।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo odavde ne može pristupiti poslužitelju %1$@. Preuzmite Silo i pokušat će ponovno kad se otvori."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "A Silo innen nem tudta elérni ezt a címet: %1$@. Töltse le a Silót, amely megnyitáskor újra megpróbálja."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo tidak dapat terhubung ke %1$@ dari sini. Dapatkan Silo, dan aplikasi akan mencoba lagi saat dibuka."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo non riesce a raggiungere %1$@ da qui. Scarica Silo: riproverà all’apertura."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "ここからは%1$@に接続できませんでした。Siloを入手すると、起動時にもう一度接続を試みます。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo가 이곳에서 %1$@에 연결하지 못했어요. Silo를 받으면 앱이 열릴 때 다시 시도해요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Iš čia „Silo“ nepavyko pasiekti serverio %1$@. Gaukite „Silo“ – programa bandys dar kartą, kai bus atidaryta."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "No šejienes Silo neizdevās sasniegt serveri %1$@. Iegūstiet Silo, un lietotne mēģinās vēlreiz, kad to atvērsiet."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo tidak dapat menghubungi %1$@ dari sini. Dapatkan Silo, dan Silo akan mencuba lagi apabila dibuka."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo kunne ikke nå %1$@ herfra. Last ned Silo, så prøver den igjen når den åpnes."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo kan %1$@ vanaf hier niet bereiken. Download Silo, dan probeert de app het opnieuw zodra die opent."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Nie udało się stąd połączyć z serwerem %1$@. Pobierz Silo, a aplikacja spróbuje ponownie po otwarciu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Não foi possível acessar %1$@ daqui. Baixe o Silo e ele tentará novamente ao abrir."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "O Silo não conseguiu aceder ao servidor %1$@ a partir daqui. Obtenha o Silo e a app volta a tentar quando for aberta."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo nu a putut accesa serverul %1$@ de aici. Obțineți Silo, iar aplicația va încerca din nou când se deschide."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo не удалось подключиться к серверу %1$@ отсюда. Установите Silo — при запуске приложение повторит попытку."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo sa odtiaľto nedokázalo pripojiť k serveru %1$@. Získajte Silo a po otvorení to skúsi znova."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Strežnika %1$@ od tukaj ni bilo mogoče doseči. Prenesite Silo in aplikacija bo ob odprtju poskusila znova."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo kunde inte nå %1$@ härifrån. Hämta Silo, så försöker appen igen när den öppnas."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo เข้าถึงเซิร์ฟเวอร์ %1$@ จากที่นี่ไม่ได้ รับ Silo แล้วแอปจะลองอีกครั้งเมื่อเปิดขึ้น"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo, buradan %1$@ adresine ulaşamadı. Silo’yu indirin; uygulama açıldığında tekrar dener."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Звідси Silo не вдалося з’єднатися з %1$@. Отримайте Silo, і під час запуску застосунок спробує ще раз."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo không thể kết nối với %1$@ từ đây. Tải Silo và ứng dụng sẽ thử lại khi mở."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo无法从此处连接到%1$@。获取Silo后，它会在打开时重试。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Silo couldn't reach %1$@ from here. Get Silo, and it tries again when it opens."
+            "state" : "translated",
+            "value" : "Silo 無法從這裡連線至 %1$@。取得 Silo 後，App 開啟時會再試一次。"
           }
         }
       }
@@ -1207,44 +1207,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "كل شيء جاهز تقريبًا"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Почти готово"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Gairebé a punt"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Skoro hotovo"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Næsten klar"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Fast fertig"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Σχεδόν έτοιμα"
           }
         },
         "en" : {
@@ -1255,188 +1255,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Casi listo"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Peaaegu valmis"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Melkein valmista"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "C’est presque prêt"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "כמעט מוכן"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "लगभग तैयार"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Gotovo spremno"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Majdnem kész"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Hampir siap"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Ci siamo quasi"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "準備はほぼ完了です"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "거의 준비됐어요"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Beveik paruošta"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Gandrīz gatavs"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Hampir sedia"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Nesten klar"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Bijna klaar"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Prawie gotowe"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Quase tudo pronto"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Quase tudo pronto"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Aproape gata"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Почти готово"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Takmer hotovo"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Skoraj pripravljeno"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Nästan klart"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "ใกล้พร้อมแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Neredeyse hazır"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Майже готово"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "Sắp xong"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "即将就绪"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Almost ready"
+            "state" : "translated",
+            "value" : "即將完成"
           }
         }
       }
@@ -1447,44 +1447,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "احصل على Silo لبدء المشاهدة. سيُفتح جاهزًا للاتصال بهذا الخادم."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Изтеглете Silo, за да започнете да гледате. Приложението ще се отвори готово за този сървър."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Obtén Silo per començar a veure contingut. S’obrirà a punt per a aquest servidor."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Získejte Silo a začněte sledovat. Otevře se připravené pro tento server."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Hent Silo for at begynde at se. Appen åbnes klar til denne server."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Lade Silo, um mit dem Schauen zu beginnen. Die App startet direkt mit diesem Server."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Κατεβάστε το Silo για να ξεκινήσετε την παρακολούθηση. Θα ανοίξει έτοιμο για αυτόν τον διακομιστή."
           }
         },
         "en" : {
@@ -1495,188 +1495,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Obtén Silo para empezar a ver contenido. Se abrirá listo para este servidor."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Vaatamise alustamiseks hankige Silo. Rakendus avaneb juba selle serveri jaoks seadistatuna."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Hanki Silo ja aloita katselu. Sovellus avautuu valmiiksi yhdistettynä tähän palvelimeen."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Obtenez Silo pour commencer à regarder. L’app s’ouvrira configurée pour ce serveur."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "יש להוריד את Silo כדי להתחיל לצפות. הוא ייפתח כשהשרת הזה כבר מוגדר."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "देखना शुरू करने के लिए Silo पाएँ। यह इस सर्वर के लिए तैयार होकर खुलेगा।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Preuzmite Silo i počnite gledati. Otvorit će se spreman za ovaj poslužitelj."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "A megtekintés megkezdéséhez töltse le a Silót. Megnyitáskor már ehhez a szerverhez lesz beállítva."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Dapatkan Silo untuk mulai menonton. Saat dibuka, Silo langsung siap untuk server ini."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Scarica Silo per iniziare a guardare. All’apertura troverai già questo server configurato."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Siloを入手して視聴を始めましょう。このサーバーに接続できる状態で開きます。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Silo를 받아 시청을 시작하세요. 앱을 열면 이 서버에 바로 연결돼요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Gaukite „Silo“, kad pradėtumėte žiūrėti. Programa atsidarys jau paruošta šiam serveriui."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Iegūstiet Silo, lai sāktu skatīties. Lietotne atvērsies jau iestatīta šim serverim."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Dapatkan Silo untuk mula menonton. Silo akan dibuka dalam keadaan sedia untuk pelayan ini."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Last ned Silo for å begynne å se. Appen åpnes klar for denne serveren."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Download Silo om te beginnen met kijken. De app opent meteen klaar voor deze server."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Pobierz Silo, aby zacząć oglądać. Aplikacja otworzy się już skonfigurowana dla tego serwera."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Baixe o Silo para começar a assistir. Ele abrirá pronto para este servidor."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Obtenha o Silo para começar a ver. A app abre já preparada para este servidor."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Obțineți Silo pentru a începe vizionarea. Aplicația se va deschide pregătită pentru acest server."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Установите Silo, чтобы начать просмотр. Приложение откроется уже настроенным для этого сервера."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Získajte Silo a začnite pozerať. Otvorí sa pripravené pre tento server."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Prenesite Silo in začnite gledati. Ob odprtju bo aplikacija že pripravljena za ta strežnik."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Hämta Silo för att börja titta. Appen öppnas redo för den här servern."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "รับ Silo เพื่อเริ่มดู แอปจะเปิดขึ้นพร้อมใช้กับเซิร์ฟเวอร์นี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "İzlemeye başlamak için Silo’yu indirin. Uygulama bu sunucuya hazır olarak açılır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Отримайте Silo, щоб почати перегляд. Застосунок відкриється вже налаштованим для цього сервера."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "Tải Silo để bắt đầu xem. Ứng dụng sẽ mở sẵn với máy chủ này."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "获取Silo即可开始观看。打开后即可直接连接此服务器。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Get Silo to start watching. It opens ready for this server."
+            "state" : "translated",
+            "value" : "取得 Silo 即可開始觀看。App 開啟後就能直接使用這台伺服器。"
           }
         }
       }
@@ -1687,44 +1687,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ جاهز"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Сървърът %1$@ е готов"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ ja està a punt"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Server %1$@ je připraven"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ er klar"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ ist bereit"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Ο διακομιστής %1$@ είναι έτοιμος"
           }
         },
         "en" : {
@@ -1735,188 +1735,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ está listo"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Server %1$@ on valmis"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Palvelin %1$@ on valmis"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ est prêt"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "השרת %1$@ מוכן"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ तैयार है"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Poslužitelj %1$@ je spreman"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Készen áll: %1$@"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ siap"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@: tutto pronto"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@の準備ができました"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ 서버가 준비됐어요"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Serveris „%1$@“ paruoštas"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Serveris %1$@ ir gatavs"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ sudah sedia"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ er klar"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ is klaar"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Serwer %1$@ jest gotowy"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ está pronto"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "O servidor %1$@ está pronto"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Serverul %1$@ este pregătit"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Сервер «%1$@» готов"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Server %1$@ je pripravený"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Strežnik %1$@ je pripravljen"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ är redo"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "เซิร์ฟเวอร์ %1$@ พร้อมแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ hazır"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "Сервер %1$@ готовий"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ đã sẵn sàng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@已就绪"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$@ is ready"
+            "state" : "translated",
+            "value" : "%1$@ 已準備就緒"
           }
         }
       }
@@ -1927,44 +1927,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "افتح رابط الإعداد من خادم Silo للمتابعة."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Отворете връзката за настройка от вашия сървър Silo, за да продължите."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Obre l’enllaç de configuració del teu servidor Silo per continuar."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Chcete-li pokračovat, otevřete odkaz pro nastavení ze svého serveru Silo."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Åbn opsætningslinket fra din Silo-server for at fortsætte."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Öffne den Einrichtungslink deines Silo-Servers, um fortzufahren."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Ανοίξτε τον σύνδεσμο ρύθμισης από τον διακομιστή Silo σας για να συνεχίσετε."
           }
         },
         "en" : {
@@ -1975,188 +1975,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Abre el enlace de configuración desde tu servidor de Silo para continuar."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Jätkamiseks avage seadistuslink oma Silo serverist."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Jatka avaamalla asennuslinkki Silo-palvelimeltasi."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Ouvrez le lien de configuration de votre serveur Silo pour continuer."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "יש לפתוח את קישור ההגדרה משרת ה-Silo שלך כדי להמשיך."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "जारी रखने के लिए अपने Silo सर्वर से सेटअप लिंक खोलें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Za nastavak otvorite poveznicu za postavljanje sa svojeg Silo poslužitelja."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "A folytatáshoz nyissa meg a beállítási hivatkozást a Silo szerveréről."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Buka tautan penyiapan dari server Silo Anda untuk melanjutkan."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Apri il link di configurazione dal tuo server Silo per continuare."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "続行するには、Siloサーバーのセットアップリンクを開いてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "계속하려면 Silo 서버에서 설정 링크를 여세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Atidarykite sąrankos nuorodą iš savo „Silo“ serverio, kad tęstumėte."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Lai turpinātu, atveriet iestatīšanas saiti no sava Silo servera."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Buka pautan persediaan daripada pelayan Silo anda untuk meneruskan."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Åpne oppsettlenken fra Silo-serveren din for å fortsette."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Open de installatielink van je Silo-server om door te gaan."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Otwórz link konfiguracji z serwera Silo, aby kontynuować."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Abra o link de configuração do seu servidor Silo para continuar."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Abra o link de configuração do seu servidor Silo para continuar."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Deschideți linkul de configurare de pe serverul dvs. Silo pentru a continua."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Чтобы продолжить, откройте ссылку для настройки на вашем сервере Silo."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Ak chcete pokračovať, otvorte odkaz na nastavenie z vášho servera Silo."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Za nadaljevanje odprite povezavo za nastavitev s svojega strežnika Silo."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Öppna konfigurationslänken från din Silo-server för att fortsätta."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "เปิดลิงก์ตั้งค่าจากเซิร์ฟเวอร์ Silo เพื่อดำเนินการต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Devam etmek için Silo sunucunuzdaki kurulum bağlantısını açın."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Щоб продовжити, відкрийте посилання для налаштування зі свого сервера Silo."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "Mở liên kết thiết lập từ máy chủ Silo của bạn để tiếp tục."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "打开你的Silo服务器上的设置链接以继续。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Open the setup link from your Silo server to continue."
+            "state" : "translated",
+            "value" : "開啟你 Silo 伺服器上的設定連結以繼續。"
           }
         }
       }
@@ -2167,44 +2167,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "إعداد Silo"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Настройка на Silo"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Configura Silo"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Nastavení Silo"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Konfigurer Silo"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Silo einrichten"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Ρύθμιση του Silo"
           }
         },
         "en" : {
@@ -2215,188 +2215,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Configurar Silo"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Silo seadistamine"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Ota Silo käyttöön"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Configurer Silo"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "הגדרת Silo"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Silo सेट अप करें"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Postavite Silo"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "A Silo beállítása"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Siapkan Silo"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Configura Silo"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Siloをセットアップ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Silo 설정"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "„Silo“ sąranka"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Silo iestatīšana"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Sediakan Silo"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Sett opp Silo"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Silo instellen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Skonfiguruj Silo"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Configurar o Silo"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Configurar o Silo"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Configurați Silo"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Настройка Silo"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Nastavte Silo"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Nastavitev aplikacije Silo"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Konfigurera Silo"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "ตั้งค่า Silo"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Silo’yu kurun"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Налаштування Silo"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "Thiết lập Silo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "设置Silo"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Set up Silo"
+            "state" : "translated",
+            "value" : "設定 Silo"
           }
         }
       }

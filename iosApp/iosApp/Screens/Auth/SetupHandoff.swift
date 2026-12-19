@@ -96,6 +96,16 @@ enum SetupHandoffStore {
         return handoff
     }
 
+    /// The app's first launch: the server the Clip left, if setup should
+    /// connect to it. A link the person opened in the app itself (`hasPrefill`)
+    /// wins, and the Clip's handoff is dropped. The code is deleted either
+    /// way, since nothing redeems it yet.
+    static func takeForFirstLaunch(hasPrefill: Bool, now: Date = Date(), defaults: UserDefaults? = shared) -> String? {
+        let handoff = take(now: now, defaults: defaults)
+        deleteCode(defaults: defaults)
+        return hasPrefill ? nil : handoff?.server
+    }
+
     // MARK: One-time code
 
     private struct StoredCode: Codable {

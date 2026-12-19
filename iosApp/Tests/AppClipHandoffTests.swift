@@ -68,6 +68,24 @@ final class SetupHandoffStoreTests: XCTestCase {
         XCTAssertNil(defaults.data(forKey: SetupHandoffStore.handoffKey))
     }
 
+    func testFirstLaunchTakesTheServerAndAlwaysDropsTheCode() {
+        SetupHandoffStore.save(handoff(savedAt: Date()), defaults: defaults)
+        SetupHandoffStore.saveCode("code", server: "https://media.example.com", defaults: defaults)
+        XCTAssertEqual(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults),
+                       "https://media.example.com")
+        XCTAssertNil(defaults.data(forKey: SetupHandoffStore.codeKey))
+        XCTAssertNil(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults))
+    }
+
+    /// A link opened in the app wins over the Clip's handoff, which is dropped.
+    func testALinkOpenedInTheAppWins() {
+        SetupHandoffStore.save(handoff(savedAt: Date()), defaults: defaults)
+        SetupHandoffStore.saveCode("code", server: "https://media.example.com", defaults: defaults)
+        XCTAssertNil(SetupHandoffStore.takeForFirstLaunch(hasPrefill: true, defaults: defaults))
+        XCTAssertNil(defaults.data(forKey: SetupHandoffStore.handoffKey))
+        XCTAssertNil(defaults.data(forKey: SetupHandoffStore.codeKey))
+    }
+
     func testCodeIsReadOnceForItsServerBeforeItExpires() {
         let now = Date()
         SetupHandoffStore.saveCode("code-1", server: "https://media.example.com", now: now, defaults: defaults)
@@ -127,7 +145,7 @@ final class ClipSetupModelTests: XCTestCase {
         let saved = Saved()
         let model = model(Responses(), saved: saved)
         await model.handle(url)
-        XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema"))
+        XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema", host: "192.168.1.20:8090"))
         XCTAssertEqual(saved.handoff?.state, .verified)
         XCTAssertEqual(saved.handoff?.serverID, "server-1")
         XCTAssertEqual(saved.handoff?.server, "http://192.168.1.20:8090")
@@ -140,7 +158,7 @@ final class ClipSetupModelTests: XCTestCase {
         let responses = Responses(failuresBeforeAnswer: 2)
         let model = model(responses, saved: saved)
         await model.handle(url)
-        XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema"))
+        XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema", host: "192.168.1.20:8090"))
         XCTAssertEqual(responses.identityCalls, 3)
         XCTAssertEqual(saved.handoff?.state, .verified)
     }
@@ -153,6 +171,46 @@ final class ClipSetupModelTests: XCTestCase {
         XCTAssertEqual(saved.handoff?.state, .pending)
         XCTAssertNil(saved.handoff?.serverID)
         XCTAssertEqual(saved.handoff?.server, "http://192.168.1.20:8090")
+    }
+
+    /// A proxy answering 502 while Silo restarts is retried, not "not Silo".
+    func testServerErrorsAreRetried() async {
+        let saved = Saved()
+        let responses = Responses()
+        responses.identityStatus = 502
+        let model = model(responses, saved: saved)
+        await model.handle(url)
+        XCTAssertEqual(model.phase, .pending(host: "192.168.1.20:8090"))
+        XCTAssertEqual(responses.identityCalls, 4)
+        XCTAssertEqual(saved.handoff?.state, .pending)
+    }
+
+    /// A slow check for an older link, finishing last, never overwrites a newer one.
+    func testANewerLinkWins() async {
+        let saved = Saved()
+        let model = ClipSetupModel(
+            fetch: { url in
+                if url.host == "192.168.1.20" {
+                    try await Task.sleep(for: .milliseconds(300))
+                    throw URLError(.timedOut)
+                }
+                if url.path.hasSuffix("/system/identity") { return (Data(#"{"server_id":"server-2"}"#.utf8), 200) }
+                return (Data(#"{"server_name":"Sam's Cinema"}"#.utf8), 200)
+            },
+            save: { handoff, code in
+                saved.handoff = handoff
+                saved.code = code
+            },
+            retryDelays: []
+        )
+        let older = Task { await model.handle(url) }
+        try? await Task.sleep(for: .milliseconds(50))
+        await model.handle(URL(string: "https://connect.example.org/setup?server=https://media.example.com")!)
+        XCTAssertEqual(saved.handoff?.server, "https://media.example.com")
+        await older.value
+        XCTAssertEqual(saved.handoff?.server, "https://media.example.com")
+        XCTAssertNil(saved.code)
+        XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema", host: "media.example.com"))
     }
 
     func testNotASiloServerSavesNothing() async {
