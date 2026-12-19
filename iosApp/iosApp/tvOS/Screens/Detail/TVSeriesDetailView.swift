@@ -164,6 +164,15 @@ struct TVSeriesDetailView: View {
     /// The first supporting section, which the page centers.
     private let supportingAnchorId = "series-supporting"
 
+    @State private var issueDraft: IssueDraft?
+
+    private var issueSubjects: [IssueSubject] {
+        IssueSubject.series(detail, season: selectsUnavailableSeason ? nil : selectedSeason,
+                            episode: selectsUnavailableSeason ? nil : menuEpisode,
+                            files: matchingPlaybackDetail?.versions ?? [], variants: matchingPlaybackDetail?.playbackVariants,
+                            selected: matchingPlaybackDetail == nil ? nil : selectedNextUpFileId, locale: locale)
+    }
+
     var body: some View {
         TVDetailPageSurface(backdropURL: detail.backdropUrl) {
             ScrollView(.vertical, showsIndicators: false) {
@@ -220,6 +229,7 @@ struct TVSeriesDetailView: View {
             guard directionalMove || leftPage else { return }
             userNavigated = true
         }
+        .issueForm($issueDraft)
         .onDisappear {
             userNavigated = true
             hierarchyRetryTask?.cancel()
@@ -1371,12 +1381,17 @@ struct TVSeriesDetailView: View {
                         systemImage: isNotInterested ? "hand.thumbsup" : "hand.thumbsdown"
                     ))
                 }
+                if let report = IssueSubject.menuItem(issueSubjects, locale: locale) { items.append(report) }
                 return items
             },
             onOpen: {
                 collectionsModel = TVAddToCollectionMenu.open(collectionsModel, contentId: detail.seriesId ?? detail.contentId)
             },
             onSelect: { item in
+                if let draft = IssueDraft.selected(item, from: issueSubjects) {
+                    issueDraft = draft
+                    return
+                }
                 if TVAddToCollectionMenu.handle(item, model: collectionsModel) { return }
                 switch MoreAction(rawValue: item.id) {
                 case .episodeWatched:

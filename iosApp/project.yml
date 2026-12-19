@@ -396,6 +396,7 @@ targets:
       - path: Tests
         includes:
           - "WatchParty*Tests.swift"
+          - "MediaIssueTests.swift"
           - "Support/APIv2TestStub.swift"
           - "Support/StubURLProtocol.swift"
     dependencies:

@@ -47,6 +47,9 @@ extension Route {
             return "changeAccount"
         case .watchParty:
             return "watchParty"
+        #if !os(tvOS)
+        case .issues: return "issues"
+        #endif
         case .requestsHub:
             return "requestsHub"
         case .requestDetail:
@@ -72,7 +75,7 @@ extension Route {
     /// Pages pushed inside an open detail card rather than behind it.
     var opensInsideItemDetail: Bool {
         switch self {
-        case .personDetail, .libraryCollection, .collectionDetail: true
+        case .personDetail, .libraryCollection, .collectionDetail, .issues: true
         default: false
         }
     }

@@ -50,6 +50,7 @@ struct PlayerSettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                PlaybackIssueButton(viewModel: viewModel)
                 videoSection
                 playbackSection
                 subtitlesSection

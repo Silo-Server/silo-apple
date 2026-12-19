@@ -44,6 +44,9 @@ struct ContentView: View {
     /// drain on the next `.authenticated` transition. There is intentionally
     /// only one deferred intent: a newer external URL supersedes an older one.
     @State private var pendingDeepLink: URL?
+    #if !os(tvOS)
+    @State private var pendingIssueOwner: HTTPRequestIdentity?
+    #endif
     #if os(iOS)
     /// A TV sign-in link being approved (`silo://device?…`).
     @State private var deviceApprovalLink: DeviceApprovalLink?
@@ -468,6 +471,9 @@ struct ContentView: View {
         .onChange(of: router.path.count) { _, _ in cancelDownloadLink() }
         #if os(iOS)
         .onChange(of: router.activeDestinationID) { _, _ in cancelDownloadLink() }
+        .onChange(of: router.presentedPlayer == nil) { _, closed in
+            if closed, pendingIssueOwner != nil { drainPendingDeepLinkIfReady() }
+        }
         #endif
         #endif
         #if DEBUG
@@ -643,6 +649,16 @@ struct ContentView: View {
         .modifier(ConfigurationVisibility(authenticated: router.authState == .authenticated
             && (keepsProfileActiveInBackground || !launchPreferences.requiresSelectionAfterBackground())))
         .modifier(RequestsScreensCloser(router: router))
+        #if !os(tvOS)
+        .onChange(of: IssueStore.shared.resolved) { _, resolved in
+            if resolved, pendingDeepLink?.host == "issues" { drainPendingDeepLinkIfReady() }
+        }
+        .onChange(of: configuration.generation) { _, _ in
+            guard pendingIssueOwner != nil else { return }
+            pendingIssueOwner = nil
+            if pendingDeepLink?.host == "issues" { pendingDeepLink = nil }
+        }
+        #endif
     }
 
     private var isAuthenticatedAppVisible: Bool {
@@ -930,6 +946,7 @@ struct ContentView: View {
     private func acceptDeepLink(_ url: URL) {
         #if !os(tvOS)
         cancelDownloadLink()
+        pendingIssueOwner = nil
         #endif
         deepLinkRevision &+= 1
         pendingDeepLink = nil
@@ -1024,6 +1041,33 @@ struct ContentView: View {
             return
         }
 
+        #if !os(tvOS)
+        if host == "issues" {
+            guard let link = IssueLink(path: url.path(percentEncoded: false)) else { return }
+            guard router.authState == .authenticated, let owner = HTTPRequestIdentity.activeProfile() else {
+                pendingDeepLink = url
+                return
+            }
+            guard pendingIssueOwner == nil || pendingIssueOwner == owner else { return }
+            guard IssueStore.shared.resolved else {
+                pendingIssueOwner = owner
+                pendingDeepLink = url
+                return
+            }
+            pendingIssueOwner = nil
+            guard configuration.owner == owner, IssueStore.shared.available != nil else { return }
+            #if os(iOS)
+            if router.presentedPlayer != nil {
+                pendingDeepLink = url
+                pendingIssueOwner = owner
+                return
+            }
+            #endif
+            router.navigate(to: .issues(link.id))
+            return
+        }
+
+        #endif
         if host == "downloads" {
             guard router.authState == .authenticated else {
                 pendingDeepLink = url
