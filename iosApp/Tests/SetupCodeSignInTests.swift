@@ -7,10 +7,10 @@ import XCTest
 @MainActor
 final class SetupCodeSignInTests: XCTestCase {
     private final class FakeAPI: SetupCodeSignInAPI, @unchecked Sendable {
-        var capability = APIv2SetupCodeCapability(setupCodeSignIn: true, setupCodes: true)
+        var capability = APIv2SetupCodeCapability(setupCodeSignIn: true, setupCodes: true, serverId: "server-1")
         var capabilityError: Error?
         var preview: Result<APIv2SetupCodePreview, Error> = .success(
-            APIv2SetupCodePreview(accountName: "Alex", serverName: "Sam's Cinema", serverId: "server-1", expiresIn: 600))
+            APIv2SetupCodePreview(accountName: "Alex", expiresIn: 600))
         var signIn: Error?
         var previews: [String] = []
         var signIns: [String] = []
@@ -108,12 +108,15 @@ final class SetupCodeSignInTests: XCTestCase {
         XCTAssertTrue(model.failedOnce)
     }
 
-    /// A code naming another deployment is never offered.
-    func testACodeForAnotherServerIsRefused() async {
+    /// A different deployment answering at this address gets no one-tap:
+    /// the capability's server_id is checked before the code is previewed.
+    func testAnotherDeploymentAtThisAddressIsRefused() async {
         let api = FakeAPI()
         let model = model(api)
         await model.load(serverURL: server, serverId: "server-2")
         XCTAssertEqual(model.state, .wrongServer)
+        XCTAssertFalse(model.offersScan)
+        XCTAssertTrue(api.previews.isEmpty)
     }
 
     /// Without the capability the code is dropped unread and nothing is shown.

@@ -10,6 +10,10 @@ struct APIv2SetupCodeCapability: Decodable, Equatable {
     var setupCodes: Bool?
     /// Silo Sync enrollment is on, so `redeemAppCode` (the app-key redeem) works.
     var appCodes: Bool? = nil
+    /// The deployment identity every signed payload names, the same as
+    /// `GET /system/identity`. One-tap checks it against the server the app
+    /// connected to before it offers a code.
+    var serverId: String? = nil
 }
 
 /// How a setup code signs in, chosen from the server's capability alone
@@ -37,11 +41,11 @@ enum SetupCodeRedeem: Equatable {
     }
 }
 
-/// `POST /api/v2/auth/app-codes/preview`: whose code it is, without spending it.
+/// `POST /api/v2/auth/app-codes/preview`: whose code it is, without spending
+/// it. The server's name comes from public branding, its identity from the
+/// capability document.
 struct APIv2SetupCodePreview: Decodable, Equatable {
     let accountName: String
-    let serverName: String?
-    let serverId: String?
     let expiresIn: Int?
 }
 

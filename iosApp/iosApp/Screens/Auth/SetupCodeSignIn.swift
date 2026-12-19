@@ -102,6 +102,14 @@ final class SetupCodeSignInModel {
             return
         }
         method = SetupCodeRedeem.choose(capability, appSupportsSync: appSupportsSync)
+        // The capability names the deployment answering at this address. A
+        // different one than the app connected to gets no one-tap at all.
+        if let serverId, let answering = capability.serverId, !answering.isEmpty, answering != serverId {
+            method = nil
+            offersScan = false
+            if held != nil { state = .wrongServer }
+            return
+        }
         offersScan = method != nil
         guard let held else { return }
         guard method != nil else {
@@ -109,7 +117,7 @@ final class SetupCodeSignInModel {
             state = .none
             return
         }
-        await preview(held, serverId: serverId)
+        await preview(held)
     }
 
     /// A code scanned on the sign-in screen ("Scan the code on your computer").
@@ -118,18 +126,14 @@ final class SetupCodeSignInModel {
             state = .wrongServer
             return
         }
-        await preview(code, serverId: serverId)
+        guard method != nil else { return }
+        await preview(code)
     }
 
-    private func preview(_ candidate: String, serverId: String?) async {
+    private func preview(_ candidate: String) async {
         state = .checking
         do {
             let preview = try await api.previewSetupCode(candidate)
-            // The code must name the server this screen signs in to.
-            if let serverId, let named = preview.serverId, !named.isEmpty, named != serverId {
-                state = .wrongServer
-                return
-            }
             code = candidate
             state = .offer(name: preview.accountName)
         } catch SetupCodeError.invalid {
