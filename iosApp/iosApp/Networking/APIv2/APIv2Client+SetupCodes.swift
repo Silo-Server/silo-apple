@@ -5,11 +5,36 @@ import Foundation
 /// the session redeem (`POST /api/v2/auth/app-codes/sign-in`), which answers
 /// the same token pair as password sign-in and needs no app keys.
 struct APIv2SetupCodeCapability: Decodable, Equatable {
-    /// `POST /auth/app-codes/sign-in` is served.
+    /// `POST /auth/app-codes/sign-in` (the session redeem) is served.
     var setupCodeSignIn: Bool?
     var setupCodes: Bool?
+    /// Silo Sync enrollment is on, so `redeemAppCode` (the app-key redeem) works.
+    var appCodes: Bool? = nil
+}
 
-    var offersOneTap: Bool { setupCodeSignIn == true }
+/// How a setup code signs in, chosen from the server's capability alone
+/// (contract C1, "Choosing a redeem"):
+/// 1. `app_codes` and an app that supports Silo Sync: the app-key redeem.
+/// 2. Otherwise, `setup_code_sign_in`: the session redeem. This is the
+///    default, and it stays after Sync ships, for servers without Sync on.
+/// 3. Neither: normal sign-in with the server filled in.
+///
+/// Nothing on the "Continue as …" screen depends on which one runs.
+enum SetupCodeRedeem: Equatable {
+    case appKey
+    case session
+
+    /// This build doesn't do Silo Sync, so the app-key redeem is never chosen.
+    /// Sync sets this when it ships, and the session redeem keeps working
+    /// where Sync is off.
+    static let appSupportsSync = false
+
+    static func choose(_ capability: APIv2SetupCodeCapability,
+                       appSupportsSync: Bool = Self.appSupportsSync) -> SetupCodeRedeem? {
+        if capability.appCodes == true, appSupportsSync { return .appKey }
+        if capability.setupCodeSignIn == true { return .session }
+        return nil
+    }
 }
 
 /// `POST /api/v2/auth/app-codes/preview`: whose code it is, without spending it.

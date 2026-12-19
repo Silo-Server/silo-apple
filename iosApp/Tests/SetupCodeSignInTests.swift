@@ -14,6 +14,7 @@ final class SetupCodeSignInTests: XCTestCase {
         var signIn: Error?
         var previews: [String] = []
         var signIns: [String] = []
+        var methods: [SetupCodeRedeem] = []
 
         func setupCodeCapability() async throws -> APIv2SetupCodeCapability {
             if let capabilityError { throw capabilityError }
@@ -23,8 +24,9 @@ final class SetupCodeSignInTests: XCTestCase {
             previews.append(code)
             return try preview.get()
         }
-        func signInWithSetupCode(_ code: String) async throws {
+        func redeemSetupCode(_ code: String, using method: SetupCodeRedeem) async throws {
             signIns.append(code)
+            methods.append(method)
             if let signIn { throw signIn }
         }
     }
@@ -53,6 +55,25 @@ final class SetupCodeSignInTests: XCTestCase {
         let signedIn = await model.continueSignIn()
         XCTAssertTrue(signedIn)
         XCTAssertEqual(api.signIns, ["code-1"])
+        XCTAssertEqual(api.methods, [.session])
+    }
+
+    /// The redeem comes from the capability alone (C1), and the session
+    /// redeem stays the default where Sync is off, before and after Sync.
+    func testTheRedeemIsChosenFromTheCapability() {
+        let sessionOnly = APIv2SetupCodeCapability(setupCodeSignIn: true, setupCodes: true, appCodes: false)
+        let both = APIv2SetupCodeCapability(setupCodeSignIn: true, setupCodes: true, appCodes: true)
+        let syncOnly = APIv2SetupCodeCapability(setupCodeSignIn: nil, setupCodes: true, appCodes: true)
+        let neither = APIv2SetupCodeCapability(setupCodeSignIn: nil, setupCodes: true, appCodes: nil)
+        // This build: no Sync, so always the session redeem.
+        XCTAssertEqual(SetupCodeRedeem.choose(sessionOnly), .session)
+        XCTAssertEqual(SetupCodeRedeem.choose(both), .session)
+        XCTAssertNil(SetupCodeRedeem.choose(syncOnly))
+        XCTAssertNil(SetupCodeRedeem.choose(neither))
+        // A build with Sync: the app-key redeem only where Sync enrollment is on.
+        XCTAssertEqual(SetupCodeRedeem.choose(both, appSupportsSync: true), .appKey)
+        XCTAssertEqual(SetupCodeRedeem.choose(sessionOnly, appSupportsSync: true), .session)
+        XCTAssertEqual(SetupCodeRedeem.choose(syncOnly, appSupportsSync: true), .appKey)
     }
 
     /// Expired, used or refused: normal sign-in, and a scan of a new code.

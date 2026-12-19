@@ -28,10 +28,22 @@ final class PendingSetupCode {
 protocol SetupCodeSignInAPI: Sendable {
     func setupCodeCapability() async throws -> APIv2SetupCodeCapability
     func previewSetupCode(_ code: String) async throws -> APIv2SetupCodePreview
-    func signInWithSetupCode(_ code: String) async throws
+    /// Redeems the code through `method` and installs the session.
+    func redeemSetupCode(_ code: String, using method: SetupCodeRedeem) async throws
 }
 
-extension AuthService: SetupCodeSignInAPI {}
+extension AuthService: SetupCodeSignInAPI {
+    func redeemSetupCode(_ code: String, using method: SetupCodeRedeem) async throws {
+        switch method {
+        case .session:
+            try await signInWithSetupCode(code)
+        case .appKey:
+            // Never chosen in a build without Silo Sync (`SetupCodeRedeem.appSupportsSync`).
+            // Sync supplies its app-key redeem here.
+            throw SetupCodeError.invalid
+        }
+    }
+}
 
 /// "Continue as Alex" on the sign-in screen (decision D1, contract C1): a
 /// setup code the person brought from their computer signs them in with one
@@ -64,12 +76,17 @@ final class SetupCodeSignInModel {
     /// code on your computer".
     private(set) var offersScan = false
     private var code: String?
+    /// How the code signs in on this server, from its capability.
+    private var method: SetupCodeRedeem?
     private let api: any SetupCodeSignInAPI
+    private let appSupportsSync: Bool
     private let pending: PendingSetupCode
 
-    init(api: any SetupCodeSignInAPI = AuthService.shared, pending: PendingSetupCode = .shared) {
+    init(api: any SetupCodeSignInAPI = AuthService.shared, pending: PendingSetupCode = .shared,
+         appSupportsSync: Bool = SetupCodeRedeem.appSupportsSync) {
         self.api = api
         self.pending = pending
+        self.appSupportsSync = appSupportsSync
     }
 
     /// On the sign-in screen for `serverURL`, whose verified identity is
@@ -84,9 +101,10 @@ final class SetupCodeSignInModel {
             if held != nil { state = .failed }
             return
         }
-        offersScan = capability.offersOneTap
+        method = SetupCodeRedeem.choose(capability, appSupportsSync: appSupportsSync)
+        offersScan = method != nil
         guard let held else { return }
-        guard capability.offersOneTap else {
+        guard method != nil else {
             // This server doesn't sign in with setup codes; the code is dropped unread.
             state = .none
             return
@@ -124,10 +142,10 @@ final class SetupCodeSignInModel {
 
     /// The tap. Returns true once the session is installed.
     func continueSignIn() async -> Bool {
-        guard case .offer(let name) = state, let code else { return false }
+        guard case .offer(let name) = state, let code, let method else { return false }
         state = .signingIn(name: name)
         do {
-            try await api.signInWithSetupCode(code)
+            try await api.redeemSetupCode(code, using: method)
             self.code = nil
             state = .none
             return true
