@@ -85,6 +85,12 @@ struct IOSSettingsOverview: View {
                 pushedCategory = nil
             }
         }
+        .onChange(of: gettingStarted.isAvailable) { _, available in
+            if !available && selectedCategory == .gettingStarted {
+                selectedCategory = nil
+                pushedCategory = nil
+            }
+        }
     }
 
     // MARK: - Expanded layout
@@ -374,7 +380,7 @@ struct IOSSettingsOverview: View {
     private func detailView(for category: AppleSettingsCategory, isTwoPane: Bool) -> some View {
         switch category {
         case .gettingStarted:
-            GettingStartedSettingsView(onOpenPlayback: { open(.playback) }, onOpenForYou: openForYou)
+            GettingStartedSettingsView(onOpenPlayback: { open(.playback, isTwoPane: isTwoPane) }, onOpenForYou: openForYou)
         case .general:
             GeneralSettingsView(viewModel: viewModel)
         case .appearance:
@@ -426,10 +432,11 @@ struct IOSSettingsOverview: View {
         router.switchProfile()
     }
 
-    /// Opens another category, as tapping it in the list does.
-    private func open(_ category: AppleSettingsCategory) {
+    /// Opens another category, as tapping it in the list does: selected in
+    /// the split view, pushed on iPhone.
+    private func open(_ category: AppleSettingsCategory, isTwoPane: Bool) {
         selectedCategory = category
-        pushedCategory = category
+        if !isTwoPane { pushedCategory = category }
     }
 
     /// For You stands in for the favorites picker, as in the introduction.

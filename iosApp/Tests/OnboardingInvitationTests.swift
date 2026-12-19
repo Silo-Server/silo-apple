@@ -485,6 +485,8 @@ final class OnboardingInvitationTests: XCTestCase {
         let api = try await makeAPI(isUpdateRequired: isUpdateRequired)
         return OnboardingTourGateModel(
             api: api,
+            v2: OlderServerOnboardingV2API(),
+            finishSetup: OnboardingFinishSetupStore(api: OlderServerOnboardingV2API()),
             activeServerId: { serverId },
             activeProfileId: { "profile-1" },
             activeAccountId: { localAccountId }
@@ -578,4 +580,20 @@ private final class OnboardingRuntimeSettingsRefresherStub: OnboardingRuntimeSet
     func refreshAfterProfileWrite(key: String, value: String) async {
         refreshes.append("\(key)=\(value)")
     }
+}
+
+
+/// A server from before onboarding v2: no capabilities document, so the
+/// gate keeps the multi-step tour and never sends anything here.
+private struct OlderServerOnboardingV2API: OnboardingV2API {
+    func onboardingCapabilities() async throws -> OnboardingCapabilities { throw APIv2Error.httpStatus(404) }
+    func onboardingRead(surface: String?, compact: Bool) async throws -> APIv2OnboardingSession { throw APIv2Error.httpStatus(404) }
+    func onboardingWrite(_ request: OnboardingProgressRequest, session: APIv2OnboardingSession) async throws -> APIv2OnboardingSession {
+        throw APIv2Error.httpStatus(404)
+    }
+    func onboardingTasks() async throws -> [OnboardingTask] { throw APIv2Error.httpStatus(404) }
+    func onboardingWriteTask(id: String, state: OnboardingTaskState, surface: String?) async throws -> OnboardingTask {
+        throw APIv2Error.httpStatus(404)
+    }
+    func writeProfileSetting(key: String, value: String, profileId: String) async throws { throw APIv2Error.httpStatus(404) }
 }

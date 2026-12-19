@@ -102,6 +102,11 @@ struct MacSettingsSceneView: View {
                 selectedCategory = .general
             }
         }
+        .onChange(of: OnboardingFinishSetupStore.shared.isAvailable) { _, available in
+            if !available && selectedCategory == .gettingStarted {
+                selectedCategory = .general
+            }
+        }
         .onChange(of: isAuthenticated) { wasAuthenticated, nowAuthenticated in
             if !nowAuthenticated, selectedCategory.requiresSession {
                 selectedCategory = .general
@@ -272,7 +277,7 @@ struct MacSettingsSceneView: View {
                 router.popToRoot()
                 router.switchTab(to: .recommendations)
                 bringMainWindowForward()
-            })
+            }, onOpenIntroduction: bringMainWindowForward)
         case .general:
             GeneralSettingsView(viewModel: viewModel)
         case .appearance:

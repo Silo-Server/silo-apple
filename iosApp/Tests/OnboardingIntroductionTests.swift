@@ -42,7 +42,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     // MARK: Introduction
 
     func testShowingTheSheetMarksItAndReadsTheValues() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true)
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
         await model.load()
         XCTAssertEqual(model.phase, .ready)
         XCTAssertEqual(model.quality, "1080p")
@@ -52,7 +52,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     }
 
     func testStartWatchingWithNothingChangedFinishesThenAnswers() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true)
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
         await model.load()
         let saved = await model.startWatching()
         XCTAssertTrue(saved)
@@ -65,7 +65,7 @@ final class OnboardingIntroductionTests: XCTestCase {
 
     /// Defer, finish, then the settings, then answer: a stale revision then saves nothing.
     func testStartWatchingWithChangesFollowsTheRecoverableOrder() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true)
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
         await model.load()
         model.quality = "2160p"
         let saved = await model.startWatching()
@@ -83,7 +83,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// settings without finishing again.
     func testAFailedSettingsWriteCanBeRetried() async throws {
         let failing = try await api(failingSettings: true)
-        let model = OnboardingIntroductionModel(api: failing, marksShown: true)
+        let model = OnboardingIntroductionModel(api: failing, marksShown: true, tasks: true, activeProfileId: { "profile-1" })
         await model.load()
         model.subtitleMode = "always"
         let first = await model.startWatching()
@@ -104,14 +104,14 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// A value the server couldn't read is written even when it looks unchanged.
     func testAnUnresolvedValueIsWrittenAnyway() async throws {
         sheet(quality: "auto", subtitles: "auto", qualityResolved: false)
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true)
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
         await model.load()
         _ = await model.startWatching()
         XCTAssertTrue(server.events.contains("setting:playback.preferred_quality=auto"))
     }
 
     func testSkipSavesNothingButTheSkip() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true)
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
         await model.load()
         model.quality = "2160p"
         let skipped = await model.skip()
@@ -122,7 +122,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// Reopened after it was finished: the choices save, progress doesn't move.
     func testAReplayWritesNoProgress() async throws {
         server.setState(lastStep: nil, done: true)
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: false)
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: false, tasks: true, activeProfileId: { "profile-1" })
         await model.load()
         model.quality = "2160p"
         _ = await model.startWatching()
@@ -142,27 +142,97 @@ final class OnboardingIntroductionTests: XCTestCase {
     }
 
     func testFinishSetupRules() {
+        typealias Store = OnboardingFinishSetupStore
         // Shown, then left unanswered.
-        XCTAssertTrue(OnboardingFinishSetupStore.shouldOffer(state: state(done: false, lastStep: "introduction"), tasks: []))
+        XCTAssertEqual(Store.reason(state: state(done: false, lastStep: "introduction"), tasks: []), .interrupted)
         // A TV deferred the playback preferences.
-        XCTAssertTrue(OnboardingFinishSetupStore.shouldOffer(
-            state: state(done: true), tasks: [task("playback_preferences", "deferred", surface: "tv")]))
+        XCTAssertEqual(Store.reason(state: state(done: true), tasks: [task("playback_preferences", "deferred", surface: "tv")]),
+                       .deferred)
         // Answered, or explicitly skipped: no card.
-        XCTAssertFalse(OnboardingFinishSetupStore.shouldOffer(
-            state: state(done: true), tasks: [task("playback_preferences", "answered")]))
-        XCTAssertFalse(OnboardingFinishSetupStore.shouldOffer(
-            state: state(done: true, skipped: true), tasks: [task("playback_preferences", "deferred")]))
-        // Dismissed on this surface retires it; on the web it doesn't.
-        XCTAssertFalse(OnboardingFinishSetupStore.shouldOffer(
-            state: state(done: false, lastStep: "introduction"), tasks: [task("tip.finish_setup", "dismissed", surface: "phone")]))
-        XCTAssertTrue(OnboardingFinishSetupStore.shouldOffer(
-            state: state(done: false, lastStep: "introduction"), tasks: [task("tip.finish_setup", "dismissed", surface: "web")]))
+        XCTAssertNil(Store.reason(state: state(done: true), tasks: [task("playback_preferences", "answered")]))
+        XCTAssertNil(Store.reason(state: state(done: true, skipped: true), tasks: [task("playback_preferences", "deferred")]))
+        // The phone's dismissed tip retires only an unanswered introduction.
+        XCTAssertNil(Store.reason(state: state(done: false, lastStep: "introduction"),
+                                  tasks: [task("tip.finish_setup", "dismissed", surface: "phone")]))
+        XCTAssertEqual(Store.reason(state: state(done: false, lastStep: "introduction"),
+                                    tasks: [task("tip.finish_setup", "dismissed", surface: "web")]), .interrupted)
+        XCTAssertEqual(Store.reason(state: state(done: true), tasks: [
+            task("tip.finish_setup", "dismissed", surface: "phone"), task("playback_preferences", "deferred")]), .deferred)
+    }
+
+    /// Another device finished first: the stale revision ends the sheet and
+    /// nothing is saved, on this try or a later one.
+    func testAStaleRevisionSavesNothing() async throws {
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true,
+                                                activeProfileId: { "profile-1" })
+        await model.load()
+        server.finishElsewhere()
+        model.quality = "2160p"
+        let closed = await model.startWatching()
+        XCTAssertTrue(closed)
+        XCTAssertEqual(model.phase, .finishedElsewhere)
+        XCTAssertFalse(server.events.contains { $0.hasPrefix("setting:") })
+        XCTAssertFalse(server.events.contains("task:playback_preferences:answered"))
+    }
+
+    /// A write whose reply never came, then a re-read showing it finished:
+    /// stop, don't replay the choices.
+    func testAStateFoundDoneAfterALostWriteSavesNothing() async throws {
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true,
+                                                activeProfileId: { "profile-1" })
+        await model.load()
+        model.quality = "2160p"
+        server.failNextWrite()
+        let first = await model.startWatching()
+        XCTAssertFalse(first)
+        server.finishElsewhere()
+        let second = await model.startWatching()
+        XCTAssertTrue(second)
+        XCTAssertEqual(model.phase, .finishedElsewhere)
+        XCTAssertFalse(server.events.contains { $0.hasPrefix("setting:") })
+    }
+
+    /// Without the `tasks` capability nothing touches tasks.
+    func testWithoutTasksTheSheetStillSaves() async throws {
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: false,
+                                                activeProfileId: { "profile-1" })
+        await model.load()
+        model.quality = "2160p"
+        let saved = await model.startWatching()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(server.events, [
+            "progress:introduction:progress", "progress:none:completed", "setting:playback.preferred_quality=2160p",
+        ])
+    }
+
+    /// A switch to another profile mid-save writes nothing for the new one.
+    func testAProfileSwitchStopsTheSave() async throws {
+        var active = "profile-1"
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true,
+                                                activeProfileId: { active })
+        await model.load()
+        active = "profile-2"
+        model.quality = "2160p"
+        let saved = await model.startWatching()
+        XCTAssertFalse(saved)
+        XCTAssertFalse(server.events.contains { $0.hasPrefix("setting:") || $0.hasPrefix("task:") })
+    }
+
+    /// Skipping a replay the TV's deferral brought back dismisses the deferral.
+    func testSkippingAReplayDismissesADeferral() async throws {
+        server.setState(lastStep: nil, done: true)
+        server.setTask("playback_preferences", state: "deferred", surface: "tv")
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: false, tasks: true,
+                                                activeProfileId: { "profile-1" })
+        await model.load()
+        _ = await model.skip()
+        XCTAssertEqual(server.events, ["task:playback_preferences:dismissed"])
     }
 
     // MARK: Gate
 
     #if !os(tvOS)
-    private func gate(_ api: StubV2API, store: OnboardingFinishSetupStore) -> OnboardingTourGateModel {
+    private func gate(_ api: any OnboardingV2API, store: OnboardingFinishSetupStore) -> OnboardingTourGateModel {
         OnboardingTourGateModel(api: SiloAPI.shared, v2: api, finishSetup: store,
                                 activeServerId: { nil }, activeProfileId: { "profile-1" }, activeAccountId: { nil })
     }
@@ -196,12 +266,36 @@ final class OnboardingIntroductionTests: XCTestCase {
         XCTAssertTrue(store.isOffered)
     }
 
-    func testDismissingTheCardRetiresItForThePhone() async throws {
+    func testDismissingTheCardRetiresItsReason() async throws {
         let store = OnboardingFinishSetupStore(api: try await api())
-        store.offer()
+        store.tasksAvailable = true
+        store.offer(.interrupted)
         await store.dismiss()
         XCTAssertFalse(store.isOffered)
-        XCTAssertEqual(server.events, ["task:tip.finish_setup:dismissed"])
+        store.offer(.deferred)
+        await store.dismiss()
+        XCTAssertEqual(server.events, ["task:tip.finish_setup:dismissed", "task:playback_preferences:dismissed"])
+    }
+
+    func testNoCardWithoutTasks() async throws {
+        server.setCapabilities(#"{"available":true,"compact_flow":true}"#)
+        server.setState(lastStep: "introduction", done: false)
+        let store = OnboardingFinishSetupStore(api: try await api())
+        let model = gate(try await api(), store: store)
+        await model.check(profileId: "profile-1")
+        XCTAssertFalse(model.showIntroduction)
+        XCTAssertFalse(model.showTour)
+        XCTAssertFalse(store.isOffered)
+    }
+
+    /// A capabilities read that fails (not a 404) shows nothing, never the tour.
+    func testAFailedCapabilitiesReadShowsNothing() async throws {
+        server.setState(lastStep: "introduction", done: false)
+        let store = OnboardingFinishSetupStore(api: try await api())
+        let model = gate(FailingCapabilities(base: try await api()), store: store)
+        await model.check(profileId: "profile-1")
+        XCTAssertFalse(model.showTour)
+        XCTAssertFalse(model.showIntroduction)
     }
     #endif
 }
@@ -232,8 +326,27 @@ private struct StubV2API: OnboardingV2API {
     func onboardingWriteTask(id: String, state: OnboardingTaskState, surface: String?) async throws -> OnboardingTask {
         try await client.onboardingWriteTask(id: id, state: state, surface: surface)
     }
-    func writeProfileSetting(key: String, value: String) async throws {
+    func writeProfileSetting(key: String, value: String, profileId: String) async throws {
         if settingsFail.value { throw URLError(.notConnectedToInternet) }
         server.record("setting:\(key)=\(value)")
+    }
+}
+
+/// Capabilities fail with a 503; everything else as the stub.
+private struct FailingCapabilities: OnboardingV2API {
+    let base: StubV2API
+    func onboardingCapabilities() async throws -> OnboardingCapabilities { throw APIv2Error.httpStatus(503) }
+    func onboardingRead(surface: String?, compact: Bool) async throws -> APIv2OnboardingSession {
+        try await base.onboardingRead(surface: surface, compact: compact)
+    }
+    func onboardingWrite(_ request: OnboardingProgressRequest, session: APIv2OnboardingSession) async throws -> APIv2OnboardingSession {
+        try await base.onboardingWrite(request, session: session)
+    }
+    func onboardingTasks() async throws -> [OnboardingTask] { try await base.onboardingTasks() }
+    func onboardingWriteTask(id: String, state: OnboardingTaskState, surface: String?) async throws -> OnboardingTask {
+        try await base.onboardingWriteTask(id: id, state: state, surface: surface)
+    }
+    func writeProfileSetting(key: String, value: String, profileId: String) async throws {
+        try await base.writeProfileSetting(key: key, value: value, profileId: profileId)
     }
 }
