@@ -665,6 +665,11 @@ final class DirectConnectionsCoordinator {
         openPlans.values.contains { $0.route.planID == planID }
     }
 
+    #if DEBUG
+    /// Registration happens after the engine returns and before the open waits for authorization.
+    func holdsPlanForTesting(_ planID: String) -> Bool { holds(planID) }
+    #endif
+
     /// The ID, and the media URL and stream headers, of a plan as the server
     /// sent it.
     private nonisolated static func facts(

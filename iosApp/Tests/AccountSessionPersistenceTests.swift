@@ -419,19 +419,24 @@ final class AccountSessionPersistenceTests: XCTestCase {
         func record(_ call: String) { lock.withLock { recorded.append(call) } }
     }
 
+    #if DEBUG
     @MainActor
     func testRemovalRefusedAfterPushWaitStopsBeforeDirectTeardownAndTransition() async throws {
         let pushes = PushCalls()
         let h = try await lifecycleHarness(
             unregisterPush: { pushes.record("off \($0)") }, restorePush: { pushes.record("on \($0)") })
         defer { _ = try? h.accounts.removeServer("server") }
-        // The push callback makes this server ineligible. A guard checked
-        // only after Direct teardown would block on this lease.
+        // The push callback makes the server ineligible. Check Direct
+        // separately, since a late refusal could still avoid the HTTP lease.
         let acquired = await h.http.beginIdentityTransition()
         let lease = try XCTUnwrap(acquired)
         let refused = expectation(description: "Removal declined before taking the identity lease")
         let removal = Task {
-            let removed = await h.registry.remove(serverId: "server", onlyIf: { pushes.calls.isEmpty })
+            let removed = await DirectConnections.$signOutBeganForTesting.withValue({ serverID in
+                XCTFail("Refused removal began Direct teardown for \(serverID)")
+            }) {
+                await h.registry.remove(serverId: "server", onlyIf: { pushes.calls.isEmpty })
+            }
             refused.fulfill()
             return removed
         }
@@ -444,6 +449,7 @@ final class AccountSessionPersistenceTests: XCTestCase {
         let token = await h.store.getAccessToken()
         XCTAssertEqual(token, "original")
     }
+    #endif
 
     @MainActor
     func testSignOutRefusesSameAccountReplacementDuringPushWaitBeforeTransition() async throws {

@@ -114,6 +114,10 @@ final class DirectConnections {
     /// made for an account one of them covers: its enrollment was withdrawn
     /// and its credentials are about to go.
     private var signOuts: [SignOut] = []
+    #if DEBUG
+    /// Observe an accepted teardown in the calling task without replacing the shared client.
+    @TaskLocal static var signOutBeganForTesting: (@Sendable (String) -> Void)?
+    #endif
     /// A detached client can still be withdrawing. An overlapping removal
     /// must join its task before discarding the credentials it uses.
     private var withdrawals: [(pair: DirectConnectionsCoordinator.Pair, task: Task<Void, Never>)] = []
@@ -643,6 +647,9 @@ final class DirectConnections {
         guard !Task.isCancelled, onlyIf() else { return false }
         let signOut = SignOut(registryServerID: registryServerID, localAccountID: localAccountID)
         signOuts.append(signOut)
+        #if DEBUG
+        Self.signOutBeganForTesting?(registryServerID)
+        #endif
         retry?.cancel()
         retry = nil
         let pending = withdrawals.filter { signOut.covers($0.pair) }

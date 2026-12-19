@@ -2034,16 +2034,21 @@ final class DirectConnectionsPlanTests: XCTestCase {
         engine.duringOpen = { for await _ in wait {} }
         let opening = Task { try await self.open() }
         await settled({ self.engine.calls == ["open plan-1"] }, "the engine is opening the plan")
-        server.duringWithdrawal = {
-            release.finish()
-            do {
-                _ = try await opening.value
-                XCTFail("a client signing out cannot offer a new route")
-            } catch {
-                XCTAssertTrue(error is DirectConnectionsClosed, "\(error)")
-            }
+        // Own both gates here so a missed deadline still releases both tasks.
+        let (withdrawal, finishWithdrawal) = AsyncStream.makeStream(of: Void.self)
+        server.duringWithdrawal = { for await _ in withdrawal {} }
+        let signOut = Task { await self.coordinator.signOut() }
+        await settled({ self.server.calls.contains("withdraw") }, "withdrawal began with the open pending")
+        release.finish()
+        await settled({ self.engine.calls.contains("closePlan plan-1 handle-1") }, "the late route was retired")
+        finishWithdrawal.finish()
+        await signOut.value
+        do {
+            _ = try await opening.value
+            XCTFail("a client signing out cannot offer a new route")
+        } catch {
+            XCTAssertTrue(error is DirectConnectionsClosed)
         }
-        await coordinator.signOut()
         XCTAssertEqual(engine.calls, ["open plan-1", "closePlan plan-1 handle-1", "close"])
     }
 
@@ -2431,6 +2436,7 @@ final class DirectConnectionsPlanTests: XCTestCase {
                 }
                 return captured
             })
+        addTeardownBlock { await client.close() }
         engine.routes = (.gateway, .direct)
         _ = try await client.openPlan(serverPlan())
         session = auth(token: "first")
@@ -2438,7 +2444,7 @@ final class DirectConnectionsPlanTests: XCTestCase {
         await settled({ reading.isSet }, "the account read has captured its token")
         session = auth(token: "latest")
         let opening = Task { try await client.openPlan(serverPlan("plan-2")) }
-        await settled({ self.engine.bearers["handle-2"] != nil }, "the new route opened with its own token")
+        await settled({ client.holdsPlanForTesting("plan-2") }, "the coordinator registered the new route")
         release.finish()
         _ = await refresh.value
         _ = try await opening.value
