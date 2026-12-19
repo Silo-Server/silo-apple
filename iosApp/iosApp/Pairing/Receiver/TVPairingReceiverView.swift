@@ -165,9 +165,8 @@ struct TVPairingReceiverView: View {
             }
             actions {
                 Button { cancel() } label: {
-                    Text(coordinator.awaitingPhoneAfterFailure
-                         ? (coordinator.committedAccounts.isEmpty ? LocalizedStringResource.commonCancel : .commonDone)
-                         : .commonTryAgain)
+                    Text(!coordinator.committedAccounts.isEmpty ? LocalizedStringResource.commonDone
+                         : (coordinator.awaitingPhoneAfterFailure ? .commonCancel : .commonTryAgain))
                 }
                     .buttonStyle(.marquee(.primary, fullWidth: false))
                     .focused($focused, equals: .primary)

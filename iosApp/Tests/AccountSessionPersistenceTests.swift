@@ -97,8 +97,16 @@ final class AccountSessionPersistenceTests: XCTestCase {
         _ = await store.setProfileToken("proof")
         let revision = store.selectionRevision
         for (server, origin) in [("server", "https://session.example"), ("other", "https://other.example")] {
-            try await store.saveSyncSession(serverID: server, origin: origin, accessToken: "added",
+            let saved = try await store.saveSyncSession(serverID: server, origin: origin, accessToken: "added",
                 refreshToken: "added-refresh", accountID: "b", username: nil, expectedRevision: revision)
+            do {
+                try await store.saveSyncSession(serverID: server, origin: origin, accessToken: "late",
+                    refreshToken: "late-refresh", accountID: "b", username: nil, expectedRevision: revision,
+                    allowRefreshingLogin: false)
+                XCTFail("A restore replaced a login saved during the request")
+            } catch AccountStoreError.credentialsChanged {}
+            XCTAssertEqual(try accounts.account(saved.id, onServer: server)?.epoch, saved.epoch)
+            XCTAssertEqual(try accounts.account(saved.id, onServer: server)?.accessToken, "added")
             XCTAssertEqual(accounts.selection()?.localAccountId, current.account.id)
             XCTAssertEqual(store.selectionRevision, revision)
             XCTAssertTrue(try accounts.accounts(onServer: server).contains { $0.serverUserId == "b" && $0.isSignedIn })

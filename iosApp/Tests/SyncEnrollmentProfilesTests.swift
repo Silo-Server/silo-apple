@@ -19,8 +19,9 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
 
     private func draft(_ locals: [SyncJSON], shared: [SyncJSON] = [], members: [SyncJSON] = [],
                        maximum: Int = 0, deleted: [SyncJSON] = [], review: Bool = true,
-                       heldVersion: Int = 1, token: String = "") throws -> SyncProfiles {
-        let entry: SyncJSON = ["account_id": "account", "added_at": "join"]
+                       heldVersion: Int = 1, token: String = "", participating: Bool = false) throws -> SyncProfiles {
+        var entry: SyncJSON = ["account_id": "account", "added_at": "join"]
+        if participating { entry["uses_profiles"] = true }
         let server: SyncJSON = ["server_id": "server", "addresses": [["url": "https://example.org"]], "accounts": [entry]]
         let target = try SyncAccount(server: server, account: entry)
         var set: SyncJSON = ["items": shared, "version": 1]
@@ -327,10 +328,14 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         restrictedShared["max_content_rating"] = "PG"
         var unrestrictedMember = local("Main", primary: true)
         unrestrictedMember["sync_id"] = "shared-Main"
-        let recovered = try draft([], shared: [restrictedShared], members: [unrestrictedMember], heldVersion: 2)
         let (_, sample) = try pair(from: [local("Sam", primary: true)], to: [local("Other", primary: true)])
-        XCTAssertThrowsError(try SyncProfileLink(source: recovered, target: sample.target,
-                                                participants: []))
+        func link(_ saved: SyncJSON) throws -> SyncProfileLink {
+            let recovered = try draft([], shared: [saved], members: [unrestrictedMember],
+                                      heldVersion: 2, participating: true)
+            return try SyncProfileLink(source: recovered, target: sample.target, participants: [])
+        }
+        XCTAssertNoThrow(try link(shared("Main")))
+        XCTAssertThrowsError(try link(restrictedShared)) { XCTAssertEqual($0 as? SyncFailure, .changed) }
     }
 }
 #endif

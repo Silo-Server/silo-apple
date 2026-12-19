@@ -264,6 +264,8 @@ struct AccountDetailView: View {
     let downloads: AccountDownloadSummaries
     let originScene: AccountAlertScene
     var openedFromSync = false
+    @Environment(\.scenePhase) private var phase
+    @State private var signOutReview: AccountRemovalRequest?
     @State private var directory = AccountDirectory.shared
     @State private var syncStore = SyncStore.shared
     @State private var savedLogin: Account?
@@ -352,7 +354,15 @@ struct AccountDetailView: View {
                         }
                     }
                     Button(.commonSignOut, role: .destructive) {
-                        Task { await router.confirmSignOut(account: localAccountId, onServer: serverId, originScene: originScene) }
+                        Task {
+                            if openedFromSync {
+                                let request = await router.signOutRequest(account: localAccountId, onServer: serverId,
+                                                                          originScene: originScene)
+                                if phase == .active { signOutReview = request }
+                            } else {
+                                await router.confirmSignOut(account: localAccountId, onServer: serverId, originScene: originScene)
+                            }
+                        }
                     }
                 } footer: {
                     Text(.settingsAccountsPageSignOutFooter)
@@ -369,10 +379,24 @@ struct AccountDetailView: View {
         .sheet(item: $enrollment, onDismiss: reloadSyncState) { active in
             SyncEnrollmentView(entry: active.entry)
         }
+        .alert(signOutReview?.title ?? "", isPresented: Binding(
+            get: { signOutReview != nil }, set: { if !$0 { signOutReview = nil } }
+        ), presenting: signOutReview) { request in
+            Button(request.confirmTitle, role: .destructive) {
+                guard phase == .active, !router.isSigningOut, router.pendingRemoval == nil,
+                      let savedLogin, let current = try? AccountStore.shared.account(localAccountId, onServer: serverId),
+                      SyncLoginSelection(savedLogin).matches(current) else { return }
+                router.perform(request)
+            }
+            Button(request.cancelTitle, role: .cancel) {}
+        } message: { request in
+            if let message = request.message { Text(verbatim: message) }
+        }
+        .onChange(of: phase) { _, phase in if phase == .background { signOutReview = nil } }
         .onAppear(perform: reloadSyncState)
         .onChange(of: account == nil) { _, gone in
             // Signed out from here: nothing left to show.
-            if gone { dismiss() }
+            if gone && !openedFromSync { dismiss() }
         }
     }
 

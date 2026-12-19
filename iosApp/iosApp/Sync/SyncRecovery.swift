@@ -65,6 +65,14 @@ extension SyncStore {
                 return [:]
             }
         }
+        guard vault?.pendingRecovery == pending else { throw SyncFailure.changed }
+        // A conflict can change the winner during edit(). Confirm the actual
+        // store copy only for an accepted kit, leaving an old kit usable if
+        // the replacement never committed.
+        if let id = pending.id, recoveryID == id {
+            try await refresh(settle: false, requiringOpeners: ["recovery/" + id])
+            guard vault?.pendingRecovery == pending else { throw SyncFailure.changed }
+        }
         return try finishKitChange()
     }
 

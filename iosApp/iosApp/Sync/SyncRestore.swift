@@ -212,7 +212,7 @@ extension SyncStore {
         guard let prior = restoreStatus(for: account), prior.canRetry else { throw SyncFailure.changed }
         let failure: SyncFailure?
         do {
-            if prior == .pending, usesKeychain {
+            if prior == .pending || prior == .offline, usesKeychain {
                 // Never replace a signed-in local login, or take over a
                 // paired tablet account, as an automatic side effect of restore.
                 let saved = try AccountStore.shared.accounts()

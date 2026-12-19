@@ -113,6 +113,47 @@ final class SyncBackupPolicyTests: XCTestCase {
         XCTAssertNil(store.vault?.passkeyNotes)
     }
 
+    func testExitRequiresAStillVerifiedPasskeyWhenItIsTheOnlyBackup() throws {
+        let (state, _, _) = try fixture(methods: ["passkey"])
+        let store = SyncStore(vault: state, persist: { _ in })
+        let key = try XCTUnwrap(store.registeredPasskeys.first)
+        XCTAssertFalse(SyncExitAccess(store: store).canRecover)
+        try store.rememberPasskey(id: key.id, record: XCTUnwrap(state.remote?.record), securityKey: true, verified: true)
+        XCTAssertTrue(SyncExitAccess(store: store).canRecover)
+        var failed = try XCTUnwrap(store.vault)
+        failed.passkeyNotes?[key.id]?.verifiedAt = nil
+        try store.save(failed)
+        XCTAssertFalse(SyncExitAccess(store: store).canRecover)
+        try store.save(fixture(methods: ["passkey", "recovery"]).0)
+        XCTAssertTrue(SyncExitAccess(store: store).canRecover)
+    }
+
+    func testLostKitReplacementReceiptRequiresTheStoreCopy() async throws {
+        var (state, openers, _) = try fixture(methods: ["recovery"])
+        let remote = try XCTUnwrap(state.remote)
+        let newID = try XCTUnwrap(SyncBackupReview(state)?.kitID)
+        state.pendingRecovery = .init(previous: try Data.syncRandom(16).syncEncoded, id: newID,
+                                      record: remote.record, version: remote.version - 1)
+        let store = SyncStore(vault: state, persist: { _ in })
+        var present = [SyncJSON]()
+        store.recordRequest = { current, method, _, _ in
+            XCTAssertEqual(method, "GET")
+            let copy = try current.deviceCopy(state.list.syncBytes("wrap_secret", 32))
+            return try ["record_id": current.record.syncEncoded, "version": current.version,
+                        "key_epoch": current.epoch, "sealed_list": current.seal(state.list),
+                        "device_wrapped": copy.syncString("wrapped"), "openers": present]
+        }
+        do {
+            _ = try await store.checkKitChange()
+            XCTFail("Confirmed a replacement with no store copy")
+        } catch SyncFailure.changed {}
+        XCTAssertEqual(store.vault?.pendingRecovery, state.pendingRecovery)
+        present = openers
+        let confirmed = try await store.checkKitChange()
+        XCTAssertTrue(confirmed)
+        XCTAssertNil(store.vault?.pendingRecovery)
+    }
+
     func testARecoveryKitOrVerifiedIndependentKeyMustSurviveRemoval() throws {
         let (state, _, _) = try fixture(methods: ["passkey", "passkey"])
         let store = SyncStore(vault: state, persist: { _ in })
@@ -245,19 +286,22 @@ final class SyncBackupPolicyTests: XCTestCase {
         let review = try XCTUnwrap(SyncBackupReview(state))
         let kit = try XCTUnwrap(review.kitID)
         let store = SyncStore(vault: state, persist: { _ in })
+        var present = [openers[0]]
         store.recordRequest = { remote, method, headers, _ in
             XCTAssertEqual(method, "GET")
             XCTAssertNil(headers["If-None-Match"])
             let copy = try remote.deviceCopy(state.list.syncBytes("wrap_secret", 32))
             return try ["record_id": remote.record.syncEncoded, "version": remote.version,
                         "key_epoch": remote.epoch, "sealed_list": remote.seal(state.list),
-                        "device_wrapped": copy.syncString("wrapped"), "openers": [openers[0]]]
+                        "device_wrapped": copy.syncString("wrapped"), "openers": present]
         }
         do {
-            try await store.refresh(force: true, requiringOpeners: ["recovery/" + kit])
+            try await store.refresh(requiringOpeners: ["recovery/" + kit])
             XCTFail("The service omitted the only recovery kit")
         } catch SyncFailure.changed {}
         XCTAssertTrue(store.hasPasskey)
+        present = openers
+        try await store.refresh(requiringOpeners: ["recovery/" + kit])
     }
 
     func testDuplicateAndFullRecordDoNotConsumeAnotherMethod() throws {

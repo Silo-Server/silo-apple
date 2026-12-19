@@ -149,7 +149,7 @@ extension SyncStore {
     }
 
     var canReceiveDevice: Bool {
-        guard let state = vault, state.remote == nil, state.pending.isEmpty,
+        guard let state = vault, state.remote == nil, state.pending.isEmpty, restoringAccounts.isEmpty,
               state.departures?.values.allSatisfy({ $0.manual == true && $0.access == nil }) != false else { return false }
         return true
     }

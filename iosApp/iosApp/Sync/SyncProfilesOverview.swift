@@ -425,7 +425,7 @@ private struct SyncProfileLinkView: View {
                     DisclosureGroup(.siloSyncSharingDetails) {
                         ProfileValueReview(source: from, target: to,
                             from: store.profileLabel(source), to: store.profileLabel(target),
-                            excluded: value.target.excluded.union(value.source.excluded))
+                            excluded: value.target.excluded)
                     }
                     if !value.extras.isEmpty {
                         DisclosureGroup(.siloSyncSharingExtras) {
@@ -480,15 +480,12 @@ private struct SyncProfileLinkView: View {
         .listRowBackground(Color.clear)
     }
 
-    private func face(_ profile: SyncJSON, account: SyncAccount, avatar: String?,
+    private func face(_ profile: SyncJSON, account: SyncAccount, avatar: Data?,
                       title: LocalizedStringResource) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
             HStack(spacing: 12) {
-                let picture = profile.mergeText("picture")
-                ProfileAvatarView(avatar: picture.hasPrefix("preset:") ? picture : nil,
-                                  imageUrl: avatar, name: profile.profileName, size: 42)
-                    .accessibilityHidden(true)
+                SyncProfilePicture(profile: profile, upload: avatar, size: 42)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: profile.profileName).font(.headline)
                     Text(verbatim: store.profileLabel(account)).font(.subheadline).foregroundStyle(.secondary)
@@ -606,7 +603,7 @@ private struct SyncProfileLinkView: View {
                     catch { continue }
                 }
                 try Task.checkCancellation()
-                let remaining = waiting.filter { SyncProfileAttention.shared.contains($0) }
+                let remaining = store.pendingProfileDeliveries(waiting)
                 if remaining.isEmpty { finish() }
                 else { pending = remaining }
             }

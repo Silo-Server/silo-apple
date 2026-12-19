@@ -4,15 +4,14 @@ import SwiftUI
 import VisionKit
 #endif
 
-/// A setup address is a suggestion. A login on a selected server is scoped
-/// to that server and a renewal also has a specific account to restore.
+/// A setup address is a suggestion. A code on a selected server must
+/// belong to that deployment.
 struct ServerCodeSource {
     let address: String
     let server: String?
-    let account: String?
 
     static func setup(_ address: String) -> Self {
-        Self(address: address, server: nil, account: nil)
+        Self(address: address, server: nil)
     }
 
     @MainActor
@@ -21,12 +20,9 @@ struct ServerCodeSource {
               request == nil || request?.serverId == entry.id,
               request?.pairedRenewal == nil, request?.syncSelection == nil,
               let address = try? SyncWireAddress.typed(url) else { return nil }
-        var expectedUser: String?
-        if let id = request?.renewingAccountId {
-            guard let saved = try? AccountStore.shared.account(id, onServer: entry.id), saved.tvOwner == nil,
-                  saved.origin == url, let user = saved.serverUserId else { return nil }
-            expectedUser = user
-        }
+        // Redemption enrolls keys before disclosing the account. A code
+        // cannot safely renew a particular login, even if we log out later.
+        guard request?.renewingAccountId == nil else { return nil }
         do {
             let transport = try SyncTransport(serverAddress: address, reached: true)
             let info = try await transport.request("GET", "/api/v2/auth/keys/capability")
@@ -34,7 +30,7 @@ struct ServerCodeSource {
             try SyncSignIn.requireCapability(info, server: server, purpose: "redeem")
             guard !Task.isCancelled, ServerRegistry.shared.activeServer?.id == entry.id,
                   entry.verifiedServerId == nil || entry.verifiedServerId == server else { return nil }
-            return Self(address: address, server: server, account: expectedUser)
+            return Self(address: address, server: server)
         } catch { return nil }
     }
 
@@ -61,7 +57,6 @@ struct ServerCodeSource {
         case .codeUnavailable, .unsupported: .siloSyncCodeUnsupported
         case .codeNameTaken: .siloSyncCodeNameTaken
         case .codeServerMismatch: .siloSyncCodeWrongServer
-        case .codeAccountMismatch: .siloSyncCodeWrongAccount
         case .codeTrust, .serverKeyChanged: .siloSyncCodeSecure
         case .accessCodeInSignIn: .siloSyncCodeUseAccess
         case .malformed: .siloSyncCodeFormat
@@ -80,15 +75,16 @@ struct ServerCodeReceipt {
     let origin: String
     let label: String
 
-    init(member: SyncAccount, epoch: UUID, saved: [Account], verified: (Account) -> String?) throws {
-        guard let local = saved.first(where: {
-            $0.epoch == epoch && $0.isSignedIn && $0.tvOwner == nil && $0.serverUserId == member.account &&
-                member.contains($0.origin) && verified($0) == member.server
-        }) else { throw SyncFailure.changed }
+    init(_ local: Account, server: String, user: String, address: String, name: String?,
+         verified: (Account) -> String?) throws {
+        guard local.epoch != nil, local.isSignedIn, local.tvOwner == nil, local.serverUserId == user,
+              try SyncWireAddress.typed(local.origin) == address, verified(local) == server else {
+            throw SyncFailure.changed
+        }
         login = SyncLoginSelection(local)
-        deployment = member.server
+        deployment = server
         origin = local.origin
-        label = member.displayLabel
+        label = SyncAccount.label(username: local.username ?? user, server: ServerIdentity.usable(name) ?? address)
     }
 
     func matches(_ local: Account, server: String?) -> Bool {
@@ -98,19 +94,24 @@ struct ServerCodeReceipt {
 
 extension SyncStore {
     func redeemCode(_ join: SyncJoin, source: ServerCodeSource) async throws -> ServerCodeReceipt {
-        let scope: String?
-        do {
-            scope = try await newSession(link: join, codeSource: source)
-        } catch SyncFailure.codeKeyConflict {
-            // Only this explicit refusal leaves the code unspent and asks
-            // for a new key. Never resubmit after a lost response.
+        var receipt: ServerCodeReceipt?
+        for attempt in 0...1 {
             try Task.checkCancellation()
-            scope = try await newSession(link: join, codeSource: source)
+            do {
+                try await newSession(link: join, codeSource: source, codeSaved: { receipt = $0 })
+            } catch SyncFailure.codeKeyConflict where attempt == 0 && receipt == nil {
+                // Only this explicit refusal leaves the code unspent.
+                continue
+            } catch {
+                // A failed promotion or upload leaves the staged work for
+                // reconciliation. Never look up a prior login by username.
+                guard receipt != nil else { throw error }
+            }
+            break
         }
-        guard let scope, let member = verifiedAccounts.first(where: { $0.id == scope && $0.contains(join.address) }),
-              let epoch = vault?.sessionEpochs?[scope] else { throw SyncFailure.changed }
-        return try ServerCodeReceipt(member: member, epoch: epoch, saved: AccountStore.shared.accounts(),
-                                     verified: Self.matchServer)
+        guard let receipt, let local = try AccountStore.shared.account(receipt.login.id, onServer: receipt.login.server),
+              receipt.matches(local, server: Self.matchServer(local)) else { throw SyncFailure.changed }
+        return receipt
     }
 }
 
@@ -251,7 +252,7 @@ struct ServerCodeForm: View {
                     receipt = try await store.redeemCode(join, source: source)
                 } catch let failure as SyncFailure {
                     switch failure {
-                    case .codeInvalid, .codeAccountMismatch, .codeServerMismatch, .codeNameTaken, .codeUnavailable:
+                    case .codeInvalid, .codeServerMismatch, .codeNameTaken, .codeUnavailable:
                         review = nil
                         code = ""
                     default: break

@@ -314,11 +314,15 @@ struct SyncRestoreView: View {
 
     @ViewBuilder private func actions(_ account: SyncAccount, status: SyncRestoreResult.Status) -> some View {
         if status.canRetry && (status != .pending || store.activeRestore == nil) {
-            Button(.commonRetry) { perform { try await store.introduce(account) } }
+            Button(.commonRetry) {
+                perform { if let failure = try await store.introduce(account) { throw failure } }
+            }
         }
         if store.canRetryWithPasskey(account) {
             SyncPasskeyRetryButtons { key in
-                perform { try await store.retryWithPasskey(account, securityKey: key) }
+                perform {
+                    if let failure = try await store.retryWithPasskey(account, securityKey: key) { throw failure }
+                }
             }
         }
         if status.canSignInDirectly {

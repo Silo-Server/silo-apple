@@ -89,12 +89,17 @@ final class SyncPasskeys: NSObject, ASAuthorizationControllerDelegate,
             return (id.syncEncoded, secret.withUnsafeBytes { Data($0) }, proof)
         }
         // Some authenticators only produce PRF output on a subsequent assertion.
-        let assertion = try await assert(credential: id)
+        let assertion = try await assert(credential: id, registrationRecord: record)
         guard assertion.userID == record else { throw SyncFailure.identity }
         return (id.syncEncoded, assertion.secret, proof)
     }
 
     func assert(credential: Data? = nil, immediatelyAvailable: Bool = false) async throws -> Assertion {
+        try await assert(credential: credential, registrationRecord: nil, immediatelyAvailable: immediatelyAvailable)
+    }
+
+    private func assert(credential: Data?, registrationRecord: Data?,
+                        immediatelyAvailable: Bool = false) async throws -> Assertion {
         let result: any ASAuthorizationPublicKeyCredentialAssertion
         let output: ASAuthorizationPublicKeyCredentialPRFAssertionOutput?
         if securityKey {
@@ -123,7 +128,12 @@ final class SyncPasskeys: NSObject, ASAuthorizationControllerDelegate,
         }
         guard credential == nil || result.credentialID == credential else { throw SyncFailure.identity }
         guard let secret = output?.first else { throw SyncFailure.unsupported }
-        return Assertion(userID: result.userID, credentialID: result.credentialID,
+        // A hardware key can omit the handle for a credential in an allow list.
+        // Only registration knows the record of the exact key just created.
+        let handle: Data? = result.userID
+        guard let userID = handle ?? (securityKey && credential != nil ? registrationRecord : nil),
+              !userID.isEmpty else { throw SyncFailure.identity }
+        return Assertion(userID: userID, credentialID: result.credentialID,
                          rawClientDataJSON: result.rawClientDataJSON, signature: result.signature,
                          rawAuthenticatorData: result.rawAuthenticatorData, secret: secret.withUnsafeBytes { Data($0) })
     }

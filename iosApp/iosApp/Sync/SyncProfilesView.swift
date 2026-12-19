@@ -51,7 +51,7 @@ struct SyncProfilesEditor: View {
                             perform { try await store.retryProfiles(current, pin: pin); dismiss() }
                         }
                     } else if let draft = Binding($review) {
-                        SyncProfilesForm(draft: draft) { id in
+                        SyncProfilesForm(store: store, draft: draft) { id in
                             perform {
                                 typed = ""
                                 deletion = try await store.deletionReview(id)
@@ -229,7 +229,71 @@ private extension Dictionary where Key == String, Value == Any {
     }
 }
 
+struct SyncProfilePicture: View {
+    let profile: SyncJSON
+    let upload: Data?
+    let size: CGFloat
+
+    private var image: Image? {
+        guard let upload else { return nil }
+        #if os(iOS)
+        return UIImage(data: upload).map { Image(uiImage: $0) }
+        #else
+        return NSImage(data: upload).map { Image(nsImage: $0) }
+        #endif
+    }
+
+    var body: some View {
+        let reference = profile.mergeText("picture")
+        if reference.hasPrefix("sha256:") {
+            if let image {
+                image.resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+                    .accessibilityLabel(Text(.siloSyncProfilePhoto))
+            } else {
+                Label(.requestsShortUnavailable, systemImage: "photo.badge.exclamationmark")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } else {
+            ProfileAvatarView(avatar: reference.hasPrefix("preset:") ? reference : nil,
+                              name: profile.profileName, size: size)
+        }
+    }
+}
+
+private struct SyncProfileComparison: View {
+    let store: SyncStore
+    let revision: Int
+    let account: SyncAccount
+    let epoch: UUID?
+    let saved: SyncJSON
+    let member: SyncJSON
+    @State private var previous: Data?
+    @State private var picture: Data?
+
+    var body: some View {
+        HStack {
+            SyncProfilePicture(profile: saved, upload: previous, size: 38)
+                .task(id: saved.mergeText("picture")) {
+                    previous = nil
+                    let bytes = await store.savedPreview(saved, excluding: account, revision: revision)
+                    if !Task.isCancelled { previous = bytes }
+                }
+            Image(systemName: "arrow.right")
+            SyncProfilePicture(profile: member, upload: picture, size: 38)
+        }
+        .accessibilityElement(children: .combine)
+        .task(id: member.mergeText("picture")) {
+            picture = nil
+            guard member.mergeText("picture").hasPrefix("sha256:"), let epoch,
+                  let api = try? await SyncProfilesAPI.connect(account), api.loginEpoch == epoch,
+                  let bytes = await api.preview(member), !Task.isCancelled else { return }
+            picture = bytes
+        }
+    }
+}
+
 struct SyncProfilesForm: View {
+    let store: SyncStore
     @Binding var draft: SyncProfiles
     let erase: (String) -> Void
 
@@ -287,16 +351,8 @@ struct SyncProfilesForm: View {
                 Text(.siloSyncProfileChanges)
                 Text(verbatim: member.profileName)
                 if member.profileChanges.contains("picture") {
-                    HStack {
-                        ForEach([draft.items[i], member].indices, id: \.self) { position in
-                            let row = position == 0 ? draft.items[i] : member
-                            let picture = row.mergeText("picture")
-                            ProfileAvatarView(avatar: picture.hasPrefix("preset:") ? picture : nil,
-                                              name: row.profileName, size: 38)
-                            if position == 0 { Image(systemName: "arrow.right") }
-                        }
-                    }
-                    .accessibilityLabel(Text(.siloSyncProfilePhoto))
+                    SyncProfileComparison(store: store, revision: draft.revision, account: draft.account,
+                                          epoch: draft.loginEpoch, saved: draft.items[i], member: member)
                 }
                 ForEach(member.profileChanges.filter { $0.hasPrefix("settings.") }, id: \.self) { change in
                     let key = String(change.dropFirst(9))

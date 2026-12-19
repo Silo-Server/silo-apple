@@ -240,7 +240,12 @@ struct SyncSettings: View {
         .onChange(of: store.busy) { _, busy in
             if !busy && unlocked && root != .join { try? reloadLogins() }
         }
-        .onChange(of: AccountDirectory.shared.accounts.map(\.id)) { _, _ in
+        .onChange(of: AccountDirectory.shared.accounts.map(\.id)) { _, remaining in
+            // A successful sign-out can remove the detail view before it
+            // observes the deletion. The stack still owns its route.
+            if case .details(_, let login, _) = path.last, !remaining.contains(login) {
+                path.removeLast()
+            }
             if unlocked && root != .join { try? reloadLogins() }
         }
         .onChange(of: store.enabled) { _, enabled in
@@ -338,7 +343,7 @@ struct SyncSettings: View {
         } else if let current = try? AccountStore.shared.account(login, onServer: server),
                   current.epoch == epoch, current.isSignedIn, current.tvOwner == nil {
             AccountDetailView(serverId: server, localAccountId: login, downloads: downloads,
-                              originScene: .main, openedFromSync: true)
+                              originScene: router.settingsScene ?? .main, openedFromSync: true)
                 .task { await downloads.load(AccountDirectory.shared.accounts) }
         } else {
             Text(.siloSyncReviewAgain)
@@ -631,7 +636,9 @@ struct SyncSettings: View {
                     perform {
                         try await store.refreshIfAvailable()
                         guard unlocked, phase != .background, review.matches(store) else { throw SyncFailure.changed }
-                        try await store.removeFromSync(review.members, server: review.server)
+                        try await approvalPIN.perform {
+                            try await store.removeFromSync(review.members, server: review.server)
+                        }
                         destination = .settings
                     }
                 }

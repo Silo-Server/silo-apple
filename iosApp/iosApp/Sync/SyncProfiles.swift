@@ -106,6 +106,17 @@ struct SyncProfiles {
         }
     }
 
+    // The link sheet cannot authorize a change in restrictions recovered
+    // from a newer participating server. The editor reviews those changes.
+    var recoveredRestrictions: Bool {
+        guard active else { return false }
+        let saved = profiles.mergeRows("items")
+        return items.contains { item in
+            guard let prior = saved.first(where: { $0.sharedID == item.sharedID }) else { return false }
+            return profileFields.dropFirst(2).contains { SyncMerge.canonical(prior[$0]) != SyncMerge.canonical(item[$0]) }
+        }
+    }
+
     var needsEditDecision: Bool {
         sensitive || members.contains { !$0.profileChanges.isEmpty }
     }

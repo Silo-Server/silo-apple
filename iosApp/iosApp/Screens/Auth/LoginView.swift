@@ -17,6 +17,17 @@ struct LoginView: View {
     @State private var showsForgotPassword = false
     @State private var codeSource: ServerCodeSource?
     @State private var showingCode = false
+    @State private var capabilityRefresh = UUID()
+    private struct CodeLookup: Equatable {
+        let url: String
+        let request: AccountSignInRequest?
+        let refresh: UUID
+    }
+
+    private var codeLookup: CodeLookup {
+        CodeLookup(url: server.serverURL, request: router.accountSignIn ?? router.expiredSelection.map(AccountSignInRequest.renewal),
+                   refresh: capabilityRefresh)
+    }
     @FocusState private var focusedField: Field?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
@@ -43,8 +54,13 @@ struct LoginView: View {
             await viewModel.loadSignInOptions()
             await viewModel.startRequestedSignIn(router: router)
         }
-        .task(id: server.serverURL) {
-            codeSource = await ServerCodeSource.available(for: server.serverURL, request: router.accountSignIn)
+        .task(id: codeLookup) {
+            let lookup = codeLookup
+            guard !showingCode else { return }
+            codeSource = nil
+            let source = await ServerCodeSource.available(for: lookup.url, request: lookup.request)
+            guard !Task.isCancelled, lookup == codeLookup else { return }
+            codeSource = source
         }
         .sheet(isPresented: $showingCode) {
             if let codeSource { SyncSettings(destination: .join, codeSource: codeSource) }
@@ -53,6 +69,7 @@ struct LoginView: View {
             // Back from Settings or another app: read discovery again without
             // blanking the screen, so a failed first read recovers by itself.
             guard phase == .active, !viewModel.isBusy, viewModel.discovery != .loading else { return }
+            if !showingCode { capabilityRefresh = UUID() }
             Task { await viewModel.loadSignInOptions(showsLoading: false) }
         }
         .confirmationDialog(.signInDifferentAccount, isPresented: $choosesProviderForAccountSwitch,
@@ -354,6 +371,7 @@ struct LoginView: View {
             MarqueeErrorText(AppLanguage.string(.signInErrorOptionsUnavailable))
             Spacer(minLength: 8)
             Button(.commonRetry) {
+                capabilityRefresh = UUID()
                 Task { await viewModel.loadSignInOptions() }
             }
             .buttonStyle(.marqueePressable)

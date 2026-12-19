@@ -132,7 +132,7 @@ struct SyncExitAccess: Equatable {
         service = store.vault?.remote?.store
         revision = store.vault?.listBytes.syncHash
         version = store.vault?.remote?.version
-        passkey = !store.registeredPasskeys.isEmpty
+        passkey = store.registeredPasskeys.contains(where: \.verified)
         kit = store.recoveryID.map { store.vault?.skippedOpeners?.contains("recovery/" + $0) != true } == true &&
             store.vault?.pendingRecovery == nil
         hasOtherDevice = store.devices.contains { device in

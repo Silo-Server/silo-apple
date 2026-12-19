@@ -243,7 +243,11 @@ extension SyncVault {
             } else if previous.mergeRows("openers").contains(where: { $0.mergeText("id") == id && $0.mergeText("type") == "passkey" }) {
                 pending.formUnion(added)
             }
-            if !pending.isEmpty { outstanding[id] = pending }
+            // An empty set records a finished verification. A missing entry
+            // belongs to a credential never checked on this installation.
+            if !current.isEmpty && (!pending.isEmpty || pendingPasskeyApprovals?[id] != nil) {
+                outstanding[id] = pending
+            }
         }
         pendingPasskeyApprovals = outstanding.isEmpty ? nil : outstanding
     }
@@ -267,7 +271,7 @@ extension SyncStore {
         try save(state)
     }
 
-    var hasUnboundAdminPasskeys: Bool { vault?.pendingPasskeyApprovals?.isEmpty == false }
+    var hasUnboundAdminPasskeys: Bool { vault?.pendingPasskeyApprovals?.values.contains { !$0.isEmpty } == true }
 
     func needsPasskeyApproval(_ credential: String) -> Bool {
         vault?.pendingPasskeyApprovals?[credential]?.isEmpty == false
@@ -357,15 +361,17 @@ extension SyncStore {
         let members = try SyncAccount.all(snapshot.list.syncObjects("servers")).filter {
             $0.role == "admin" && $0.person != nil
         }
-        var outstanding = Set(members.compactMap { member in member.personKeyID.map { member.id + "/" + $0 } })
+        guard !members.isEmpty else { return true }
+        let scopes = Set(members.compactMap { member in member.personKeyID.map { member.id + "/" + $0 } })
+        var outstanding = snapshot.pendingPasskeyApprovals?[credential.syncEncoded]?.intersection(scopes) ?? scopes
         // If the app closes or a profile challenge is dismissed, Verify
         // remains available for every registration we could not confirm.
         func remember() throws {
             guard var state = vault, state.remote?.record == record else { throw SyncFailure.changed }
             var pending = state.pendingPasskeyApprovals ?? [:]
-            pending[credential.syncEncoded] = outstanding.isEmpty ? nil : outstanding
+            pending[credential.syncEncoded] = outstanding
             if pending != (state.pendingPasskeyApprovals ?? [:]) {
-                state.pendingPasskeyApprovals = pending.isEmpty ? nil : pending
+                state.pendingPasskeyApprovals = pending
                 try save(state)
             }
         }
@@ -374,13 +380,15 @@ extension SyncStore {
         for member in members {
             try Task.checkCancellation()
             let binding = try SyncPasskeyApproval.Binding(member, credential: credential)
+            let scope = member.id + "/" + binding.personKeyID
+            guard outstanding.contains(scope) else { continue }
             let commitment = try SyncPasskeyApproval.Signer(binding: binding, record: record, secret: secret).key.commitment
             do {
                 try await updateApprovals(member, writes: [binding.body(key: commitment)], registering: true, revision: &revision)
             } catch is CancellationError { throw CancellationError() }
             catch { continue }
             guard revision == vaultRevision else { throw SyncFailure.changed }
-            outstanding.remove(member.id + "/" + binding.personKeyID)
+            outstanding.remove(scope)
             try remember()
             revision = vaultRevision
         }
@@ -397,6 +405,20 @@ extension SyncStore {
             let writes = try passkeys.map { opener in
                 let binding = try SyncPasskeyApproval.Binding(member, credential: opener.syncBytes("id"))
                 return binding.body(key: nil)
+            }
+            // Journal the repair before the first remote write, including
+            // partial batches and lost replies. A successful delete clears it.
+            guard revision == vaultRevision, var current = vault, let kid = member.personKeyID else {
+                throw SyncFailure.changed
+            }
+            var pending = current.pendingPasskeyApprovals ?? [:]
+            for opener in passkeys {
+                pending[try opener.syncString("id"), default: []].insert(member.id + "/" + kid)
+            }
+            if pending != current.pendingPasskeyApprovals {
+                current.pendingPasskeyApprovals = pending
+                try save(current)
+                revision = vaultRevision
             }
             try await updateApprovals(member, writes: writes, registering: false, revision: &revision)
             guard revision == vaultRevision else { throw SyncFailure.changed }

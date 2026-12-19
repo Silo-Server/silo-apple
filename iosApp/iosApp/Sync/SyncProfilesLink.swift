@@ -79,8 +79,8 @@ struct SyncProfileLink {
     let target: SyncProfiles
     let extras: [Extra]
     let participants: [SyncAccount]
-    var sourceAvatar: String?
-    var targetAvatar: String?
+    var sourceAvatar: Data?
+    var targetAvatar: Data?
     var confirmed = false
     var included: Set<String>
     var pinSource: String?
@@ -116,6 +116,7 @@ struct SyncProfileLink {
               source.active ? source.main == primary.sharedID :
                 (source.profiles.mergeRows("items").isEmpty && source.matches[source.main] == primary.localID)
         else { throw SyncFailure.changed }
+        guard !source.recoveredRestrictions else { throw SyncFailure.changed }
         // A lagging server cannot verify a PIN already present in the saved set.
         if !source.hasMainPIN && (main.requiresPINRecovery || main.mergeMap("pin")["set"] != nil) {
             throw SyncFailure.changed
@@ -250,8 +251,8 @@ extension SyncStore {
                 if member.consent == true && member.id != sources.last?.id { continue }
                 throw error
             }
-            link.sourceAvatar = await first.primaryAvatar(source)
-            link.targetAvatar = await second.primaryAvatar(receiving)
+            if let primary = source.primary { link.sourceAvatar = await first.preview(primary) }
+            if let primary = receiving.primary { link.targetAvatar = await second.preview(primary) }
             try Task.checkCancellation()
             try first.checkLogin()
             try second.checkLogin()
@@ -270,6 +271,25 @@ extension SyncStore {
                 outstandingSignIn(for: current, verifiedLocalLogin: Self.matchServer($0) == current.server) == nil
         }) else { throw SyncFailure.changed }
         return try await SyncProfilesAPI.connect(current, expectedLogin: SyncLoginSelection(login))
+    }
+
+    /// The edited account may already have replaced its previous picture.
+    /// Resolve that saved version only from a participating copy of the same profile.
+    func savedPreview(_ item: SyncJSON, excluding target: SyncAccount, revision: Int) async -> Data? {
+        let reference = item.mergeText("picture")
+        guard reference.hasPrefix("sha256:"), !item.sharedID.isEmpty,
+              let list = try? profileList(), (try? list.syncNumber("version")) == revision else { return nil }
+        for other in verifiedAccounts where other.id != target.id && other.consent == true {
+            if Task.isCancelled { return nil }
+            guard let reader = try? await profileAPI(for: other), let held = try? await reader.read(list),
+                  held.active, held.selection.contains(item.sharedID), !held.hidden.contains(item.sharedID),
+                  let copy = held.members.first(where: {
+                      $0.sharedID == item.sharedID && $0.mergeText("picture") == reference
+                  }), let bytes = await reader.preview(copy), (try? reader.checkLogin()) != nil,
+                  (try? profileList().syncNumber("version")) == revision else { continue }
+            return bytes
+        }
+        return nil
     }
 
     /// Keep the main-profile proof in memory only. The chosen PIN must be
@@ -327,7 +347,23 @@ extension SyncStore {
             } catch is CancellationError { throw CancellationError() }
             catch { continue }
         }
-        return affected.filter { SyncProfileAttention.shared.contains($0) }
+        return pendingProfileDeliveries(affected)
+    }
+
+    func pendingProfileDeliveries(_ waiting: [SyncAccount]) -> [SyncAccount] {
+        let current = accounts
+        return waiting.filter { member in
+            guard SyncProfileAttention.shared.contains(member) else { return false }
+            guard (try? Self.profileDestinations(in: current, only: member)) != nil else {
+                // A changed person key needs its own review. Its attention
+                // marker is shared by the join, so leave that marker intact.
+                if !current.contains(where: { $0.id == member.id && $0.join == member.join && $0.consent == true }) {
+                    SyncProfileAttention.shared.set(member, pending: false)
+                }
+                return false
+            }
+            return true
+        }
     }
 }
 #endif

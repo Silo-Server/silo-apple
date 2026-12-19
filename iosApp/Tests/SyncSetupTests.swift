@@ -315,7 +315,7 @@ final class SyncSetupTests: XCTestCase {
         XCTAssertThrowsError(try setup.read(SyncRelay.prefix + "test", address: base)) {
             XCTAssertEqual($0 as? SyncFailure, .accessCodeInSignIn)
         }
-        let fixed = ServerCodeSource(address: base, server: "home", account: nil)
+        let fixed = ServerCodeSource(address: base, server: "home")
         XCTAssertEqual(try fixed.read(raw, address: base), manual)
         let other = "silo://join#v1." + Data("https://other.example.org".utf8).syncEncoded + "." + raw
         XCTAssertThrowsError(try fixed.read(other, address: base)) {
@@ -339,17 +339,17 @@ final class SyncSetupTests: XCTestCase {
         let member = try XCTUnwrap(store.accounts.first)
         var local = Account(serverId: "local", origin: address, serverUserId: "sam", accessToken: "sample",
                             refreshToken: nil, epoch: epoch)
-        let receipt = try ServerCodeReceipt(member: member, epoch: epoch, saved: [local]) { _ in "home" }
+        let receipt = try ServerCodeReceipt(local, server: "home", user: "sam", address: address, name: nil) { _ in "home" }
         XCTAssertTrue(receipt.matches(local, server: "home"))
         XCTAssertFalse(receipt.matches(local, server: "replacement"))
         XCTAssertNil(store.restoredLogin(member, saved: [local]) { _ in "home" })
         local.epoch = UUID()
         XCTAssertFalse(receipt.matches(local, server: "home"))
-        XCTAssertThrowsError(try ServerCodeReceipt(member: member, epoch: epoch, saved: [local]) { _ in "home" })
+        XCTAssertThrowsError(try ServerCodeReceipt(local, server: "home", user: "other", address: address, name: nil) { _ in "home" })
         local.epoch = epoch
         local.tvOwner = TVAccountOwnership(pairing: "tv", server: "home", account: "sam", join: "first")
         XCTAssertFalse(receipt.matches(local, server: "home"))
-        XCTAssertThrowsError(try ServerCodeReceipt(member: member, epoch: epoch, saved: [local]) { _ in "home" })
+        XCTAssertThrowsError(try ServerCodeReceipt(local, server: "home", user: "sam", address: address, name: nil) { _ in "home" })
     }
 
     func testOnlyAppCodeRedemptionDistinguishesAnExpiredCodeFromAKeyRetry() throws {
@@ -545,14 +545,14 @@ final class SyncSetupTests: XCTestCase {
     func testRecoveryDraftCannotMoveBetweenServicesOrDeviceRegistrations() async throws {
         let previous = try hosted()
         let old = try XCTUnwrap(previous.remote)
-        let store = SyncStore(vault: previous, persist: { _ in })
-        let draft = try store.prepareRecovery(password: "")
-        store.recordRequest = { _, _, _, _ in XCTFail("A different registration cannot accept the kit"); return [:] }
         for serviceChanged in [false, true] {
+            let store = SyncStore(vault: previous, persist: { _ in })
+            let draft = try store.prepareRecovery(password: "")
+            store.recordRequest = { _, _, _, _ in XCTFail("A different registration cannot accept the kit"); return [:] }
             var next = previous
             next.remote = try SyncVault.Remote(store: serviceChanged ? "https://other.example.org" : old.store,
                 record: old.record, token: serviceChanged ? old.token : .syncRandom(), wrappingKey: old.wrappingKey,
-                listKey: old.listKey, epoch: old.epoch, version: old.version)
+                listKey: old.listKey, epoch: old.epoch, version: old.version, appSecret: old.appSecret)
             try store.save(next)
             do {
                 try await store.changeKit(draft, password: "", replacing: nil)
@@ -600,7 +600,8 @@ final class SyncSetupTests: XCTestCase {
             XCTAssertEqual(headers["If-Match"], #""4""#)
             let wrapped = try remote.deviceCopy(state.list.syncBytes("wrap_secret", 32))
             accepted = try ["record_id": remote.record.syncEncoded, "key_epoch": 1, "version": 5,
-                            "device_wrapped": wrapped.syncString("wrapped"), "sealed_list": XCTUnwrap(body).syncString("sealed_list")]
+                            "device_wrapped": wrapped.syncString("wrapped"), "sealed_list": XCTUnwrap(body).syncString("sealed_list"),
+                            "openers": XCTUnwrap(body).syncObjects("add_openers")]
             throw URLError(.networkConnectionLost)
         }
         do {

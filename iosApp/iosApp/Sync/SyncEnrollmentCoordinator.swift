@@ -52,6 +52,7 @@ final class SyncEnrollmentCoordinator: Identifiable {
     private(set) var enabledHere = false
     private(set) var currentRow: SyncEnrollmentAccountRow?
     private var members = [String: SyncJoinReview]()
+    private var pendingOutcomes = [String: MembershipOutcome]()
     private var record: Data?
     private var localMembers = [SyncJoinReview]()
 
@@ -212,10 +213,12 @@ final class SyncEnrollmentCoordinator: Identifiable {
                     store.vault?.sessionEpochs?[member.id] == row.selection.epoch
             }) else { throw SyncFailure.changed }
             members[row.id] = SyncJoinReview(target)
+            let result: MembershipOutcome = scope == nil ? .addressOnly : .enrolled
             if store.vault?.publication != nil || store.vault?.pending[target.id] != nil {
+                pendingOutcomes[row.id] = result
                 memberships[row.id] = .publishing
             } else {
-                memberships[row.id] = scope == nil ? .addressOnly : .enrolled
+                memberships[row.id] = result
             }
         } catch {
             #if DEBUG
@@ -290,10 +293,15 @@ final class SyncEnrollmentCoordinator: Identifiable {
             if review.current(in: verified) == nil || vault.sessionEpochs?[review.id] != row.selection.epoch {
                 memberships[row.id] = .changed
                 members[row.id] = nil
+                pendingOutcomes[row.id] = nil
+            } else if vault.publication == nil, vault.pending[review.id] == nil,
+                      let result = pendingOutcomes.removeValue(forKey: row.id) {
+                memberships[row.id] = result
             }
         }
         if !store.enabled {
             guard !members.isEmpty || localMembers.contains(where: { $0.current(in: verified) != nil }) else {
+                if trackedRows.isEmpty { activationFailure = .changed }
                 step = .resolving
                 return
             }

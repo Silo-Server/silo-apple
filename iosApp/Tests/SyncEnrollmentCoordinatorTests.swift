@@ -249,6 +249,38 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
         XCTAssertThrowsError(try fixture.make(.addAccount(.init(fixture.logins[0]))))
     }
 
+    func testRemovedLocalMembershipCannotLeaveAnEmptyActivationReview() async throws {
+        let fixture = try Fixture(["a"])
+        let original = try fixture.make()
+        _ = try fixture.add(XCTUnwrap(original.trackedRows.first))
+        let model = try fixture.make()
+        model.select("a", included: false)
+        XCTAssertTrue(model.canSubmit)
+        try fixture.store.save(.fresh())
+        await model.enroll()
+        XCTAssertEqual(model.activationFailure, .changed)
+        XCTAssertTrue(model.hasUnresolvedIssues)
+        XCTAssertTrue(fixture.calls.isEmpty)
+    }
+
+    func testRetryRechecksPreviouslyPendingDeliveries() async throws {
+        let fixture = try Fixture(["a", "b"], enabled: true)
+        var initial = try XCTUnwrap(fixture.store.vault)
+        initial.publication = .ordinary
+        try fixture.store.save(initial)
+        fixture.failures["b"] = .unavailable
+        let model = try fixture.make()
+        await model.enroll()
+        XCTAssertEqual(model.memberships["a"], .publishing)
+        var settled = try XCTUnwrap(fixture.store.vault)
+        settled.publication = nil
+        try fixture.store.save(settled)
+        fixture.failures["b"] = nil
+        await model.retry(try XCTUnwrap(model.trackedRows.first { $0.id == "b" }))
+        XCTAssertEqual(model.memberships["a"], .enrolled)
+        XCTAssertEqual(model.step, .completed)
+    }
+
     func testPublishingAnOfflineEditDoesNotClaimSuccess() async throws {
         let fixture = try Fixture(["a"], enabled: true)
         let model = Coordinator(entry: .addAccount(.init(fixture.logins[0])), store: fixture.store,

@@ -205,6 +205,7 @@ extension SyncStore {
             let response = try await recordRequest(remote, "GET", remote.headers, nil)
             try verifyPasskeyCopy(entry, remote: remote, response: response, secret: assertion.secret)
         } catch is CancellationError { throw CancellationError() }
+        catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch SyncFailure.changed {
             try await refresh(force: true, settle: false)
             throw SyncFailure.changed

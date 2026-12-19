@@ -269,8 +269,9 @@ extension SyncStore {
 
     @discardableResult
     func newSession(link: SyncJoin? = nil, codeSource: ServerCodeSource? = nil,
-                    local: Account? = nil, synced: SyncAccount? = nil,
-                    pin: String = "", replacePersonKey: Bool = false) async throws -> String? {
+                    local: Account? = nil, synced selectionAccount: SyncAccount? = nil,
+                    pin: String = "", replacePersonKey: Bool = false,
+                    codeSaved: ((ServerCodeReceipt) -> Void)? = nil) async throws -> String? {
         let selection = TokenStore.shared.selectionRevision
         markActivation("E01")
         try await refreshIfAvailable()
@@ -279,10 +280,12 @@ extension SyncStore {
         let server: String
         let endpoint: SyncAddress
         let held: Data?
-        if let synced {
-            guard let current = accounts.first(where: { $0.id == synced.id }),
-                  current.join == synced.join, current.person == synced.person,
+        let synced: SyncAccount?
+        if let selected = selectionAccount {
+            guard let current = accounts.first(where: { $0.id == selected.id }),
+                  current.join == selected.join, current.person == selected.person,
                   state.unverified?[current.id] != current.join else { throw SyncFailure.changed }
+            synced = current
             if let local {
                 // A direct login may have been used to approve this pending
                 // device. Only resume that exact login and device key.
@@ -296,9 +299,10 @@ extension SyncStore {
             held = current.pin
             transport = try await current.connect(key: state.keys[current.id] == nil, preferred: local?.origin,
                                                   credentialOrigin: local?.origin)
-            guard let selected = current.routes?.first(where: { $0.url == transport.base }) else { throw SyncFailure.identity }
-            endpoint = selected
+            guard let route = current.routes?.first(where: { $0.url == transport.base }) else { throw SyncFailure.identity }
+            endpoint = route
         } else {
+            synced = nil
             let url: String
             if let link { url = link.address }
             else if let local { url = try SyncWireAddress.typed(local.origin) }
@@ -484,11 +488,6 @@ extension SyncStore {
         }?.origin ?? address
         let credentials = try SyncSignIn.credentials(reply, server: server, url: registeredURL,
                                                      name: registry?.fetchedName ?? existing?.name)
-        if let expected = codeSource?.account, account != expected {
-            _ = try? await transport.request("POST", "/api/v2/auth/logout",
-                                             headers: ["Authorization": "Bearer " + credentials.accessToken])
-            throw SyncFailure.codeAccountMismatch
-        }
         let tokens = reply["tokens"] as? SyncJSON
         let user = tokens?["user"] as? SyncJSON
         let created = try SyncSignIn.accountTime(tokens?["account_created_at"] as? String)
@@ -579,13 +578,21 @@ extension SyncStore {
                                         fetchedName: saved?.fetchedName ?? credentials.fetchedName,
                                         lastUsedAt: saved?.lastUsedAt ?? Date(), verifiedServerId: server)
                 guard registry.addOrUpdate(route, deferMerging: true) != nil else { throw SyncFailure.storage }
+                let committed: Account
                 do {
-                    try await TokenStore.shared.saveSyncSession(serverID: route.id, origin: route.url,
+                    committed = try await TokenStore.shared.saveSyncSession(serverID: route.id, origin: route.url,
                         accessToken: credentials.accessToken, refreshToken: credentials.refreshToken,
-                        accountID: credentials.accountID, username: credentials.username, expectedRevision: selection)
+                        accountID: credentials.accountID, username: credentials.username, expectedRevision: selection,
+                        allowRefreshingLogin: synced == nil)
                 } catch AccountStoreError.credentialsChanged { throw SyncFailure.changed }
                 catch { throw SyncFailure.storage }
                 AccountDirectory.shared.reload()
+                if let link, let codeSaved {
+                    // Capture the actual keychain commit before any fallible Sync work.
+                    let receipt = try ServerCodeReceipt(committed, server: server, user: account, address: link.address,
+                                                        name: route.fetchedName, verified: Self.matchServer)
+                    codeSaved(receipt)
+                }
             }
         }
         guard try promoteEnrollment(staged, scope: scope, saved: AccountStore.shared.accounts()) else {

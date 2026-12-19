@@ -225,11 +225,14 @@ extension AppRouter {
     /// The username the sign-in screen starts with: the account signing in
     /// again, when there is one.
     var signInPrefill: String? {
-        if let username = accountSignIn?.username { return username }
-        guard let serverId = ServerRegistry.shared.activeServerId,
+        accountSignIn?.username ?? expiredSelection?.username
+    }
+
+    var expiredSelection: SavedAccountSummary? {
+        guard accountSignIn == nil, let serverId = ServerRegistry.shared.activeServerId,
               let selected = AccountScope.localAccountId(onServer: serverId) else { return nil }
         let account = AccountDirectory.shared.account(selected)
-        return account?.needsSignIn == true ? account?.username : nil
+        return account?.needsSignIn == true ? account : nil
     }
 
     // MARK: - Add Profile from the profile menu

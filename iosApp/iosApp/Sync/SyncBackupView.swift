@@ -136,11 +136,12 @@ struct SyncBackupReminderView: View {
             guard store.backupReminderDue else { dismiss(); return }
             await store.runWhenIdle {
                 try await store.refreshIfAvailable()
-                guard store.backupReminderDue else { return }
-                try store.dismissBackupReminder()
+                guard store.backupReminderDue, let remote = store.vault?.remote else { return }
                 try await SyncAuthPolicy.unlock(locale: locale)
                 try Task.checkCancellation()
-                guard store.recoveryNeedsAttention else { return }
+                guard phase == .active, store.backupReminderDue, store.vault?.remote?.record == remote.record,
+                      store.vault?.remote?.store == remote.store else { return }
+                try store.dismissBackupReminder()
                 unlocked = true
             }
             if !unlocked { dismiss() }

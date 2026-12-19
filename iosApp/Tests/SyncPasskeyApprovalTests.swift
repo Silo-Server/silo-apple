@@ -143,6 +143,49 @@ final class SyncPasskeyApprovalTests: XCTestCase {
     }
 
     @MainActor
+    func testVerifyOnlyRetriesOutstandingAdministratorsAndDeleteStagesRepairs() async throws {
+        let credential = try Data.syncRandom()
+        var (state, member) = try restoring(credential)
+        let scope = try member.id + "/" + XCTUnwrap(member.personKeyID)
+        var list = try state.list
+        let server = try XCTUnwrap(list.syncObjects("servers").first)
+        var other = server
+        other["server_id"] = "other"
+        let due = try "other/4/" + XCTUnwrap(member.personKeyID)
+        list["servers"] = [server, other]
+        state.listBytes = try list.syncData
+        state.approvalServers = [scope, due]
+        state.pendingPasskeyApprovals = [credential.syncEncoded: [due]]
+        let store = SyncStore(vault: state, persist: { _ in })
+        let complete = try await store.registerPasskeyApproval(record: XCTUnwrap(state.remote?.record),
+                                                                credential: credential, secret: .syncRandom())
+        XCTAssertFalse(complete)
+        XCTAssertEqual(store.vault?.pendingPasskeyApprovals?[credential.syncEncoded], [due])
+        // Start deletion with the pre-retry work even on a build which
+        // incorrectly expanded the pending set above.
+        try store.save(state)
+        var revision = store.vaultRevision
+        do {
+            try await store.revokePasskeyApprovalsForDelete(XCTUnwrap(store.vault), revision: &revision)
+            XCTFail("No session for the first administrator")
+        } catch SyncFailure.changed {}
+        let saved = try JSONEncoder().encode(XCTUnwrap(store.vault))
+        let restarted = try JSONDecoder().decode(SyncVault.self, from: saved)
+        XCTAssertEqual(restarted.pendingPasskeyApprovals?[credential.syncEncoded], [due, scope])
+    }
+
+    @MainActor
+    func testPendingRestoreDisablesReceiveAndReviewAllowsDirectSignIn() throws {
+        var (state, _) = try restoring(.syncRandom())
+        state.remote = nil
+        let store = SyncStore(vault: state, persist: { _ in })
+        XCTAssertFalse(store.restoringAccounts.isEmpty)
+        XCTAssertFalse(store.canReceiveDevice)
+        XCTAssertTrue(SyncOverview.State.restore(.review).requiresDirectSignIn)
+        XCTAssertFalse(SyncOverview.State.restore(.denied).requiresDirectSignIn)
+    }
+
+    @MainActor
     func testRecoveryWithoutAdminSessionCannotBindOrBypassRemovalReview() async throws {
         let credential = try Data.syncRandom()
         let (state, _) = try restoring(credential)
@@ -181,8 +224,10 @@ final class SyncPasskeyApprovalTests: XCTestCase {
         let remote = try XCTUnwrap(state.remote)
         store.recordRequest = { _, _, _, _ in XCTFail("Unusable prompt reached the store"); return [:] }
         for background in [false, true] {
+            var calls = 0
             do {
                 try await store.retryWithPasskey(member, securityKey: true) { service, securityKey in
+                    calls += 1
                     XCTAssertEqual(service, remote.store)
                     XCTAssertTrue(securityKey)
                     if background { store.endRestore() }
@@ -192,6 +237,7 @@ final class SyncPasskeyApprovalTests: XCTestCase {
                 }
                 XCTFail("Accepted an unrelated or abandoned assertion")
             } catch SyncFailure.changed {}
+            XCTAssertEqual(calls, 1)
             XCTAssertNil(store.passkeyApproval)
             XCTAssertEqual(store.restoreStatus(for: member), .approval)
         }

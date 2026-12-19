@@ -72,6 +72,7 @@ struct SyncApprovalView: View {
     let account: SyncAccount
     @State private var requests: [SyncPendingSignIn]?
     @State private var decision: Task<Void, Never>?
+    @State private var generation = UUID()
     @State private var needsPIN: SyncPendingSignIn?
     @State private var pin = ""
     @Environment(\.scenePhase) private var phase
@@ -112,6 +113,7 @@ struct SyncApprovalView: View {
     }
 
     private func cancel() {
+        generation = UUID()
         decision?.cancel()
         decision = nil
         pin = ""
@@ -121,24 +123,33 @@ struct SyncApprovalView: View {
 
     private func decide(_ request: SyncPendingSignIn, approve: Bool) {
         guard decision == nil else { return }
+        let current = generation
         decision = Task {
             await update(request, approve: approve)
-            decision = nil
+            if generation == current { decision = nil }
         }
     }
 
     private func update(_ request: SyncPendingSignIn? = nil, approve: Bool = false) async {
+        let current = generation
+        func check() throws {
+            guard !Task.isCancelled, generation == current, phase != .background else { throw CancellationError() }
+        }
         await store.runWhenIdle {
-            guard phase != .background else { throw CancellationError() }
+            try check()
             let proof = needsPIN == request && approve ? pin : ""
             pin = ""
             needsPIN = nil
             do {
-                requests = try await store.pendingSignIns(account, deciding: request, approve: approve, pin: proof)
+                let fresh = try await store.pendingSignIns(account, deciding: request, approve: approve, pin: proof)
+                try check()
+                requests = fresh
             } catch SyncFailure.profilePINRequired where approve {
+                try check()
                 needsPIN = request
                 throw SyncFailure.profilePINRequired
             } catch {
+                try check()
                 requests = nil
                 throw error
             }

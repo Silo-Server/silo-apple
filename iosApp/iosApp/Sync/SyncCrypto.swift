@@ -10,7 +10,7 @@ enum SyncFailure: Error, Equatable {
     case providerUnavailable, providerRenewal, providerDenied, renewSignIn, approvalDenied, appCheckRequired
     case serviceMismatch, diagnosticsCleanup, legacySync
     case codeInvalid, codeUnavailable, codeNameTaken, codeKeyConflict, codeTrust
-    case codeServerMismatch, codeAccountMismatch, accessCodeInSignIn, serverCodeInPairing
+    case codeServerMismatch, accessCodeInSignIn, serverCodeInPairing
     case server(Int)
     case rateLimited(until: Date?)
 }

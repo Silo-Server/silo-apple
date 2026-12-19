@@ -11,7 +11,7 @@ struct SyncOverview {
 
         var requiresDirectSignIn: Bool {
             switch self {
-            case .signIn, .restore(.address), .restore(.manual), .restore(.provider), .restore(.pin): true
+            case .signIn, .restore(.address), .restore(.manual), .restore(.provider), .restore(.pin), .restore(.review): true
             default: false
             }
         }
@@ -72,7 +72,7 @@ struct SyncOverview {
                 let id = member.id
                 let hasLogin = byServer[group.id]?.contains { login in
                     login.serverUserId == member.account && member.contains(login.origin) &&
-                        (group.password || login.epoch == vault?.sessionEpochs?[id])
+                        (group.password || (login.epoch != nil && login.epoch == vault?.sessionEpochs?[id]))
                 } == true
                 if let status = store.outstandingSignIn(for: member, verifiedLocalLogin: hasLogin) {
                     states[id] = .restore(status)
