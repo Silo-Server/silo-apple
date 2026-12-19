@@ -784,9 +784,9 @@ actor PlaybackSessionBridge {
             await closeRoute(route)
             return nil
         }
-        // The client ended the old open when the gateway closed; this only
-        // forgets the handle.
-        await closeRoute(active.route)
+        // A stop or a new start must not interleave between the committed
+        // check and adoption. The gateway already retired the old handle.
+        forgetRoute(active.route, unless: route)
         active.plan = plan
         active.route = route
         activeProtocolV3 = active
