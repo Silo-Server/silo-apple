@@ -8,12 +8,12 @@ import Foundation
 enum JSONMemberSlice {
     /// The value of the top-level member `key` of the JSON object in `data`,
     /// or nil when `data` is not an object, is malformed before the member
-    /// ends, or has no such member. A key spelled with escapes is not
-    /// matched. When a key repeats, the last value is returned.
+    /// ends, or has no such member. When a key repeats, the last value
+    /// is returned, including when its spelling uses JSON escapes.
     static func value(of key: String, inObject data: Data) -> Data? {
         data.withUnsafeBytes { raw -> Data? in
             var scanner = Scanner(bytes: raw.bindMemory(to: UInt8.self))
-            guard let range = scanner.member(Array(key.utf8)) else { return nil }
+            guard let range = scanner.member(key) else { return nil }
             return Data(raw[range])
         }
     }
@@ -37,7 +37,7 @@ enum JSONMemberSlice {
         }
 
         /// The byte range of `key`'s value in the object the scanner is at.
-        mutating func member(_ key: [UInt8]) -> Range<Int>? {
+        mutating func member(_ key: String) -> Range<Int>? {
             skipWhitespace()
             guard take(UInt8(ascii: "{")) else { return nil }
             skipWhitespace()
@@ -51,11 +51,21 @@ enum JSONMemberSlice {
                 skipWhitespace()
                 let start = index
                 guard skipValue() else { return nil }
-                if name.count == key.count, bytes[name].elementsEqual(key) { found = start..<index }
+                if matches(name, key: key) { found = start..<index }
                 skipWhitespace()
                 if take(UInt8(ascii: ",")) { continue }
                 return take(UInt8(ascii: "}")) ? found : nil
             }
+        }
+
+        private func matches(_ name: Range<Int>, key: String) -> Bool {
+            guard bytes[name].contains(UInt8(ascii: "\\")) else {
+                return bytes[name].elementsEqual(key.utf8)
+            }
+            // Only decode the quoted name. The bundle needs the original value bytes.
+            let quoted = Data(bytes[(name.lowerBound - 1)...name.upperBound])
+            guard let decoded = try? JSONDecoder().decode(String.self, from: quoted) else { return false }
+            return decoded.utf8.elementsEqual(key.utf8)
         }
 
         /// Skips a string and returns the range between its quotes.

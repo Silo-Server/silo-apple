@@ -80,6 +80,10 @@ final class PlaybackMediaTransportTests: XCTestCase {
                        #"{"top":true}"#, "only the top-level member")
         XCTAssertEqual(slice(#"{"playback_plan":null}"#), "null")
         XCTAssertEqual(slice(#"{"playback_plan":{"a":1},"playback_plan":{"a":2}}"#), #"{"a":2}"#, "the last one wins")
+        XCTAssertEqual(slice(#"{"playback_plan":0,"\u0070layback_plan":{ "value":1.0e3, "s":"\u0061" }}"#),
+                       #"{ "value":1.0e3, "s":"\u0061" }"#)
+        XCTAssertNil(slice(#"{"\\u0070layback_plan":1}"#), "a literal backslash is part of the key")
+        XCTAssertEqual(slice(#"{"a\"b":42}"#, #"a"b"#), "42")
         XCTAssertEqual(slice("  {\n \"playback_plan\" :\t[1,{\"a\":\"]\"}]\n}"), #"[1,{"a":"]"}]"#)
         XCTAssertNil(slice(#"{"other":1}"#))
         XCTAssertNil(slice(#"[{"playback_plan":{}}]"#), "not an object")
