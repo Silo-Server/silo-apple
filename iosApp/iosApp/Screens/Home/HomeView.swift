@@ -20,6 +20,9 @@ struct HomeView: View {
 
     @State private var viewModel = HomeViewModel()
     #if !os(tvOS)
+    @State private var finishSetup = OnboardingFinishSetupStore.shared
+    #endif
+    #if !os(tvOS)
     @State private var isCustomizingHome = false
     @State private var homeEditor = HomeSectionsEditorModel(scope: .home)
     #endif
@@ -301,8 +304,15 @@ struct HomeView: View {
                 Color.clear.frame(height: 0)
                 #endif
 
+                // Shown once, before the rows, when the introduction was left
+                // unanswered or a TV left quality and subtitles to this device.
+                if finishSetup.isOffered {
+                    OnboardingFinishSetupCard()
+                        .padding(.horizontal, SiloTheme.padding)
+                }
+
                 ForEach(sections) { section in
-                    feedSection(section, leadsPage: section.id == sections.first?.id)
+                    feedSection(section, leadsPage: section.id == sections.first?.id && !finishSetup.isOffered)
                         .onAppear { warmRows(after: section) }
                 }
 

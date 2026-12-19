@@ -56,6 +56,9 @@ struct MacSettingsSceneView: View {
             if category == .downloads {
                 return downloadManager.showsDownloads
             }
+            if category == .gettingStarted {
+                return OnboardingFinishSetupStore.shared.isAvailable
+            }
             return true
         }
     }
@@ -264,6 +267,12 @@ struct MacSettingsSceneView: View {
     @ViewBuilder
     private func detailView(for category: AppleSettingsCategory) -> some View {
         switch category {
+        case .gettingStarted:
+            GettingStartedSettingsView(onOpenPlayback: { selectedCategory = .playback }, onOpenForYou: {
+                router.popToRoot()
+                router.switchTab(to: .recommendations)
+                bringMainWindowForward()
+            })
         case .general:
             GeneralSettingsView(viewModel: viewModel)
         case .appearance:

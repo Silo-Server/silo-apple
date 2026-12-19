@@ -16,21 +16,29 @@ final class OnboardingTourGateModel {
 
     var showTour = false
     var resumeStepId: String?
+    /// The compact introduction (servers with `compact_flow`) instead of the tour.
+    var showIntroduction = false
     /// The account and profile last checked. Profile IDs repeat across
     /// accounts, so a switch to another account's same profile checks again.
     private var checkedScope: String?
     private let api: any OnboardingTourAPI
+    private let v2: any OnboardingV2API
+    private let finishSetup: OnboardingFinishSetupStore
     private let activeServerId: @MainActor () -> String?
     private let activeProfileId: @MainActor () -> String?
     private let activeAccountId: @MainActor () -> String?
 
     init(
         api: any OnboardingTourAPI = SiloAPI.shared,
+        v2: any OnboardingV2API = SiloAPI.shared,
+        finishSetup: OnboardingFinishSetupStore = .shared,
         activeServerId: @escaping @MainActor () -> String? = { ServerRegistry.shared.activeServerId },
         activeProfileId: @escaping @MainActor () -> String? = { AuthService.shared.profileId },
         activeAccountId: @escaping @MainActor () -> String? = { AccountScope.current?.localAccountId }
     ) {
         self.api = api
+        self.v2 = v2
+        self.finishSetup = finishSetup
         self.activeServerId = activeServerId
         self.activeProfileId = activeProfileId
         self.activeAccountId = activeAccountId
@@ -40,7 +48,9 @@ final class OnboardingTourGateModel {
         guard let profileId else {
             checkedScope = nil
             showTour = false
+            showIntroduction = false
             resumeStepId = nil
+            finishSetup.clear()
             return
         }
         let accountId = activeAccountId()
@@ -49,7 +59,9 @@ final class OnboardingTourGateModel {
 
         checkedScope = scope
         showTour = false
+        showIntroduction = false
         resumeStepId = nil
+        finishSetup.clear()
 
         if let serverId = activeServerId(),
            let tourId = UnrenderableOnboardingTourSuppression.pendingTourId(
@@ -62,6 +74,14 @@ final class OnboardingTourGateModel {
         }
 
         if await consumeLegacyInviteTourSuppressionIfNeeded(profileId: profileId) {
+            return
+        }
+
+        // A server with the compact introduction gets it instead of the tour.
+        if let capabilities = try? await v2.onboardingCapabilities(), capabilities.hasCompactFlow {
+            guard activeProfileId() == profileId else { return }
+            finishSetup.isAvailable = true
+            await checkCompact(profileId: profileId, tasks: capabilities.hasTasks)
             return
         }
 
@@ -83,6 +103,47 @@ final class OnboardingTourGateModel {
 
     func dismiss() {
         showTour = false
+    }
+
+    /// The introduction closed, finished or not. The Home card follows the
+    /// stored state on the next check; an unanswered sheet shows it now.
+    func introductionClosed(finished: Bool) {
+        showIntroduction = false
+        if !finished { finishSetup.offer() }
+    }
+
+    /// Not done and never shown: the sheet. Not done but shown before
+    /// (`last_step` set): it was left unanswered, so Home offers Finish
+    /// setting up instead. Done, with `playback_preferences` deferred (a TV
+    /// welcome): Home asks once too, unless that card was dismissed.
+    private func checkCompact(profileId: String, tasks: Bool) async {
+        let state: OnboardingState
+        do {
+            let session = try await v2.onboardingRead(surface: nil, compact: false)
+            guard session.auth.profileId == profileId else { return }
+            state = session.state
+        } catch {
+            Self.logger.error("Onboarding state read failed: \(String(describing: error), privacy: .public)")
+            return
+        }
+        guard !Task.isCancelled, activeProfileId() == profileId else { return }
+        if !state.done, state.lastStep == nil {
+            showIntroduction = true
+            return
+        }
+        guard tasks else {
+            if !state.done { finishSetup.offer() }
+            return
+        }
+        let list: [OnboardingTask]
+        do {
+            list = try await v2.onboardingTasks()
+        } catch {
+            Self.logger.error("Onboarding tasks read failed: \(String(describing: error), privacy: .public)")
+            return
+        }
+        guard !Task.isCancelled, activeProfileId() == profileId else { return }
+        if OnboardingFinishSetupStore.shouldOffer(state: state, tasks: list) { finishSetup.offer() }
     }
 
     /// Retries the completion of a tour this client could not render. The

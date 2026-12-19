@@ -22,6 +22,25 @@ struct OnboardingStep: Codable, Identifiable, Hashable {
     let setting: OnboardingSettingSpec?
     let route: String?
     let actionLabel: String?
+    // The compact introduction's one `sheet` step
+    // (`GET /onboarding/flow?format=compact`).
+    /// Phone and web: the quality and subtitle choices, prefilled.
+    let settings: [OnboardingSettingSpec]?
+    /// Phone and web: optional actions under the sheet.
+    let actions: [OnboardingSheetAction]?
+    /// The administrator's welcome text; empty until the policy ships.
+    let welcomeMessage: String?
+    /// When true the sheet offers no Skip.
+    let requireAck: Bool?
+    /// TV: mention that favorites shape suggestions.
+    let favoritesHint: Bool?
+}
+
+/// One optional action under the compact sheet. `route` is the web route;
+/// native clients open their own screen by `id`.
+struct OnboardingSheetAction: Codable, Hashable {
+    let id: String
+    let route: String?
 }
 
 struct OnboardingSettingSpec: Codable, Hashable {
@@ -33,6 +52,14 @@ struct OnboardingSettingSpec: Codable, Hashable {
     let options: [OnboardingSettingOption]?
     let `default`: String?
     let label: String?
+    /// Compact sheet: the profile-wide value the choice starts from.
+    let value: String?
+    /// Compact sheet: `false` when the server couldn't read the stored value
+    /// and shows the default; the accepted choice is then written anyway.
+    let resolved: Bool?
+    /// Compact sheet: this device keeps its own value for the key, which a
+    /// profile-wide choice doesn't change.
+    let deviceOverride: Bool?
 }
 
 struct OnboardingSettingOption: Codable, Hashable {
@@ -46,6 +73,70 @@ struct OnboardingState: Codable {
     let completedAt: String?
     let skippedAt: String?
     let done: Bool
+}
+
+/// `GET /api/v2/onboarding/capabilities`. Each flag is present only when
+/// true; an absent flag means the client shows nothing that depends on it.
+struct OnboardingCapabilities: Codable, Equatable {
+    var available: Bool?
+    var revisionGuarded: Bool?
+    var compactFlow: Bool?
+    var tasks: Bool?
+    var replays: Bool?
+    var policy: Bool?
+
+    var hasCompactFlow: Bool { compactFlow == true }
+    var hasTasks: Bool { tasks == true }
+}
+
+/// An onboarding task's state. A stored state never moves backwards:
+/// deferred < dismissed < answered.
+enum OnboardingTaskState: String, Codable, Comparable {
+    case deferred, dismissed, answered
+
+    private var rank: Int {
+        switch self {
+        case .deferred: 0
+        case .dismissed: 1
+        case .answered: 2
+        }
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rank < rhs.rank }
+}
+
+/// One row of `GET /api/v2/onboarding/tasks`. A task with no row hasn't
+/// been asked. `state` stays a string so a future state never fails decode.
+struct OnboardingTask: Codable, Equatable {
+    let id: String
+    let state: String
+    let surface: String?
+    let updatedAt: String?
+
+    var knownState: OnboardingTaskState? { OnboardingTaskState(rawValue: state) }
+}
+
+struct OnboardingTaskList: Codable {
+    let tasks: [OnboardingTask]
+}
+
+/// The `PUT /api/v2/onboarding/tasks/{id}` body.
+struct OnboardingTaskWrite: Codable {
+    let state: OnboardingTaskState
+    let surface: String?
+}
+
+/// Task IDs and the names the apps give their tips (`tip.<name>`).
+enum OnboardingTaskID {
+    static let playbackPreferences = "playback_preferences"
+    static let favorites = "favorites"
+    static let finishSetupTip = "tip.finish_setup"
+}
+
+/// The surface the iPhone, iPad and Mac apps report for tasks and tips.
+enum OnboardingSurface {
+    static let phone = "phone"
+    static let tv = "tv"
 }
 
 /// The `PUT /api/v2/onboarding/progress` body. A nil `lastStep` is omitted.
