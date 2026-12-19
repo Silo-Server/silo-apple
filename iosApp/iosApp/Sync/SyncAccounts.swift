@@ -483,8 +483,12 @@ extension SyncStore {
         let prior = accounts.first { $0.id == scope }
         // Registry IDs retain the original spelling even when the wire
         // address lowercases a host or removes its default port.
-        let registeredURL = try local?.origin ?? AccountStore.shared.accounts().first {
-            $0.serverUserId == account && prior?.contains($0.origin) == true && $0.epoch == state.sessionEpochs?[scope]
+        let registeredURL = try local?.origin ?? AccountStore.shared.accounts().first { saved in
+            guard saved.tvOwner == nil, saved.serverUserId == account, prior?.contains(saved.origin) == true,
+                  let epoch = saved.epoch, epoch == state.sessionEpochs?[scope] else { return false }
+            // Reuse an alternate address for redemption only when the saved
+            // login was already verified against this deployment.
+            return link == nil || Self.matchServer(saved) == server
         }?.origin ?? address
         let credentials = try SyncSignIn.credentials(reply, server: server, url: registeredURL,
                                                      name: registry?.fetchedName ?? existing?.name)

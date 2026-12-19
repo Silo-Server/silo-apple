@@ -13,6 +13,24 @@ final class SyncEnrollmentPlanTests: XCTestCase {
                 accessToken: "synthetic", refreshToken: nil, epoch: UUID())
     }
 
+    func testServerCodeCanOpenTheCommittedLoginOnAnotherVerifiedAddress() throws {
+        let home = server("home", name: "Studio", deployment: "one")
+        let away = server("away", name: "Studio", deployment: "one")
+        let committed = login("Sam", on: home)
+        let receipt = try ServerCodeReceipt(committed, server: "one", user: "Sam", address: away.url,
+                                            name: "Studio") { _ in home.verifiedServerId }
+        XCTAssertTrue(receipt.matches(committed, server: "one"))
+        XCTAssertFalse(receipt.matches(committed, server: "two"))
+        var replaced = committed
+        replaced.epoch = UUID()
+        XCTAssertFalse(receipt.matches(replaced, server: "one"))
+        var unrelated = login("Sam", on: home)
+        unrelated.epoch = committed.epoch
+        XCTAssertFalse(receipt.matches(unrelated, server: "one"))
+        XCTAssertThrowsError(try ServerCodeReceipt(committed, server: "one", user: "Sam", address: away.url,
+                                                   name: "Studio") { _ in "two" })
+    }
+
     @MainActor func testActiveLoginWinsAliasAndVerifiedServersGroupUsersInStableOrder() throws {
         let store = SyncStore(vault: try .fresh(), persist: { _ in })
         let home = server("home", name: "Studio", deployment: "one")

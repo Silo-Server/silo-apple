@@ -72,17 +72,21 @@ struct ServerCodeSource {
 struct ServerCodeReceipt {
     let login: SyncLoginSelection
     let deployment: String
+    let redeemedAddress: String
     let origin: String
     let label: String
 
     init(_ local: Account, server: String, user: String, address: String, name: String?,
          verified: (Account) -> String?) throws {
         guard local.epoch != nil, local.isSignedIn, local.tvOwner == nil, local.serverUserId == user,
-              try SyncWireAddress.typed(local.origin) == address, verified(local) == server else {
+              verified(local) == server else {
             throw SyncFailure.changed
         }
         login = SyncLoginSelection(local)
         deployment = server
+        // A server can have several verified routes. The code belongs to
+        // the redemption route and the committed login keeps its own origin.
+        redeemedAddress = try SyncWireAddress.typed(address)
         origin = local.origin
         label = SyncAccount.label(username: local.username ?? user, server: ServerIdentity.usable(name) ?? address)
     }
@@ -109,7 +113,8 @@ extension SyncStore {
             }
             break
         }
-        guard let receipt, let local = try AccountStore.shared.account(receipt.login.id, onServer: receipt.login.server),
+        guard let receipt, receipt.redeemedAddress == join.address,
+              let local = try AccountStore.shared.account(receipt.login.id, onServer: receipt.login.server),
               receipt.matches(local, server: Self.matchServer(local)) else { throw SyncFailure.changed }
         return receipt
     }
