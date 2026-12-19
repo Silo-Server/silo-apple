@@ -50,6 +50,7 @@ enum OpenSourceAcknowledgements {
         Resource(title: "LibDovi packaging — MIT", name: "LibDovi-Packaging-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "libdovi — MIT", name: "libdovi-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "Nuke and NukeUI — MIT", name: "Nuke-MIT"), // i18n-ignore: license title, legal text
+        Resource(title: "Swift Crypto, Swift ASN.1 and BoringSSL — Apache 2.0", name: "SwiftCrypto"), // i18n-ignore: license title, legal text
         Resource(title: "SwiftLibass — MIT", name: "SwiftLibass-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "libass — ISC", name: "libass-ISC"), // i18n-ignore: license title, legal text
         Resource(title: "Fontconfig", name: "Fontconfig"), // i18n-ignore: license title, legal text

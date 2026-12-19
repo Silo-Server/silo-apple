@@ -78,6 +78,13 @@ LibDovi / libdovi
   crate tag declares MIT in its LICENSE and Cargo manifest. Both the unchanged
   packaging license and quietvoid's controlling MIT text are included here.
 
+Swift Crypto and Swift ASN.1
+  Swift Crypto supplies the BoringSSL operations used by Silo Sync.
+  License: Apache 2.0. See SwiftCrypto.txt for the license and notices.
+  Source: https://github.com/apple/swift-crypto/tree/df01f95c89b1e93435419ed15ffd51c9d98293db
+  BoringSSL: https://github.com/google/boringssl/tree/d6467d0883ec51ec0a1f91736b0fb45c7ae7268f
+  Swift ASN.1: https://github.com/apple/swift-asn1/tree/298eca20ac3bff311aea140d21ee221f1cc04460
+
 Nuke and NukeUI
   Revision: 9e37a277bdb527bf3ae71156ded1423f495f5168 (release 13.2.3)
   License: MIT
