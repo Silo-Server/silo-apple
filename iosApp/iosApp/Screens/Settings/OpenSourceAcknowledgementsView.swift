@@ -87,9 +87,25 @@ enum OpenSourceAcknowledgements {
         )
     }
 
-    #if os(tvOS)
-    static let text: String = entries.map(\.text).joined(separator: "\n\n\n")
-    #endif
+    struct Block: Identifiable, Sendable {
+        let license: String
+        let firstLine: Int
+        let text: String
+
+        // The lazy stack shares one set of IDs across all the licenses.
+        var id: String { "\(license):\(firstLine)" }
+    }
+
+    // A single Text for the Go notices can scroll through blank screens
+    // even with all 3,400 lines in the accessibility tree. Break only at
+    // line endings, retaining blank lines and indentation.
+    static let blocks: [Block] = entries.flatMap { entry in
+        let lines = entry.text.split(separator: "\n", omittingEmptySubsequences: false)
+        let linesPerBlock = 32
+        return stride(from: 0, to: lines.count, by: linesPerBlock).map { start in
+            Block(license: entry.id, firstLine: start, text: lines[start...].prefix(linesPerBlock).joined(separator: "\n"))
+        }
+    }
 
     static func resourceURL(for resource: Resource) -> URL? {
         Bundle.main.url(
@@ -100,23 +116,29 @@ enum OpenSourceAcknowledgements {
     }
 }
 
+private struct LicenseText: View {
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(OpenSourceAcknowledgements.blocks) { block in
+                let startsNewLicense = block.firstLine == 0 && block.license != OpenSourceAcknowledgements.entries.first?.id
+                Text(verbatim: block.text)
+                    .padding(.top, startsNewLicense ? 32 : 0)
+            }
+        }
+    }
+}
+
 struct OpenSourceAcknowledgementsView: View {
     var body: some View {
         ScrollView {
-            // One Text per license, laid out lazily: a single Text of every
-            // bundled license would lay out about 150 KB as the page opens.
-            LazyVStack(alignment: .leading, spacing: 32) {
-                ForEach(OpenSourceAcknowledgements.entries) { entry in
-                    Text(entry.text)
-                }
-            }
-            .font(.system(.footnote, design: .monospaced))
-            .foregroundStyle(Color.siloOnSurface)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
-            #if !os(tvOS)
-            .textSelection(.enabled)
-            #endif
+            LicenseText()
+                .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(Color.siloOnSurface)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+                #if !os(tvOS)
+                .textSelection(.enabled)
+                #endif
         }
         #if os(macOS)
         .siloPageBackground()
@@ -178,7 +200,7 @@ struct TVOpenSourceAcknowledgementsOverlay: View {
                             .font(.system(size: 20))
                             .foregroundStyle(Color.siloSecondaryText)
 
-                        Text(OpenSourceAcknowledgements.text)
+                        LicenseText()
                             .font(.system(size: 20, design: .monospaced))
                             .foregroundStyle(Color.siloOnSurface)
                             .padding(.top, 12)
