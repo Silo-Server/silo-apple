@@ -68,13 +68,26 @@ final class SetupHandoffStoreTests: XCTestCase {
         XCTAssertNil(defaults.data(forKey: SetupHandoffStore.handoffKey))
     }
 
-    func testFirstLaunchTakesTheServerAndAlwaysDropsTheCode() {
+    /// The server and its code come out once; the stored code is gone after.
+    func testFirstLaunchTakesTheServerAndItsCodeOnce() {
         SetupHandoffStore.save(handoff(savedAt: Date()), defaults: defaults)
         SetupHandoffStore.saveCode("code", server: "https://media.example.com", defaults: defaults)
-        XCTAssertEqual(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults),
-                       "https://media.example.com")
+        let taken = SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults)
+        XCTAssertEqual(taken?.server, "https://media.example.com")
+        XCTAssertEqual(taken?.code, "code")
         XCTAssertNil(defaults.data(forKey: SetupHandoffStore.codeKey))
         XCTAssertNil(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults))
+    }
+
+    /// An expired code doesn't come out; the server still does.
+    func testFirstLaunchDropsAnExpiredCode() {
+        let now = Date()
+        SetupHandoffStore.save(handoff(savedAt: now), defaults: defaults)
+        SetupHandoffStore.saveCode("code", server: "https://media.example.com", now: now, defaults: defaults)
+        let taken = SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, now: now.addingTimeInterval(11 * 60),
+                                                         defaults: defaults)
+        XCTAssertEqual(taken?.server, "https://media.example.com")
+        XCTAssertNil(taken?.code)
     }
 
     /// A link opened in the app wins over the Clip's handoff, which is dropped.

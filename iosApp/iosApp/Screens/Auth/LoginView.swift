@@ -15,6 +15,10 @@ struct LoginView: View {
     /// Counts failed password attempts so the fields shake on each one.
     @State private var passwordFailures = 0
     @State private var showsForgotPassword = false
+    /// One-tap sign-in with a setup code from the computer (D1).
+    @State private var setupCode = SetupCodeSignInModel()
+    @State private var showsCodeScanner = false
+    @State private var scannedCode: SetupInput?
     @FocusState private var focusedField: Field?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
@@ -38,6 +42,10 @@ struct LoginView: View {
             await server.load()
         }
         .task {
+            await setupCode.load(serverURL: server.serverURL,
+                                 serverId: ServerRegistry.shared.activeServer?.verifiedServerId)
+        }
+        .task {
             await viewModel.loadSignInOptions()
             await viewModel.startRequestedSignIn(router: router)
         }
@@ -57,6 +65,18 @@ struct LoginView: View {
         .navigationDestination(isPresented: $showsForgotPassword) {
             ForgotPasswordView(login: viewModel.username)
         }
+        #if os(iOS)
+        .sheet(isPresented: $showsCodeScanner, onDismiss: {
+            guard case .server(let address, let code?) = scannedCode else { return }
+            scannedCode = nil
+            Task {
+                await setupCode.scanned(code: code, server: address, currentServerURL: server.serverURL,
+                                        serverId: ServerRegistry.shared.activeServer?.verifiedServerId)
+            }
+        }) {
+            SetupCodeScannerSheet { scannedCode = $0 }
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -184,6 +204,8 @@ struct LoginView: View {
             loadingSkeleton
         } else {
             VStack(spacing: 0) {
+                setupCodeSection
+
                 if !viewModel.networkProviders.isEmpty {
                     networkButtons
                     if let error = viewModel.networkSignInError {
@@ -244,6 +266,93 @@ struct LoginView: View {
 
                 footnote
             }
+        }
+    }
+
+    // MARK: - Setup code (one-tap)
+
+    /// "Continue as Alex" when a setup code came with the server; "Scan the
+    /// code on your computer" when the server signs in with setup codes; and
+    /// why a code didn't work, above the normal sign-in, which stays below.
+    @ViewBuilder
+    private var setupCodeSection: some View {
+        switch setupCode.state {
+        case .checking:
+            ProgressView()
+                .frame(maxWidth: .infinity, minHeight: MarqueeMetrics.buttonHeight)
+                .padding(.bottom, 18)
+        case .offer(let name), .signingIn(let name):
+            let signingIn = setupCode.state == .signingIn(name: name)
+            VStack(spacing: 12) {
+                Text(.signInSetupCodeSignedInOnWeb(name))
+                    .font(.subheadline)
+                    .foregroundStyle(Color.siloOnSurface.opacity(0.7))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    Task {
+                        guard await setupCode.continueSignIn() else { return }
+                        StartupContentPrefetcher.prefetchProfiles()
+                        router.skipsSingleProfilePicker = true
+                        router.showProfileSelection()
+                    }
+                } label: {
+                    Text(signingIn ? LocalizedStringResource.tvSignInFormSubmitting : .signInSetupCodeContinueAs(name))
+                }
+                .buttonStyle(.marquee(.primary, isLoading: signingIn))
+                .disabled(signingIn || viewModel.isBusy)
+                if setupCode.failedOnce {
+                    MarqueeErrorText(AppLanguage.string(.signInSetupCodeFailed))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button(.signInSetupCodeDifferentAccount) { setupCode.useDifferentAccount() }
+                    .buttonStyle(.marquee(.plain))
+                    .disabled(signingIn)
+            }
+            .padding(.bottom, 18)
+        case .refused, .wrongServer, .failed:
+            VStack(alignment: .leading, spacing: 12) {
+                MarqueeErrorText(AppLanguage.string(setupCodeProblem))
+                scanCodeButton
+            }
+            .padding(.bottom, 18)
+        case .none:
+            if canScanCode {
+                scanCodeButton
+                    .padding(.bottom, 6)
+                if !viewModel.networkProviders.isEmpty || !viewModel.browserProviders.isEmpty || viewModel.showsPasswordForm {
+                    MarqueeLabeledDivider(text: AppLanguage.string(.signInDividerOr))
+                        .padding(.vertical, 12)
+                }
+            }
+        }
+    }
+
+    private var setupCodeProblem: LocalizedStringResource {
+        switch setupCode.state {
+        case .wrongServer: .signInSetupCodeWrongServer
+        case .refused: .signInSetupCodeExpired
+        default: .signInSetupCodeFailed
+        }
+    }
+
+    private var canScanCode: Bool {
+        #if os(iOS)
+        setupCode.offersScan && SetupCodeScannerSheet.isAvailable
+        #else
+        false
+        #endif
+    }
+
+    @ViewBuilder
+    private var scanCodeButton: some View {
+        if canScanCode {
+            Button {
+                showsCodeScanner = true
+            } label: {
+                Label(.signInSetupCodeScan, systemImage: "qrcode.viewfinder")
+            }
+            .buttonStyle(.marquee(.glass))
+            .disabled(viewModel.isBusy)
         }
     }
 

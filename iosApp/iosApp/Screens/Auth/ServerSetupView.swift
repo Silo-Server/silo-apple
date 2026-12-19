@@ -252,14 +252,15 @@ struct ServerSetupView: View {
     }
 
     /// On first launch after the App Clip, connects to the server its setup
-    /// link named, so sign-in opens with that server filled in. A server the
+    /// link named, so sign-in opens with that server filled in and, when the
+    /// link carried a code, offers "Continue as …". A server the
     /// Clip couldn't reach is tried again here; if it still fails, its
     /// address stays in the field with the error. Read once.
     private func takeAppClipHandoff(hasPrefill: Bool) {
         #if os(iOS)
         guard !router.canReturnToPicker,
-              let server = SetupHandoffStore.takeForFirstLaunch(hasPrefill: hasPrefill) else { return }
-        use(.server(address: server, appCode: nil))
+              let handoff = SetupHandoffStore.takeForFirstLaunch(hasPrefill: hasPrefill) else { return }
+        use(.server(address: handoff.server, appCode: handoff.code))
         #endif
     }
 
@@ -268,8 +269,14 @@ struct ServerSetupView: View {
         guard !viewModel.isLoading else { return }
         focusedField = nil
         switch input {
-        case .server(let address, _):
+        case .server(let address, let appCode):
             submittedWithKeyboard = false
+            // The sign-in screen offers "Continue as …" with it (one-tap, D1).
+            if let appCode {
+                PendingSetupCode.shared.hold(appCode, server: address)
+            } else {
+                PendingSetupCode.shared.clear()
+            }
             viewModel.begin { await viewModel.connect(scanned: address, router: router) }
         case .typed(let text):
             viewModel.host = text
