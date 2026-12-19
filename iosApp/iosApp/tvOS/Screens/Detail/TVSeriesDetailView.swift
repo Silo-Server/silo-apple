@@ -164,8 +164,6 @@ struct TVSeriesDetailView: View {
     /// The first supporting section, which the page centers.
     private let supportingAnchorId = "series-supporting"
 
-    @State private var issueDraft: IssueDraft?
-
     private var issueSubjects: [IssueSubject] {
         IssueSubject.series(detail, season: selectsUnavailableSeason ? nil : selectedSeason,
                             episode: selectsUnavailableSeason ? nil : menuEpisode,
@@ -229,7 +227,6 @@ struct TVSeriesDetailView: View {
             guard directionalMove || leftPage else { return }
             userNavigated = true
         }
-        .issueForm($issueDraft)
         .onDisappear {
             userNavigated = true
             hierarchyRetryTask?.cancel()
@@ -535,7 +532,7 @@ struct TVSeriesDetailView: View {
                     isDisabled: heroGap != nil
                 )
             },
-            moreMenu: { moreMenu }
+            moreMenu: moreMenu
         )
     }
 
@@ -1260,7 +1257,7 @@ struct TVSeriesDetailView: View {
     @Environment(AppRouter.self) private var partyRouter
     @Environment(\.browseLibraryId) private var partyLibraryId
 
-    private var moreMenu: some View {
+    private func moreMenu(_ issueDraft: Binding<IssueDraft?>) -> some View {
         TVCircleMenuButton(
             title: AppLanguage.string(.detailMore, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailMoreOptions, locale: locale),
@@ -1389,7 +1386,7 @@ struct TVSeriesDetailView: View {
             },
             onSelect: { item in
                 if let draft = IssueDraft.selected(item, from: issueSubjects) {
-                    issueDraft = draft
+                    issueDraft.wrappedValue = draft
                     return
                 }
                 if TVAddToCollectionMenu.handle(item, model: collectionsModel) { return }

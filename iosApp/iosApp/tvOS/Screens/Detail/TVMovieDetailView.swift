@@ -64,8 +64,6 @@ struct TVMovieDetailView: View {
     @ObservedObject private var profilePrefsStore = ProfilePrefsStore.shared
     @Environment(\.locale) private var locale
 
-    @State private var issueDraft: IssueDraft?
-
     private var issueSubjects: [IssueSubject] {
         IssueSubject.movie(detail, selected: selectedVersionFileId)
     }
@@ -153,7 +151,6 @@ struct TVMovieDetailView: View {
             }
             .tvAddToCollectionErrorAlert(collectionsModel)
         }
-        .issueForm($issueDraft)
         .onDisappear { pageScroller.detach() }
     }
 
@@ -224,7 +221,7 @@ struct TVMovieDetailView: View {
                     focus: focus
                 )
             },
-            moreMenu: { moreMenu }
+            moreMenu: moreMenu
         )
     }
 
@@ -248,7 +245,7 @@ struct TVMovieDetailView: View {
     @Environment(AppRouter.self) private var partyRouter
     @Environment(\.browseLibraryId) private var partyLibraryId
 
-    private var moreMenu: some View {
+    private func moreMenu(_ issueDraft: Binding<IssueDraft?>) -> some View {
         TVCircleMenuButton(
             title: AppLanguage.string(.detailMore, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailMoreOptions, locale: locale),
@@ -310,7 +307,7 @@ struct TVMovieDetailView: View {
             },
             onSelect: { item in
                 if let draft = IssueDraft.selected(item, from: issueSubjects) {
-                    issueDraft = draft
+                    issueDraft.wrappedValue = draft
                     return
                 }
                 if TVAddToCollectionMenu.handle(item, model: collectionsModel) { return }

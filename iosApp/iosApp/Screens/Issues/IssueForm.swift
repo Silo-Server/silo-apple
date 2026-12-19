@@ -78,6 +78,9 @@ private struct IssueForm: View {
                     IssueLoading()
                 } else if draft.ready {
                     fields
+                    #if os(macOS)
+                    historyLink
+                    #endif
                 } else {
                     Text(.webIssuesDetailLoadFailed)
                     Button(.commonRetry) { attempt += 1 }
@@ -90,16 +93,11 @@ private struct IssueForm: View {
             }
             .navigationTitle(.webIssuesReportTitle)
             .siloNavigationTitleDisplayMode(.inline)
-            #if !os(tvOS)
+            #if os(iOS)
             .toolbar {
                 if draft.ready && draft.sent == nil {
                     ToolbarItem(placement: .primaryAction) {
-                        NavigationLink {
-                            IssueHistory(session: draft.session)
-                        } label: {
-                            Text(.webIssuesDetailBack)
-                        }
-                        .disabled(draft.sending)
+                        historyLink
                     }
                 }
             }
@@ -111,6 +109,17 @@ private struct IssueForm: View {
         }
         .task(id: attempt) { await draft.refresh() }
     }
+
+    #if !os(tvOS)
+    private var historyLink: some View {
+        NavigationLink {
+            IssueHistory(session: draft.session)
+        } label: {
+            Text(.webIssuesDetailBack)
+        }
+        .disabled(draft.sending)
+    }
+    #endif
 
     @ViewBuilder private var fields: some View {
         Section {
