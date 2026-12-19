@@ -119,6 +119,33 @@ final class AudioPlayerViewModel {
     @ObservationIgnored private var closeTaskSequence = 0
     private(set) var isLoading = false
     private(set) var error: ErrorState?
+
+    /// Retain the interrupted position and identity even if a refused first
+    /// load tears down the session. A later failure gets a distinct offer.
+    final class DirectStop {
+        let contentId: String
+        let position: Double
+        let scope: AccountScope
+        let owner: CredentialOwnerSnapshot
+        var shouldPlay: Bool
+
+        init?(context: AudiobookPlaybackContext?, position: Double, auth: CapturedOrdinaryRequestAuth?, shouldPlay: Bool) {
+            guard let context, let auth, auth.credentialOwner != .temporary,
+                  let localAccountId = auth.account.localAccountId else { return nil }
+            contentId = context.contentId
+            self.position = position
+            scope = AccountScope(serverId: auth.account.serverId, localAccountId: localAccountId, profileId: auth.profileId)
+            owner = CredentialOwnerSnapshot(credentialGenerationID: auth.account.credentialGenerationID, profileId: auth.profileId)
+            self.shouldPlay = shouldPlay
+        }
+    }
+
+    private(set) var directStop: DirectStop?
+    @ObservationIgnored var onDirectStop: ((_ playPressed: Bool) -> Void)?
+
+    func canRecover(_ stop: DirectStop) -> Bool {
+        directStop === stop && isPlaybackScopeStillCurrent(lookupScope: stop.scope, expectedOwner: stop.owner)
+    }
     /// The playhead, updated on every ~10 Hz clock tick. Read it only in
     /// small views that render the time, such as the scrubber.
     private(set) var currentTime: Double = 0
@@ -245,7 +272,8 @@ final class AudioPlayerViewModel {
         libraryId: Int? = nil,
         preview: AudioPlaybackPreview? = nil,
         expectedScope: AccountScope? = nil,
-        expectedOwner: CredentialOwnerSnapshot? = nil
+        expectedOwner: CredentialOwnerSnapshot? = nil,
+        recovering stop: DirectStop? = nil
     ) async -> AudioStartOutcome {
         // A start cancelled before it ran, or already belonging to an outgoing
         // account/profile scope or ended temporary handoff, must not interrupt
@@ -257,11 +285,13 @@ final class AudioPlayerViewModel {
         if let expectedOwner, api.ownerSnapshot != expectedOwner {
             return .superseded
         }
+        if let stop, !canRecover(stop) { return .superseded }
         startGeneration += 1
         let generation = startGeneration
         isLoading = true
         loadingPreview = preview?.contentId == contentId ? preview : nil
         error = nil
+        directStop = nil
         pendingSeekTarget = nil
         deferredTrackEndEpoch = nil
         defer {
@@ -289,6 +319,10 @@ final class AudioPlayerViewModel {
             let downloads = DownloadManager.shared
             let auth = await api.captureOrdinaryRequestAuth()
             guard generation == startGeneration else { return .superseded }
+            if let stop, auth.map(stop.owner.matches) != true {
+                resetSessionState()
+                return .superseded
+            }
             if let expectedOwner {
                 guard let auth,
                       auth.credentialOwner == .temporary,
@@ -386,7 +420,7 @@ final class AudioPlayerViewModel {
             }
             self.context = context
             contextLoadGeneration = loadGeneration
-            requestedPlayback = true
+            requestedPlayback = stop?.shouldPlay ?? true
             isOfflineSession = opensOffline
             progressScopeOwner = progressOwner
             playbackAuth = auth
@@ -451,6 +485,13 @@ final class AudioPlayerViewModel {
 
     func play() {
         guard context != nil else { return }
+        if let directStop {
+            // The engine has no source. Play can request a resume, but only
+            // the explicitly labelled switch may change the setting.
+            directStop.shouldPlay = true
+            onDirectStop?(true)
+            return
+        }
         requestedPlayback = true
         // Resuming is media starting again: a running speed test stops.
         BandwidthProbeScheduler.shared.playbackStarting()
@@ -460,6 +501,7 @@ final class AudioPlayerViewModel {
 
     func pause() {
         guard context != nil else { return }
+        directStop?.shouldPlay = false
         requestedPlayback = false
         engine.pause()
         pushNowPlaying()
@@ -486,13 +528,14 @@ final class AudioPlayerViewModel {
         enqueuePlaybackClose()
         // A load in flight for the book is superseded with it.
         loadGeneration += 1
-        requestedPlayback = false
         pendingSeekTarget = nil
         deferredTrackEndEpoch = nil
         clearSeekFilter()
         resetEngineAfterLoadFailure(ifCurrent: loadGeneration)
         engineState = .idle
-        handlePlaybackError(DirectOnlyUnavailable())
+        handlePlaybackError(DirectOnlyUnavailable(), streamOwner: authority.owner)
+        requestedPlayback = false
+        onDirectStop?(false)
     }
 
     func seek(to globalTime: Double) {
@@ -618,6 +661,7 @@ final class AudioPlayerViewModel {
         self.currentTime = min(max(0, currentTime), context.totalDurationSeconds)
         self.currentChapterIndex = AudioPlaybackTimeline.chapterIndex(at: self.currentTime, in: context.chapters)
         self.engineState = isPlaying ? .playing : .paused
+        self.requestedPlayback = isPlaying
         self.playbackRate = playbackRate
         self.palette = palette
         self.isLoading = false
@@ -713,6 +757,7 @@ final class AudioPlayerViewModel {
 
     func close() async {
         startGeneration += 1
+        directStop = nil
         isLoading = false
         loadingPreview = nil
         await closePlayback()
@@ -978,6 +1023,10 @@ final class AudioPlayerViewModel {
             armSeekFilter(origin: previousGlobalTime, target: clampedTarget)
         } else {
             clearSeekFilter()
+        }
+        if directStop != nil {
+            directStop = nil
+            error = nil
         }
         if didLoadNewTrack {
             attachNowPlaying()
@@ -1258,7 +1307,10 @@ final class AudioPlayerViewModel {
         handlePlaybackError(error)
     }
 
-    private func handlePlaybackError(_ error: Error) {
+    private func handlePlaybackError(_ error: Error, streamOwner: CapturedOrdinaryRequestAuth? = nil) {
+        directStop = error is DirectOnlyUnavailable
+            ? DirectStop(context: context, position: currentTime, auth: streamOwner ?? playbackAuth, shouldPlay: requestedPlayback)
+            : nil
         self.error = ErrorState(error)
         pushNowPlaying()
     }

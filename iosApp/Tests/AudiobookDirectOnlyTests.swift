@@ -93,6 +93,103 @@ final class AudiobookDirectOnlyTests: XCTestCase {
         XCTAssertEqual(player.currentTime, 300, "at the position it stopped")
     }
 
+    func testMiniPlayerPlayReopensTheOfferWithoutChangingTheSetting() async throws {
+        let authority = owner(setTo: .directOnly)
+        let player = try player(streamingUnder: authority)
+        let store = AudioPlaybackStore(player: player)
+        player.pause()
+        player.stopStreamForDirectOnly()
+        let stop = try XCTUnwrap(player.directStop)
+        XCTAssertTrue(store.isShowingFullPlayer)
+        XCTAssertFalse(stop.shouldPlay, "Reverting the setting must respect a paused book")
+        XCTAssertEqual(stop.position, 300)
+        XCTAssertFalse(player.canRecover(stop), "A different signed-in owner cannot accept this offer")
+
+        store.dismissFullPlayer()
+        player.togglePlayPause()
+        XCTAssertTrue(store.isShowingFullPlayer)
+        XCTAssertTrue(stop.shouldPlay, "An explicit Play requests a resume after the switch")
+        XCTAssertFalse(player.hasEngineSourceForTesting)
+        XCTAssertTrue(DirectConnections.shared.isDirectOnly(for: authority.owner))
+        await store.close()
+        XCTAssertNil(player.directStop)
+        XCTAssertFalse(store.isShowingFullPlayer)
+    }
+
+    func testSwitchResumesAtTheInterruptionAndRejectsStaleOffers() async throws {
+        let name = "AudiobookDirectOnlyTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { UserDefaults().removePersistentDomain(forName: name) }
+        let isolated = SharedDefaults(suite: suite, standard: suite)
+        let keychain = SharedKeychain(service: name, accessGroup: nil)
+        let accounts = AccountStore(keychain: keychain, defaults: isolated)
+        let server = "audio-\(UUID().uuidString)"
+        defer { _ = try? accounts.removeServer(server) }
+        let tokens = TokenStore(keychain: keychain, defaults: isolated, accounts: accounts)
+        await tokens.switchActiveServer(serverId: server)
+        await tokens.setServerUrl("https://silo.example")
+        try await tokens.installAccountSession(accessToken: "test", refreshToken: "refresh", accountID: "test")
+        await tokens.setProfileId("listener")
+        let captured = await tokens.captureOrdinaryRequestAuth()
+        let authority = PlaybackV2SessionAuthority(owner: try XCTUnwrap(captured), installationID: "installation")
+        let account = try selection(authority)
+
+        // The connection path and the download scope read these mirrors.
+        let defaults = SharedDefaults.shared
+        let keys = [SharedStorage.activeServerIdKey, SharedStorage.activeAccountKey, SharedStorage.profileIdKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer {
+            DirectConnectionPathStore().set(.automatic, for: account)
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.setObject(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        defaults.set(server, forKey: SharedStorage.activeServerIdKey)
+        defaults.set(try JSONEncoder().encode(account), forKey: SharedStorage.activeAccountKey)
+        defaults.set("listener", forKey: SharedStorage.profileIdKey)
+        let stub = APIv2TestStub()
+        stub.reply(path: "/api/v2/catalog/items/book-1", 200, #"""
+        {"content_id":"book-1","type":"audiobook","title":"Book","status":"available","genres":[],"keywords":[],
+         "cast":[],"crew":[],"subtitles":[],"versions":[{"file_id":"42","file_name":"part.m4b","resolution":"",
+         "codec_video":"","codec_audio":"aac","hdr":false,"container":"m4b","file_size":123,"duration":1800,
+         "bitrate":12,"added_at":"2026-09-05T12:00:00.123Z","presentation_kind":"audiobook_part","presentation_part_index":1}]}
+        """#)
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let player = AudioPlayerViewModel(api: api)
+        let store = AudioPlaybackStore(player: player)
+        player.onStarted = nil
+        var loads: [Double] = []
+        player.streamFixture = .init(session: session("fixture"), authority: authority, load: { [unowned player] in
+            loads.append(player.currentTime)
+        })
+        DirectConnectionPathStore().set(.directOnly, for: account)
+        let initial = await store.start(contentId: "book-1", restart: true)
+        guard case .failed = initial else { return XCTFail("The first stream must be refused") }
+        let first = try XCTUnwrap(player.directStop)
+        XCTAssertTrue(loads.isEmpty)
+        XCTAssertFalse(player.hasActiveSession)
+        store.isShowingFullPlayer = true
+        defaults.set("other", forKey: SharedStorage.profileIdKey)
+        XCTAssertNil(store.retryDirectStop(first, switchToAutomatic: true))
+        XCTAssertTrue(DirectConnections.shared.isDirectOnly(for: authority.owner))
+        defaults.set("listener", forKey: SharedStorage.profileIdKey)
+        let retry = try XCTUnwrap(store.retryDirectStop(first, switchToAutomatic: true))
+        XCTAssertNil(store.retryDirectStop(first, switchToAutomatic: true), "Repeated presses start only once")
+        guard case .playing = await retry.value else { return XCTFail("The switch should retry the initial start") }
+        XCTAssertFalse(DirectConnections.shared.isDirectOnly(for: authority.owner))
+        XCTAssertNil(player.directStop)
+
+        player.commitPlayheadForTesting(at: 812, isExplicitSeek: true)
+        DirectConnectionPathStore().set(.directOnly, for: account)
+        player.stopStreamForDirectOnly()
+        let next = try XCTUnwrap(player.directStop)
+        XCTAssertNil(store.retryDirectStop(first, switchToAutomatic: true), "An earlier failure cannot retry the new one")
+        let resume = try XCTUnwrap(store.retryDirectStop(next, switchToAutomatic: true))
+        guard case .playing = await resume.value else { return XCTFail("The interrupted book should reload") }
+        XCTAssertEqual(loads, [0, 812], "Do not replay Start Over after an interruption")
+        await store.close()
+    }
+
     /// The choice is announced only when it becomes Direct only. One that
     /// was set back before a player heard of it holds nothing.
     func testABookOnAnAutomaticDevicePlaysOn() async throws {

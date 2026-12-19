@@ -229,6 +229,44 @@ struct AudioFullPlayerView: View {
 
     var body: some View {
         let player = audioStore.player
+        if let stop = player.directStop, !player.isLoading {
+            directStopView(stop)
+                .background(AudioPlayerBackground(palette: player.palette, isPlaying: false))
+        } else {
+            playerView(player)
+        }
+    }
+
+    private func directStopView(_ stop: AudioPlayerViewModel.DirectStop) -> some View {
+        let changesPath = audioStore.isSwitchingToAutomatic || DirectConnections.shared.connectionPath == .directOnly
+        let retryTitle: LocalizedStringResource = changesPath ? .playerErrorSwitchToAutomatic : .shellErrorViewTryAgain
+        let retry: () -> Void = { audioStore.retryDirectStop(stop, switchToAutomatic: changesPath) }
+        #if os(tvOS)
+        return TVPlayerErrorCard(
+            message: DirectOnlyUnavailable().localizedDescription,
+            retryTitle: AppLanguage.string(retryTitle, locale: locale),
+            retryChangesASetting: changesPath,
+            onRetry: retry,
+            onGoBack: minimize
+        )
+        .id(changesPath)
+        .onExitCommand { minimize() }
+        #else
+        return ContentUnavailableView {
+            Label(.playerErrorCantPlayTitle, systemImage: "exclamationmark.triangle.fill")
+        } description: {
+            Text(.playerErrorDirectUnavailable)
+        } actions: {
+            Button(retryTitle, action: retry)
+                .siloPrimaryButton()
+                .disabled(audioStore.isSwitchingToAutomatic)
+            Button(.playerGoBack, action: minimize)
+                .buttonStyle(.plain)
+        }
+        #endif
+    }
+
+    private func playerView(_ player: AudioPlayerViewModel) -> some View {
         #if os(iOS)
         NavigationStack {
             AudioFullPlayerNavigationHost(
