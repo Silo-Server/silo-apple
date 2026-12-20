@@ -167,16 +167,27 @@ final class OnboardingIntroductionModel {
     private var isReplay = false
     /// This sheet's own progress write went through.
     private var progressSaved = false
+    /// Taps on a step's buttons count only this long after the step shows,
+    /// so one double tap can't also answer the next step.
+    private let tapGuard: Duration
+    private var stepShownAt: ContinuousClock.Instant
 
     init(api: any OnboardingV2API = SiloAPI.shared, marksShown: Bool, tasks: Bool,
          supportedSteps: Set<OnboardingIntroStep> = OnboardingIntroStep.supported,
+         tapGuard: Duration = .milliseconds(500),
          activeProfileId: @escaping @MainActor () -> String? = { AuthService.shared.profileId }) {
         self.api = api
         self.marksShown = marksShown
         self.tasks = tasks
         self.supportedSteps = supportedSteps
+        self.tapGuard = tapGuard
+        // The first step takes taps at once: nothing came before it.
+        self.stepShownAt = ContinuousClock.now - tapGuard
         self.activeProfileId = activeProfileId
     }
+
+    /// A tap on a step's button counts: the step has shown long enough.
+    private var takesTaps: Bool { ContinuousClock.now - stepShownAt >= tapGuard }
 
     var anyDeviceOverride: Bool {
         qualitySpec?.deviceOverride == true || subtitleSpec?.deviceOverride == true
@@ -226,6 +237,21 @@ final class OnboardingIntroductionModel {
                 }
             }
             session = read
+            // Reopened after it was left unanswered: resume at the first step
+            // still open. With none left, the introduction is complete.
+            if !marksShown, !read.state.done, read.state.lastStep != nil, tasks {
+                let settled = Set((try? await api.onboardingTasks())?
+                    .filter { ($0.knownState ?? .deferred) >= .dismissed }
+                    .map(\.id) ?? [])
+                steps = steps.filter { !settled.contains($0.taskID) }
+                if steps.isEmpty {
+                    phase = .ready
+                    isSaving = true
+                    _ = await endAfterLastStep()
+                    isSaving = false
+                    return
+                }
+            }
             phase = .ready
         } catch {
             Self.logger.error("Onboarding introduction load failed: \(String(describing: error), privacy: .public)")
@@ -246,7 +272,7 @@ final class OnboardingIntroductionModel {
     /// Next on the playback step: saves its choices and answers its task,
     /// then shows the next step. On the last step it is Start watching.
     func next() async {
-        guard !isSaving, phase == .ready, currentStep == .playback else { return }
+        guard !isSaving, phase == .ready, currentStep == .playback, takesTaps else { return }
         if isLastStep {
             await startWatching()
             return
@@ -256,6 +282,7 @@ final class OnboardingIntroductionModel {
         defer { isSaving = false }
         do {
             try await savePlayback(progressFirst: false)
+            guard phase == .ready else { return }
             advance()
         } catch {
             Self.logger.error("Onboarding playback save failed: \(String(describing: error), privacy: .public)")
@@ -268,7 +295,7 @@ final class OnboardingIntroductionModel {
     /// and steps not reached get no task write.
     @discardableResult
     func startWatching() async -> Bool {
-        guard !isSaving, phase == .ready else { return false }
+        guard !isSaving, phase == .ready, takesTaps else { return false }
         isSaving = true
         saveError = nil
         defer { isSaving = false }
@@ -294,7 +321,7 @@ final class OnboardingIntroductionModel {
     /// step. Returns true when the introduction ended.
     @discardableResult
     func notNow() async -> Bool {
-        guard !isSaving, phase == .ready, let step = currentStep else { return false }
+        guard !isSaving, phase == .ready, let step = currentStep, takesTaps else { return false }
         isSaving = true
         saveError = nil
         defer { isSaving = false }
@@ -342,6 +369,36 @@ final class OnboardingIntroductionModel {
     private func advance() {
         saveError = nil
         stepIndex = min(stepIndex + 1, max(steps.count - 1, 0))
+        stepShownAt = .now
+    }
+
+    /// Next's freshness check: `last_step` again under the state's tag,
+    /// before any setting is written. A profile finished on another device
+    /// answers 412 (or a re-read finds it done) and nothing is saved.
+    private func confirmStillOpen() async throws -> Bool {
+        if isReplay || progressSaved { return true }
+        let current: APIv2OnboardingSession
+        if let held = session {
+            current = held
+        } else {
+            current = try await api.onboardingRead(surface: nil, compact: false)
+            try checkOwner(current.auth.profileId)
+            if current.state.done {
+                phase = .finishedElsewhere
+                return false
+            }
+        }
+        session = nil
+        do {
+            session = try await api.onboardingWrite(
+                OnboardingProgressRequest(tourId: current.state.tourId, lastStep: "introduction",
+                                          completed: false, skipped: false),
+                session: current)
+        } catch where Self.isStale(error) {
+            phase = .finishedElsewhere
+            return false
+        }
+        return true
     }
 
     /// The playback step's writes. With `progressFirst` (Start watching)
@@ -360,6 +417,8 @@ final class OnboardingIntroductionModel {
         try await writeTask(OnboardingTaskID.playbackPreferences, .deferred)
         if progressFirst {
             guard try await finishProgress(skipped: false) else { return }
+        } else {
+            guard try await confirmStillOpen() else { return }
         }
         for change in toSave {
             try await writeSetting(key: change.key, value: change.value)
