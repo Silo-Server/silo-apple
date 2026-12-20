@@ -190,9 +190,10 @@ struct TVItemDetailView: View {
         }
         .onChange(of: audioStore.player.completedBookCloseCount) {
             // Leaving the audiobook player stops the book. Its last position
-            // is saved after this page is back on screen, so reload it then.
+            // is saved after this page is back on screen, so reload it then,
+            // without joining a read that started before the save.
             guard hasStartedDetailLoad, viewModel.detail?.isAudiobook == true else { return }
-            Task { await viewModel.loadDetail(contentId: contentId) }
+            Task { await viewModel.loadDetail(contentId: contentId, coalescesMetadataRequests: false) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .collectionItemsDidChange)) { _ in
             guard hasStartedDetailLoad else { return }
