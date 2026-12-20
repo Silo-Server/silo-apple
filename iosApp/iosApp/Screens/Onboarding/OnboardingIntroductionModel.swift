@@ -100,7 +100,7 @@ enum OnboardingIntroStep: String, CaseIterable, Equatable {
 
     /// The steps this app can run. A step the server offers that isn't
     /// here is left out, like one the server doesn't offer.
-    static let supported: Set<Self> = [.playback, .favorites]
+    static let supported: Set<Self> = [.playback, .watchHistory, .favorites]
 
     /// The steps a compact flow's sheet offers, in step order: How you
     /// watch when it carries a setting this app knows, then each action.

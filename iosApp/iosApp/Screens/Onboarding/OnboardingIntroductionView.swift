@@ -8,6 +8,10 @@ import SwiftUI
 /// It replaces the multi-step tour on servers with `compact_flow`.
 struct OnboardingIntroductionView: View {
     @State private var model: OnboardingIntroductionModel
+    /// Bring your watch history: read when its step shows, so the step can
+    /// say where from, and kept for the import screen it opens.
+    @State private var history = WatchHistoryImportModel()
+    @State private var showsHistoryImport = false
     /// `answered` is true once the introduction ended (Start watching, the
     /// last step, or Skip went through); `openForYou` after Pick favorites.
     let onClose: (_ answered: Bool, _ openForYou: Bool) -> Void
@@ -39,6 +43,16 @@ struct OnboardingIntroductionView: View {
                 }
             }
             .background { SettingsBackdrop() }
+            .navigationDestination(isPresented: $showsHistoryImport) {
+                WatchHistoryImportView(model: history) { started in
+                    showsHistoryImport = false
+                    // Something was imported or turned on: the step is done
+                    // (the screen answered its task). Otherwise the step stays.
+                    if started {
+                        Task { if await model.stepFinished() { onClose(true, false) } }
+                    }
+                }
+            }
             .toolbar {
                 // An acknowledgment the administrator requires can't be closed.
                 if !model.requireAck {
@@ -57,6 +71,9 @@ struct OnboardingIntroductionView: View {
             }
         }
         .task { await model.load() }
+        .task(id: model.currentStep) {
+            if model.currentStep == .watchHistory, history.loadState == .loading { await history.load() }
+        }
         // Another device finished first: nothing was saved here.
         .onChange(of: model.phase) { _, phase in
             // Another device finished first, or a resumed introduction had
@@ -101,8 +118,7 @@ struct OnboardingIntroductionView: View {
                 case .favorites:
                     favoritesStep
                 case .watchHistory:
-                    // Not offered until this app can bring watch history.
-                    EmptyView()
+                    watchHistoryStep
                 }
             }
             // Every step starts at the leading edge, however short its text.
@@ -176,6 +192,30 @@ struct OnboardingIntroductionView: View {
         }
     }
 
+    /// What this profile may import from, as the web's step lists it.
+    @ViewBuilder
+    private var watchHistoryStep: some View {
+        Label { Text(.onboardingIntroWatchHistoryTitle) } icon: { Image(systemName: "clock.arrow.circlepath") }
+            .font(.title2.weight(.bold))
+            .accessibilityAddTraits(.isHeader)
+        Text(.onboardingIntroWatchHistory)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        let names = WatchHistoryStepSources.names(history.options)
+        if !names.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(.onboardingIntroWatchHistorySources).font(.subheadline.weight(.semibold))
+                ForEach(Array(names.enumerated()), id: \.offset) { _, name in
+                    Label { Text(name) } icon: { Image(systemName: "circle.fill").font(.system(size: 5)) }
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
     @ViewBuilder
     private var primaryButton: some View {
         switch model.currentStep {
@@ -183,6 +223,14 @@ struct OnboardingIntroductionView: View {
             Button { Task { await model.next() } } label: { Text(.firstRunTourNext) }
                 .buttonStyle(.marquee(.primary, isLoading: model.isSaving))
                 .disabled(model.isSaving)
+        case .watchHistory:
+            Button {
+                showsHistoryImport = true
+            } label: {
+                Text(.onboardingIntroImportHistory)
+            }
+            .buttonStyle(.marquee(.primary))
+            .disabled(model.isSaving)
         case .favorites:
             // Apple has no standalone favorites picker yet; For You stands in,
             // after the introduction ends.
@@ -406,6 +454,7 @@ struct GettingStartedSettingsView: View {
     /// The Mac also brings the main window forward, where the sheet opens.
     var onOpenIntroduction: (() -> Void)? = nil
     @State private var store = OnboardingFinishSetupStore.shared
+    @State private var showsHistoryImport = false
 
     var body: some View {
         TheatreGlassScrollPage {
@@ -425,12 +474,29 @@ struct GettingStartedSettingsView: View {
                                       subtitle: .onboardingGettingStartedPlaybackCaption,
                                       systemImage: "play.fill", showsChevron: true, action: onOpenPlayback)
                 TheatreGlassDivider(inset: 54)
+                TheatreGlassActionRow(title: .onboardingGettingStartedWatchHistory,
+                                      subtitle: .onboardingGettingStartedWatchHistoryCaption,
+                                      systemImage: "clock.arrow.circlepath", showsChevron: true) {
+                    showsHistoryImport = true
+                }
+                TheatreGlassDivider(inset: 54)
                 TheatreGlassActionRow(title: .onboardingGettingStartedFavorites,
                                       subtitle: .onboardingGettingStartedFavoritesCaption,
                                       systemImage: "heart.fill", showsChevron: true, action: onOpenForYou)
             }
         }
         .settingsPage(title: .onboardingGettingStartedTitle)
+        .sheet(isPresented: $showsHistoryImport) {
+            NavigationStack {
+                WatchHistoryImportView { _ in showsHistoryImport = false }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button { showsHistoryImport = false } label: { Label(.commonDone, systemImage: "xmark") }
+                                .labelStyle(.iconOnly)
+                        }
+                    }
+            }
+        }
     }
 }
 #endif
