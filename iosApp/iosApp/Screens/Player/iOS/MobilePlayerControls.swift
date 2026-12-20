@@ -157,12 +157,7 @@ struct MobilePlayerControls: View {
                             .padding(.horizontal)
                             .ignoresSafeArea(.container, edges: statusColumn?.edgeSet ?? [])
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomStackHeight = $0 }
-                            // The time labels sit at the bottom of their tap
-                            // target. Captions only need to clear the text.
-                            .preference(
-                                key: MobilePlayerBottomInsetKey.self,
-                                value: isTabletop ? 0 : max(0, bottomStackHeight - 18) + proxy.safeAreaInsets.bottom + 2
-                            )
+                            .preference(key: MobilePlayerBottomInsetKey.self, value: captionInset(in: proxy))
                         }
                         .padding(.top, shortDeck ? 4 : 16)
                         // Hug the bottom: the safe-area inset already keeps
@@ -589,6 +584,17 @@ struct MobilePlayerControls: View {
             .animation(.easeOut(duration: 0.2), value: controlsAreVisible)
             .transition(.opacity)
         }
+    }
+
+    private func captionInset(in proxy: GeometryProxy) -> CGFloat {
+        guard tabletopLayout == nil, bottomStackHeight > 0 else { return 0 }
+        let insets = proxy.safeAreaInsets
+        let height = proxy.size.height + insets.top + insets.bottom
+        let timeline = bottomStackHeight + insets.bottom + 2
+        // On short displays two lines of text between Play and the clocks
+        // would sit behind Play. Use the space above the transport instead.
+        let gap = (height - Self.playButtonSize) / 2 - timeline
+        return gap < 56 ? (height + Self.playButtonSize) / 2 : timeline
     }
 
     /// Keep the skip action clear of the full timeline touch target, even

@@ -356,10 +356,11 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         )
         defer { window.isHidden = true; window.rootViewController = nil }
 
-        // The visible playhead sits above the action row. Text should clear
-        // both, then return to its original position on a clean picture.
-        try await settle(window, until: { frames.bottomInset >= 72 })
-        XCTAssertGreaterThanOrEqual(frames.bottomInset, 72)
+        // Two lines do not fit between the clocks and Play on this phone.
+        // Place them above Play, then restore their position when the HUD hides.
+        let playTopFromBottom = (375 + MobilePlayerControls.playButtonSize) / 2
+        try await settle(window, until: { frames.bottomInset >= playTopFromBottom })
+        XCTAssertGreaterThanOrEqual(frames.bottomInset, playTopFromBottom)
         model.dismissControls()
         try await settle(window, until: { frames.bottomInset == 0 })
         XCTAssertEqual(frames.bottomInset, 0)
