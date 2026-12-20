@@ -184,7 +184,8 @@ extension SyncStore {
     /// `challenge` and `post` default to the store; tests inject them.
     func finishAppKeyRotation(
         challenge: (@MainActor (SyncVault.Remote) async throws -> String)? = nil,
-        post: (@MainActor (SyncVault.Remote, SyncJSON) async throws -> SyncJSON)? = nil
+        post: (@MainActor (SyncVault.Remote, SyncJSON) async throws -> SyncJSON)? = nil,
+        writeTransfer: ((SyncVault.Remote) throws -> Void)? = nil
     ) async throws {
         guard let pending = vault?.appKeyRotation else { return }
         guard let remote = vault?.remote, remote.record == pending.record, remote.store == pending.store else {
@@ -204,7 +205,7 @@ extension SyncStore {
             throw SyncFailure.changed
         }
         let (added, stale) = try pending.status(in: state.list, own: state.id, kid: key.kid)
-        if added && !stale { return try confirmAppKeyRotation(pending) }
+        if added && !stale { return try confirmAppKeyRotation(pending, writeTransfer: writeTransfer) }
         var adding: ((SyncVault.Remote, Data) throws -> (SyncJSON, SyncJSON))?
         if !added {
             let opener: @MainActor (SyncVault.Remote) async throws -> String = challenge ?? { remote in
@@ -228,18 +229,35 @@ extension SyncStore {
         guard let current = vault, current.appKeyRotation == pending else { throw SyncFailure.changed }
         let (landed, remains) = try pending.status(in: current.list, own: current.id, kid: key.kid)
         guard landed && !remains else { throw SyncFailure.changed }
-        try confirmAppKeyRotation(pending)
+        try confirmAppKeyRotation(pending, writeTransfer: writeTransfer)
     }
 
-    private func confirmAppKeyRotation(_ pending: SyncAppKeyRotation) throws {
+    private func confirmAppKeyRotation(_ pending: SyncAppKeyRotation,
+                                       writeTransfer: ((SyncVault.Remote) throws -> Void)?) throws {
         guard var state = vault, state.appKeyRotation == pending, var remote = state.remote,
               remote.record == pending.record, remote.store == pending.store else { throw SyncFailure.changed }
         remote.appSecret = pending.secret
         state.remote = remote
         state.appKeyRotation = nil
+        guard SyncPlatformTransfer.status(in: state, saved: nil) == .needsWrite else { throw SyncFailure.changed }
+        // The persisted plan survives either write failing. Repeating the same
+        // Keychain update after a crash does not create another opener.
+        if let writeTransfer { try writeTransfer(remote) }
+        else if usesKeychain { try SyncPlatformTransfer.store(remote) }
         try save(state)
-        // Only now does the transfer item move to this device's own secret.
-        if usesKeychain { try SyncPlatformTransfer.store(remote) }
+    }
+
+    func retryTransfer(for expected: SyncVault.Remote) async throws {
+        // Authentication can suspend between the tap and this call.
+        guard usesKeychain, let state = vault, let remote = state.remote, remote == expected else {
+            throw SyncFailure.changed
+        }
+        if state.appKeyRotation != nil {
+            try await finishAppKeyRotation()
+        } else {
+            guard SyncPlatformTransfer.status(in: state, saved: nil) == .needsWrite else { throw SyncFailure.changed }
+            try SyncPlatformTransfer.store(remote)
+        }
     }
 }
 
@@ -267,6 +285,23 @@ struct SyncAppKeyRotation: Codable, Equatable {
 /// Only the opener travels in an encrypted device backup. Device keys, sessions
 /// and the installation's local vault key remain on the original installation.
 enum SyncPlatformTransfer {
+    enum Status { case none, ready, rotating, needsWrite, unavailable }
+
+    static func status(in state: SyncVault, saved: Item?) -> Status {
+        guard let remote = state.remote, remote.appSecret != nil else { return .none }
+        if state.appKeyRotation != nil { return .rotating }
+        // The source device can still have the same secret in both places
+        // after the receiving device has retired its opener.
+        guard let expected = try? Item(remote), let kid = try? expected.keyID,
+              let list = try? state.list,
+              state.skippedOpeners?.contains("app-key/" + kid) != true,
+              !list.mergeMap("removed").mergeRows("openers").contains(where: { $0.mergeText("id") == "app-key/" + kid }),
+              list.mergeRows("openers").contains(where: {
+                  $0.mergeText("type") == "app-key" && $0.mergeText("id") == kid && $0.mergeText("device") == state.id
+              }) else { return .unavailable }
+        return saved == expected ? .ready : .needsWrite
+    }
+
     struct Item: Equatable {
         let record: Data
         let secret: Data
@@ -323,7 +358,7 @@ enum SyncPlatformTransfer {
         if status == errSecItemNotFound {
             status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw SyncFailure.storage }
+        guard status == errSecSuccess, try read() == item else { throw SyncFailure.storage }
     }
 
     /// On the welcome screen only check for the item. Read the opener

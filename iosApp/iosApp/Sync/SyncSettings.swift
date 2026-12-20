@@ -297,6 +297,9 @@ struct SyncSettings: View {
                 transferred = try? SyncPlatformTransfer.read()
             }
         }
+        .onChange(of: store.vault?.remote?.appSecret) { _, _ in
+            if unlocked && store.usesKeychain { transferred = try? SyncPlatformTransfer.read() }
+        }
         .syncAccountReview(store: store, unlocked: unlocked, active: !enrollingSheet && !restoringSheet)
         .task(id: unlockAttempt) { if unlockAttempt != nil { await unlock() } }
         #if os(iOS)
@@ -611,17 +614,15 @@ struct SyncSettings: View {
         return logins.filter { $0.id == localID }
     }
 
-    private var transferNeedsRetry: Bool {
-        guard store.usesKeychain, let remote = store.vault?.remote, remote.appSecret != nil else { return false }
-        return transferred?.record != remote.record
-    }
-
     private var upToDate: Bool {
         store.succeeded && !store.accounts.isEmpty && store.attention.isEmpty &&
             !store.restoringAccounts.contains { store.vault?.restoration?[$0.id]?.status != .connected }
     }
 
     @ViewBuilder private var syncSection: some View {
+        let transfer = store.usesKeychain ? store.vault.map { SyncPlatformTransfer.status(in: $0, saved: transferred) } ?? .none : .none
+        let retry = transfer == .needsWrite || transfer == .rotating
+        let unavailable = retry || transfer == .unavailable
         SyncAttentionSection(store: store) { perform { try await store.reconcile() } }
         if !store.enabled {
             Section {
@@ -639,17 +640,18 @@ struct SyncSettings: View {
                 // A Mac on the hosted service can't start a list. Its own service can.
                 if !canCreate { Button(.siloSyncServices) { perform { services = true } } }
             }
-        } else if store.attention.isEmpty || transferNeedsRetry {
+        } else if store.attention.isEmpty || unavailable {
             Section {
-                if upToDate {
+                if unavailable {
+                    Text(.siloSyncTransferUnavailable)
+                } else if upToDate {
                     Label(.siloSyncReady, systemImage: "checkmark.circle")
                 } else if store.attention.isEmpty {
                     Text(.siloSyncIntro).foregroundStyle(.secondary)
                 }
-                if transferNeedsRetry, let remote = store.vault?.remote {
-                    Text(.siloSyncTransferUnavailable)
+                if retry, let remote = store.vault?.remote {
                     Button(.commonTryAgain) { perform {
-                        try SyncPlatformTransfer.store(remote)
+                        try await store.retryTransfer(for: remote)
                         transferred = try SyncPlatformTransfer.read()
                     } }
                 }

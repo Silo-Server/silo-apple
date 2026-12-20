@@ -78,7 +78,7 @@ final class SyncTransferRotationTests: XCTestCase {
             XCTFail("an unanswered rekey is not confirmed")
         } catch {}
         // Nothing was forgotten: the plan, the transferred secret and the old opener remain.
-        var state = try XCTUnwrap(f.store.vault)
+        let state = try XCTUnwrap(f.store.vault)
         XCTAssertEqual(state.appKeyRotation, f.pending)
         XCTAssertEqual(state.remote?.appSecret, f.transferred)
         XCTAssertTrue(try state.list.syncObjects("openers").contains { $0["id"] as? String == f.pending.retired })
@@ -88,11 +88,27 @@ final class SyncTransferRotationTests: XCTestCase {
         // one. The rotation completes without a second rekey or a second device.
         let fresh = try SyncCrypto.appKey(f.pending.secret)
         var list = try state.list
+        try SyncDeviceRemoval.apply(to: &list, own: state.id, removing: nil,
+                                    openers: ["app-key/" + f.pending.retired], now: SyncPlatform.now)
         list["openers"] = [["type": "app-key", "id": fresh.kid, "device": state.id, "added_at": SyncPlatform.now,
                             "public_key": try SyncKEMKey.generate().publicKey.syncEncoded]]
+        list["version"] = try list.syncNumber("version") + 1
         let devices = try list.syncObjects("devices").count
-        state.listBytes = try list.syncData
-        try f.store.save(state)
+        var rotated = f.remote
+        rotated.epoch += 1
+        rotated.version += 1
+        rotated.listKey = try .syncRandom()
+        let wrap = try list.syncBytes("wrap_secret", 32)
+        let response: SyncJSON = try ["record_id": rotated.record.syncEncoded, "version": rotated.version,
+                                       "key_epoch": rotated.epoch, "device_wrapped": rotated.deviceCopy(wrap).syncString("wrapped"),
+                                       "sealed_list": rotated.seal(list)]
+        var reads = 0
+        f.store.recordRequest = { _, method, headers, _ in
+            XCTAssertEqual(method, "GET")
+            XCTAssertNil(headers["If-None-Match"])
+            reads += 1
+            return response
+        }
         try await f.store.finishAppKeyRotation(challenge: { _ in
             XCTFail("no new opener proof once the rotation landed")
             return ""
@@ -100,9 +116,69 @@ final class SyncTransferRotationTests: XCTestCase {
             XCTFail("no second rekey once the rotation landed")
             return [:]
         })
+        XCTAssertEqual(reads, 1)
         XCTAssertNil(f.store.vault?.appKeyRotation)
         XCTAssertEqual(f.store.vault?.remote?.appSecret, f.pending.secret)
         XCTAssertEqual(try f.store.vault?.list.syncObjects("devices").count, devices)
+    }
+
+    func testTransferWriteFailureRetainsPlanUntilRestartRepairsKeychain() async throws {
+        let f = try fixture()
+        var item = try SyncPlatformTransfer.Item(f.remote)
+        do {
+            try await f.store.finishAppKeyRotation(challenge: { _ in "challenge" }, post: { remote, _ in
+                ["version": remote.version + 1, "key_epoch": remote.epoch, "skipped_openers": [SyncJSON]()]
+            }, writeTransfer: { _ in throw SyncFailure.storage })
+            XCTFail("A failed transfer write cannot finish the rotation")
+        } catch SyncFailure.storage {}
+        let interrupted = try XCTUnwrap(f.store.vault)
+        XCTAssertEqual(interrupted.appKeyRotation, f.pending)
+        XCTAssertEqual(SyncPlatformTransfer.status(in: interrupted, saved: item), .rotating)
+        let restored = try SyncVault.decode(JSONEncoder().encode(interrupted))
+        let restarted = SyncStore(vault: restored, persist: { state in
+            if state.appKeyRotation == nil { XCTAssertEqual(item.secret, f.pending.secret) }
+        })
+        restarted.recordRequest = { _, method, _, _ in
+            XCTAssertEqual(method, "GET")
+            return [:]
+        }
+        try await restarted.finishAppKeyRotation(challenge: { _ in
+            XCTFail("The opener was already added")
+            return ""
+        }, post: { _, _ in
+            XCTFail("Do not repeat the rekey")
+            return [:]
+        }, writeTransfer: { item = try SyncPlatformTransfer.Item($0) })
+        let complete = try XCTUnwrap(restarted.vault)
+        XCTAssertNil(complete.appKeyRotation)
+        XCTAssertEqual(complete.remote?.appSecret, f.pending.secret)
+        XCTAssertEqual(SyncPlatformTransfer.status(in: complete, saved: item), .ready)
+        XCTAssertEqual(try SyncPlatformTransfer.status(in: complete, saved: SyncPlatformTransfer.Item(f.remote)), .needsWrite)
+    }
+
+    func testRetiredOrForeignTransferCannotBeRepublishedFromTheSourcePhone() throws {
+        let f = try fixture()
+        var state = try XCTUnwrap(f.store.vault)
+        state.appKeyRotation = nil
+        let saved = try SyncPlatformTransfer.Item(f.remote)
+        XCTAssertEqual(SyncPlatformTransfer.status(in: state, saved: saved), .unavailable)
+        var list = try state.list
+        var openers = try list.syncObjects("openers")
+        openers[0]["device"] = state.id
+        list["openers"] = openers
+        state.listBytes = try list.syncData
+        XCTAssertEqual(SyncPlatformTransfer.status(in: state, saved: saved), .ready)
+        var otherStore = f.remote
+        otherStore.store = "https://other.example.org"
+        XCTAssertEqual(try SyncPlatformTransfer.status(in: state, saved: SyncPlatformTransfer.Item(otherStore)), .needsWrite)
+        let ref = "app-key/" + f.pending.retired
+        state.skippedOpeners = [ref]
+        XCTAssertEqual(SyncPlatformTransfer.status(in: state, saved: saved), .unavailable)
+        state.skippedOpeners = nil
+        try SyncDeviceRemoval.apply(to: &list, own: state.id, removing: nil, openers: [ref], now: SyncPlatform.now)
+        try state.adopt(list, remote: f.remote)
+        XCTAssertEqual(SyncPlatformTransfer.status(in: state, saved: saved), .unavailable)
+        XCTAssertEqual(SyncPlatformTransfer.status(in: state, saved: nil), .unavailable)
     }
 
     func testAStaleOpenerAloneIsDroppedWithoutAddingAnother() async throws {
