@@ -19,6 +19,23 @@ final class SyncLANTests: XCTestCase {
         XCTAssertEqual(SyncRelayLimit(retryAfter: "999999").seconds, 86_400)
     }
 
+    func testRelayRefusalsExpireIndependently() {
+        let now = ContinuousClock.now
+        var wait = SyncRelayOpenDelay()
+        let originA = "https://a.pair.example"
+        let originB = "https://b.pair.example"
+
+        wait.refused(originA, limit: SyncRelayLimit(retryAfter: "60"), now: now)
+        wait.refused(originB, limit: SyncRelayLimit(retryAfter: "1"), now: now)
+        XCTAssertTrue(wait.waiting(originA, now: now))
+        XCTAssertTrue(wait.waiting(originB, now: now))
+        // After B expires, A's 60s refusal is still held.
+        XCTAssertFalse(wait.waiting(originB, now: now.advanced(by: .seconds(1))))
+        XCTAssertTrue(wait.waiting(originA, now: now.advanced(by: .seconds(1))))
+        XCTAssertTrue(wait.waiting(originA, now: now.advanced(by: .milliseconds(59_999))))
+        XCTAssertFalse(wait.waiting(originA, now: now.advanced(by: .seconds(60))))
+    }
+
     func testAddressSpellings() {
         for host in ["0x7f.0.0.1", "server.1", "127.1", "abc.0x", "192.168.00.1", "[fe80::2]",
                      "[fd00:0::4]", "[::ffff:7f00:1]", "[fc00::5%en0]", "phone.", "ſerver"] {

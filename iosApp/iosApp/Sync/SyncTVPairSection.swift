@@ -80,7 +80,10 @@ struct SyncPairingView: View {
         .onDisappear {
             sending?.cancel()
             if let pending {
-                Task { try? await pending.send("cancel", ["reason": "user_cancelled"]) }
+                // Declining Add a Device lets the waiting device release its relay slot.
+                var reason = "user_cancelled"
+                if case .device = step { reason = "declined" }
+                Task { try? await pending.send("cancel", ["reason": reason]) }
             }
         }
     }
