@@ -2009,6 +2009,7 @@ final class HomePreferencesModel {
                 self.isSaving = self.activeWriteCount > 0
             }
             do {
+                let targetRevision = SessionConfiguration.shared.playTargetRevision
                 try await self.writer.write(
                     key,
                     value: value,
@@ -2022,7 +2023,7 @@ final class HomePreferencesModel {
                 )
                 if self.requestIdentity() == identity {
                     if key == .uiNextUpRewatch {
-                        SessionConfiguration.shared.rewatchChanged(value.boolValue)
+                        SessionConfiguration.shared.rewatchChanged(value.boolValue, since: targetRevision)
                     } else {
                         HomeSectionsEditorModel.refreshScope(.home)
                     }

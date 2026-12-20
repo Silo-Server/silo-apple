@@ -176,19 +176,23 @@ final class SeriesEpisodeWindowTests: XCTestCase {
 
     @MainActor
     func testOnlyRewatchChangeReconsidersAnAutomaticSeason() async throws {
+        SessionConfiguration.shared.rewatchChanged(false)
         let model = ItemDetailViewModel()
         model.detail = try seriesDetail(playContentId: "s1e1", playSeasonNumber: 1)
         let cache = ResponseCache.shared
         cache.clearMemory(withPrefix: "item:")
-        XCTAssertFalse(model.consumePlayTargetChange())
+        XCTAssertFalse(model.needsPlayTargetRefresh)
         let key = CacheKey.itemSeasons("series-1", libraryId: 7)
         cache.set("old", for: key)
         let token = cache.writeToken
+        let writeStarted = model.playTargetRevision
         SessionConfiguration.shared.rewatchChanged(true)
         cache.set("stale", for: key, fetchedAt: token)
         XCTAssertNil(cache.get(key) as String?)
-        XCTAssertTrue(model.consumePlayTargetChange())
-        XCTAssertFalse(model.consumePlayTargetChange())
+        XCTAssertTrue(model.needsPlayTargetRefresh)
+        let revision = model.playTargetRevision
+        SessionConfiguration.shared.rewatchChanged(true, since: writeStarted)
+        XCTAssertEqual(model.playTargetRevision, revision)
         XCTAssertTrue(model.shouldReconsiderSeason(targetChanged: true, hasExplicitSelection: false))
         XCTAssertFalse(model.shouldReconsiderSeason(targetChanged: true, hasExplicitSelection: true))
         await model.selectSeason(try season(2))

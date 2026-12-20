@@ -301,6 +301,41 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
     }
 #endif
 
+    func testEpisodeChoiceOnWarmPageWinsWhileSeasonsAreLoading() async throws {
+        let model = ItemDetailViewModel()
+        model.seasons = try seasons([1, 2]).seasons
+        model.selectedSeason = model.seasons[1]
+        defer { ResponseCache.shared.removeItemMetadata(contentId: seriesId) }
+        await model.loadSeasons(
+            seriesId: seriesId,
+            fetchSeasons: { _ in
+                await model.noteEpisodeSelection()
+                return try self.seasons([1, 2])
+            },
+            fetchEpisodes: { _, _ in
+                XCTFail("A late response must not replace the selected episode's season")
+                return EpisodesResponse(episodes: [])
+            }
+        )
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 2)
+    }
+
+    func testRetryOfAutomaticSeasonLoadUsesFreshTargetInsteadOfWarmSelection() async throws {
+        let model = ItemDetailViewModel()
+        let json = #"{"content_id":"series-hierarchy-regression","type":"series","title":"Series","play_season_number":2}"#
+        model.detail = try serverDecoder().decode(ItemDetail.self, from: Data(json.utf8))
+        model.seasons = try seasons([1, 2]).seasons
+        model.selectedSeason = model.seasons[0]
+        defer { ResponseCache.shared.removeItemMetadata(contentId: seriesId) }
+        await model.loadSeasons(seriesId: seriesId, fetchSeasons: { _ in throw URLError(.timedOut) })
+        await model.retrySeriesHierarchy(
+            fetchSeasons: { _ in try self.seasons([1, 2]) },
+            fetchEpisodes: { _, _ in EpisodesResponse(episodes: []) }
+        )
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 2)
+        XCTAssertNil(model.seriesLoadErrorMessage)
+    }
+
     func testRetryOfBackgroundHierarchyFailureKeepsTheBrowsedSeason() async throws {
         let model = ItemDetailViewModel()
         model.seasons = try seasons([1, 2]).seasons

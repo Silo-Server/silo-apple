@@ -106,7 +106,7 @@ class ItemDetailViewModel {
     ) async {
         guard let seriesId = seriesContentId else { return }
         if seasonsLoadState == .failed || selectedSeason == nil {
-            let hadSelection = selectedSeason != nil
+            let hadSelection = selectedSeason != nil && !retryAutomaticSeason
             let selectionGeneration = episodeLoadGeneration
             await loadSeasons(
                 seriesId: seriesId,
@@ -229,11 +229,16 @@ class ItemDetailViewModel {
         return SessionConfiguration.shared.playTargetRevision
     }
 
-    func consumePlayTargetChange() -> Bool {
-        let revision = playTargetRevision
-        guard lastPlayTargetRevision != revision else { return false }
-        lastPlayTargetRevision = revision
-        return true
+    var needsPlayTargetRefresh: Bool { lastPlayTargetRevision != playTargetRevision }
+
+    @ObservationIgnored private var watchedTargetGeneration = 0
+    @ObservationIgnored private var retryAutomaticSeason = false
+
+    /// Choosing an episode on the already visible page is also an explicit
+    /// choice of season, even when it does not start an episode fetch.
+    func noteEpisodeSelection() {
+        seasonChoiceGeneration += 1
+        retryAutomaticSeason = false
     }
 
     func shouldReconsiderSeason(targetChanged: Bool, hasExplicitSelection: Bool) -> Bool {
@@ -372,6 +377,8 @@ class ItemDetailViewModel {
         // it before starting the read so a later catalog reply cannot undo it.
         let mayCorrectSeason = !preserveSeasonSelection && initialResumeSeasonNumber == nil
         let startingChoice = seasonChoiceGeneration
+        let targetRevision = playTargetRevision
+        let watchedRevision = watchedTargetGeneration
 
         #if os(tvOS)
         // Home / library focus may already have warmed this Series hierarchy.
@@ -430,7 +437,7 @@ class ItemDetailViewModel {
             let ratingGeneration = ratingMutationGeneration
             personalStateOwner = await TokenStore.shared.captureOrdinaryRequestAuth()
 
-            let item: ItemDetail
+            var item: ItemDetail
             if let fetchDetail {
                 item = try await fetchDetail(contentId)
             } else if coalescesMetadataRequests {
@@ -458,6 +465,12 @@ class ItemDetailViewModel {
                     // offer it yet, so take the server's value.
                     isNotInterested = NotInterestedSync.canMark(item.type) ? userState.notInterested : nil
                 }
+            }
+            // A watched edit may have landed while the catalog was loading.
+            // Keep the rest of the fetched payload, including a card seed's replacement.
+            if watchedRevision != watchedTargetGeneration, item.type == "series" {
+                item.playContentId = nil
+                item.playSeasonNumber = nil
             }
             let enriched = await adoptDetail(
                 item,
@@ -539,8 +552,9 @@ class ItemDetailViewModel {
 
             // A warm hierarchy can finish before the catalog tells us which season
             // to play. A user choice during either request always takes priority.
+            guard !Task.isCancelled, generation == detailGeneration else { return }
             if startedEarly, mayCorrectSeason, startingChoice == seasonChoiceGeneration,
-               !Task.isCancelled, generation == detailGeneration, enriched.type == "series",
+               watchedRevision == watchedTargetGeneration, enriched.type == "series",
                seasonsLoadState == .loaded,
                let desired = preferredInitialSeason(seasons: seasons),
                desired.seasonNumber != selectedSeason?.seasonNumber {
@@ -550,6 +564,10 @@ class ItemDetailViewModel {
                     coalescesMetadataRequest: coalescesMetadataRequests,
                     fetchEpisodes: fetchEpisodes
                 )
+            }
+            // A cancelled refresh still owes the next appearance a new target.
+            if !Task.isCancelled, generation == detailGeneration, seasonsLoadState != .failed {
+                lastPlayTargetRevision = targetRevision
             }
         } catch let err {
             guard !Task.isCancelled, loadGeneration == detailLoadGeneration else { return }
@@ -1148,6 +1166,7 @@ class ItemDetailViewModel {
         seasonsLoadGeneration += 1
         let generation = seasonsLoadGeneration
         let previousLoadState = seasonsLoadState
+        let startingChoice = seasonChoiceGeneration
         seasonsLoadState = .loading
         if autoSelectInitial { episodesLoadFailed = false }
         let selectionGeneration = episodeLoadGeneration
@@ -1210,7 +1229,9 @@ class ItemDetailViewModel {
                 isLoadingEpisodes = false
                 episodesLoadFailed = false
             }
+            retryAutomaticSeason = false
             if autoSelectInitial, selectionGeneration == episodeLoadGeneration,
+               startingChoice == seasonChoiceGeneration,
                let target = preferredInitialSeason(seasons: seasons) {
                 openingSeasonNumber = target.seasonNumber
                 #if !os(tvOS)
@@ -1242,6 +1263,7 @@ class ItemDetailViewModel {
             }
         } catch {
             guard !Task.isCancelled, generation == seasonsLoadGeneration else { return }
+            retryAutomaticSeason = autoSelectInitial && startingChoice == seasonChoiceGeneration
             seasonsLoadState = .failed
         }
     }
@@ -1359,6 +1381,7 @@ class ItemDetailViewModel {
         if !forceRefresh {
             initialResumeSeasonNumber = nil
             seasonChoiceGeneration += 1
+            retryAutomaticSeason = false
         }
         if EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: season) {
             showUnavailableSeason(season)
@@ -2100,9 +2123,13 @@ class ItemDetailViewModel {
         #endif
         // This write changes the server's Play choice. The fresh season list
         // supplies the replacement target for the season being browsed.
-        _ = beginDetailWrite()
+        watchedTargetGeneration += 1
         detail?.playContentId = nil
         detail?.playSeasonNumber = nil
+        // A failed reread must not restore the old target from the picker.
+        for index in seasons.indices where seasons[index].playContentId != nil {
+            seasons[index].playContentId = nil
+        }
         selectedSeason?.playContentId = nil
 
         // A cached offscreen page must not resurrect its old checkmarks when

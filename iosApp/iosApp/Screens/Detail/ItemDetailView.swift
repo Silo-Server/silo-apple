@@ -778,7 +778,7 @@ private struct ItemDetailPhoneContent: View {
         .task(id: contentId) { await DownloadManager.shared.ensureCapability() }
         #endif
         .task(id: viewModel.playTargetRevision) {
-            let targetChanged = viewModel.consumePlayTargetChange()
+            let targetChanged = viewModel.needsPlayTargetRefresh
             // Returning from the player restarts this task. Keep the episode
             // and season the page was showing instead of the entry context.
             let isReturning = hasStartedDetailLoad
@@ -1208,6 +1208,7 @@ private struct ItemDetailPhoneContent: View {
                     // the time it reports a centered card. Publishing this
                     // without a second animation prevents the whole vertical
                     // detail stack from participating in the selection change.
+                    viewModel.noteEpisodeSelection()
                     selectedSeriesEpisodeId = id
                 },
                 onSelectNextUpVersion: { selectNextUpVersion($0) },

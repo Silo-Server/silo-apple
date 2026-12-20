@@ -375,8 +375,11 @@ final class SessionConfiguration {
 
     /// A rewatch edit affects series targets and Next Up, not every saved
     /// browse page. Memory pressure and account changes never advance this revision.
-    func rewatchChanged(_ enabled: Bool?) {
+    func rewatchChanged(_ enabled: Bool?, since writeStarted: UInt64? = nil) {
         rewatchRead &+= 1
+        // Skip a matching echo only if it already refreshed this write.
+        // A previously observed value alone says nothing about cached pages.
+        if let writeStarted, writeStarted != playTargetRevision, let enabled, enabled == rewatchEnabled { return }
         rewatchEnabled = enabled
         ResponseCache.shared.removeAll(withPrefix: "item:")
         #if os(tvOS)

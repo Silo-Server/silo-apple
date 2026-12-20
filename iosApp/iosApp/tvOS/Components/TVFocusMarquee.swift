@@ -1200,8 +1200,15 @@ final class TVFocusMarqueeModel {
         }
 
         let seasons = seasonsResponse.seasons.sortedForDisplay()
-        let cachedDetail: ItemDetail? = ResponseCache.shared.get(CacheKey.itemDetail(seriesId, libraryId: libraryId))
-        guard let targetSeason = seasons.initialSeason(requested: seasonNumber, detail: cachedDetail) else { return }
+        let key = CacheKey.itemDetail(seriesId, libraryId: libraryId)
+        var detail: ItemDetail? = ResponseCache.shared.get(key)
+        // Seasons can arrive before the card or parent detail. Join that
+        // request instead of warming the fallback page for a completed show.
+        if seasonNumber == nil, detail == nil {
+            detail = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId, libraryId: libraryId)
+        }
+        guard !Task.isCancelled, !ResponseCache.shared.wasInvalidated(key, after: token),
+              let targetSeason = seasons.initialSeason(requested: seasonNumber, detail: detail) else { return }
 
         let episodesKey = CacheKey.itemEpisodes(
             seriesId: seriesId,

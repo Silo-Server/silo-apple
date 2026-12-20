@@ -149,7 +149,7 @@ struct TVItemDetailView: View {
             }
         }
         .task(id: viewModel.playTargetRevision) {
-            let targetChanged = viewModel.consumePlayTargetChange()
+            let targetChanged = viewModel.needsPlayTargetRefresh
             // Returning from the player restarts this task. Keep the episode
             // the page was showing instead of falling back to a stale guess.
             let isReturning = hasStartedDetailLoad
@@ -340,6 +340,7 @@ struct TVItemDetailView: View {
                 },
                 onActivateEpisode: { id in
                     if let id {
+                        viewModel.noteEpisodeSelection()
                         viewModel.activateLoadedSeriesEpisode(id)
                     }
                     activeSeriesEpisodeContentId = id

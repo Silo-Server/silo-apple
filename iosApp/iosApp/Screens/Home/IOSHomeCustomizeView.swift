@@ -86,9 +86,13 @@ struct IOSHomeCustomizeView: View {
             IOSHomeOptionsSheet(editor: editor, preferences: preferences)
                 #if os(iOS)
                 .statusColumnSheetWidth()
-                #endif
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                #elseif os(macOS)
+                // A List has no intrinsic height. Without a minimum, the sheet
+                // sizes itself to just the navigation title and Done button.
+                .frame(minWidth: 560, minHeight: editor.scope == .home ? 470 : 240)
+                #endif
         }
     }
 
