@@ -25,6 +25,23 @@ and you can edit it in App Store Connect.
 CI does not run SiloTests or SiloTVTests, and a release does not wait for them.
 Run the tests locally before you start a release.
 
+### Sync v2 compatibility and rollback
+
+Keep installations with a populated v1 Sync vault on a compatible build until
+they have a migration path. The v2 app preserves those vaults but cannot use
+their accounts for Sync or renew sessions with their keys.
+
+After a v2 write, use a build that understands the v2 vault and record format
+to recover. The previous app cannot resume a pending rekey. Pause distribution
+of the affected build, preserve the vault and Keychain, and ship a compatible
+fix. Let Sync read the current record and reconcile pending registration,
+rotation and cleanup work. Check that the device remains enrolled and that
+Settings shows no transfer warning before relying on a device backup.
+Never clear a pending operation by editing the vault or restoring an older
+record over newer removals.
+
+### Published builds
+
 The prerelease and its source archive are published before any binary, because
 the app links that archive (see `THIRD_PARTY_NOTICES.md`). Never delete a
 prerelease whose build shipped.
