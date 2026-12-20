@@ -20,6 +20,10 @@ final class WatchHistoryImportTests: XCTestCase {
         var connected = false
         var authMethod = "device_code"
         var startError: Error?
+        var credentialsConfigured = true
+        /// The settings' switches; all off until enabled.
+        var importsOn = false
+        var settingsTag: String? = "\"tag-1\""
         var events: [String] = []
         var requests: [HistoryImportRunRequest] = []
 
@@ -52,13 +56,19 @@ final class WatchHistoryImportTests: XCTestCase {
             return Self.run(status: "queued", terminal: false)
         }
         func run(id: String) async throws -> HistoryImportRun { Self.run(status: "completed", terminal: true) }
-        func connection(_ provider: String) async throws -> (connection: WatchProviderConnection, etag: String?) {
+        func connection(_ provider: String) async throws -> WatchProviderConnection {
             events.append("connection:\(provider)")
-            return (WatchProviderConnection(authMethod: authMethod, connected: connected, displayName: "Trakt",
-                                            providerUsername: nil, importWatchedEnabled: false,
-                                            importProgressEnabled: false, importFavoritesEnabled: false,
-                                            importWatchlistEnabled: false, importRatingsEnabled: false,
-                                            capabilities: Self.caps), "\"tag-1\"")
+            return WatchProviderConnection(authMethod: authMethod, connected: connected, displayName: "Trakt",
+                                           providerUsername: nil, importWatchedEnabled: importsOn,
+                                           importProgressEnabled: importsOn, importFavoritesEnabled: false,
+                                           importWatchlistEnabled: importsOn, importRatingsEnabled: false,
+                                           capabilities: Self.caps, credentialsConfigured: credentialsConfigured)
+        }
+        func settings(_ provider: String) async throws -> (settings: WatchProviderSettings, etag: String?) {
+            events.append("settings:\(provider)")
+            return (WatchProviderSettings(importWatchedEnabled: importsOn, importProgressEnabled: importsOn,
+                                          importFavoritesEnabled: false, importWatchlistEnabled: importsOn,
+                                          importRatingsEnabled: false), settingsTag)
         }
         func deviceCode(_ provider: String) async throws -> WatchProviderDeviceAuth {
             events.append("device-code:\(provider)")
@@ -68,15 +78,16 @@ final class WatchHistoryImportTests: XCTestCase {
         func poll(_ provider: String, authSessionId: String) async throws -> WatchProviderConnection {
             events.append("poll:\(authSessionId)")
             connected = true
-            return try await connection(provider).connection
+            return try await connection(provider)
         }
         func apiKey(_ provider: String, key: String) async throws -> WatchProviderConnection {
             events.append("api-key:\(key)")
             connected = true
-            return try await connection(provider).connection
+            return try await connection(provider)
         }
         func enableImports(_ provider: String, capabilities: WatchProviderSummary.Capabilities, etag: String) async throws {
             events.append("enable:\(provider):\(etag)")
+            importsOn = true
         }
         func sync(_ provider: String) async throws -> WatchProviderSyncRun {
             events.append("sync:\(provider)")
@@ -268,12 +279,64 @@ final class WatchHistoryImportTests: XCTestCase {
         XCTAssertTrue(server.events.contains("api-key:key-1"))
         guard case .serviceSyncing = model.flow else { return XCTFail("expected syncing") }
 
-        // Already connected: straight to imports and a sync.
+        // Already connected with its imports on: nothing to change, just a sync.
         let again = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
         await again.load()
         server.events.removeAll()
         await again.choose(.watchService(key: "trakt", name: "Trakt"))
-        XCTAssertEqual(server.events.prefix(3), ["connection:trakt", "connection:trakt", "enable:trakt:\"tag-1\""])
+        XCTAssertEqual(Array(server.events.prefix(5)), ["connection:trakt", "connection:trakt", "settings:trakt",
+                                                         "task:watch_history:answered", "sync:trakt"])
+        XCTAssertFalse(server.events.contains { $0.hasPrefix("enable:") })
+    }
+
+    /// The switch is sent under the settings' tag, not the connection's.
+    func testAConnectedServiceWithImportsOffIsTurnedOnUnderTheSettingsTag() async {
+        let server = Server()
+        server.providerList = [provider("trakt")]
+        server.connected = true
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await model.load()
+        await model.choose(.watchService(key: "trakt", name: "Trakt"))
+        XCTAssertTrue(server.events.contains("enable:trakt:\"tag-1\""))
+        XCTAssertTrue(model.started)
+        // Without a tag the change can't be sent, so nothing is claimed.
+        let tagless = Server()
+        tagless.providerList = [provider("trakt")]
+        tagless.connected = true
+        tagless.settingsTag = nil
+        let other = WatchHistoryImportModel(api: tagless, interval: .milliseconds(1))
+        await other.load()
+        await other.choose(.watchService(key: "trakt", name: "Trakt"))
+        XCTAssertFalse(other.started)
+        XCTAssertNotNil(other.errorText)
+        XCTAssertFalse(tagless.events.contains("task:watch_history:answered"))
+    }
+
+    /// A device-code service the administrator hasn't set up isn't offered.
+    func testAServiceWithoutAdminCredentialsIsLeftOut() async {
+        let server = Server()
+        server.providerList = [provider("trakt")]
+        server.credentialsConfigured = false
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await model.load()
+        XCTAssertFalse(model.options.contains(.watchService(key: "trakt", name: "Trakt")))
+    }
+
+    /// Polling stops when the screen goes away and doesn't restart from a
+    /// request that answers afterwards.
+    func testNoPollingAfterTheScreenWentAway() async throws {
+        let server = Server()
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(5))
+        await model.load()
+        await model.choose(.ownPlex)
+        model.stop()
+        let checks = server.events.filter { $0 == "plex:check" }.count
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(server.events.filter { $0 == "plex:check" }.count, checks)
+        model.resume()
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertGreaterThan(server.events.filter { $0 == "plex:check" }.count, checks)
+        model.stop()
     }
 
     func testAServiceNeedingSettingsPointsToTheWeb() async {

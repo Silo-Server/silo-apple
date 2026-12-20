@@ -154,11 +154,24 @@ struct WatchProviderConnection: Decodable, Equatable {
     let importWatchlistEnabled: Bool
     let importRatingsEnabled: Bool
     let capabilities: WatchProviderSummary.Capabilities
+    /// The administrator set the service up; a device-code service without
+    /// it can't connect.
+    let credentialsConfigured: Bool?
 
     var importsAnything: Bool {
         importWatchedEnabled || importProgressEnabled || importFavoritesEnabled
             || importWatchlistEnabled || importRatingsEnabled
     }
+}
+
+/// `GET /watch-providers/{p}/connection/settings`: the switches, under the
+/// entity tag the PATCH needs.
+struct WatchProviderSettings: Decodable, Equatable {
+    let importWatchedEnabled: Bool
+    let importProgressEnabled: Bool
+    let importFavoritesEnabled: Bool
+    let importWatchlistEnabled: Bool
+    let importRatingsEnabled: Bool
 }
 
 struct WatchProviderDeviceAuth: Decodable, Equatable {
@@ -208,10 +221,14 @@ extension APIv2Client {
         return page.items
     }
 
-    /// The connection and its entity tag, which the import switch needs.
-    func watchProviderConnection(_ provider: String, auth: CapturedOrdinaryRequestAuth) async throws
-        -> (connection: WatchProviderConnection, etag: String?) {
-        try await historyGet("/api/v2/watch-providers/\(try catalogPathSegment(provider))/connection", auth: auth)
+    func watchProviderConnection(_ provider: String, auth: CapturedOrdinaryRequestAuth) async throws -> WatchProviderConnection {
+        try await historyGet("/api/v2/watch-providers/\(try catalogPathSegment(provider))/connection", auth: auth).0
+    }
+
+    /// The import switches and the entity tag a change to them needs.
+    func watchProviderSettings(_ provider: String, auth: CapturedOrdinaryRequestAuth) async throws
+        -> (settings: WatchProviderSettings, etag: String?) {
+        try await historyGet("/api/v2/watch-providers/\(try catalogPathSegment(provider))/connection/settings", auth: auth)
     }
 
     func watchProviderSyncRuns(_ provider: String, auth: CapturedOrdinaryRequestAuth) async throws -> [WatchProviderSyncRun] {
@@ -264,7 +281,7 @@ extension APIv2Client {
                                      body: Body(apiKey: apiKey), auth: auth)
     }
 
-    /// Turns on every import the service can do, under the connection's tag.
+    /// Turns on every import the service can do, under the settings' tag.
     func enableWatchProviderImports(_ provider: String, capabilities: WatchProviderSummary.Capabilities, etag: String,
                                     auth: CapturedOrdinaryRequestAuth) async throws {
         struct Body: Encodable {

@@ -13,7 +13,8 @@ protocol WatchHistoryAPI: Sendable {
     func embyConnect(username: String, password: String) async throws -> HistoryImportEmbyConnect
     func start(_ request: HistoryImportRunRequest) async throws -> HistoryImportRun
     func run(id: String) async throws -> HistoryImportRun
-    func connection(_ provider: String) async throws -> (connection: WatchProviderConnection, etag: String?)
+    func connection(_ provider: String) async throws -> WatchProviderConnection
+    func settings(_ provider: String) async throws -> (settings: WatchProviderSettings, etag: String?)
     func deviceCode(_ provider: String) async throws -> WatchProviderDeviceAuth
     func poll(_ provider: String, authSessionId: String) async throws -> WatchProviderConnection
     func apiKey(_ provider: String, key: String) async throws -> WatchProviderConnection
@@ -55,8 +56,11 @@ struct LiveWatchHistoryAPI: WatchHistoryAPI {
         return try await client.startHistoryImport(request, auth: owner)
     }
     func run(id: String) async throws -> HistoryImportRun { try await client.historyImportRun(id: id, auth: owner) }
-    func connection(_ provider: String) async throws -> (connection: WatchProviderConnection, etag: String?) {
+    func connection(_ provider: String) async throws -> WatchProviderConnection {
         try await client.watchProviderConnection(provider, auth: owner)
+    }
+    func settings(_ provider: String) async throws -> (settings: WatchProviderSettings, etag: String?) {
+        try await client.watchProviderSettings(provider, auth: owner)
     }
     func deviceCode(_ provider: String) async throws -> WatchProviderDeviceAuth {
         try await client.watchProviderDeviceCode(provider, auth: owner)
@@ -109,7 +113,8 @@ enum WatchHistoryOption: Hashable, Identifiable {
     /// A Plex source without an admin token needs the person's own Plex
     /// token, which this app doesn't collect; it is left out.
     static func offered(capability: HistoryImportCapability, policy: HistoryImportPolicy,
-                        sources: [HistoryImportSource], providers: [WatchProviderSummary]) -> [Self] {
+                        sources: [HistoryImportSource], providers: [WatchProviderSummary],
+                        unusable: Set<String> = []) -> [Self] {
         guard capability.isAvailable, policy.personalImports != "off", policy.childProfile != true else { return [] }
         var options: [Self] = []
         if policy.adminSourcesAllowed {
@@ -126,7 +131,8 @@ enum WatchHistoryOption: Hashable, Identifiable {
         }
         let installed = Dictionary(providers.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         for provider in policy.watchProviders where provider.allowed {
-            guard let summary = installed[provider.key], summary.capabilities.importsAnything else { continue }
+            guard let summary = installed[provider.key], summary.capabilities.importsAnything,
+                  !unusable.contains(provider.key) else { continue }
             options.append(.watchService(key: provider.key, name: provider.displayName))
         }
         return options
@@ -187,6 +193,9 @@ final class WatchHistoryImportModel {
     private var providers: [String: WatchProviderSummary] = [:]
     private var taskRecorded = false
     private var pollTask: Task<Void, Never>?
+    /// The screen is showing; polls start only then (a request that answers
+    /// after the screen went away doesn't start one).
+    private var isActive = true
     /// Seconds between progress reads.
     private let interval: Duration
 
@@ -217,8 +226,17 @@ final class WatchHistoryImportModel {
             let installed: [WatchProviderSummary] = policy.watchProviders.contains(where: \.allowed)
                 ? try await api.providers() : []
             providers = Dictionary(installed.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+            // A device-code service the administrator hasn't set up can't
+            // connect, as the web's Connect button is off for it.
+            var unusable = Set<String>()
+            for provider in policy.watchProviders where provider.allowed && providers[provider.key] != nil {
+                if let connection = try? await api.connection(provider.key), !connection.connected,
+                   connection.authMethod == "device_code", connection.credentialsConfigured == false {
+                    unusable.insert(provider.key)
+                }
+            }
             options = WatchHistoryOption.offered(capability: capability, policy: policy,
-                                                 sources: sources, providers: installed)
+                                                 sources: sources, providers: installed, unusable: unusable)
             loadState = options.isEmpty ? .unavailable : .ready
         } catch {
             Self.logger.error("Watch history load failed: \(String(describing: error), privacy: .public)")
@@ -312,6 +330,7 @@ final class WatchHistoryImportModel {
     }
 
     private func pollPlex(sessionId: String) {
+        guard isActive else { return }
         pollTask?.cancel()
         pollTask = Task { [weak self, interval] in
             while !Task.isCancelled {
@@ -322,6 +341,9 @@ final class WatchHistoryImportModel {
                     guard status.authenticated else { continue }
                     self.flow = .choosePlexServer(sessionId: sessionId, servers: status.servers)
                     return
+                } catch where Self.isTransient(error) {
+                    // plex.tv unreachable for a moment: the PIN still counts.
+                    continue
                 } catch {
                     // A PIN that expired or was used (400) ends the sign-in.
                     self.show(error)
@@ -361,14 +383,24 @@ final class WatchHistoryImportModel {
     }
 
     private func followRun(id: String) {
+        guard isActive else { return }
         pollTask?.cancel()
         pollTask = Task { [weak self, interval] in
+            var failures = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
                 guard let self, let api = self.api, case .importing = self.flow else { return }
-                guard let run = try? await api.run(id: id) else { continue }
-                self.flow = .importing(run)
-                if run.terminal { return }
+                do {
+                    let run = try await api.run(id: id)
+                    failures = 0
+                    self.flow = .importing(run)
+                    if run.terminal { return }
+                } catch {
+                    // The run keeps going on the server; stop reading after a
+                    // run of failures or once the profile changed.
+                    failures += 1
+                    if failures >= 5 || !Self.isTransient(error) { return }
+                }
             }
         }
     }
@@ -381,7 +413,7 @@ final class WatchHistoryImportModel {
             return
         }
         await work {
-            let (connection, _) = try await $0.connection(key)
+            let connection = try await $0.connection(key)
             if connection.connected {
                 try await turnOnImports(key: key, name: name)
             } else if connection.authMethod == "api_key" {
@@ -395,19 +427,32 @@ final class WatchHistoryImportModel {
     }
 
     private func pollDevice(key: String, name: String, auth: WatchProviderDeviceAuth) {
+        guard isActive else { return }
         pollTask?.cancel()
-        let wait = Duration.seconds(max(auth.intervalSeconds, 1))
-        pollTask = Task { [weak self, interval] in
+        // The provider's interval, never faster than the screen's own.
+        var wait = max(Duration.seconds(max(auth.intervalSeconds, 1)), interval)
+        pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: min(wait, interval * 5))
+                try? await Task.sleep(for: wait)
                 guard let self, let api = self.api, case .deviceCode = self.flow else { return }
                 do {
                     let connection = try await api.poll(key, authSessionId: auth.id)
                     guard connection.connected else { continue }
                     await self.work { _ in try await self.turnOnImports(key: key, name: name) }
+                    if case .deviceCode = self.flow {
+                        // Connected, but the imports couldn't be turned on:
+                        // back to the list, with the error showing.
+                        self.flow = .choosing
+                    }
                     return
                 } catch let APIv2Error.problem(problem) where problem.status == 409 {
                     // Not approved yet (`conflict`); a decline is `not_permitted`.
+                    continue
+                } catch let APIv2Error.problem(problem) where problem.status == 429 {
+                    // `slow_down`: back off.
+                    wait = wait * 2
+                    continue
+                } catch where Self.isTransient(error) {
                     continue
                 } catch {
                     self.show(error)
@@ -430,9 +475,24 @@ final class WatchHistoryImportModel {
     /// Every import the service can do, then a sync.
     private func turnOnImports(key: String, name: String) async throws {
         guard let api else { return }
-        let (connection, etag) = try await api.connection(key)
-        if let etag {
-            try await api.enableImports(key, capabilities: connection.capabilities, etag: etag)
+        let connection = try await api.connection(key)
+        let wanted = connection.capabilities
+        for attempt in 0..<2 {
+            let (settings, etag) = try await api.settings(key)
+            let allOn = (!wanted.importWatched || settings.importWatchedEnabled)
+                && (!wanted.importProgress || settings.importProgressEnabled)
+                && (!wanted.importFavorites || settings.importFavoritesEnabled)
+                && (!wanted.importWatchlist || settings.importWatchlistEnabled)
+                && (!wanted.importRatings || settings.importRatingsEnabled)
+            if allOn { break }
+            guard let etag else { throw APIv2Error.incompleteCatalogRead }
+            do {
+                try await api.enableImports(key, capabilities: wanted, etag: etag)
+                break
+            } catch let APIv2Error.problem(problem) where problem.status == 412 && attempt == 0 {
+                // Changed meanwhile: read the switches again once.
+                continue
+            }
         }
         started = true
         await answered(api)
@@ -442,6 +502,7 @@ final class WatchHistoryImportModel {
     }
 
     private func followSync(key: String, name: String) {
+        guard isActive else { return }
         pollTask?.cancel()
         pollTask = Task { [weak self, interval] in
             for _ in 0..<60 where !Task.isCancelled {
@@ -490,8 +551,29 @@ final class WatchHistoryImportModel {
     }
 
     func stop() {
+        isActive = false
         pollTask?.cancel()
         pollTask = nil
+    }
+
+    /// The screen showed again: polls resume where the flow stands.
+    func resume() {
+        isActive = true
+        switch flow {
+        case .plexSignIn(let pin): pollPlex(sessionId: pin.sessionId)
+        case .deviceCode(let key, let name, let auth): pollDevice(key: key, name: name, auth: auth)
+        case .importing(let run) where !run.terminal: followRun(id: run.id)
+        default: break
+        }
+    }
+
+    /// Worth trying again: no answer, or the server or a provider briefly
+    /// unavailable.
+    nonisolated static func isTransient(_ error: Error) -> Bool {
+        if error is URLError { return true }
+        if case APIv2Error.problem(let problem) = error { return problem.status == 503 || problem.status == 429 }
+        if case APIv2Error.httpStatus(let status) = error { return status == 503 || status == 429 }
+        return false
     }
 }
 
