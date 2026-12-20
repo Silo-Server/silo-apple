@@ -124,8 +124,8 @@ final class WatchHistoryImportTests: XCTestCase {
         await model.load()
         XCTAssertEqual(model.loadState, .ready)
         XCTAssertEqual(model.options.map(\.id), [
-            "source:p1", "source:e1", "plex", "emby-connect", "emby", "jellyfin", "service:trakt",
-        ], "a Plex source without an admin token and a blocked service are left out")
+            "source:p1", "source:p2", "source:e1", "plex", "emby-connect", "emby", "jellyfin", "service:trakt",
+        ], "a blocked service is left out")
     }
 
     func testAdminSourcesOnlyHidesTheOwnServers() async {
@@ -348,4 +348,47 @@ final class WatchHistoryImportTests: XCTestCase {
         XCTAssertEqual(model.flow, .needsWeb(name: "Trakt"))
         XCTAssertFalse(server.events.contains("device-code:trakt"))
     }
+
+    /// An administrator's Plex source without an admin token imports with
+    /// the person's own Plex sign-in, and no server choice.
+    func testATokenlessPlexSourceImportsWithThePersonsSignIn() async throws {
+        let server = Server()
+        server.sourceList = [source("p2", "plex", token: false)]
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(5))
+        await model.load()
+        await model.choose(model.options[0])
+        guard case .plexSignIn = model.flow else { return XCTFail("expected the Plex sign-in") }
+        server.plexAuthenticated = true
+        for _ in 0..<100 {
+            if case .importing = model.flow { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard case .importing = model.flow else { return XCTFail("expected the run") }
+        let request = server.requests.first
+        XCTAssertEqual(request?.sourceId, "p2")
+        XCTAssertEqual(request?.plexSessionId, "pin-1")
+        XCTAssertNil(request?.plexServerId)
+        XCTAssertTrue(model.started)
+    }
+
+    /// A refusal for that source (the account can't see its server) lands
+    /// back on the list with the server's words.
+    func testATokenlessPlexRefusalReturnsToTheList() async throws {
+        let server = Server()
+        server.sourceList = [source("p2", "plex", token: false)]
+        let json = #"{"type":"https://siloserver.org/docs/api/v2/problems/validation_failed","title":"x","status":422,"detail":"This Plex account can't see that server."}"#
+        server.startError = APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(json.utf8)))
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(5))
+        await model.load()
+        await model.choose(model.options[0])
+        server.plexAuthenticated = true
+        for _ in 0..<100 {
+            if model.errorText != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.flow, .choosing)
+        XCTAssertEqual(model.errorText, "This Plex account can't see that server.")
+        XCTAssertFalse(model.started)
+    }
+
 }

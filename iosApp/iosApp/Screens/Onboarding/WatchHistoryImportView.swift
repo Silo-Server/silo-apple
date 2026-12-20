@@ -221,7 +221,9 @@ struct WatchHistoryImportView: View {
 
     private func plexSignIn(_ pin: HistoryImportPlexPin) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(.historyImportPlexAccount).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text(model.plexSourceName.map { .verbatim($0) } ?? .historyImportPlexAccount)
+                .font(.title2.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
             Text(.historyImportPlexContinue).font(.callout).foregroundStyle(.secondary)
             if let url = model.plexAuthURL {
                 Button { openURL(url) } label: { Text(.historyImportSignInWithPlex) }
