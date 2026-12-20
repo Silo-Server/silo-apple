@@ -82,7 +82,14 @@ struct SyncRelayOpenDelay {
     private var deadlines = [String: ContinuousClock.Instant]()
 
     func waiting(_ base: String, now: ContinuousClock.Instant = .now) -> Bool {
-        deadlines[base].map { $0 > now } ?? false
+        remaining(base, now: now) != nil
+    }
+
+    /// The whole seconds left before a new open on `base`, rounded up.
+    func remaining(_ base: String, now: ContinuousClock.Instant = .now) -> Int? {
+        guard let deadline = deadlines[base], deadline > now else { return nil }
+        let left = now.duration(to: deadline).components
+        return Int(left.seconds) + (left.attoseconds > 0 ? 1 : 0)
     }
 
     mutating func refused(_ base: String, limit: SyncRelayLimit, now: ContinuousClock.Instant = .now) {
@@ -153,13 +160,13 @@ final class SyncRelay {
     func start(directly: Bool = true) async throws -> String {
         let fields = ["receiver": token("r").syncHash.syncEncoded, "sender": token("s").syncHash.syncEncoded]
         let open = Task { [transport, id] in
-            guard !Self.openDelay.waiting(transport.origin) else { throw SyncFailure.server(429) }
+            if let wait = Self.openDelay.remaining(transport.origin) { throw Self.refused(for: wait) }
             do {
                 let response = try await transport.request("POST", "/v1/open", headers: ["Pair-Session": id.syncEncoded], body: fields)
                 return try response.syncNumber("expires_in")
             } catch let limit as SyncRelayLimit {
                 Self.openDelay.refused(transport.origin, limit: limit)
-                throw SyncFailure.server(429)
+                throw Self.refused(for: Self.openDelay.remaining(transport.origin) ?? limit.seconds)
             }
         }
         opening = open
@@ -172,6 +179,11 @@ final class SyncRelay {
         }
         try Task.checkCancellation()
         return Self.prefix + id.syncEncoded + "." + key.syncEncoded + "." + (endpoint ?? "")
+    }
+
+    /// Shows when the relay accepts another code, like other rate limits.
+    private static func refused(for seconds: Int) -> SyncFailure {
+        .rateLimited(until: Date(timeIntervalSinceNow: TimeInterval(seconds)))
     }
 
     static func selection(_ frame: Data, codec: SyncFrame, route: String) throws -> Data {
@@ -210,8 +222,6 @@ final class SyncRelay {
                         let frame = try await relayFrame()
                         if commit(frame, socket: nil) { return }
                         delay = 1
-                    } catch let limit as SyncRelayLimit {
-                        try await Task.sleep(for: .seconds(limit.seconds))
                     } catch where Self.retryReceive(error) {
                         try await Task.sleep(for: .seconds(delay))
                         delay = min(8, delay * 2)
@@ -293,7 +303,13 @@ final class SyncRelay {
             if buffer.isEmpty {
                 var request = headers
                 request["Pair-After"] = String(after)
-                let response = try await receive(transport, request)
+                let response: SyncJSON
+                do { response = try await receive(transport, request) }
+                catch let limit as SyncRelayLimit {
+                    // A throttled poll keeps its position, before and after selection.
+                    try await Task.sleep(for: .seconds(limit.seconds))
+                    continue
+                }
                 if let remaining = try? response.syncNumber("expires_in") { expire(after: remaining) }
                 buffer = try response.syncObjects("frames")
                 if buffer.isEmpty { continue }

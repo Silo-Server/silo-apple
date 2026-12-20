@@ -13,6 +13,9 @@ final class SyncLANTests: XCTestCase {
         XCTAssertTrue(wait.waiting(origin, now: now.advanced(by: .milliseconds(6_999))))
         XCTAssertFalse(wait.waiting("https://other.example", now: now))
         XCTAssertFalse(wait.waiting(origin, now: now.advanced(by: .seconds(7))))
+        XCTAssertEqual(wait.remaining(origin, now: now), 7)
+        XCTAssertEqual(wait.remaining(origin, now: now.advanced(by: .milliseconds(5_500))), 2)
+        XCTAssertNil(wait.remaining(origin, now: now.advanced(by: .seconds(7))))
         XCTAssertEqual(SyncRelayLimit(retryAfter: "1e6").seconds, 60)
         XCTAssertEqual(SyncRelayLimit(retryAfter: nil).seconds, 60)
         XCTAssertEqual(SyncRelayLimit(retryAfter: "0").seconds, 1)
@@ -154,6 +157,25 @@ extension SyncLANTests {
             XCTFail("Closed relay accepted selection")
         } catch SyncFailure.server(410) {}
         XCTAssertEqual(reads, 1)
+    }
+
+    @MainActor func testThrottledRelayReadWaitsForRetryAfterAtSameCursor() async throws {
+        var cursors = [String]()
+        var response: SyncJSON = [:]
+        let receiver = try SyncRelay { _, headers in
+            cursors.append(headers["Pair-After"] ?? "")
+            if cursors.count == 1 { throw SyncRelayLimit(retryAfter: "1") }
+            return response
+        }
+        let nonce = try Data.syncRandom(16)
+        let frame = SyncFrame(key: receiver.key, salt: receiver.id, label: "s2r")
+        let fields: SyncJSON = ["v": 2, "type": "select", "route": "relay", "ack": 0, "nonce": nonce.syncEncoded, "version": 2]
+        response = ["frames": [["position": 1, "frame": try frame.seal(fields, number: 1).syncEncoded] as SyncJSON]]
+        let started = ContinuousClock.now
+        let selected = try await receiver.acceptSelection()
+        XCTAssertEqual(selected, nonce)
+        XCTAssertEqual(cursors, ["0", "0"])
+        XCTAssertGreaterThanOrEqual(started.duration(to: .now), .milliseconds(950))
     }
 
     @MainActor func testLostHelloAfterLANSelectionRequiresNewCode() async throws {
