@@ -1654,10 +1654,9 @@ struct TVMainTabView: View {
     ///
     /// Video playback closes the way Menu closes it. A player started from a
     /// detail page is a route and leaves with the pop; one started from a
-    /// card is a cover and is dismissed here. An audiobook's full player
-    /// steps aside while the audiobook keeps playing in the mini player. An
-    /// open sign-out confirmation is cancelled; Search takes focus instead of
-    /// the profile button.
+    /// card is a cover and is dismissed here. An audiobook stops, as Back
+    /// stops it. An open sign-out confirmation is cancelled; Search takes
+    /// focus instead of the profile button.
     ///
     /// A Siri press on this TV's remote means someone here is taking over, so
     /// an idle phone remote-control session ends the way the standby screen's
@@ -1671,7 +1670,7 @@ struct TVMainTabView: View {
         }
         router.presentedPlayer = nil
         if audioStore.isShowingFullPlayer {
-            audioStore.dismissFullPlayer()
+            Task { await audioStore.close() }
         }
         router.pendingRemoval = nil
         closePanelForContentHandoff()
