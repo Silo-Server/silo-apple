@@ -24,6 +24,9 @@ struct CatalogGrid: View {
     var tracksScrollPosition = false
     /// Told how many columns the grid lays out.
     var onColumnCount: (Int) -> Void = { _ in }
+    /// The shape of the first-load placeholders: square where the titles
+    /// will be audiobooks.
+    var placeholderAspect: MediaCardAspect = .poster
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var gridWidth: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -59,7 +62,7 @@ struct CatalogGrid: View {
             if items.isEmpty && isLoading {
                 // First page still loading: the grid's own shape, unfilled.
                 ForEach(0..<(laidOutColumns * 4), id: \.self) { _ in
-                    PosterSkeletonCard()
+                    PosterSkeletonCard(aspect: placeholderAspect)
                 }
             }
             ForEach(IndexedItems(items: items)) { entry in

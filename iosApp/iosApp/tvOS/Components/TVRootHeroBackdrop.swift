@@ -158,8 +158,8 @@ struct TVRootHeroBackdrop: View {
     /// A framed cover's height. It sits in the top-right corner between the
     /// top menu and the row band, so it never reaches the rows.
     private static let coverHeight: CGFloat = 380
-    private static let coverTopInset: CGFloat = 170
-    private static let coverTrailingInset: CGFloat = 150
+    static let coverTopInset: CGFloat = 170
+    static let coverTrailingInset: CGFloat = 150
     static let coverCornerRadius: CGFloat = 14
 
     /// Where a framed cover sits on a `canvas`-sized screen. The ambient wash
@@ -285,7 +285,7 @@ struct TVRootHeroBackdrop: View {
             .clipShape(RoundedRectangle(cornerRadius: Self.coverCornerRadius, style: .continuous))
     }
 
-    private static func coverSize(for aspect: MediaCardAspect) -> CGSize {
+    static func coverSize(for aspect: MediaCardAspect) -> CGSize {
         switch aspect {
         case .square: CGSize(width: coverHeight, height: coverHeight)
         case .poster: CGSize(width: coverHeight * 2 / 3, height: coverHeight)
