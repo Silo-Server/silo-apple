@@ -5,6 +5,7 @@ final class BookDetailPresentationTests: XCTestCase {
 
     // MARK: - Primary play decision
 
+    #if !os(tvOS)
     /// The book's live session wins over the page's stale payload: a playing
     /// book reopens its player, a paused one resumes, a finished one
     /// restarts. Another book's session leaves the page's own action.
@@ -31,6 +32,7 @@ final class BookDetailPresentationTests: XCTestCase {
         XCTAssertEqual(decision(active: "book-2", playing: true, fallback: .playAgain), .startPlayback(restart: true))
         XCTAssertEqual(decision(active: nil), .startPlayback(restart: false))
     }
+    #endif
 
     // MARK: - Hero metadata
 

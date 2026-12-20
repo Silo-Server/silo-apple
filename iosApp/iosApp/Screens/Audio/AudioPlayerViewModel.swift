@@ -135,6 +135,10 @@ final class AudioPlayerViewModel {
     /// True while an asynchronous `closePlayback()` teardown (final progress
     /// save and server session stop) is still running after `resetSessionState()`.
     var hasPendingClose: Bool { pendingCloseTask != nil }
+    /// Counts closes whose final position save has finished. A page showing
+    /// a book's progress reloads when this changes, so it never offers to
+    /// resume from where the book was before this listen.
+    private(set) var completedBookCloseCount = 0
     /// The request identity that owns the active playback session, if any.
     var activePlaybackAuth: CapturedOrdinaryRequestAuth? { playbackAuth }
     /// The download scope bound to the active playback session, if any.
@@ -669,6 +673,7 @@ final class AudioPlayerViewModel {
                     auth: auth,
                     label: "final audiobook sync" // i18n-ignore: log label
                 )
+                self.completedBookCloseCount &+= 1
             }
             if let closedSession, let closedAuthority {
                 await self.stopPlaybackSession(closedSession, authority: closedAuthority, reason: "audio player closed")

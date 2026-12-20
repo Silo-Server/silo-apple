@@ -214,6 +214,18 @@ struct TVAudiobookViewModel {
         case .play: .commonPlay
         }
     }
+
+    @MainActor
+    func performPrimary(_ store: AudioPlaybackStore, libraryId: Int? = nil) {
+        switch book.primaryAction {
+        case .resume(let position):
+            store.play(contentId: detail.contentId, restart: false, startPosition: position, libraryId: libraryId)
+        case .playAgain:
+            store.play(contentId: detail.contentId, restart: true, libraryId: libraryId)
+        case .play:
+            store.play(contentId: detail.contentId, restart: false, libraryId: libraryId)
+        }
+    }
 }
 
 private extension String {

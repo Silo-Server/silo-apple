@@ -55,6 +55,7 @@ struct TVItemDetailView: View {
     /// though it cannot install or launch the external YouTube app.
     @State private var allowRemoteTrailers = false
     @Environment(AppRouter.self) private var router
+    @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.scenePhase) private var scenePhase
     /// The trailer status and series errors are resolved from the models when
     /// read; reading the locale re-renders them after a language change.
@@ -186,6 +187,12 @@ struct TVItemDetailView: View {
             // While the page is hidden, its reappearing task applies the return.
             guard hasStartedDetailLoad, isPageVisible, let playback = takePlaybackReturn() else { return }
             Task { await applySeriesPlaybackReturn(playback) }
+        }
+        .onChange(of: audioStore.player.completedBookCloseCount) {
+            // Leaving the audiobook player stops the book. Its last position
+            // is saved after this page is back on screen, so reload it then.
+            guard hasStartedDetailLoad, viewModel.detail?.isAudiobook == true else { return }
+            Task { await viewModel.loadDetail(contentId: contentId) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .collectionItemsDidChange)) { _ in
             guard hasStartedDetailLoad else { return }

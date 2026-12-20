@@ -317,9 +317,16 @@ struct TVAudiobookDetailView: View {
         // pages: Play stays labeled and no pill scales, so moving along the
         // row never reflows it under the pill gaining focus.
         HStack(spacing: 18) {
-            TVAudiobookPrimaryButton(model: model, libraryId: libraryId)
-                .focused($focusedAction, equals: .primary)
-                .onAppear(perform: claimInitialActionFocus)
+            TVPrimaryPillButton(
+                icon: model.primaryIcon,
+                title: AppLanguage.string(model.primaryLabel, locale: locale),
+                progress: model.book.resumeFraction,
+                stabilizesFocusMotion: true
+            ) {
+                model.performPrimary(audioStore, libraryId: libraryId)
+            }
+            .focused($focusedAction, equals: .primary)
+            .onAppear(perform: claimInitialActionFocus)
 
             if model.showsChapters {
                 TVSecondaryPillButton(
@@ -438,67 +445,6 @@ struct TVAudiobookBackdrop: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-        }
-    }
-}
-
-/// The primary pill. While this book is the live session it follows the
-/// player, as the iPhone page does: Now Playing reopens the player, Resume
-/// continues a paused book, and Play Again restarts a finished one. Other
-/// books keep the page's own label. It reads the player itself, so playback
-/// ticks re-render only this pill.
-private struct TVAudiobookPrimaryButton: View {
-    let model: TVAudiobookViewModel
-    let libraryId: Int?
-
-    @Environment(AudioPlaybackStore.self) private var audioStore
-    @Environment(\.locale) private var locale
-
-    var body: some View {
-        let player = audioStore.player
-        let contentId = model.detail.contentId
-        let isLiveSession = player.context?.contentId == contentId
-        // Another book's playhead is not read, so its ticks leave this pill
-        // alone.
-        let decision = AudiobookPrimaryTapDecision.resolve(
-            contentId: contentId,
-            activeContentId: player.context?.contentId,
-            isActivePlaying: isLiveSession && player.isPlaying,
-            activeCurrentTime: isLiveSession ? player.currentTime : 0,
-            activeDuration: isLiveSession ? player.duration : 0,
-            fallbackAction: model.book.primaryAction
-        )
-        let icon: String
-        let title: LocalizedStringResource
-        switch decision {
-        case .showFullPlayer:
-            icon = "waveform"
-            title = .detailNowPlaying
-        case .resumeAndShowFullPlayer:
-            icon = "play.fill"
-            title = .detailResume
-        case .startPlayback where isLiveSession:
-            icon = "arrow.counterclockwise"
-            title = .detailPlayAgain
-        case .startPlayback:
-            icon = model.primaryIcon
-            title = model.primaryLabel
-        }
-        let progress = isLiveSession
-            ? (player.duration > 0 ? min(1, max(0, player.currentTime / player.duration)) : nil)
-            : model.book.resumeFraction
-        return TVPrimaryPillButton(
-            icon: icon,
-            title: AppLanguage.string(title, locale: locale),
-            progress: progress,
-            stabilizesFocusMotion: true
-        ) {
-            // A fresh start leaves the resume point to the player, which
-            // reads the server's (or a newer local one); the page's copy can
-            // be stale after listening elsewhere.
-            decision.perform(audioStore: audioStore) { restart, _ in
-                audioStore.play(contentId: contentId, restart: restart, libraryId: libraryId)
-            }
         }
     }
 }
