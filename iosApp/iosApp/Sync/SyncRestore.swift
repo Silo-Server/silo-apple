@@ -85,9 +85,17 @@ extension SyncStore {
                   }), let epoch = session.epoch, !request.previous.contains(epoch) else { continue }
             if state.sessionEpochs == nil { state.sessionEpochs = [:] }
             state.sessionEpochs?[account.id] = epoch
+            state.clearPendingApprovalKey(account.id)
             state.restoration?[account.id] = .init(join: account.join, status: .connected)
         }
         if changed { try save(state) }
+    }
+
+    private var hasRetryableRestoration: Bool {
+        restoringAccounts.contains { account in
+            let status = vault?.restoration?[account.id]?.status
+            return status == .pending || status == .approval || status == .offline
+        }
     }
 
     @discardableResult
@@ -97,14 +105,25 @@ extension SyncStore {
         do {
             try await newSession(synced: account)
             failure = nil
-        } catch is CancellationError { throw CancellationError() }
+        } catch is CancellationError {
+            discardApprovalSecret()
+            throw CancellationError()
+        }
         catch { failure = error as? SyncFailure ?? .unavailable }
         guard var state = vault, state.restoration?[account.id]?.join == account.join,
               accounts.contains(where: { $0.id == account.id && $0.join == account.join })
         else { return .changed }
         let status = failure.map(SyncRestoreResult.status(for:)) ?? .connected
+        if status == .offline, state.pendingApprovalKeys?[account.id] == nil,
+           state.restoration?[account.id]?.status == .approval,
+           state.sessionEpochs?[account.id] == nil, let key = state.keys[account.id] {
+            try? state.recordPendingApprovalKey(key, for: account)
+        } else if status == .connected || status == .denied {
+            state.clearPendingApprovalKey(account.id)
+        }
         state.restoration?[account.id] = SyncRestoreResult(join: account.join, status: status)
         try save(state)
+        if !hasRetryableRestoration { discardApprovalSecret() }
         return failure
     }
 
@@ -114,10 +133,7 @@ extension SyncStore {
         // The restore's PRF output is needed only while accounts wait for it,
         // and never past a cancellation.
         defer {
-            if Task.isCancelled || !restoringAccounts.contains(where: { account in
-                let status = vault?.restoration?[account.id]?.status
-                return status == .pending || status == .approval
-            }) {
+            if Task.isCancelled || !hasRetryableRestoration {
                 discardApprovalSecret()
             }
         }

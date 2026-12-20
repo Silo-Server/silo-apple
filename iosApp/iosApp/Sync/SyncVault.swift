@@ -107,6 +107,10 @@ struct SyncVault: Codable {
     var uncertainDelete: Int?
     var pendingRecovery: SyncPendingRecovery?
     var restoration: [String: SyncRestoreResult]?
+    /// Device keys that returned `approval_required`, scoped to their exact
+    /// account, join timestamp and key ID so transient retries keep approval
+    /// eligibility without ever approving an active or different key.
+    var pendingApprovalKeys: [String: SyncPendingApprovalKey]?
     var skippedOpeners: [String]?
     var departures: [String: SyncDeparture]?
     var sessionEpochs: [String: UUID]?
@@ -117,6 +121,27 @@ struct SyncVault: Codable {
     mutating func requireKeyCheck(_ scope: String, join: String) {
         if keyChecks == nil { keyChecks = [:] }
         keyChecks?[scope] = join
+    }
+
+    func isPendingApprovalKey(_ device: SyncDeviceKey, for account: SyncAccount) -> Bool {
+        guard sessionEpochs?[account.id] == nil,
+              let kid = try? device.kid, (try? keys[account.id]?.kid) == kid else { return false }
+        if let pending = pendingApprovalKeys?[account.id] {
+            return pending.join == account.join && pending.kid == kid
+        }
+        return restoration?[account.id].map {
+            $0.status == .approval && $0.join == account.join
+        } == true
+    }
+
+    mutating func recordPendingApprovalKey(_ device: SyncDeviceKey, for account: SyncAccount) throws {
+        if pendingApprovalKeys == nil { pendingApprovalKeys = [:] }
+        pendingApprovalKeys?[account.id] = SyncPendingApprovalKey(join: account.join, kid: try device.kid)
+    }
+
+    mutating func clearPendingApprovalKey(_ scope: String) {
+        pendingApprovalKeys?[scope] = nil
+        if pendingApprovalKeys?.isEmpty == true { pendingApprovalKeys = nil }
     }
 
     var pendingPersonKeys: [String: Data]?
@@ -285,9 +310,19 @@ struct SyncVault: Codable {
         }
         try completePendingNotices(&result)
         listBytes = try result.syncData
+        if self.remote?.record != remote?.record || self.remote?.store != remote?.store {
+            localPasskeys = nil
+            pendingApprovalKeys = nil
+        }
         self.remote = remote
     }
 }
+/// One device key awaiting admin approval on a specific membership.
+struct SyncPendingApprovalKey: Codable, Equatable {
+    let join: String
+    let kid: String
+}
+
 /// One approval tag owed a retirement: a removed passkey on one membership,
 /// under the person key the tag was derived for.
 struct SyncPasskeyRetirement: Codable, Equatable {

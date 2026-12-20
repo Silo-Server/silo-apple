@@ -447,6 +447,24 @@ extension SyncStore {
         if !hasUnpublishedChanges { try await deliverTVUpdates() }
     }
 
+    /// A PIN prompt belongs to one departure, including its original join
+    /// and session. Never forward the PIN to another login for this account.
+    func departureRequiringPIN(_ account: SyncAccount) -> String? {
+        departurePINRequired.sorted().first { vault?.departures?[$0]?.account.id == account.id }
+    }
+
+    func retryDeparture(scope: String, pin: String) async throws {
+        guard !pin.isEmpty, departurePINRequired.contains(scope),
+              let original = vault?.departures?[scope] else { throw SyncFailure.changed }
+        try Task.checkCancellation()
+        try await SyncDepartureFlights.run(store: self, scope: scope) {
+            guard var work = self.vault?.departures?[scope], work.sameWork(as: original),
+                  self.departurePINRequired.contains(scope) else { throw SyncFailure.changed }
+            try await self.settle(&work, scope: scope, pin: pin)
+        }
+        departurePINRequired.remove(scope)
+    }
+
     var pendingSignOuts: [SyncAccount] {
         var seen = Set<String>()
         return (vault?.departures ?? [:]).values.map(\.account).filter { seen.insert($0.id).inserted }
@@ -508,7 +526,7 @@ extension SyncStore {
 
     /// Preserve the credential until each independent server action finishes.
     /// A later rejoin is never an authority for this older join.
-    private func settle(_ work: inout SyncDeparture, scope: String) async throws {
+    private func settle(_ work: inout SyncDeparture, scope: String, pin: String = "") async throws {
         try await detach(&work, scope: scope)
         if work.confirmedAt != nil {
             try await confirmDeparture(work, scope: scope)
@@ -537,7 +555,7 @@ extension SyncStore {
                 let (server, headers) = try await removalSession(work.account, excluding: work.epoch)
                 guard try vault?.permitsObserver(work) == true else { throw SyncFailure.changed }
                 // Owed passkey retirements come before any key is revoked.
-                guard try await retireDeparting(work.account, server: server, session: headers) else { return }
+                guard try await retireDeparting(work.account, server: server, session: headers, pin: pin) else { return }
                 guard let state = vault, try state.permitsObserver(work) else { throw SyncFailure.changed }
                 let authority = try SyncPairingAuthority(state: state, account: work.account, headers: headers, departure: work)
                 try authority.validate(state)
@@ -600,7 +618,7 @@ extension SyncStore {
         // Passkey approval tags owed on this membership are retired first:
         // revoking this device's key, or signing out, ends the session that
         // is the only authority for them. Until then the job waits.
-        guard try await retireDeparting(work.account, server: server, session: headers) else { return }
+        guard try await retireDeparting(work.account, server: server, session: headers, pin: pin) else { return }
         if work.sharedDone != true {
             do {
                 if !work.bindings.isEmpty || work.legacyIDs != nil {
@@ -680,9 +698,14 @@ extension SyncStore {
                     guard var work = self.vault?.departures?[scope] else { return }
                     try await self.settle(&work, scope: scope)
                 }
+                departurePINRequired.remove(scope)
             }
             catch is CancellationError { throw CancellationError() }
             catch SyncFailure.storage { storageFailed = true }
+            catch SyncFailure.profilePINRequired {
+                // The departure keeps its session and waits for the person's PIN.
+                departurePINRequired.insert(scope)
+            }
             catch { continue } // Retry pending work without blocking independent departures.
         }
         if storageFailed { throw SyncFailure.storage }

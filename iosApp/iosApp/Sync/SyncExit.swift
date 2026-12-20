@@ -40,6 +40,7 @@ extension SyncStore {
         state.uncertainDelete = nil
         state.pendingRecovery = nil
         state.restoration = nil
+        state.pendingApprovalKeys = nil
         try state.adopt(list, remote: nil)
         try save(state)
         if usesKeychain { SyncPlatformTransfer.forget(remote) }

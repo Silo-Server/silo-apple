@@ -518,5 +518,75 @@ final class SyncV2CryptoTests: XCTestCase {
         XCTAssertEqual(task.credential, f.credential.syncEncoded)
         XCTAssertNotNil(store.vault?.remote)
     }
+
+    @MainActor
+    func testPendingApprovalKeySurvivesOfflineRetryAndRejectsOtherKeysJoinsOrActiveSessions() throws {
+        var f = try fixture([("admin", "admin"), ("other", "admin")])
+        let accounts = try SyncAccount.all(f.state.list.syncObjects("servers"))
+        let admin = try XCTUnwrap(accounts.first { $0.account == "admin" })
+        let other = try XCTUnwrap(accounts.first { $0.account == "other" })
+        let pending = try SyncDeviceKey()
+        let differentKey = try SyncDeviceKey()
+
+        f.state.keys[admin.id] = pending
+        try f.state.recordPendingApprovalKey(pending, for: admin)
+        f.state.restoration = [admin.id: .init(join: admin.join, status: .approval)]
+        // A transient retry error overwrites restoration status to `.offline`;
+        // eligibility for the exact same pending key, account and join survives,
+        // including across vault encode/decode.
+        f.state.restoration?[admin.id] = .init(join: admin.join, status: .offline)
+        let persisted = try SyncVault.decode(JSONEncoder().encode(f.state))
+        XCTAssertTrue(persisted.isPendingApprovalKey(pending, for: admin))
+        XCTAssertFalse(persisted.isPendingApprovalKey(differentKey, for: admin))
+        XCTAssertFalse(persisted.isPendingApprovalKey(pending, for: other))
+
+        let store = SyncStore(vault: persisted, persist: { _ in })
+        let prf = try Data.syncRandom()
+        let snapshot = SyncApprovalMembership.admins(in: try persisted.list)
+        store.holdApprovalSecret(.init(prf: prf, credential: f.credential, record: f.remote.record,
+                                       memberships: snapshot, expires: .now.advanced(by: SyncApprovalSecret.lifetime)))
+
+        // Still eligible on sign-in while status is `.offline`.
+        let sign = try XCTUnwrap(store.passkeyApproval(for: admin, purpose: "sign-in", device: pending))
+        let challenge = try Data.syncRandom().syncEncoded
+        let reply = try SyncKEMKey.generate().publicKey.syncEncoded
+        XCTAssertNotNil(try sign("sign-in", try pending.commitment.syncEncoded, challenge, reply))
+        // Rejects a different device key commitment even at signing time.
+        XCTAssertNil(try sign("sign-in", try differentKey.commitment.syncEncoded, challenge, reply))
+        XCTAssertNil(store.passkeyApproval(for: admin, purpose: "sign-in", device: differentKey))
+        XCTAssertNil(store.passkeyApproval(for: other, purpose: "sign-in", device: pending))
+
+        // Different join timestamp on the same account is not eligible.
+        var rejoined = persisted
+        var list = try rejoined.list
+        var rows = try list.syncObjects("servers")
+        var members = try rows[0].syncObjects("accounts")
+        members[0]["added_at"] = "2099-01-01T00:00:00.000Z"
+        rows[0]["accounts"] = members
+        list["servers"] = rows
+        rejoined.listBytes = try list.syncData
+        let rejoinedAdmin = try XCTUnwrap(SyncAccount.all(rejoined.list.syncObjects("servers")).first { $0.account == "admin" })
+        XCTAssertFalse(rejoined.isPendingApprovalKey(pending, for: rejoinedAdmin))
+
+        // Signing-time recheck rejects once promoted to an active session or cleared.
+        var promoted = persisted
+        promoted.sessionEpochs = [admin.id: UUID()]
+        XCTAssertFalse(promoted.isPendingApprovalKey(pending, for: admin))
+        try store.save(promoted)
+        XCTAssertNil(try sign("sign-in", try pending.commitment.syncEncoded, challenge, reply))
+        XCTAssertNil(store.passkeyApproval(for: admin, purpose: "sign-in", device: pending))
+
+        var cleared = persisted
+        cleared.clearPendingApprovalKey(admin.id)
+        XCTAssertNil(cleared.pendingApprovalKeys)
+        XCTAssertFalse(cleared.isPendingApprovalKey(pending, for: admin))
+
+        // Pre-upgrade vault already in `.approval` keeps eligibility only for its stored key.
+        var legacy = persisted
+        legacy.pendingApprovalKeys = nil
+        legacy.restoration = [admin.id: .init(join: admin.join, status: .approval)]
+        XCTAssertTrue(legacy.isPendingApprovalKey(pending, for: admin))
+        XCTAssertFalse(legacy.isPendingApprovalKey(differentKey, for: admin))
+    }
     #endif
 }

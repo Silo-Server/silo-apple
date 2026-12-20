@@ -292,11 +292,8 @@ extension SyncStore {
             reply = try await SyncSignIn.request(transport, server: server, purpose: purpose, person: person,
                                                  device: device, code: link?.code,
                                                  approval: synced.flatMap { account in
-                                                     // On sign-in, only a device key still waiting for approval.
-                                                     let waiting = state.restoration?[account.id].map {
-                                                         $0.status == .approval && $0.join == account.join
-                                                     } == true
-                                                     return passkeyApproval(for: account, purpose: purpose, pendingKey: waiting)
+                                                     // On sign-in, only the same pending device key for this account and join.
+                                                     passkeyApproval(for: account, purpose: purpose, device: device)
                                                  }) {
                 guard let local, purpose == "enroll" else { return [:] }
                 guard transport.proof == .matched || transport.proof == .validated else { throw SyncFailure.identity }
@@ -353,6 +350,7 @@ extension SyncStore {
             if let existing, var latest = try? enrollmentState(state, scope: existing.id),
                latest.sessionEpochs?[existing.id] == nil {
                 latest.keys[existing.id] = nil
+                latest.clearPendingApprovalKey(existing.id)
                 try save(latest)
             }
             throw SyncFailure.approvalDenied
@@ -367,9 +365,10 @@ extension SyncStore {
         let scope = "\(server)/\(account)"
         guard local == nil || local?.serverUserId == account, synced == nil || synced?.account == account
         else { throw SyncFailure.identity }
-        if reply["status"] as? String == "approval_required", existing != nil {
+        if reply["status"] as? String == "approval_required", let existing {
             var latest = try enrollmentState(state, scope: scope)
             latest.keys[scope] = device
+            try latest.recordPendingApprovalKey(device, for: existing)
             try save(latest)
             throw SyncFailure.approvalRequired
         }
@@ -540,6 +539,7 @@ extension SyncStore {
         try Self.applyAccount(patch, list: &checked, device: latest.id)
         if work.forgetPrior, let prior { latest.forgetHoldings(prior) }
         latest.keys[scope] = work.device
+        latest.clearPendingApprovalKey(scope)
         if work.installed { latest.keyChecks?[scope] = nil }
         else { latest.requireKeyCheck(scope, join: prior?.join ?? patch.mergeText("at")) }
         latest.pending[scope] = work.patch
@@ -557,6 +557,7 @@ extension SyncStore {
         }) else { throw SyncFailure.changed }
         if state.unverified == nil { state.unverified = [:] }
         state.unverified?[account.id] = account.join
+        state.clearPendingApprovalKey(account.id)
         let members = accounts.filter { $0.server == account.server }
         if members.filter({ state.keys[$0.id] != nil || $0.person != nil }).allSatisfy({ state.unverified?[$0.id] == $0.join }) {
             for member in members { state.unverified?[member.id] = member.join }
@@ -691,6 +692,7 @@ extension SyncStore {
         if state.sessionEpochs == nil { state.sessionEpochs = [:] }
         state.sessionEpochs?[scope] = current.epoch
         state.keys[scope] = nil
+        state.clearPendingApprovalKey(scope)
         try save(state, requiring: current)
         try await flushPending(only: scope)
     }

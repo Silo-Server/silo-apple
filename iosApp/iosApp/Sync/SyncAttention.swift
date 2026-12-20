@@ -9,6 +9,8 @@ struct SyncAttentionItem: Identifiable {
     var subject: String?
     var note: LocalizedStringResource?
     let systemImage: String
+    /// The specific departure that waits for the main profile PIN.
+    var pinScope: String? = nil
 }
 
 extension SyncStore {
@@ -32,9 +34,10 @@ extension SyncStore {
             items.append(.init(id: "notices", title: .siloSyncPendingTV, systemImage: "tv"))
         }
         for account in pendingSignOuts {
+            let scope = departureRequiringPIN(account)
             items.append(.init(id: "sign-out/" + account.id, title: .siloSyncSignOutPending, subject: account.displayLabel,
-                               note: needsServerCleanup(account) ? .siloSyncManualCleanup : nil,
-                               systemImage: "person.crop.circle.badge.clock"))
+                               note: scope == nil && needsServerCleanup(account) ? .siloSyncManualCleanup : nil,
+                               systemImage: "person.crop.circle.badge.clock", pinScope: scope))
         }
         for tv in pendingTVRemovals {
             items.append(.init(id: "tv/" + tv.id, title: .siloSyncRemovalPending, subject: tv.name,
@@ -54,6 +57,8 @@ extension SyncStore {
 struct SyncAttentionSection: View {
     let store: SyncStore
     let retry: () -> Void
+    @State private var pinFor: SyncAttentionItem?
+    @State private var pin = ""
 
     var body: some View {
         let items = store.attention
@@ -71,8 +76,41 @@ struct SyncAttentionSection: View {
                             }
                         }
                     } icon: { Image(systemName: item.systemImage) }
+                    if item.pinScope != nil {
+                        Button(.pinPrompt) { pin = ""; pinFor = item }
+                            .disabled(store.busy)
+                    }
                 }
                 Button(.commonTryAgain, action: retry)
+            }
+            .alert(.pinPrompt, isPresented: Binding(get: { pinFor != nil }, set: { if !$0 { pinFor = nil } }),
+                   presenting: pinFor) { item in
+                SecureField(AppLanguage.string(.siloSyncProfileMainPIN), text: $pin)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                Button(.commonTryAgain) { submit(item) }
+                Button(.commonCancel, role: .cancel) { pin = "" }
+            } message: { item in
+                if let subject = item.subject { Text(verbatim: subject) }
+            }
+            .onDisappear { pin = ""; pinFor = nil }
+        }
+    }
+
+    /// The PIN leaves this view only as an argument of this one retry.
+    private func submit(_ item: SyncAttentionItem) {
+        let entered = pin
+        pin = ""
+        guard let scope = item.pinScope, !entered.isEmpty else { return }
+        Task {
+            await store.run {
+                do {
+                    try await store.retryDeparture(scope: scope, pin: entered)
+                } catch SyncFailure.profilePINRequired {
+                    pinFor = item
+                    throw CancellationError()
+                }
             }
         }
     }

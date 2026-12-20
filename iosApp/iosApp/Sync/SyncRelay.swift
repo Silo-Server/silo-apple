@@ -68,22 +68,20 @@ enum SyncPairIntent: String {
     case tv, device, page
 }
 
-/// The delay applies to new opens on this origin, including a rotated QR code.
+/// The delay applies to new opens on each refused origin, including rotated QR codes.
 /// A local listener and existing sessions remain usable.
 struct SyncRelayOpenDelay {
-    private var origin: String?
-    private var until: ContinuousClock.Instant?
+    private var deadlines = [String: ContinuousClock.Instant]()
 
     func waiting(_ base: String, now: ContinuousClock.Instant = .now) -> Bool {
-        origin == base && (until ?? now) > now
+        deadlines[base].map { $0 > now } ?? false
     }
 
     mutating func refused(_ base: String, limit: SyncRelayLimit, now: ContinuousClock.Instant = .now) {
+        deadlines = deadlines.filter { $0.value > now }
         let deadline = now.advanced(by: .seconds(limit.seconds))
-        if origin != base || (until ?? now) < deadline {
-            origin = base
-            until = deadline
-        }
+        if let existing = deadlines[base], existing >= deadline { return }
+        deadlines[base] = deadline
     }
 }
 

@@ -10,7 +10,7 @@ extension SyncStore {
 
     func changeKit(_ draft: RecoveryDraft?, password: String, replacing previous: String?) async throws {
         guard var state = vault, let remote = state.remote, state.pendingRecovery == nil,
-              previous == recoveryID, previous != nil || draft != nil,
+              state.uncertainDelete == nil, state.publication == nil, previous == recoveryID, previous != nil || draft != nil,
               draft == nil || draft?.record == remote.record else { throw SyncFailure.changed }
         let id = try draft.map { _ in try Data.syncRandom(16) }
         state.pendingRecovery = .init(previous: previous, id: id?.syncEncoded, record: remote.record, version: remote.version)

@@ -380,6 +380,149 @@ final class SyncSetupTests: XCTestCase {
     #endif
 
     @MainActor
+    func testPasskeyOriginSurvivesLostRegistrationReplyAndCleanupBeforeRefresh() async throws {
+        var state = try hosted()
+        let remote = try XCTUnwrap(state.remote)
+        let id = try Data.syncRandom(20).syncEncoded
+        // An unrelated retirement triggers pruning, even before the new
+        // passkey has appeared on this device's copy of the list.
+        state.passkeyRetirements = [.init(server: "missing", account: "a", serverJoin: SyncPlatform.now,
+                                          join: SyncPlatform.now, commitment: Data(count: 32).syncEncoded,
+                                          credential: "other")]
+        var saved = Data()
+        var accepted: SyncJSON?
+        let store = SyncStore(vault: state, persist: { saved = try JSONEncoder().encode($0) })
+        store.recordRequest = { _, method, headers, body in
+            XCTAssertEqual(method, "PUT")
+            XCTAssertEqual(headers["If-Match"], #""4""#)
+            let staged = try SyncVault.decode(saved)
+            XCTAssertEqual(staged.localPasskeys, [id])
+            XCTAssertTrue(try staged.list.syncObjects("openers").isEmpty)
+            let wrapped = try remote.deviceCopy(state.list.syncBytes("wrap_secret", 32))
+            accepted = try ["record_id": remote.record.syncEncoded, "key_epoch": 1, "version": 5,
+                            "device_wrapped": wrapped.syncString("wrapped"), "sealed_list": XCTUnwrap(body).syncString("sealed_list")]
+            throw URLError(.networkConnectionLost)
+        }
+        do {
+            try await store.installPasskey(id, secret: .syncRandom(), proof: [:], for: remote)
+            XCTFail("Expected a lost response")
+        } catch let error as URLError { XCTAssertEqual(error.code, .networkConnectionLost) }
+        let restarted = SyncStore(vault: try SyncVault.decode(saved), persist: { _ in })
+        try await restarted.settlePasskeyRetirements()
+        XCTAssertEqual(restarted.vault?.localPasskeys, [id])
+        restarted.recordRequest = { _, method, _, _ in
+            XCTAssertEqual(method, "GET")
+            return try XCTUnwrap(accepted)
+        }
+        try await restarted.refresh(settle: false)
+        XCTAssertTrue(restarted.hasPasskey)
+        XCTAssertEqual(restarted.vault?.localPasskeys, [id])
+    }
+
+    @MainActor
+    func testDefinitivePasskeyRefusalDoesNotLeaveProvenance() async throws {
+        let state = try hosted()
+        let remote = try XCTUnwrap(state.remote)
+        let store = SyncStore(vault: state, persist: { _ in })
+        store.recordRequest = { _, method, _, _ in
+            XCTAssertEqual(method, "PUT")
+            throw SyncFailure.server(422)
+        }
+        do {
+            try await store.installPasskey(Data.syncRandom(20).syncEncoded, secret: .syncRandom(), proof: [:], for: remote)
+            XCTFail("Registration must report the refusal")
+        } catch SyncFailure.server(422) {}
+        XCTAssertNil(store.vault?.localPasskeys)
+        XCTAssertFalse(store.hasPasskey)
+    }
+
+    @MainActor
+    func testRegistrationRequiresDurableProvenanceOnTheOriginalRecord() async throws {
+        let state = try hosted()
+        let remote = try XCTUnwrap(state.remote)
+        let store = SyncStore(vault: state, persist: { _ in throw SyncFailure.storage })
+        store.recordRequest = { _, _, _, _ in XCTFail("No registration is safe yet"); return [:] }
+        let id = try Data.syncRandom(20).syncEncoded
+        do {
+            try await store.installPasskey(id, secret: .syncRandom(), proof: [:], for: remote)
+            XCTFail("Missing local save")
+        } catch SyncFailure.storage {}
+        let other = try XCTUnwrap(hosted().remote)
+        do {
+            try await store.installPasskey(id, secret: .syncRandom(), proof: [:], for: other)
+            XCTFail("The registration belonged to another record")
+        } catch SyncFailure.changed {}
+        XCTAssertNil(store.vault?.localPasskeys)
+    }
+
+    @MainActor
+    func testRecoveryCannotOverlapAnOfflinePublication() async throws {
+        var state = try hosted()
+        let remote = try XCTUnwrap(state.remote)
+        state.pendingRecovery = .init(previous: nil, id: "new", record: remote.record, version: remote.version)
+        let store = SyncStore(vault: state, persist: { _ in XCTFail("Pending recovery must remain unchanged") })
+        store.recordRequest = { _, _, _, _ in XCTFail("Unexpected write"); return [:] }
+        do {
+            try await store.edit(offline: true) { _, _ in XCTFail("The edit must wait"); return [:] }
+            XCTFail("The edit was accepted")
+        } catch SyncFailure.changed {}
+        XCTAssertEqual(store.vault?.pendingRecovery, state.pendingRecovery)
+        state.pendingRecovery = nil
+        state.publication = .ordinary
+        let offline = SyncStore(vault: state, persist: { _ in XCTFail("Unpublished edit must remain unchanged") })
+        offline.recordRequest = store.recordRequest
+        let draft = try offline.prepareRecovery(password: "")
+        do {
+            try await offline.changeKit(draft, password: "", replacing: nil)
+            XCTFail("An unpublished edit must settle first")
+        } catch SyncFailure.changed {}
+        XCTAssertNil(offline.vault?.pendingRecovery)
+        XCTAssertEqual(offline.vault?.publication, .ordinary)
+    }
+
+    @MainActor
+    func testRecoveryProbeKeepsEarlierOfflineEditsAndUsesTheAcceptedOpener() async throws {
+        var state = try hosted()
+        let remote = try XCTUnwrap(state.remote)
+        let id = try Data.syncRandom(16).syncEncoded
+        var accepted = try state.list
+        let secret = try accepted.syncBytes("wrap_secret", 32)
+        let opener = try remote.makeOpener(type: "recovery", id: id, secret: .syncRandom(), wrapSecret: secret, proof: [:])
+        accepted["openers"] = [opener.0]
+        accepted["version"] = 2
+        let response: SyncJSON = try ["record_id": remote.record.syncEncoded, "version": 5, "key_epoch": 1,
+                                       "device_wrapped": remote.deviceCopy(secret).syncString("wrapped"),
+                                       "sealed_list": remote.seal(accepted)]
+        var offline = try state.list
+        offline["local"] = "kept"
+        offline["version"] = 2
+        try state.adopt(offline, remote: remote)
+        state.publication = .ordinary
+        state.pendingRecovery = .init(previous: nil, id: id, record: remote.record, version: remote.version)
+        let store = SyncStore(vault: state, persist: { saved in
+            XCTAssertEqual(try saved.list.mergeText("local"), "kept")
+        })
+        var methods = [String]()
+        store.recordRequest = { _, method, headers, body in
+            methods.append(method)
+            if method == "GET" { return response }
+            XCTAssertEqual(headers["If-Match"], #""5""#)
+            XCTAssertNil(body?["add_openers"])
+            let padded = try SyncCrypto.open(XCTUnwrap(body).syncBytes("sealed_list"), key: remote.listKey,
+                                             aad: SyncCrypto.listAAD(remote.record, remote.epoch))
+            let sent = try SyncMerge.decode(SyncListCodec.unpad(padded))
+            XCTAssertEqual(sent.mergeText("local"), "kept")
+            XCTAssertEqual(sent.mergeRows("openers").first?.mergeText("id"), id)
+            return ["version": 6]
+        }
+        let confirmed = try await store.checkKitChange()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(methods, ["GET", "PUT"])
+        XCTAssertNil(store.vault?.pendingRecovery)
+        XCTAssertNil(store.vault?.publication)
+    }
+
+    @MainActor
     func testLostRecoveryResponseIsCheckedAgainstTheAcceptedIDAfterRestart() async throws {
         let state = try hosted()
         let remote = try XCTUnwrap(state.remote)

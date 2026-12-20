@@ -116,6 +116,7 @@ extension SyncStore {
 extension SyncVault {
     mutating func forgetHoldings(_ prior: SyncAccount) {
         keys[prior.id] = nil
+        clearPendingApprovalKey(prior.id)
         pending[prior.id] = nil
         pendingPersonKeys?[prior.id] = nil
         sessionEpochs?[prior.id] = nil

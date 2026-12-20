@@ -161,24 +161,48 @@ extension SyncStore {
         markActivation("P03")
         let registration = try await passkeys.register(record: remote.record)
         markActivation("P04")
-        try await edit { list, state in
-            guard let current = state.remote else { throw SyncFailure.changed }
-            let (entry, opener) = try current.makeOpener(type: "passkey", id: registration.id,
-                secret: registration.secret, wrapSecret: list.syncBytes("wrap_secret", 32), proof: registration.proof)
-            list["openers"] = try list.syncObjects("openers") + [entry]
-            return ["add_openers": [opener]]
+        try await installPasskey(registration.id, secret: registration.secret, proof: registration.proof, for: remote)
+        markActivation(nil)
+    }
+
+    /// Registration binds no approval key. Remember only the local credential
+    /// ID, before the store can accept a write whose answer we might lose.
+    func installPasskey(_ id: String, secret: Data, proof: SyncJSON, for remote: SyncVault.Remote) async throws {
+        func check(_ state: SyncVault, list: SyncJSON) throws -> SyncVault.Remote {
+            guard let current = state.remote, current.store == remote.store, current.record == remote.record,
+                  current.token == remote.token, state.uncertainDelete == nil,
+                  !list.mergeRows("openers").contains(where: { SyncMerge.openerID($0) == "passkey/" + id }),
+                  !list.mergeMap("removed").mergeRows("openers").contains(where: { $0.mergeText("id") == "passkey/" + id })
+            else { throw SyncFailure.changed }
+            return current
         }
-        // Registering a passkey binds no approval key: binding needs the
-        // admin's explicit choice of passkey and accounts (client/src/sync.ts
-        // bindPasskey), which this app does not offer. Remember the passkey
-        // so a later removal can tell whether only this device ever knew it.
-        if var state = vault, state.remote?.record == remote.record {
-            if !(state.localPasskeys ?? []).contains(registration.id) {
-                state.localPasskeys = (state.localPasskeys ?? []) + [registration.id]
-            }
+        guard var state = vault else { throw SyncFailure.changed }
+        _ = try check(state, list: state.list)
+        if state.localPasskeys?.contains(id) != true {
+            state.localPasskeys = (state.localPasskeys ?? []) + [id]
             try save(state)
         }
-        markActivation(nil)
+        do {
+            try await edit { list, latest in
+                let current = try check(latest, list: list)
+                guard latest.localPasskeys?.contains(id) == true else { throw SyncFailure.changed }
+                let (entry, opener) = try current.makeOpener(type: "passkey", id: id,
+                    secret: secret, wrapSecret: list.syncBytes("wrap_secret", 32), proof: proof)
+                list["openers"] = try list.syncObjects("openers") + [entry]
+                return ["add_openers": [opener]]
+            }
+        } catch SyncFailure.server(let status) where (400..<500).contains(status) && status != 408 {
+            // A definitive refusal cannot have installed this opener. A lost
+            // reply, by contrast, must retain the ID through a later read.
+            if var current = vault, current.remote?.record == remote.record,
+               current.remote?.store == remote.store, current.remote?.token == remote.token,
+               let list = try? current.list, (try? check(current, list: list)) != nil {
+                current.localPasskeys?.removeAll { $0 == id }
+                if current.localPasskeys?.isEmpty == true { current.localPasskeys = nil }
+                try save(current)
+            }
+            throw SyncFailure.server(status)
+        }
     }
 
     func usePasskey(store: String) async throws {
@@ -259,6 +283,21 @@ extension SyncStore {
         }
     }
 
+    /// Approval signer bound to a specific local device key: on `sign-in`,
+    /// verifies both up front and at signing time that `device` is still the
+    /// exact pending key recorded for this account and join.
+    func passkeyApproval(for account: SyncAccount, purpose: String, device: SyncDeviceKey) -> SyncSignIn.Approval? {
+        guard purpose == "introduce" || (purpose == "sign-in" && vault?.isPendingApprovalKey(device, for: account) == true),
+              let inner = passkeyApproval(for: account, purpose: purpose, pendingKey: true) else { return nil }
+        return { [weak self] signed, deviceKey, challenge, replyKey in
+            if signed == "sign-in" {
+                guard let self, self.vault?.isPendingApprovalKey(device, for: account) == true,
+                      let expected = try? device.commitment.syncEncoded, deviceKey == expected else { return nil }
+            }
+            return try inner(signed, deviceKey, challenge, replyKey)
+        }
+    }
+
     private func approvalScope(for account: SyncAccount) -> (SyncApprovalSecret, SyncPasskeyApproval)? {
         guard let secret = approvalSecret else { return nil }
         guard ContinuousClock.now < secret.expires else {
@@ -318,7 +357,13 @@ extension SyncStore {
         let active = Set(((try? list.syncObjects("openers")) ?? []).compactMap {
             $0["type"] as? String == "passkey" ? $0["id"] as? String : nil
         })
-        let kept = local.filter { id in active.contains(id) || state.passkeyRetirements?.contains { $0.credential == id } == true }
+        // Absence alone cannot distinguish an in-flight registration from
+        // a removed opener. Only a recorded removal can retire its provenance.
+        let removed = Set(list.mergeMap("removed").mergeRows("openers").map { $0.mergeText("id") })
+        let kept = local.filter { id in
+            !removed.contains("passkey/" + id) || active.contains(id) ||
+                state.passkeyRetirements?.contains { $0.credential == id } == true
+        }
         guard kept != local else { return }
         state.localPasskeys = kept.isEmpty ? nil : kept
         try? save(state)
@@ -385,10 +430,13 @@ extension SyncStore {
 
     /// A departing membership's owed tags, on that departure's own session.
     /// False while any of them still waits.
-    func retireDeparting(_ account: SyncAccount, server: SyncTransport, session: [String: String]) async throws -> Bool {
+    /// A PIN-protected main profile throws `profilePINRequired` until the
+    /// person supplies `pin`; the PIN is used for this call only.
+    func retireDeparting(_ account: SyncAccount, server: SyncTransport, session: [String: String],
+                         pin: String = "") async throws -> Bool {
         guard let tasks = vault?.passkeyRetirements?.filter({ $0.covers(account) }), !tasks.isEmpty else { return true }
         for task in tasks {
-            guard try await retire(task, server: server, session: session, pin: "") else { return false }
+            guard try await retire(task, server: server, session: session, pin: pin) else { return false }
             guard var state = vault else { throw SyncFailure.storage }
             state.passkeyRetirements?.removeAll { $0 == task }
             if state.passkeyRetirements?.isEmpty == true { state.passkeyRetirements = nil }

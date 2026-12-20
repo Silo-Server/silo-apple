@@ -50,6 +50,9 @@ final class SyncStore {
     var keyReview: SyncReplacement.Review?
     /// In memory only, for at most five minutes (cryptography.md, admin device approval).
     @ObservationIgnored var approvalSecret: SyncApprovalSecret?
+    /// Departures whose passkey retirement waits for the main profile PIN.
+    /// Kept in memory only; a reconcile finds them again after a restart.
+    var departurePINRequired = Set<String>()
     var identityReview: SyncAccountReview?
     private var cleanupScheduled = false
     @ObservationIgnored var openingTVReaders = Set<String>()
@@ -365,8 +368,22 @@ final class SyncStore {
             // merge even at equal list versions: two writers may have observed
             // different removals before this record version was assigned.
             let probing = state.uncertainDelete != nil || state.pendingRecovery != nil
-            if stale && probing { throw SyncFailure.changed }
-            let list = try probing ? incoming : state.mergeForPublication(incoming)
+            let list: SyncJSON
+            if probing && state.publication != nil {
+                // An older snapshot may already contain both a pending kit
+                // change and offline edits. Preserve the edits only if merging
+                // leaves the store's answer about the recovery opener intact.
+                guard state.uncertainDelete == nil, !stale || updated.epoch == remote.epoch else { throw SyncFailure.changed }
+                list = try state.mergeForPublication(incoming)
+                func recovery(_ copy: SyncJSON) throws -> [Data] {
+                    try copy.syncObjects("openers").filter { $0.mergeText("type") == "recovery" }.map { try $0.syncData }
+                }
+                let observed = try recovery(incoming)
+                guard observed.count <= 1, try recovery(list) == observed else { throw SyncFailure.changed }
+            } else {
+                if stale && probing { throw SyncFailure.changed }
+                list = try probing ? incoming : state.mergeForPublication(incoming)
+            }
             guard authorized(list) else { throw SyncFailure.changed }
             state.uncertainDelete = nil
             try state.adopt(list, remote: updated)
@@ -421,7 +438,8 @@ final class SyncStore {
     func edit(revoking: Bool = false, offline: Bool = false,
               _ apply: (inout SyncJSON, SyncVault) throws -> SyncJSON) async throws {
         if offline {
-            guard var state = vault, state.uncertainDelete == nil else { throw SyncFailure.changed }
+            guard var state = vault, state.uncertainDelete == nil, state.pendingRecovery == nil
+            else { throw SyncFailure.changed }
             var list = try state.list
             guard try apply(&list, state).isEmpty else { throw SyncFailure.changed }
             list["version"] = try list.syncNumber("version") + 1
@@ -778,6 +796,7 @@ final class SyncStore {
         if stop && !keepKeys { state.keys = [:]; state.sessionEpochs = nil }
         state.pendingRecovery = nil
         state.restoration = nil
+        state.pendingApprovalKeys = nil
         list["devices"] = [SyncJSON]()
         list["openers"] = [SyncJSON]()
         list["apps"] = [SyncJSON]()
