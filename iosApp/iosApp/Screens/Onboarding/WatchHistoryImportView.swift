@@ -23,7 +23,9 @@ struct WatchHistoryImportView: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .task { if model.loadState == .loading { await model.load() } }
+            .task {
+                if model.loadState == .loading { await model.load() } else { model.resume() }
+            }
             .onDisappear { model.stop() }
             .preferredColorScheme(.dark)
     }

@@ -44,14 +44,9 @@ struct OnboardingIntroductionView: View {
             }
             .background { SettingsBackdrop() }
             .navigationDestination(isPresented: $showsHistoryImport) {
-                WatchHistoryImportView(model: history) { started in
-                    showsHistoryImport = false
-                    // Something was imported or turned on: the step is done
-                    // (the screen answered its task). Otherwise the step stays.
-                    if started {
-                        Task { if await model.stepFinished() { onClose(true, false) } }
-                    }
-                }
+                // Closing it finishes the step once something was imported
+                // or turned on (see the onChange below); otherwise the step stays.
+                WatchHistoryImportView(model: history) { _ in showsHistoryImport = false }
             }
             .toolbar {
                 // An acknowledgment the administrator requires can't be closed.
@@ -71,6 +66,12 @@ struct OnboardingIntroductionView: View {
             }
         }
         .task { await model.load() }
+        // Back from the import screen without Done: an import already
+        // started still finishes the step.
+        .onChange(of: showsHistoryImport) { _, showing in
+            guard !showing, history.started, model.currentStep == .watchHistory else { return }
+            Task { if await model.stepFinished() { onClose(true, false) } }
+        }
         .task(id: model.currentStep) {
             if model.currentStep == .watchHistory, history.loadState == .loading { await history.load() }
         }
