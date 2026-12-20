@@ -26,6 +26,9 @@ struct SyncDeparture: Codable {
     var logoutDone: Bool?
     var supersededReceipt: String?
     var reopenings: [String: String]?
+    /// The public commitment and join stamps needed if a later read
+    /// removes a passkey while this departure still holds the session.
+    var approvalScope: SyncApprovalMembership?
 
     mutating func captureCredentials(_ local: Account) {
         credentialOrigin = local.origin
@@ -265,6 +268,7 @@ extension SyncVault {
         var gone = try removed.syncObjects("accounts")
         let deleted = try removed.syncObjects("servers")
         let previous = try list
+        lazy var approvalScopes = SyncApprovalMembership.all(in: previous) { $0.syncAccountRole != .user }
         let current = try SyncAccount.all(next.syncObjects("servers"))
         for account in try SyncAccount.all(previous.syncObjects("servers")) {
             let member = current.first { $0.id == account.id }
@@ -294,6 +298,9 @@ extension SyncVault {
             var departure = SyncDeparture(account: cleanup, epoch: epoch, bindings: [],
                                           keys: own.isEmpty ? [] : [own], own: own)
             departure.removedAt = gone.first { $0.mergeText("id") == account.id }?.departureTime
+            departure.approvalScope = approvalScopes.first {
+                $0.server == account.server && $0.account == account.account && $0.join == account.join
+            }
             try departure.learn(previous.mergeRows("devices") + previous.mergeMap("removed").mergeRows("devices"),
                                 rejoined: false)
             if let epoch, let local = try AccountStore.shared.accounts().first(where: { $0.epoch == epoch &&
@@ -619,6 +626,13 @@ extension SyncStore {
         // revoking this device's key, or signing out, ends the session that
         // is the only authority for them. Until then the job waits.
         guard try await retireDeparting(work.account, server: server, session: headers, pin: pin) else { return }
+        // The suspended retirement can overlap a refresh or another pending
+        // withdrawal. Use the current flags and never revoke on a stale session.
+        guard let current = vault?.departures?[scope], current.sameWork(as: work),
+              current.access == bearer, current.refresh == work.refresh,
+              vault?.passkeyRetirements?.contains(where: { $0.covers(work.account) }) != true
+        else { throw SyncFailure.changed }
+        work = current
         if work.sharedDone != true {
             do {
                 if !work.bindings.isEmpty || work.legacyIDs != nil {
@@ -646,6 +660,8 @@ extension SyncStore {
             try remember(work, scope: scope)
         }
         // A refusal to revoke is independent of signing out this session.
+        guard vault?.passkeyRetirements?.contains(where: { $0.covers(work.account) }) != true
+        else { throw SyncFailure.changed }
         do { try await server.request("POST", "/api/v2/auth/logout", headers: headers) }
         catch SyncFailure.server(401) {
             if MediaAccessTokenExpiry.isExpired(bearer, now: Date()) { return }

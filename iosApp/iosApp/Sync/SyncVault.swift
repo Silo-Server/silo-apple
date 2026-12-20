@@ -339,6 +339,10 @@ struct SyncPasskeyRetirement: Codable, Equatable {
         (try? SyncCrypto.kid(Data(syncEncoded: commitment, length: SyncCrypto.commitmentLength))) ?? ""
     }
 
+    var membership: SyncApprovalMembership {
+        SyncApprovalMembership(server: server, account: account, serverJoin: serverJoin, join: join, commitment: commitment)
+    }
+
     func covers(_ departing: SyncAccount) -> Bool {
         departing.server == server && departing.account == account && departing.join == join
     }
@@ -361,12 +365,22 @@ extension SyncVault {
         passkeyRetirements = queue
     }
 
+    /// Retirements owed by departures that still hold their own session.
+    func departedRetirements(credential: String) -> [SyncPasskeyRetirement] {
+        (departures ?? [:]).keys.sorted().compactMap { key in
+            guard let work = departures?[key], let scope = work.approvalScope,
+                  work.access != nil || work.refresh != nil else { return nil }
+            return SyncPasskeyRetirement(server: scope.server, account: scope.account, serverJoin: scope.serverJoin,
+                                         join: scope.join, commitment: scope.commitment, credential: credential)
+        }
+    }
+
     /// A passkey removal record that a list brings for the first time owes
     /// its retirements. Only the recorded removal counts: an opener missing
     /// from a read, or an account leaving the list, retires nothing.
     mutating func queuePasskeyRetirements(previous: SyncJSON, next: SyncJSON) throws {
         let seen = Set(previous.mergeMap("removed").mergeRows("openers").map { $0.mergeText("id") })
-        let current = SyncApprovalMembership.all(in: next) { _ in true }
+        let current = SyncApprovalMembership.all(in: next) { $0.syncAccountRole != .user }
         for entry in next.mergeMap("removed").mergeRows("openers") {
             let id = entry.mergeText("id")
             guard id.hasPrefix("passkey/"), !seen.contains(id) else { continue }
@@ -377,10 +391,12 @@ extension SyncVault {
             // That membership's departure retires the tag before it signs out.
             enqueue(SyncPasskeyRetirement.targets(in: previous, credential: credential).filter { task in
                 let scope = task.server + "/" + task.account
-                return (keys[scope] != nil || sessionEpochs?[scope] != nil) && !current.contains {
-                    $0.server == task.server && $0.account == task.account && $0.serverJoin == task.serverJoin &&
-                        $0.join == task.join && $0.commitment == task.commitment
-                }
+                return (keys[scope] != nil || sessionEpochs?[scope] != nil) && !current.contains(task.membership)
+            })
+            // A membership that left with an earlier read is in neither list. Its
+            // departure kept the scope, and retires the tag before it signs out.
+            enqueue(departedRetirements(credential: credential).filter { task in
+                !current.contains(task.membership)
             })
         }
     }

@@ -25,7 +25,7 @@ struct SyncApprovalSecret {
 /// One server account as a list holds it: both join times and the full
 /// person key commitment. A later join or another person key is another
 /// membership, even under the same account ID.
-struct SyncApprovalMembership: Equatable {
+struct SyncApprovalMembership: Codable, Equatable {
     let server: String
     let account: String
     let serverJoin: String
@@ -397,12 +397,11 @@ extension SyncStore {
         let me = try await server.request("GET", "/api/v2/account/me", headers: session)
         guard try me.syncString("id") == task.account,
               me["impersonation"] == nil || me["impersonation"] is NSNull else { throw SyncFailure.identity }
-        // A demoted account's person key, and every binding on it, is gone.
-        if me.syncAccountRole == .user { return true }
         // Bindings live only under the account's current person key. Once the
         // server holds another one, nothing under the old key can approve.
         let listed = try await server.request("GET", "/api/v2/auth/keys", headers: session)
         if try Self.personKeyGone(task.personKid, in: listed) { return true }
+        guard me.syncAccountRole == .admin else { return false }
         guard let main = try await mainProfileHeaders(server: server, session: session, pin: pin)
         else { throw SyncFailure.profilePINRequired }
         let scope = try SyncPasskeyApproval(server: task.server, account: task.account, personKid: task.personKid)

@@ -499,6 +499,23 @@ final class SyncV2CryptoTests: XCTestCase {
     }
 
     @MainActor
+    func testDemotionAndPasskeyRemovalInOneReadKeepTheAdminRetirement() throws {
+        var f = try fixture([("held", "admin")])
+        f.state.keys["s/held"] = try SyncDeviceKey()
+        var list = try f.state.list
+        var servers = try list.syncObjects("servers")
+        var members = try servers[0].syncObjects("accounts")
+        members[0]["role"] = "user"
+        servers[0]["accounts"] = members
+        list["servers"] = servers
+        var removed = list.mergeMap("removed")
+        removed["openers"] = [["id": "passkey/" + f.credential.syncEncoded, "at": f.now]]
+        list["removed"] = removed
+        try f.state.adopt(list, remote: f.remote)
+        XCTAssertEqual(f.state.passkeyRetirements?.map(\.personKid), [f.person.kid])
+    }
+
+    @MainActor
     func testDeletionWaitsUntilEveryPasskeyRetirementIsConfirmed() async throws {
         let f = try fixture([("admin", "admin")])
         let store = SyncStore(vault: f.state, persist: { _ in })
