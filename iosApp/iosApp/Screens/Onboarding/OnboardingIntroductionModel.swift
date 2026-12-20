@@ -189,6 +189,36 @@ final class OnboardingIntroductionModel {
     /// A tap on a step's button counts: the step has shown long enough.
     private var takesTaps: Bool { ContinuousClock.now - stepShownAt >= tapGuard }
 
+    /// The quality choices to show: up to the administrator's `max`, plus the
+    /// stored choice even when it is above it.
+    var qualityOptions: [OnboardingSettingOption] {
+        guard let spec = qualitySpec else { return [] }
+        let options = spec.options ?? []
+        guard let max = spec.max else { return options }
+        return options.filter { !Self.isAbove($0.value, max) || $0.value == quality }
+    }
+
+    /// The administrator's quality limit, when some option is above it.
+    var qualityMax: OnboardingSettingOption? {
+        guard let spec = qualitySpec, let max = spec.max,
+              (spec.options ?? []).contains(where: { Self.isAbove($0.value, max) }) else { return nil }
+        return spec.options?.first { $0.value == max } ?? OnboardingSettingOption(value: max, label: max)
+    }
+
+    /// Whether quality `value` is above `max`. Auto never is; Original is
+    /// above any resolution.
+    static func isAbove(_ value: String, _ max: String) -> Bool {
+        func rank(_ v: String) -> Int? {
+            let lower = v.lowercased()
+            if lower == "auto" { return nil }
+            if lower == "original" { return Int.max }
+            if lower == "4k" { return 2160 }
+            return Int(lower.trimmingCharacters(in: CharacterSet(charactersIn: "p")))
+        }
+        guard let v = rank(value), let m = rank(max) else { return false }
+        return v > m
+    }
+
     var anyDeviceOverride: Bool {
         qualitySpec?.deviceOverride == true || subtitleSpec?.deviceOverride == true
     }
@@ -244,13 +274,15 @@ final class OnboardingIntroductionModel {
                     .filter { ($0.knownState ?? .deferred) >= .dismissed }
                     .map(\.id) ?? [])
                 steps = steps.filter { !settled.contains($0.taskID) }
-                if steps.isEmpty {
-                    phase = .ready
-                    isSaving = true
-                    _ = await endAfterLastStep()
-                    isSaving = false
-                    return
-                }
+            }
+            // No step left (or none offered: the server couldn't read the
+            // settings and nothing else applies): the introduction is complete.
+            if steps.isEmpty {
+                phase = .ready
+                isSaving = true
+                _ = await endAfterLastStep()
+                isSaving = false
+                return
             }
             phase = .ready
         } catch {
@@ -262,8 +294,8 @@ final class OnboardingIntroductionModel {
     /// What the playback step would change.
     private var changes: [(key: String, value: String)] {
         var out: [(String, String)] = []
-        if let spec = qualitySpec, quality != spec.value || spec.resolved == false { out.append((spec.key, quality)) }
-        if let spec = subtitleSpec, subtitleMode != spec.value || spec.resolved == false {
+        if let spec = qualitySpec, quality != spec.value { out.append((spec.key, quality)) }
+        if let spec = subtitleSpec, subtitleMode != spec.value {
             out.append((spec.key, subtitleMode))
         }
         return out
