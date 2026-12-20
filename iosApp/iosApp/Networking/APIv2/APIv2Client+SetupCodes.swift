@@ -86,8 +86,14 @@ extension APIv2Client {
     }
 
     /// `previewAppCode`: public, doesn't spend the code.
-    func previewSetupCode(_ code: String, expectedAccount: RefreshAccountIdentity) async throws -> APIv2SetupCodePreview {
-        let raw = try await setupCodePost(path: "/api/v2/auth/app-codes/preview", code: code, expectedAccount: expectedAccount)
+    /// With `redeem: .session` the preview applies exactly the refusals
+    /// `signInWithAppCode` will (C1, from #6476's review), so it never says
+    /// "Continue as" for a code the tap would refuse.
+    func previewSetupCode(_ code: String, redeem: SetupCodeRedeem,
+                          expectedAccount: RefreshAccountIdentity) async throws -> APIv2SetupCodePreview {
+        let raw = try await setupCodePost(path: "/api/v2/auth/app-codes/preview", code: code,
+                                          extra: redeem == .session ? ["redeem": "session"] : [:],
+                                          expectedAccount: expectedAccount)
         let preview = try HTTPClient.makeJSONDecoder().decode(APIv2SetupCodePreview.self, from: raw.data)
         guard !preview.accountName.isEmpty else { throw APIv2Error.incompleteAuthResponse }
         return preview
@@ -105,10 +111,10 @@ extension APIv2Client {
     }
 
     /// One public dispatch with `{"code"}`. The code is never logged.
-    private func setupCodePost(path: String, code: String,
+    private func setupCodePost(path: String, code: String, extra: [String: String] = [:],
                                expectedAccount: RefreshAccountIdentity) async throws -> HTTPRawResponse {
         try await gate()
-        let body = try JSONSerialization.data(withJSONObject: ["code": code])
+        let body = try JSONSerialization.data(withJSONObject: extra.merging(["code": code]) { _, code in code })
         let response = try await mapErrors {
             // The refusals are answers this flow handles itself, not errors.
             try await http.requestData(method: "POST", path: path, body: body, quietStatuses: [404],

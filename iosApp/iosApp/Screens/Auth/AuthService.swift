@@ -370,11 +370,11 @@ final class AuthService: @unchecked Sendable {
     }
 
     /// Whose setup code this is, without spending it.
-    func previewSetupCode(_ code: String) async throws -> APIv2SetupCodePreview {
+    func previewSetupCode(_ code: String, redeem: SetupCodeRedeem) async throws -> APIv2SetupCodePreview {
         guard let expectedAccount = await tokenStore.refreshAccountIdentity() else {
             throw HTTPError.serverUrlNotConfigured
         }
-        return try await apiV2Client.previewSetupCode(code, expectedAccount: expectedAccount)
+        return try await apiV2Client.previewSetupCode(code, redeem: redeem, expectedAccount: expectedAccount)
     }
 
     /// A sign-in that answers a token pair for the active server, installed

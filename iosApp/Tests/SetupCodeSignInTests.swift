@@ -20,8 +20,10 @@ final class SetupCodeSignInTests: XCTestCase {
             if let capabilityError { throw capabilityError }
             return capability
         }
-        func previewSetupCode(_ code: String) async throws -> APIv2SetupCodePreview {
+        var previewRedeems: [SetupCodeRedeem] = []
+        func previewSetupCode(_ code: String, redeem: SetupCodeRedeem) async throws -> APIv2SetupCodePreview {
             previews.append(code)
+            previewRedeems.append(redeem)
             return try preview.get()
         }
         func redeemSetupCode(_ code: String, using method: SetupCodeRedeem) async throws {
@@ -45,6 +47,7 @@ final class SetupCodeSignInTests: XCTestCase {
         await model.load(serverURL: server, serverId: "server-1")
         XCTAssertEqual(model.state, .offer(name: "Alex"))
         XCTAssertEqual(api.previews, ["code-1"])
+        XCTAssertEqual(api.previewRedeems, [.session], "the preview names the redeem the tap will use")
         XCTAssertTrue(api.signIns.isEmpty)
     }
 
@@ -232,14 +235,18 @@ final class SetupCodeSignInTests: XCTestCase {
                        .json(200, #"{"account_name":"Alex","expires_in":600}"#)])
         for expected in [SetupCodeError.invalid, .rateLimited, .unavailable] {
             do {
-                _ = try await api.previewSetupCode("code-1", expectedAccount: account)
+                _ = try await api.previewSetupCode("code-1", redeem: .session, expectedAccount: account)
                 XCTFail("expected \(expected)")
             } catch let error as SetupCodeError {
                 XCTAssertEqual(error, expected)
             }
         }
-        let preview = try await api.previewSetupCode("code-1", expectedAccount: account)
+        let preview = try await api.previewSetupCode("code-1", redeem: .session, expectedAccount: account)
         XCTAssertEqual(preview.accountName, "Alex")
+        // The preview asks for the session redeem's refusals.
+        let body = try XCTUnwrap(stub.requests.last?.body)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: String],
+                       ["code": "code-1", "redeem": "session"])
         XCTAssertEqual(stub.requestedPaths.count, 4)
     }
 
