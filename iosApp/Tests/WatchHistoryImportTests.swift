@@ -1,0 +1,288 @@
+import Foundation
+import XCTest
+@testable import Silo
+
+/// Bring your watch history: what the policy offers, each way of signing
+/// in, and when the introduction's task is answered (contract C3).
+@MainActor
+final class WatchHistoryImportTests: XCTestCase {
+    final class Server: WatchHistoryAPI, @unchecked Sendable {
+        var capability = HistoryImportCapability(state: "available", allowed: true, embyCustomServer: true,
+                                                 personalImportPolicy: true)
+        var policy = HistoryImportPolicy(personalImports: "own_servers", adminSourcesAllowed: true,
+                                         ownServersAllowed: true,
+                                         watchProviders: [.init(key: "trakt", displayName: "Trakt", allowed: true),
+                                                          .init(key: "simkl", displayName: "Simkl", allowed: false)],
+                                         childProfile: nil)
+        var sourceList: [HistoryImportSource] = []
+        var providerList: [WatchProviderSummary] = []
+        var plexAuthenticated = false
+        var connected = false
+        var authMethod = "device_code"
+        var startError: Error?
+        var events: [String] = []
+        var requests: [HistoryImportRunRequest] = []
+
+        static let caps = WatchProviderSummary.Capabilities(importWatched: true, importProgress: true,
+                                                            importFavorites: false, importWatchlist: true,
+                                                            importRatings: false)
+
+        func capability() async throws -> HistoryImportCapability { capability }
+        func policy() async throws -> HistoryImportPolicy { policy }
+        func sources() async throws -> [HistoryImportSource] { events.append("sources"); return sourceList }
+        func providers() async throws -> [WatchProviderSummary] { events.append("providers"); return providerList }
+        func plexPin() async throws -> HistoryImportPlexPin {
+            events.append("plex:pin")
+            return HistoryImportPlexPin(sessionId: "pin-1", pinCode: "ABCD", authUrl: "https://plex.example/auth", expiresAt: "")
+        }
+        func plexCheck(sessionId: String) async throws -> HistoryImportPlexStatus {
+            events.append("plex:check")
+            return HistoryImportPlexStatus(authenticated: plexAuthenticated, servers: [
+                HistoryImportPlexServer(name: "Den", clientIdentifier: "srv-1", owned: true)])
+        }
+        func embyConnect(username: String, password: String) async throws -> HistoryImportEmbyConnect {
+            events.append("emby:connect:\(username)")
+            return HistoryImportEmbyConnect(connectSessionId: "conn-1",
+                                            servers: [HistoryImportEmbyServer(serverId: "e-1", name: "Loft")])
+        }
+        func start(_ request: HistoryImportRunRequest) async throws -> HistoryImportRun {
+            if let startError { throw startError }
+            requests.append(request)
+            events.append("run:\(request.source)")
+            return Self.run(status: "queued", terminal: false)
+        }
+        func run(id: String) async throws -> HistoryImportRun { Self.run(status: "completed", terminal: true) }
+        func connection(_ provider: String) async throws -> (connection: WatchProviderConnection, etag: String?) {
+            events.append("connection:\(provider)")
+            return (WatchProviderConnection(authMethod: authMethod, connected: connected, displayName: "Trakt",
+                                            providerUsername: nil, importWatchedEnabled: false,
+                                            importProgressEnabled: false, importFavoritesEnabled: false,
+                                            importWatchlistEnabled: false, importRatingsEnabled: false,
+                                            capabilities: Self.caps), "\"tag-1\"")
+        }
+        func deviceCode(_ provider: String) async throws -> WatchProviderDeviceAuth {
+            events.append("device-code:\(provider)")
+            return WatchProviderDeviceAuth(id: "auth-1", userCode: "WXYZ", verificationUrl: "https://trakt.example/activate",
+                                           intervalSeconds: 1, expiresAt: "")
+        }
+        func poll(_ provider: String, authSessionId: String) async throws -> WatchProviderConnection {
+            events.append("poll:\(authSessionId)")
+            connected = true
+            return try await connection(provider).connection
+        }
+        func apiKey(_ provider: String, key: String) async throws -> WatchProviderConnection {
+            events.append("api-key:\(key)")
+            connected = true
+            return try await connection(provider).connection
+        }
+        func enableImports(_ provider: String, capabilities: WatchProviderSummary.Capabilities, etag: String) async throws {
+            events.append("enable:\(provider):\(etag)")
+        }
+        func sync(_ provider: String) async throws -> WatchProviderSyncRun {
+            events.append("sync:\(provider)")
+            return WatchProviderSyncRun(id: "s-1", status: "running", inboundWatchedImported: 0, inboundProgressImported: 0,
+                                        inboundFavoritesImported: 0, inboundWatchlistImported: 0,
+                                        inboundRatingsImported: 0, error: nil, completedAt: nil)
+        }
+        func syncRuns(_ provider: String) async throws -> [WatchProviderSyncRun] { [] }
+        func recordAnswered() async throws { events.append("task:watch_history:answered") }
+
+        static func run(status: String, terminal: Bool) -> HistoryImportRun {
+            HistoryImportRun(id: "run-1", status: status, terminal: terminal, sourceType: "plex", fetched: 10, matched: 8,
+                             unmatched: 2, progressUpdated: 1, historyCreated: 7, watchlistAdded: 0, favoritesImported: 0,
+                             ratingsImported: 0, skipped: 0, warnings: [], unmatchedSamples: [], errorMessage: nil)
+        }
+    }
+
+    private func source(_ id: String, _ type: String, token: Bool) -> HistoryImportSource {
+        HistoryImportSource(id: id, name: "Shared \(type)", sourceType: type, hasAdminToken: token, enabled: true)
+    }
+
+    private func provider(_ key: String, required: Bool = false) -> WatchProviderSummary {
+        WatchProviderSummary(key: key, displayName: key.capitalized, capabilities: Server.caps,
+                             connectionConfigSchema: required ? [.init(key: "list", required: true)] : nil)
+    }
+
+    // MARK: What's offered
+
+    func testOffersOnlyWhatThePolicyAllows() async {
+        let server = Server()
+        server.sourceList = [source("p1", "plex", token: true), source("p2", "plex", token: false), source("e1", "emby", token: false)]
+        server.providerList = [provider("trakt"), provider("simkl")]
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await model.load()
+        XCTAssertEqual(model.loadState, .ready)
+        XCTAssertEqual(model.options.map(\.id), [
+            "source:p1", "source:e1", "plex", "emby-connect", "emby", "jellyfin", "service:trakt",
+        ], "a Plex source without an admin token and a blocked service are left out")
+    }
+
+    func testAdminSourcesOnlyHidesTheOwnServers() async {
+        let server = Server()
+        server.policy = HistoryImportPolicy(personalImports: "admin_sources", adminSourcesAllowed: true,
+                                            ownServersAllowed: false, watchProviders: [], childProfile: nil)
+        server.sourceList = [source("e1", "emby", token: false)]
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await model.load()
+        XCTAssertEqual(model.options.map(\.id), ["source:e1"])
+        XCTAssertFalse(server.events.contains("providers"))
+    }
+
+    func testAChildProfileOrImportsOffShowsNothing() async {
+        for policy in [
+            HistoryImportPolicy(personalImports: "off", adminSourcesAllowed: false, ownServersAllowed: false,
+                                watchProviders: [], childProfile: nil),
+            HistoryImportPolicy(personalImports: "own_servers", adminSourcesAllowed: true, ownServersAllowed: true,
+                                watchProviders: [], childProfile: true),
+        ] {
+            let server = Server()
+            server.policy = policy
+            let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+            await model.load()
+            XCTAssertEqual(model.loadState, .unavailable)
+        }
+    }
+
+    func testTheStepListsAdminServersOwnServersOnceAndServices() {
+        let names = WatchHistoryStepSources.names([
+            .adminSource(id: "e1", name: "Loft", type: "emby", hasAdminToken: false),
+            .ownPlex, .embyConnect, .jellyfinServer,
+            .watchService(key: "trakt", name: "Trakt"),
+        ])
+        XCTAssertEqual(names.count, 3)
+    }
+
+    // MARK: Signing in and importing
+
+    func testAnAdminPlexSourceStartsAtOnceAndAnswersTheTask() async {
+        let server = Server()
+        server.sourceList = [source("p1", "plex", token: true)]
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await model.load()
+        await model.choose(model.options[0])
+        XCTAssertEqual(server.requests.first?.sourceId, "p1")
+        XCTAssertEqual(server.requests.first?.source, "plex")
+        XCTAssertTrue(model.started)
+        XCTAssertTrue(server.events.contains("task:watch_history:answered"))
+        guard case .importing = model.flow else { return XCTFail("expected the run") }
+    }
+
+    func testJellyfinSendsItsAddressAndCredentials() async {
+        let server = Server()
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await model.load()
+        await model.choose(.jellyfinServer)
+        XCTAssertFalse(model.canSubmitForm)
+        model.serverURL = " https://jf.example "
+        model.username = "sam"
+        model.password = "pw"
+        XCTAssertTrue(model.canSubmitForm)
+        await model.submitForm()
+        let request = server.requests.first
+        XCTAssertEqual(request?.source, "jellyfin")
+        XCTAssertEqual(request?.jellyfinBaseUrl, "https://jf.example")
+        XCTAssertEqual(request?.jellyfinUsername, "sam")
+        XCTAssertEqual(request?.jellyfinPassword, "pw")
+        XCTAssertNil(request?.password)
+    }
+
+    func testEmbyConnectListsServersThenImportsTheChosenOne() async {
+        let server = Server()
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await model.load()
+        await model.choose(.embyConnect)
+        model.username = "sam@example.com"
+        model.password = "pw"
+        await model.submitForm()
+        guard case .chooseEmbyServer(_, let servers) = model.flow else { return XCTFail("expected servers") }
+        XCTAssertFalse(model.started, "signing in alone doesn't answer the task")
+        await model.chooseEmbyServer(servers[0])
+        XCTAssertEqual(server.requests.first?.connectSessionId, "conn-1")
+        XCTAssertEqual(server.requests.first?.serverId, "e-1")
+        XCTAssertTrue(model.started)
+    }
+
+    func testPlexPollsUntilSignedInThenImportsTheChosenServer() async throws {
+        let server = Server()
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(5))
+        await model.load()
+        await model.choose(.ownPlex)
+        guard case .plexSignIn = model.flow else { return XCTFail("expected the Plex sign-in") }
+        XCTAssertEqual(model.plexAuthURL?.absoluteString, "https://plex.example/auth")
+        try await Task.sleep(for: .milliseconds(30))
+        guard case .plexSignIn = model.flow else { return XCTFail("still waiting until Plex says signed in") }
+        server.plexAuthenticated = true
+        for _ in 0..<50 {
+            if case .choosePlexServer = model.flow { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard case .choosePlexServer(_, let servers) = model.flow else { return XCTFail("expected servers") }
+        await model.choosePlexServer(servers[0])
+        XCTAssertEqual(server.requests.first?.plexSessionId, "pin-1")
+        XCTAssertEqual(server.requests.first?.plexServerId, "srv-1")
+    }
+
+    func testARefusalShowsTheServersWords() async {
+        let server = Server()
+        let json = #"{"type":"https://siloserver.org/docs/api/v2/problems/conflict","title":"x","status":409,"detail":"An import is already running."}"#
+        server.startError = APIv2Error.problem(try! HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(json.utf8)))
+        server.sourceList = [source("p1", "plex", token: true)]
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await model.load()
+        await model.choose(model.options[0])
+        XCTAssertEqual(model.errorText, "An import is already running.")
+        XCTAssertFalse(model.started)
+        XCTAssertFalse(server.events.contains("task:watch_history:answered"))
+    }
+
+    // MARK: Watch services
+
+    func testADeviceCodeServiceConnectsThenTurnsImportsOnAndSyncs() async throws {
+        let server = Server()
+        server.providerList = [provider("trakt")]
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(5))
+        await model.load()
+        await model.choose(.watchService(key: "trakt", name: "Trakt"))
+        guard case .deviceCode(_, _, let auth) = model.flow else { return XCTFail("expected a device code") }
+        XCTAssertEqual(auth.userCode, "WXYZ")
+        for _ in 0..<300 {
+            if case .serviceSyncing = model.flow { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard case .serviceSyncing = model.flow else { return XCTFail("expected syncing") }
+        XCTAssertTrue(server.events.contains("enable:trakt:\"tag-1\""))
+        XCTAssertTrue(server.events.contains("sync:trakt"))
+        XCTAssertTrue(model.started)
+    }
+
+    func testAnAPIKeyServiceAndAConnectedOne() async {
+        let server = Server()
+        server.providerList = [provider("trakt")]
+        server.authMethod = "api_key"
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await model.load()
+        await model.choose(.watchService(key: "trakt", name: "Trakt"))
+        guard case .apiKey = model.flow else { return XCTFail("expected the API key field") }
+        model.apiKeyText = " key-1 "
+        await model.submitAPIKey()
+        XCTAssertTrue(server.events.contains("api-key:key-1"))
+        guard case .serviceSyncing = model.flow else { return XCTFail("expected syncing") }
+
+        // Already connected: straight to imports and a sync.
+        let again = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await again.load()
+        server.events.removeAll()
+        await again.choose(.watchService(key: "trakt", name: "Trakt"))
+        XCTAssertEqual(server.events.prefix(3), ["connection:trakt", "connection:trakt", "enable:trakt:\"tag-1\""])
+    }
+
+    func testAServiceNeedingSettingsPointsToTheWeb() async {
+        let server = Server()
+        server.providerList = [provider("trakt", required: true)]
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        await model.load()
+        await model.choose(.watchService(key: "trakt", name: "Trakt"))
+        XCTAssertEqual(model.flow, .needsWeb(name: "Trakt"))
+        XCTAssertFalse(server.events.contains("device-code:trakt"))
+    }
+}

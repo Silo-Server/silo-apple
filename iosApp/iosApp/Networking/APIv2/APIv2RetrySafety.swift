@@ -192,6 +192,17 @@ enum APIv2MutationCatalog {
         .init("DELETE", "/api/v2/favorites/{item_id}", .nonRetryable),
         // The favorites picker: a resent batch repeats the taste refresh.
         .init("POST", "/api/v2/recommendations/taste-seed", .nonRetryable),
+        // Watch history import (onboarding's Bring your watch history): sign-ins,
+        // runs and watch-service changes are never resent after an uncertain answer.
+        .init("POST", "/api/v2/history-imports/emby-connect/login", .nonRetryable),
+        .init("POST", "/api/v2/history-imports/plex/auth/check", .nonRetryable),
+        .init("POST", "/api/v2/history-imports/plex/auth/pin", .nonRetryable),
+        .init("POST", "/api/v2/history-imports/runs", .nonRetryable),
+        .init("POST", "/api/v2/watch-providers/{provider}/auth/api-key", .nonRetryable),
+        .init("POST", "/api/v2/watch-providers/{provider}/auth/device-code", .nonRetryable),
+        .init("POST", "/api/v2/watch-providers/{provider}/auth/poll", .nonRetryable),
+        .init("PATCH", "/api/v2/watch-providers/{provider}/connection", .nonRetryable),
+        .init("POST", "/api/v2/watch-providers/{provider}/sync", .nonRetryable),
         .init("POST", "/api/v2/watched/{id}", .nonRetryable),
         .init("DELETE", "/api/v2/watched/{id}", .nonRetryable),
         // Ratings: a replay repeats the rating timestamp and the
