@@ -210,15 +210,25 @@ struct OnboardingIntroductionView: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
-        if let spec = model.qualitySpec {
+        if model.qualitySpec != nil {
             choice(.onboardingIntroQualityLabel) {
-                Picker(.onboardingIntroQualityLabel, selection: $model.quality) {
-                    ForEach(spec.options ?? [], id: \.value) { option in
-                        Text(Self.qualityLabel(option)).tag(option.value)
+                VStack(alignment: .leading, spacing: 8) {
+                    // Choices above the administrator's limit are left out.
+                    Picker(.onboardingIntroQualityLabel, selection: $model.quality) {
+                        ForEach(model.qualityOptions, id: \.value) { option in
+                            Text(Self.qualityLabel(option)).tag(option.value)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    if let max = model.qualityMax {
+                        Label { Text(.onboardingIntroQualityMax(AppLanguage.string(Self.qualityLabel(max)))) } icon: {
+                            Image(systemName: "lock.fill")
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
             }
         }
 

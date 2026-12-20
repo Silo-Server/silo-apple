@@ -52,11 +52,11 @@ struct OnboardingSettingSpec: Codable, Hashable {
     let options: [OnboardingSettingOption]?
     let `default`: String?
     let label: String?
-    /// Compact sheet: the profile-wide value the choice starts from.
+    /// Compact sheet: the profile's stored choice, even when `max` caps it.
     let value: String?
-    /// Compact sheet: `false` when the server couldn't read the stored value
-    /// and shows the default; the accepted choice is then written anyway.
-    let resolved: Bool?
+    /// Compact sheet, quality: the highest choice this profile may make
+    /// (an administrator's limit), such as "1080p". Higher options are off.
+    let max: String?
     /// Compact sheet: this device keeps its own value for the key, which a
     /// profile-wide choice doesn't change.
     let deviceOverride: Bool?

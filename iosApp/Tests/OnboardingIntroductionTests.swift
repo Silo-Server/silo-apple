@@ -16,9 +16,9 @@ final class OnboardingIntroductionTests: XCTestCase {
         sheet(quality: "1080p", subtitles: "auto")
     }
 
-    private func sheet(quality: String, subtitles: String, qualityResolved: Bool = true,
+    private func sheet(quality: String, subtitles: String, max: String? = nil,
                        actions: String = #"[{"id":"favorites","route":"/taste-seed"}]"#) {
-        let resolved = qualityResolved ? "" : #","resolved":false"#
+        let resolved = max.map { #","max":"\#($0)""# } ?? ""
         server.setFlow(steps: """
         [{"id":"introduction","kind":"sheet",
           "settings":[
@@ -212,13 +212,32 @@ final class OnboardingIntroductionTests: XCTestCase {
         XCTAssertEqual(server.events.filter { $0.hasSuffix(":completed") }.count, 1)
     }
 
-    /// A value the server couldn't read is written even when it looks unchanged.
-    func testAnUnresolvedValueIsWrittenAnyway() async throws {
-        sheet(quality: "auto", subtitles: "auto", qualityResolved: false)
+    /// Choices above the administrator's limit are left out, except the
+    /// stored one, and the limit is named.
+    func testQualityAboveTheLimitIsLeftOut() async throws {
+        sheet(quality: "2160p", subtitles: "auto", max: "1080p")
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        _ = await model.startWatching()
-        XCTAssertTrue(server.events.contains("setting:playback.preferred_quality=auto"))
+        XCTAssertEqual(model.qualityOptions.map(\.value), ["auto", "1080p", "2160p"], "the stored choice stays visible")
+        XCTAssertEqual(model.qualityMax?.value, "1080p")
+        model.quality = "1080p"
+        XCTAssertEqual(model.qualityOptions.map(\.value), ["auto", "1080p"])
+        XCTAssertFalse(OnboardingIntroductionModel.isAbove("auto", "720p"))
+        XCTAssertTrue(OnboardingIntroductionModel.isAbove("original", "2160p"))
+        XCTAssertFalse(OnboardingIntroductionModel.isAbove("720p", "1080p"))
+    }
+
+    /// The server couldn't read the settings: no playback step, no write
+    /// for it, and a sheet with no steps finishes at once.
+    func testASheetWithNoStepsFinishes() async throws {
+        server.setFlow(steps: """
+        [{"id":"introduction","kind":"sheet","actions":[],"welcome_message":"","require_ack":false}]
+        """)
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
+        await model.load()
+        XCTAssertEqual(model.phase, .finished)
+        XCTAssertTrue(server.events.contains("progress:none:completed"))
+        XCTAssertFalse(server.events.contains { $0.hasPrefix("task:playback_preferences") })
     }
 
     func testSkipSavesNothingButTheSkip() async throws {
