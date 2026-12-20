@@ -415,6 +415,24 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         print("Preview lifecycle: 40 transitions, 1 Aether view, 0 replacements")
     }
 
+    func testFitUsesTheFullWidthWithTheDuoStatusColumnOnEitherSide() async throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        for leading in [true, false] {
+            let engine = try AetherEngine()
+            let presentation = Presentation()
+            presentation.fitsSafeArea = true
+            let window = makeWindow(Harness(presentation: presentation, engine: engine)
+                .safeAreaPadding(leading ? .leading : .trailing, 84)
+                .ignoresSafeArea())
+            defer { window.isHidden = true; window.rootViewController = nil; engine.stop() }
+            try await settle(window)
+            let surface = try XCTUnwrap(surfaces(in: window).first)
+            let frame = surface.convert(surface.bounds, to: window)
+            XCTAssertEqual(frame.width, window.bounds.width, accuracy: 1)
+            XCTAssertEqual(frame.midX, window.bounds.midX, accuracy: 1)
+        }
+    }
+
     /// A scope-width video in Fit ran under the Dynamic Island because the
     /// surface spanned the whole landscape screen. The picture must also stay
     /// centred, so the top inset is mirrored at the bottom.
