@@ -395,6 +395,17 @@ struct TVMainTabView: View {
                 )
             }
 
+            // Sits under the bar's avatar on root pages and in the corner on
+            // pushed pages. It steps aside for an open menu panel, which
+            // drops down over the same corner.
+            TVAudiobookNowPlayingIndicator()
+                .padding(.top, router.path.isEmpty
+                    ? SiloTheme.Skyline.barTopInset + SiloTheme.Skyline.barHeight + 20
+                    : SiloTheme.Skyline.barTopInset)
+                .padding(.trailing, SiloTheme.Skyline.safeAreaX)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .opacity(openPanel == nil ? 1 : 0)
+
             if let standbyState = controlReceiver.standbyState {
                 TVControlStandbyView(receiver: controlReceiver, state: standbyState)
                     .transition(reduceMotion ? .identity : .opacity)
@@ -1655,9 +1666,9 @@ struct TVMainTabView: View {
     /// Video playback closes the way Menu closes it. A player started from a
     /// detail page is a route and leaves with the pop; one started from a
     /// card is a cover and is dismissed here. An audiobook's full player
-    /// steps aside while the audiobook keeps playing in the mini player. An
-    /// open sign-out confirmation is cancelled; Search takes focus instead of
-    /// the profile button.
+    /// steps aside while the audiobook keeps playing under its now-playing
+    /// card. An open sign-out confirmation is cancelled; Search takes focus
+    /// instead of the profile button.
     ///
     /// A Siri press on this TV's remote means someone here is taking over, so
     /// an idle phone remote-control session ends the way the standby screen's
