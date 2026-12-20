@@ -165,17 +165,25 @@ final class WatchHistoryImportTests: XCTestCase {
 
     // MARK: Signing in and importing
 
-    func testAnAdminPlexSourceStartsAtOnceAndAnswersTheTask() async {
+    /// An administrator's Plex source, even one with an admin token, imports
+    /// with the person's own Plex sign-in, never the admin's token.
+    func testAnAdminPlexSourceWithATokenStillUsesThePersonsSignIn() async throws {
         let server = Server()
         server.sourceList = [source("p1", "plex", token: true)]
-        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(5))
         await model.load()
         await model.choose(model.options[0])
+        guard case .plexSignIn = model.flow else { return XCTFail("expected the Plex sign-in") }
+        XCTAssertTrue(server.requests.isEmpty, "nothing starts on the admin's token")
+        server.plexAuthenticated = true
+        for _ in 0..<100 {
+            if case .importing = model.flow { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertEqual(server.requests.first?.sourceId, "p1")
-        XCTAssertEqual(server.requests.first?.source, "plex")
+        XCTAssertEqual(server.requests.first?.plexSessionId, "pin-1")
         XCTAssertTrue(model.started)
         XCTAssertTrue(server.events.contains("task:watch_history:answered"))
-        guard case .importing = model.flow else { return XCTFail("expected the run") }
     }
 
     func testJellyfinSendsItsAddressAndCredentials() async {
@@ -237,10 +245,12 @@ final class WatchHistoryImportTests: XCTestCase {
         let server = Server()
         let json = #"{"type":"https://siloserver.org/docs/api/v2/problems/conflict","title":"x","status":409,"detail":"An import is already running."}"#
         server.startError = APIv2Error.problem(try! HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(json.utf8)))
-        server.sourceList = [source("p1", "plex", token: true)]
         let model = WatchHistoryImportModel(api: server, interval: .milliseconds(1))
         await model.load()
-        await model.choose(model.options[0])
+        await model.choose(.jellyfinServer)
+        model.serverURL = "https://jf.example"
+        model.username = "sam"
+        await model.submitForm()
         XCTAssertEqual(model.errorText, "An import is already running.")
         XCTAssertFalse(model.started)
         XCTAssertFalse(server.events.contains("task:watch_history:answered"))
