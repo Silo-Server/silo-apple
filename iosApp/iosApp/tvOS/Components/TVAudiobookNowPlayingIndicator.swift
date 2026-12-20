@@ -44,7 +44,9 @@ struct TVAudiobookNowPlayingIndicator: View {
                         .contentTransition(.opacity)
                 }
                 .font(.siloSmall.weight(.semibold))
-                .foregroundStyle(player.isPlaying ? player.palette.accent : Color.siloSecondaryText)
+                // Paused stays as bright as the title: after a Play/Pause press
+                // the state is what the viewer looks for.
+                .foregroundStyle(player.isPlaying ? player.palette.accent : Color.siloOnSurface)
 
                 Text(player.title)
                     .font(.siloCaption.weight(.semibold))
@@ -81,10 +83,15 @@ private struct TVAudiobookIndicatorProgress: View {
     }
 
     var body: some View {
+        // A faint track shows the line is progress even a few seconds in.
         Capsule()
-            .fill(player.palette.accent)
+            .fill(Color.white.opacity(0.14))
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(player.palette.accent)
+                    .scaleEffect(x: fraction, y: 1, anchor: .leading)
+            }
             .frame(height: 3)
-            .scaleEffect(x: fraction, y: 1, anchor: .leading)
             .mediaLayoutDirection()
     }
 }

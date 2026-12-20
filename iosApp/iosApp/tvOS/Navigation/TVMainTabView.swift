@@ -344,6 +344,13 @@ struct TVMainTabView: View {
         _pillSelections = State(initialValue: place?.pillSelections ?? [:])
     }
 
+    private var isVideoRouteOnTop: Bool {
+        switch router.visiblePushedRoutes.last {
+        case .player, .playerWithFile, .offlinePlayer: true
+        default: false
+        }
+    }
+
     private var shellPlace: TVShellPlace {
         TVShellPlace(root: selectedRoot, personalRoot: personalRoot, pillSelections: pillSelections)
     }
@@ -397,14 +404,17 @@ struct TVMainTabView: View {
 
             // Sits under the bar's avatar on root pages and in the corner on
             // pushed pages. It steps aside for an open menu panel, which
-            // drops down over the same corner.
-            TVAudiobookNowPlayingIndicator()
-                .padding(.top, router.path.isEmpty
-                    ? SiloTheme.Skyline.barTopInset + SiloTheme.Skyline.barHeight + 20
-                    : SiloTheme.Skyline.barTopInset)
-                .padding(.trailing, SiloTheme.Skyline.safeAreaX)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .opacity(openPanel == nil ? 1 : 0)
+            // drops down over the same corner, and for a video started from
+            // its page, which is a pushed route under this stack.
+            if !isVideoRouteOnTop {
+                TVAudiobookNowPlayingIndicator()
+                    .padding(.top, router.path.isEmpty
+                        ? SiloTheme.Skyline.barTopInset + SiloTheme.Skyline.barHeight + 20
+                        : SiloTheme.Skyline.barTopInset)
+                    .padding(.trailing, SiloTheme.Skyline.safeAreaX)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .opacity(openPanel == nil ? 1 : 0)
+            }
 
             if let standbyState = controlReceiver.standbyState {
                 TVControlStandbyView(receiver: controlReceiver, state: standbyState)
