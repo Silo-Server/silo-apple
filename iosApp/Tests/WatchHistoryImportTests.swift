@@ -17,6 +17,7 @@ final class WatchHistoryImportTests: XCTestCase {
         var sourceList: [HistoryImportSource] = []
         var providerList: [WatchProviderSummary] = []
         var plexAuthenticated = false
+        var plexCheckError: Error?
         var connected = false
         var authMethod = "device_code"
         var startError: Error?
@@ -41,6 +42,7 @@ final class WatchHistoryImportTests: XCTestCase {
         }
         func plexCheck(sessionId: String) async throws -> HistoryImportPlexStatus {
             events.append("plex:check")
+            if let plexCheckError { throw plexCheckError }
             return HistoryImportPlexStatus(authenticated: plexAuthenticated, servers: [
                 HistoryImportPlexServer(name: "Den", clientIdentifier: "srv-1", owned: true)])
         }
@@ -399,6 +401,37 @@ final class WatchHistoryImportTests: XCTestCase {
         XCTAssertEqual(model.flow, .choosing)
         XCTAssertEqual(model.errorText, "This Plex account can't see that server.")
         XCTAssertFalse(model.started)
+    }
+
+
+    /// A used Plex sign-in (409) or an expired one (422) ends the sign-in on
+    /// the list of sources with the server's words; 503 keeps waiting.
+    func testAUsedOrExpiredPlexSignInReturnsToTheSources() async throws {
+        for (status, id) in [(409, "conflict"), (422, "validation_failed"), (400, "bad_request")] {
+            let server = Server()
+            server.sourceList = [source("p1", "plex", token: false)]
+            let json = #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(id)","title":"x","status":\#(status),"detail":"That Plex sign-in can't be used again."}"#
+            let model = WatchHistoryImportModel(api: server, interval: .milliseconds(5))
+            await model.load()
+            await model.choose(model.options[0])
+            server.plexCheckError = APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(json.utf8)))
+            for _ in 0..<100 {
+                if model.flow == .choosing { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(model.flow, .choosing, "status \(status)")
+            XCTAssertEqual(model.errorText, "That Plex sign-in can't be used again.")
+            XCTAssertTrue(server.requests.isEmpty)
+        }
+        let server = Server()
+        let json = #"{"type":"https://siloserver.org/docs/api/v2/problems/dependency_unavailable","title":"x","status":503,"detail":"plex.tv"}"#
+        let model = WatchHistoryImportModel(api: server, interval: .milliseconds(5))
+        await model.load()
+        await model.choose(.ownPlex)
+        server.plexCheckError = APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(json.utf8)))
+        try await Task.sleep(for: .milliseconds(60))
+        guard case .plexSignIn = model.flow else { return XCTFail("a 503 keeps waiting") }
+        model.stop()
     }
 
 }
