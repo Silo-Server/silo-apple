@@ -82,7 +82,8 @@ struct SyncPairingView: View {
             if let pending {
                 // Declining Add a Device lets the waiting device release its relay slot.
                 var reason = "user_cancelled"
-                if case .device = step { reason = "declined" }
+                // A transfer already under way is interrupted, not declined.
+                if case .device = step, sending == nil { reason = "declined" }
                 Task { try? await pending.send("cancel", ["reason": reason]) }
             }
         }

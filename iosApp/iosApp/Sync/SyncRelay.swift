@@ -119,6 +119,9 @@ final class SyncRelay {
     private var expireSelection: (() -> Void)?
     private var after = 0
     private var buffer = [SyncJSON]()
+    /// A relay session lasts at most seven minutes, so throttled reads stop waiting by then.
+    private var throttleLimit: ContinuousClock.Instant?
+    static let sessionLifetime: Duration = .seconds(420)
 
     private let receive: @MainActor (SyncTransport, [String: String]) async throws -> SyncJSON
 
@@ -307,7 +310,11 @@ final class SyncRelay {
                 do { response = try await receive(transport, request) }
                 catch let limit as SyncRelayLimit {
                     // A throttled poll keeps its position, before and after selection.
-                    try await Task.sleep(for: .seconds(limit.seconds))
+                    let end = throttleLimit ?? .now.advanced(by: Self.sessionLifetime)
+                    throttleLimit = end
+                    let wake = ContinuousClock.now.advanced(by: .seconds(limit.seconds))
+                    guard wake < end else { throw SyncFailure.pairExpired }
+                    try await Task.sleep(until: wake, clock: .continuous)
                     continue
                 }
                 if let remaining = try? response.syncNumber("expires_in") { expire(after: remaining) }

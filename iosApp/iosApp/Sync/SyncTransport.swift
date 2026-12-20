@@ -182,6 +182,11 @@ struct SyncTransport {
         return server.session
     }
 
+    /// Only a conditional GET can be answered with 304. Anything else did not happen.
+    static func acceptsNotModified(method: String, headers: [String: String]) -> Bool {
+        method == "GET" && headers["If-None-Match"] != nil
+    }
+
     static func serverFailure(path: String, status: Int, bytes: Data,
                               retryAfter: String? = nil, now: Date = .now) -> SyncFailure {
         if status == 429, path == collection || path.hasPrefix(collection + "/") ||
@@ -255,7 +260,10 @@ struct SyncTransport {
             (bytes, response) = try await send(request, limit: limit)
         }
         guard let http = response as? HTTPURLResponse, http.url == url else { throw SyncFailure.identity }
-        if http.statusCode == 304 { return [:] }
+        if http.statusCode == 304 {
+            guard Self.acceptsNotModified(method: method, headers: headers) else { throw SyncFailure.malformed }
+            return [:]
+        }
         guard (200...299).contains(http.statusCode) else {
             if http.statusCode == 429, headers["Pair-Session"] != nil,
                path == "/v1/open" || path == "/v1/receive" {

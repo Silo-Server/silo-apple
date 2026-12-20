@@ -178,6 +178,26 @@ extension SyncLANTests {
         XCTAssertGreaterThanOrEqual(started.duration(to: .now), .milliseconds(950))
     }
 
+    func testOnlyAConditionalGETAcceptsNotModified() {
+        XCTAssertTrue(SyncTransport.acceptsNotModified(method: "GET", headers: ["If-None-Match": "\"7\""]))
+        XCTAssertFalse(SyncTransport.acceptsNotModified(method: "GET", headers: [:]))
+        XCTAssertFalse(SyncTransport.acceptsNotModified(method: "PUT", headers: ["If-None-Match": "\"7\""]))
+        XCTAssertFalse(SyncTransport.acceptsNotModified(method: "POST", headers: [:]))
+    }
+
+    @MainActor func testThrottledRelayReadEndsWhenTheSessionCannotOutlastTheWait() async throws {
+        var reads = 0
+        let receiver = try SyncRelay { _, _ in
+            reads += 1
+            throw SyncRelayLimit(retryAfter: "500")
+        }
+        do {
+            _ = try await receiver.acceptSelection()
+            XCTFail("A wait past the session's lifetime cannot select")
+        } catch SyncFailure.pairExpired {}
+        XCTAssertEqual(reads, 1)
+    }
+
     @MainActor func testLostHelloAfterLANSelectionRequiresNewCode() async throws {
         let listener = try SyncLANListener()
         defer { listener.stop() }
