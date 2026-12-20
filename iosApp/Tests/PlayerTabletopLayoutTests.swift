@@ -519,24 +519,13 @@ final class PlayerTabletopLayoutTests: XCTestCase {
     }
 
     func testVideoPlayerInspectorDrawerSelection() {
-        XCTAssertTrue(MobilePlayerInspectorLayout.usesTrailingDrawer(
-            windowSize: CGSize(width: 951, height: 669),
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular,
-            isTabletop: false
-        ))
-        XCTAssertFalse(MobilePlayerInspectorLayout.usesTrailingDrawer(
-            windowSize: CGSize(width: 669, height: 951),
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular,
-            isTabletop: true
-        ))
-        XCTAssertFalse(MobilePlayerInspectorLayout.usesTrailingDrawer(
-            windowSize: CGSize(width: 852, height: 393),
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .compact,
-            isTabletop: false
-        ))
+        for size in [CGSize(width: 951, height: 669), CGSize(width: 730, height: 372)] {
+            XCTAssertTrue(MobilePlayerInspectorLayout.usesTrailingDrawer(windowSize: size, isTabletop: false))
+            XCTAssertFalse(MobilePlayerInspectorLayout.usesTrailingDrawer(windowSize: size, isTabletop: true))
+        }
+        for size in [CGSize(width: 669, height: 951), CGSize(width: 512, height: 375)] {
+            XCTAssertFalse(MobilePlayerInspectorLayout.usesTrailingDrawer(windowSize: size, isTabletop: false))
+        }
     }
 
     func testSearchMasterDetailSplitSelection() {

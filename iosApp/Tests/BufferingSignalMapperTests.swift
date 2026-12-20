@@ -1256,6 +1256,26 @@ final class BufferingQualityPlayerTests: XCTestCase {
     }
     #endif
 
+    #if os(iOS)
+    func testTouchLockPreservesTheTimeLeftToAnswerAQualityPrompt() async throws {
+        let clock = ManualBufferingQualityClock()
+        let model = PlayerViewModel(bufferingQualityClock: clock)
+        defer { model.cleanup() }
+        try showPrompt(on: model, clock: clock)
+        clock.advance(to: 28_000)
+        model.touchesLocked = true
+        await eventually { model.bufferingPill == nil }
+        XCTAssertNil(model.bufferingPill)
+
+        clock.advance(to: 60_000)
+        model.touchesLocked = false
+        await eventually { model.bufferingPill != nil }
+        let resumed = try XCTUnwrap(model.bufferingPill)
+        XCTAssertEqual(resumed.kind, .prompt)
+        XCTAssertEqual(resumed.remaining, resumed.total - 2, accuracy: 0.01)
+    }
+    #endif
+
     /// A sheet over the player hides its pills the same way.
     func testASheetOverThePlayerHoldsTheBufferingPill() async throws {
         let clock = ManualBufferingQualityClock()

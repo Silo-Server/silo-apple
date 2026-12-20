@@ -80,6 +80,7 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         var panel = CGRect.zero
         var rotation = CGRect.zero
         var viewport = CGRect.zero
+        var bottomInset: CGFloat = 0
     }
 
     private struct MeasuredFramesKey: PreferenceKey {
@@ -249,8 +250,12 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
     private func mobileControlsWindow(model: PlayerViewModel, size: CGSize, insets: EdgeInsets) -> UIWindow {
         let content = ZStack {
             Color(red: 0.2, green: 0.3, blue: 0.4)
-            MobilePlayerControls(viewModel: model, showsLoadingSpinner: false, onDismiss: {})
-                .safeAreaPadding(insets)
+            MobilePlayerControls(
+                viewModel: model, showsLoadingSpinner: false,
+                showsRemainingTime: .constant(true), showsStats: .constant(false),
+                onDismiss: {}, onLockTouches: {}
+            )
+            .safeAreaPadding(insets)
         }
         .frame(width: size.width, height: size.height)
         .ignoresSafeArea()
@@ -265,11 +270,11 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         }
     }
 
-    /// Whether the rendered pixel at `point` (in points) is the light fill of
-    /// the play/pause disc. Glass blends its white tint with the backdrop, so
+    /// Whether the rendered pixel at `point` is a white control. Glass blends
+    /// the play/pause disc's white tint with the backdrop, so
     /// over this test's blue-grey background the disc renders near
     /// (215, 224, 234) on iOS 26.2, while the background stays under 60.
-    private func isPlayDiscWhite(_ image: UIImage, at point: CGPoint) throws -> Bool {
+    private func isControlWhite(_ image: UIImage, at point: CGPoint) throws -> Bool {
         let cgImage = try XCTUnwrap(image.cgImage)
         let x = Int(point.x * image.scale), y = Int(point.y * image.scale)
         var pixel = [UInt8](repeating: 0, count: 4)
@@ -305,10 +310,88 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
             for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
                 let inside = CGPoint(x: center.x + dx * (radius - 6), y: center.y + dy * (radius - 6))
                 let outside = CGPoint(x: center.x + dx * (radius + 4), y: center.y + dy * (radius + 4))
-                XCTAssertTrue(try isPlayDiscWhite(image, at: inside), "\(viewport.name): disc at \(inside)")
-                XCTAssertFalse(try isPlayDiscWhite(image, at: outside), "\(viewport.name): background at \(outside)")
+                XCTAssertTrue(try isControlWhite(image, at: inside), "\(viewport.name): disc at \(inside)")
+                XCTAssertFalse(try isControlWhite(image, at: outside), "\(viewport.name): background at \(outside)")
             }
         }
+    }
+
+    func testTimelineUsesEitherDuoStatusColumnButAvoidsPhoneSensorInsets() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        model.duration = 100
+        model.currentTime = 99
+        model.showControls = true
+
+        for (leading, trailing) in [(0.0, 84.0), (84.0, 0.0), (62.0, 62.0)] {
+            let size = CGSize(width: 678, height: 466)
+            let insets = EdgeInsets(top: 0, leading: leading, bottom: 34, trailing: trailing)
+            let window = mobileControlsWindow(model: model, size: size, insets: insets)
+            defer { window.isHidden = true; window.rootViewController = nil }
+            try await settle(window)
+            let image = render(window)
+            // Sample the filled track above the 48 pt action row.
+            let y = size.height - insets.bottom - 2 - 48 - 24
+            XCTAssertTrue(try isControlWhite(image, at: CGPoint(x: size.width / 2, y: y)))
+            for x in [32, size.width - 32] {
+                XCTAssertEqual(try isControlWhite(image, at: CGPoint(x: x, y: y)), leading != trailing,
+                               "Track at x=\(x) with insets \(insets)")
+            }
+        }
+    }
+
+    func testBottomCaptionsClearTheTimelineOnlyWhileItShows() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        model.showControls = true
+        let frames = MobileFrames()
+        let window = makeWindow(
+            MobilePlayerControls(
+                viewModel: model, showsLoadingSpinner: false,
+                showsRemainingTime: .constant(true), showsStats: .constant(false),
+                onDismiss: {}, onLockTouches: {}
+            )
+            .onPreferenceChange(MobilePlayerBottomInsetKey.self) { frames.bottomInset = $0 }
+            .frame(width: 667, height: 375)
+        )
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        // Two lines do not fit between the clocks and Play on this phone.
+        // Place them above Play, then restore their position when the HUD hides.
+        let playTopFromBottom = (375 + MobilePlayerControls.playButtonSize) / 2
+        try await settle(window, until: { frames.bottomInset >= playTopFromBottom })
+        XCTAssertGreaterThanOrEqual(frames.bottomInset, playTopFromBottom)
+        model.dismissControls()
+        try await settle(window, until: { frames.bottomInset == 0 })
+        XCTAssertEqual(frames.bottomInset, 0)
+    }
+
+    func testRevokingGuestSeekCancelsTheVisibleScrubWithoutSeeking() async throws {
+        let model = PlayerViewModel()
+        let adapter = WatchPartyPlaybackAdapter(player: model)
+        defer { adapter.stop() }
+        adapter.prepare(WatchPartyPlaybackContext(
+            roomId: "room", selectionRevision: 1, contentId: "movie",
+            fileId: 42, libraryId: nil, startPosition: 0
+        ))
+        adapter.canSeek = true
+        adapter.onUserTransport = { _, _, _ in
+            XCTFail("Revoking controls sent a room command")
+            return false
+        }
+        model.duration = 180
+        model.currentTime = 25
+        model.showControls = true
+        let window = mobileControlsWindow(model: model, size: CGSize(width: 667, height: 375), insets: EdgeInsets())
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await settle(window)
+
+        model.beginScrub(fraction: 0.5)
+        XCTAssertTrue(model.showsScrubPreview)
+        adapter.canSeek = false
+        try await settle(window, until: { !model.isScrubbing })
+        XCTAssertFalse(model.isScrubbing)
+        XCTAssertEqual(model.scrubPreviewTime, 25)
     }
 
     func testTwentyPreviewCyclesKeepOneActualAetherView() async throws {
