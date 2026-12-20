@@ -528806,235 +528806,235 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "الترحيب وحد الجودة والترجمة في شاشة واحدة."
+            "value" : "الترحيب وخطوات إعداده السريعة."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Приветствието, ограничението на качеството и субтитрите – на един екран."
+            "value" : "Приветствието и бързите стъпки за настройка към него."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La benvinguda, el límit de qualitat i els subtítols, en una sola pantalla."
+            "value" : "La benvinguda i els passos ràpids de configuració."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uvítání, limit kvality a titulky na jedné obrazovce."
+            "value" : "Uvítání a rychlé kroky nastavení."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Velkomsten, kvalitetsgrænsen og undertekster på én skærm."
+            "value" : "Velkomsten og dens hurtige opsætningstrin."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Begrüßung, Qualitätslimit und Untertitel auf einem Bildschirm."
+            "value" : "Die Begrüßung und ihre kurzen Einrichtungsschritte."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Το καλωσόρισμα, το όριο ποιότητας και οι υπότιτλοι σε μία οθόνη."
+            "value" : "Το καλωσόρισμα και τα σύντομα βήματα ρύθμισής του."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The welcome, quality limit, and subtitles, on one screen."
+            "value" : "The welcome and its quick setup steps."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La bienvenida, el límite de calidad y los subtítulos, en una sola pantalla."
+            "value" : "La bienvenida y sus pasos rápidos de configuración."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tervitus, kvaliteedipiirang ja subtiitrid ühel ekraanil."
+            "value" : "Tervitus ja selle kiired seadistussammud."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tervetulotoivotus, laaturaja ja tekstitys yhdellä näytöllä."
+            "value" : "Tervetulonäkymä ja sen nopeat käyttöönottovaiheet."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "L’accueil, la limite de qualité et les sous-titres, sur un seul écran."
+            "value" : "L’accueil et ses étapes de configuration rapide."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "קבלת הפנים, מגבלת האיכות והכתוביות, במסך אחד."
+            "value" : "קבלת הפנים ושלבי ההגדרה המהירה שלה."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "स्वागत, क्वालिटी की सीमा और सबटाइटल, एक ही स्क्रीन पर।"
+            "value" : "स्वागत और उसके झटपट सेटअप वाले चरण।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dobrodošlica, ograničenje kvalitete i titlovi na jednom zaslonu."
+            "value" : "Dobrodošlica i kratki koraci postavljanja."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Az üdvözlés, a minőségi korlát és a felirat egy képernyőn."
+            "value" : "Az üdvözlés és a gyors beállítási lépések."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sambutan, batas kualitas, dan subtitel dalam satu layar."
+            "value" : "Sambutan beserta langkah penyiapan cepatnya."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il messaggio di benvenuto, il limite di qualità e i sottotitoli in un’unica schermata."
+            "value" : "Il messaggio di benvenuto e i passaggi rapidi di configurazione."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ようこそ画面、画質の上限、字幕を1つの画面で設定できます。"
+            "value" : "ようこそ画面と、簡単なセットアップの手順です。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "환영 인사, 화질 제한, 자막을 한 화면에서 설정해요."
+            "value" : "환영 인사와 함께 간단한 설정 단계를 진행해요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pasisveikinimas, kokybės riba ir subtitrai viename ekrane."
+            "value" : "Pasisveikinimas ir trumpi sąrankos veiksmai."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sveiciens, kvalitātes ierobežojums un subtitri vienā ekrānā."
+            "value" : "Sveiciens un tā ātrās iestatīšanas darbības."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aluan, had kualiti dan sari kata, pada satu skrin."
+            "value" : "Aluan dan langkah persediaan pantasnya."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Velkomsten, kvalitetsgrensen og undertekster på én skjerm."
+            "value" : "Velkomsten og de raske oppsettstrinnene."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Het welkom, de kwaliteitslimiet en ondertitels op één scherm."
+            "value" : "Het welkom en de snelle instelstappen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Powitanie, limit jakości i napisy na jednym ekranie."
+            "value" : "Powitanie i szybkie kroki konfiguracji."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "As boas-vindas, o limite de qualidade e as legendas, em uma só tela."
+            "value" : "As boas-vindas e as etapas rápidas de configuração."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "As boas-vindas, o limite de qualidade e as legendas num só ecrã."
+            "value" : "As boas-vindas e os passos rápidos de configuração."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mesajul de bun venit, limita de calitate și subtitrările, pe un singur ecran."
+            "value" : "Mesajul de bun venit și pașii rapizi de configurare."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Приветствие, ограничение качества и субтитры — на одном экране."
+            "value" : "Приветствие и шаги быстрой настройки."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uvítanie, limit kvality a titulky na jednej obrazovke."
+            "value" : "Uvítanie a jeho rýchle kroky nastavenia."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dobrodošlica, omejitev kakovosti in podnapisi na enem zaslonu."
+            "value" : "Dobrodošlica in hitri koraki nastavitve."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Välkomsten, kvalitetsgränsen och undertexter på en skärm."
+            "value" : "Välkomsten och de snabba konfigurationsstegen."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "คำต้อนรับ ขีดจำกัดคุณภาพ และคำบรรยายในหน้าจอเดียว"
+            "value" : "คำต้อนรับและขั้นตอนการตั้งค่าแบบรวดเร็ว"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karşılama, kalite sınırı ve altyazılar tek ekranda."
+            "value" : "Karşılama ve hızlı kurulum adımları."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Привітання, обмеження якості й субтитри на одному екрані."
+            "value" : "Привітання й короткі кроки налаштування."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lời chào, giới hạn chất lượng và phụ đề, trên một màn hình."
+            "value" : "Lời chào và các bước thiết lập nhanh."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "欢迎、画质上限和字幕，集中在一个屏幕上。"
+            "value" : "欢迎页面及其快速设置步骤。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "歡迎畫面、畫質上限和字幕，全在同一個畫面。"
+            "value" : "歡迎畫面和快速設定步驟。"
           }
         }
       }
@@ -530006,235 +530006,235 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "بدء الاستخدام, البدء, مقدمة, ترحيب, المفضلة, مفضل, إعداد, الإعداد"
+            "value" : "بدء الاستخدام, البدء, مقدمة, ترحيب, المفضلة, مفضل, سجل المشاهدة, المشاهدة, استيراد, إعداد, الإعداد"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "първи стъпки, въведение, добре дошли, приветствие, любими, настройка, настройване"
+            "value" : "първи стъпки, въведение, добре дошли, приветствие, любими, история на гледането, история, импортиране, внасяне, настройка, настройване"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "primers passos, introducció, benvinguda, preferits, configuració"
+            "value" : "primers passos, introducció, benvinguda, preferits, historial de visualitzacions, historial, importar, importació, configuració, configurar"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "začínáme, úvod, vítejte, uvítání, oblíbené, nastavení"
+            "value" : "začínáme, úvod, vítejte, uvítání, oblíbené, historie sledování, import, importovat, nastavení"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "kom godt i gang, introduktion, velkomst, favoritter, opsætning, intro"
+            "value" : "kom godt i gang, introduktion, intro, velkomst, favoritter, favorit, visningshistorik, sehistorik, afspilningshistorik, historik, import, importer, opsætning"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erste Schritte, Einführung, Willkommen, Favoriten, Einrichtung"
+            "value" : "Erste Schritte, Einführung, Willkommen, Begrüßung, Favoriten, Wiedergabeverlauf, Verlauf, Gesehen, Import, importieren, Einrichtung, einrichten"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "πρώτα βήματα, εισαγωγή, καλωσόρισμα, αγαπημένα, ρύθμιση, διαμόρφωση"
+            "value" : "πρώτα βήματα, εισαγωγή, καλωσόρισμα, αγαπημένα, ιστορικό παρακολούθησης, ιστορικό, εισαγωγή δεδομένων, ρύθμιση, διαμόρφωση"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "getting started, introduction, welcome, favorites, setup"
+            "value" : "getting started, introduction, welcome, favorites, watch history, import, setup"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "primeros pasos, introducción, bienvenida, favoritos, configuración, configurar, empezar"
+            "value" : "primeros pasos, introducción, bienvenida, favoritos, historial de reproducciones, historial, importar, configuración, configurar, empezar"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "alustamine, tutvustus, sissejuhatus, tervitus, lemmikud, seadistamine"
+            "value" : "alustamine, tutvustus, sissejuhatus, tervitus, lemmikud, lemmik, vaatamisajalugu, ajalugu, import, importimine, seadistamine, seadistus"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "aloitus, käytön aloitus, esittely, johdanto, tervetuloa, suosikit, käyttöönotto, määritys"
+            "value" : "aloitus, käytön aloitus, esittely, johdanto, tervetuloa, suosikit, katseluhistoria, tuonti, tuo, käyttöönotto, määritys"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "premiers pas, prise en main, démarrage, introduction, bienvenue, accueil, favoris, configuration"
+            "value" : "premiers pas, prise en main, démarrage, introduction, bienvenue, accueil, favoris, historique de visionnage, historique, importer, importation, configuration"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "תחילת העבודה, מבוא, ברוכים הבאים, קבלת פנים, מועדפים, הגדרה, התקנה"
+            "value" : "תחילת העבודה, מבוא, ברוכים הבאים, קבלת פנים, מועדפים, היסטוריית צפייה, היסטוריה, ייבוא, הגדרה, התקנה"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "शुरुआत, शुरू करें, परिचय, स्वागत, पसंदीदा, सेटअप"
+            "value" : "शुरुआत, शुरू करें, परिचय, स्वागत, पसंदीदा, देखने का इतिहास, इतिहास, इंपोर्ट, सेटअप"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "prvi koraci, početak, uvod, dobrodošlica, favoriti, omiljeno, postavljanje"
+            "value" : "prvi koraci, početak, uvod, dobrodošlica, favoriti, omiljeno, povijest gledanja, gledano, uvoz, uvezi, postavljanje"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "első lépések, bevezető, bevezetés, üdvözlés, kedvencek, kedvenc, beállítás"
+            "value" : "első lépések, bevezető, bevezetés, üdvözlés, üdvözlő, kedvencek, kedvenc, megtekintési előzmények, előzmények, importálás, import, beállítás"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "memulai, pengantar, perkenalan, selamat datang, favorit, penyiapan, pengaturan awal"
+            "value" : "memulai, pengantar, perkenalan, selamat datang, favorit, riwayat tontonan, riwayat menonton, impor, penyiapan, pengaturan awal"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "per iniziare, primi passi, introduzione, benvenuto, preferiti, configurazione"
+            "value" : "per iniziare, primi passi, introduzione, benvenuto, preferiti, cronologia, cronologia delle visualizzazioni, visti, importa, importazione, configurazione, configura"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "はじめに,紹介,イントロダクション,ようこそ,お気に入り,セットアップ,初期設定"
+            "value" : "はじめに,紹介,イントロダクション,ようこそ,お気に入り,視聴履歴,履歴,インポート,取り込み,セットアップ,初期設定"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "시작하기, 소개, 환영, 즐겨찾기, 설정"
+            "value" : "시작하기, 소개, 환영, 환영 인사, 즐겨찾기, 시청 기록, 가져오기, 설정"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "darbo pradžia, pradžia, įvadas, pasisveikinimas, sveiki, mėgstamiausi, sąranka, nustatymas"
+            "value" : "darbo pradžia, pradžia, įvadas, pasisveikinimas, sveiki, mėgstamiausi, žiūrėjimo istorija, istorija, importas, importuoti, sąranka, nustatymas"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "darba sākšana, sākums, ievads, sveiciens, izlase, iecienītie, iestatīšana"
+            "value" : "darba sākšana, sākums, ievads, sveiciens, izlase, iecienītie, skatīšanās vēsture, vēsture, importēšana, imports, iestatīšana"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "bermula, pengenalan, selamat datang, aluan, kegemaran, persediaan, sediakan"
+            "value" : "bermula, pengenalan, selamat datang, aluan, kegemaran, sejarah tontonan, import, persediaan, sediakan"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "kom i gang, introduksjon, velkommen, favoritter, oppsett, komme i gang"
+            "value" : "kom i gang, komme i gang, introduksjon, velkommen, favoritter, favoritt, seerhistorikk, visningshistorikk, historikk, importer, import, oppsett"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "aan de slag, introductie, welkom, favorieten, instellen, kennismaking"
+            "value" : "aan de slag, introductie, welkom, favorieten, favoriet, kijkgeschiedenis, geschiedenis, importeren, instellen, kennismaking"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "pierwsze kroki, wprowadzenie, powitanie, ulubione, konfiguracja"
+            "value" : "pierwsze kroki, wprowadzenie, powitanie, ulubione, historia oglądania, import, importuj, konfiguracja"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "primeiros passos, introdução, boas-vindas, bem-vindo, favoritos, configuração inicial, configurar"
+            "value" : "primeiros passos, introdução, boas-vindas, bem-vindo, favoritos, histórico, histórico de exibição, importar, importação, configuração, configuração inicial, configurar"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "primeiros passos, introdução, boas-vindas, favoritos, configuração, configurar"
+            "value" : "primeiros passos, introdução, boas-vindas, favoritos, histórico de visualização, histórico, importar, importação, configuração, configurar"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "primii pași, introducere, bun venit, favorite, configurare"
+            "value" : "primii pași, introducere, bun venit, favorite, favorit, istoric vizionări, istoricul vizionărilor, import, importare, configurare"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "начало работы, введение, приветствие, избранное, настройка"
+            "value" : "начало работы, введение, приветствие, избранное, любимое, история просмотра, импорт, настройка"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "začíname, úvod, uvítanie, obľúbené, nastavenie, sprievodca"
+            "value" : "začíname, úvod, uvítanie, obľúbené, história pozerania, pozerané, import, importovať, nastavenie, sprievodca"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "prvi koraki, začetek, uvod, dobrodošli, dobrodošlica, priljubljeno, priljubljeni, nastavitev, namestitev"
+            "value" : "prvi koraki, začetek, uvod, dobrodošli, dobrodošlica, priljubljeno, priljubljeni, zgodovina ogledov, zgodovina gledanja, ogledano, uvoz, uvozi, nastavitev, nastavitve, namestitev"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "kom igång, introduktion, välkommen, favoriter, konfiguration, installation"
+            "value" : "kom igång, introduktion, välkommen, favoriter, favorit, visningshistorik, tittarhistorik, historik, importera, import, konfiguration, installation"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เริ่มต้นใช้งาน, บทแนะนำ, แนะนำ, ต้อนรับ, รายการโปรด, ตั้งค่า"
+            "value" : "เริ่มต้นใช้งาน, บทแนะนำ, แนะนำ, ต้อนรับ, ยินดีต้อนรับ, รายการโปรด, ประวัติการดู, ประวัติ, นำเข้า, ตั้งค่า, การตั้งค่า"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "başlarken, başlangıç, tanıtım, karşılama, hoş geldiniz, favoriler, favori, kurulum"
+            "value" : "başlarken, başlangıç, tanıtım, karşılama, hoş geldiniz, favoriler, favori, izleme geçmişi, geçmiş, içe aktar, içe aktarma, kurulum"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "початок роботи, вступ, привітання, вітання, обране, улюблене, налаштування"
+            "value" : "початок роботи, вступ, привітання, вітання, обране, улюблене, історія переглядів, переглянуте, імпорт, налаштування"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "bắt đầu, giới thiệu, chào mừng, yêu thích, thiết lập, cài đặt"
+            "value" : "bắt đầu, giới thiệu, chào mừng, yêu thích, lịch sử xem, nhập, thiết lập"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "入门,新手指南,简介,介绍,欢迎,收藏,喜欢,设置,初始设置"
+            "value" : "入门,新手指南,简介,介绍,欢迎,收藏,喜欢,观看历史,观看记录,历史记录,导入,设置,初始设置"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "開始使用, 入門, 簡介, 介紹, 歡迎, 最愛, 收藏, 設定"
+            "value" : "開始使用, 入門, 簡介, 介紹, 歡迎, 最愛, 收藏, 觀看記錄, 觀看紀錄, 觀看歷史, 匯入, 設定"
           }
         }
       }
@@ -530246,235 +530246,235 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "المقدمة والتشغيل والمفضلة"
+            "value" : "المقدمة والتشغيل وسجل المشاهدة والمفضلة"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Въведение, възпроизвеждане и любими"
+            "value" : "Въведение, възпроизвеждане, история на гледането и любими"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introducció, reproducció i preferits"
+            "value" : "Introducció, reproducció, historial de visualitzacions i preferits"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Úvod, přehrávání a oblíbené"
+            "value" : "Úvod, přehrávání, historie sledování a oblíbené"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introduktion, afspilning og favoritter"
+            "value" : "Introduktion, afspilning, visningshistorik og favoritter"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Einführung, Wiedergabe und Favoriten"
+            "value" : "Einführung, Wiedergabe, Wiedergabeverlauf und Favoriten"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Εισαγωγή, αναπαραγωγή και αγαπημένα"
+            "value" : "Εισαγωγή, αναπαραγωγή, ιστορικό παρακολούθησης και αγαπημένα"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introduction, playback, and favorites"
+            "value" : "Introduction, playback, watch history, and favorites"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introducción, reproducción y favoritos"
+            "value" : "Introducción, reproducción, historial de reproducciones y favoritos"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tutvustus, esitus ja lemmikud"
+            "value" : "Tutvustus, esitus, vaatamisajalugu ja lemmikud"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esittely, toisto ja suosikit"
+            "value" : "Esittely, toisto, katseluhistoria ja suosikit"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introduction, lecture et favoris"
+            "value" : "Introduction, lecture, historique de visionnage et favoris"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "מבוא, הפעלה ומועדפים"
+            "value" : "מבוא, הפעלה, היסטוריית צפייה ומועדפים"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "परिचय, प्लेबैक और पसंदीदा"
+            "value" : "परिचय, प्लेबैक, देखने का इतिहास और पसंदीदा"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uvod, reprodukcija i favoriti"
+            "value" : "Uvod, reprodukcija, povijest gledanja i favoriti"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bevezető, lejátszás és kedvencek"
+            "value" : "Bevezető, lejátszás, megtekintési előzmények és kedvencek"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pengantar, pemutaran, dan favorit"
+            "value" : "Pengantar, pemutaran, riwayat tontonan, dan favorit"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introduzione, riproduzione e preferiti"
+            "value" : "Introduzione, riproduzione, cronologia delle visualizzazioni e preferiti"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "紹介、再生、お気に入り"
+            "value" : "紹介、再生、視聴履歴、お気に入り"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "소개, 재생, 즐겨찾기"
+            "value" : "소개, 재생, 시청 기록, 즐겨찾기"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Įvadas, atkūrimas ir mėgstamiausi"
+            "value" : "Įvadas, atkūrimas, žiūrėjimo istorija ir mėgstamiausi"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ievads, atskaņošana un izlase"
+            "value" : "Ievads, atskaņošana, skatīšanās vēsture un izlase"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pengenalan, main balik dan kegemaran"
+            "value" : "Pengenalan, main balik, sejarah tontonan dan kegemaran"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introduksjon, avspilling og favoritter"
+            "value" : "Introduksjon, avspilling, seerhistorikk og favoritter"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introductie, afspelen en favorieten"
+            "value" : "Introductie, afspelen, kijkgeschiedenis en favorieten"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wprowadzenie, odtwarzanie i ulubione"
+            "value" : "Wprowadzenie, odtwarzanie, historia oglądania i ulubione"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introdução, reprodução e favoritos"
+            "value" : "Introdução, reprodução, histórico de exibição e favoritos"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introdução, reprodução e favoritos"
+            "value" : "Introdução, reprodução, histórico de visualização e favoritos"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introducere, redare și favorite"
+            "value" : "Introducere, redare, istoric vizionări și favorite"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Введение, воспроизведение и избранное"
+            "value" : "Введение, воспроизведение, история просмотра и избранное"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Úvod, prehrávanie a obľúbené"
+            "value" : "Úvod, prehrávanie, história pozerania a obľúbené"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uvod, predvajanje in priljubljeno"
+            "value" : "Uvod, predvajanje, zgodovina ogledov in priljubljeno"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Introduktion, uppspelning och favoriter"
+            "value" : "Introduktion, uppspelning, visningshistorik och favoriter"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "บทแนะนำ การเล่น และรายการโปรด"
+            "value" : "บทแนะนำ การเล่น ประวัติการดู และรายการโปรด"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tanıtım, oynatma ve favoriler"
+            "value" : "Tanıtım, oynatma, izleme geçmişi ve favoriler"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Вступ, відтворення й обране"
+            "value" : "Вступ, відтворення, історія переглядів і обране"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Giới thiệu, phát và yêu thích"
+            "value" : "Giới thiệu, phát, lịch sử xem và yêu thích"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "简介、播放和收藏"
+            "value" : "简介、播放、观看历史和收藏"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "簡介、播放和最愛"
+            "value" : "簡介、播放、觀看記錄和最愛"
           }
         }
       }
