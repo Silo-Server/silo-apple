@@ -110,8 +110,8 @@ enum WatchHistoryOption: Hashable, Identifiable {
 
     /// What the server allows, in the order the screen lists it: an
     /// administrator's servers, then the person's own, then watch services.
-    /// A Plex source without an admin token needs the person's own Plex
-    /// token, which this app doesn't collect; it is left out.
+    /// A Plex source without an admin token is offered too: the person signs
+    /// in to Plex and the run uses that sign-in's token (C3).
     static func offered(capability: HistoryImportCapability, policy: HistoryImportPolicy,
                         sources: [HistoryImportSource], providers: [WatchProviderSummary],
                         unusable: Set<String> = []) -> [Self] {
@@ -119,7 +119,7 @@ enum WatchHistoryOption: Hashable, Identifiable {
         var options: [Self] = []
         if policy.adminSourcesAllowed {
             for source in sources where source.enabled {
-                guard source.sourceType == "emby" || (source.sourceType == "plex" && source.hasAdminToken) else { continue }
+                guard source.sourceType == "emby" || source.sourceType == "plex" else { continue }
                 options.append(.adminSource(id: source.id, name: source.name, type: source.sourceType,
                                             hasAdminToken: source.hasAdminToken))
             }
@@ -258,10 +258,15 @@ final class WatchHistoryImportModel {
             var request = HistoryImportRunRequest(profileId: "", source: "plex")
             request.sourceId = id
             await startRun(request)
+        case .adminSource(let id, let name, let type, false) where type == "plex":
+            // No admin token: the person's own Plex sign-in reaches it.
+            plexSourceName = name
+            await startPlexSignIn(source: id)
         case .adminSource, .embyConnect, .embyServer, .jellyfinServer:
             flow = .form(option)
         case .ownPlex:
-            await startPlexSignIn()
+            plexSourceName = nil
+            await startPlexSignIn(source: nil)
         case .watchService(let key, let name):
             await connectService(key: key, name: name)
         }
@@ -319,8 +324,14 @@ final class WatchHistoryImportModel {
 
     /// The PIN's sign-in page, opened in the browser; the model polls.
     private(set) var plexAuthURL: URL?
+    /// The administrator's Plex source the sign-in is for, if any. Without
+    /// one the person then picks a server on their account.
+    private var plexSourceId: String?
+    /// That source's name, for the sign-in's heading.
+    private(set) var plexSourceName: String?
 
-    private func startPlexSignIn() async {
+    private func startPlexSignIn(source: String?) async {
+        plexSourceId = source
         await work {
             let pin = try await $0.plexPin()
             plexAuthURL = URL(string: pin.authUrl)
@@ -339,7 +350,18 @@ final class WatchHistoryImportModel {
                 do {
                     let status = try await api.plexCheck(sessionId: sessionId)
                     guard status.authenticated else { continue }
-                    self.flow = .choosePlexServer(sessionId: sessionId, servers: status.servers)
+                    if let source = self.plexSourceId {
+                        // The source names its server: import from it with
+                        // this sign-in (which spends the session). A refusal
+                        // shows on the list of sources.
+                        var request = HistoryImportRunRequest(profileId: "", source: "plex")
+                        request.sourceId = source
+                        request.plexSessionId = sessionId
+                        self.flow = .choosing
+                        await self.startRun(request)
+                    } else {
+                        self.flow = .choosePlexServer(sessionId: sessionId, servers: status.servers)
+                    }
                     return
                 } catch where Self.isTransient(error) {
                     // plex.tv unreachable for a moment: the PIN still counts.
