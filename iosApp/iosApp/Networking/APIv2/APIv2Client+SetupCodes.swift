@@ -61,15 +61,15 @@ enum SetupCodeError: Error, Equatable {
 }
 
 /// A session opened with a setup code can't approve another device's
-/// sign-in or hand playback to a TV: the server answers 403
-/// `permission_denied`. The sign-in answer doesn't say how a session was
-/// opened, so that 403 is the signal (C1, "Parity note for clients").
+/// sign-in or hand playback to a TV. The server answers 403
+/// `setup_code_session_not_allowed`; servers before that answer
+/// `permission_denied`, kept as the fallback. The sign-in answer doesn't
+/// say how a session was opened, so the refusal is the signal (C1,
+/// "Parity note for clients").
 enum SetupCodeSession {
     static func refusedApproval(_ error: Error) -> Bool {
-        if case APIv2Error.problem(let problem) = error {
-            return problem.status == 403 && problem.identifier == "permission_denied"
-        }
-        return false
+        guard case APIv2Error.problem(let problem) = error, problem.status == 403 else { return false }
+        return problem.identifier == "setup_code_session_not_allowed" || problem.identifier == "permission_denied"
     }
 }
 

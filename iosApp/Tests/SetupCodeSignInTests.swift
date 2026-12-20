@@ -196,7 +196,9 @@ final class SetupCodeSignInTests: XCTestCase {
             let json = #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(id)","title":"x","status":\#(status),"detail":"x"}"#
             return APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(json.utf8)))
         }
-        XCTAssertTrue(SetupCodeSession.refusedApproval(try problem(403, "permission_denied")))
+        XCTAssertTrue(SetupCodeSession.refusedApproval(try problem(403, "setup_code_session_not_allowed")))
+        XCTAssertTrue(SetupCodeSession.refusedApproval(try problem(403, "permission_denied")),
+                      "older servers answer permission_denied")
         XCTAssertFalse(SetupCodeSession.refusedApproval(try problem(403, "forbidden")))
         XCTAssertFalse(SetupCodeSession.refusedApproval(try problem(404, "permission_denied")))
         XCTAssertFalse(SetupCodeSession.refusedApproval(URLError(.timedOut)))
