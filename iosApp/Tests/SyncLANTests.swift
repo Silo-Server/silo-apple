@@ -178,6 +178,25 @@ extension SyncLANTests {
         XCTAssertGreaterThanOrEqual(started.duration(to: .now), .milliseconds(950))
     }
 
+    @MainActor func testThrottledReadAfterSelectionEndsWhenTheRelaysExpiryComesFirst() async throws {
+        var reads = 0
+        let id = try Data.syncRandom(16).syncEncoded
+        let key = try Data.syncRandom().syncEncoded
+        let sender = try SyncRelay(scanned: SyncRelay.prefix + id + "." + key + ".") { _, _ in
+            reads += 1
+            // The relay says five seconds remain, then throttles for a minute.
+            if reads == 1 { return ["frames": [SyncJSON](), "expires_in": 5] }
+            throw SyncRelayLimit(retryAfter: "60")
+        }
+        let started = ContinuousClock.now
+        do {
+            _ = try await sender.next()
+            XCTFail("A wait past the relay's expiry cannot read")
+        } catch SyncFailure.pairExpired {}
+        XCTAssertEqual(reads, 2)
+        XCTAssertLessThan(started.duration(to: .now), .seconds(2))
+    }
+
     func testOnlyAConditionalGETAcceptsNotModified() {
         XCTAssertTrue(SyncTransport.acceptsNotModified(method: "GET", headers: ["If-None-Match": "\"7\""]))
         XCTAssertFalse(SyncTransport.acceptsNotModified(method: "GET", headers: [:]))
