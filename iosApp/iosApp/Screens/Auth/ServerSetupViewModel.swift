@@ -321,6 +321,8 @@ class ServerSetupViewModel {
                 // A saved server that is still signed in goes straight to its
                 // profiles; only a server without a session needs sign-in.
                 if !status.needsSetup, hasSession() {
+                    // No sign-in screen will take a held setup code.
+                    PendingSetupCode.shared.clear()
                     router.showProfileSelection()
                     return
                 }

@@ -351,6 +351,7 @@ final class TVApprovalModel {
 
     private func failure(for error: Error, notFound: Phase) -> Phase {
         if let requirement = UpdateRequirement(error) { return .failed(requirement.message) }
+        if SetupCodeSession.refusedApproval(error) { return .failed(AppLanguage.string(.signInSetupCodeCantApprove)) }
         let status: Int?
         switch error {
         case APIv2Error.problem(let problem): status = problem.status

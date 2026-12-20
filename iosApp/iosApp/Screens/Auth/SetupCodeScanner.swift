@@ -3,8 +3,8 @@ import SwiftUI
 /// What a scanned or pasted text gives server setup.
 enum SetupInput: Equatable {
     /// A server address to connect to. `appCode` is the one-time code a
-    /// scan code carried; nothing redeems it yet, so setup uses the address
-    /// and the sign-in screen asks as usual.
+    /// scan code carried; the sign-in screen offers "Continue as …" with it
+    /// when the server signs in with setup codes.
     case server(address: String, appCode: String?)
     /// Text for the address field, checked when it connects.
     case typed(String)

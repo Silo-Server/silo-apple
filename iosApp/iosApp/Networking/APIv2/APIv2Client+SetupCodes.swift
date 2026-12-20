@@ -55,6 +55,22 @@ enum SetupCodeError: Error, Equatable {
     case invalid
     /// 429: the shared `key_sign_in` budget.
     case rateLimited
+    /// 503 `dependency_unavailable`: the server couldn't run its provider
+    /// or session checks. Try again later; this isn't a refusal.
+    case unavailable
+}
+
+/// A session opened with a setup code can't approve another device's
+/// sign-in or hand playback to a TV: the server answers 403
+/// `permission_denied`. The sign-in answer doesn't say how a session was
+/// opened, so that 403 is the signal (C1, "Parity note for clients").
+enum SetupCodeSession {
+    static func refusedApproval(_ error: Error) -> Bool {
+        if case APIv2Error.problem(let problem) = error {
+            return problem.status == 403 && problem.identifier == "permission_denied"
+        }
+        return false
+    }
 }
 
 extension APIv2Client {
@@ -94,13 +110,16 @@ extension APIv2Client {
         try await gate()
         let body = try JSONSerialization.data(withJSONObject: ["code": code])
         let response = try await mapErrors {
-            try await http.requestData(method: "POST", path: path, body: body, expectedAccount: expectedAccount)
+            // The refusals are answers this flow handles itself, not errors.
+            try await http.requestData(method: "POST", path: path, body: body, quietStatuses: [404],
+                acceptedStatuses: [404, 429, 503], expectedAccount: expectedAccount)
         }
         guard await tokenStore.refreshAccountIdentity() == expectedAccount else { throw HTTPError.requestIdentityChanged }
         switch response.statusCode {
         case 200: return response
         case 404: throw SetupCodeError.invalid
         case 429: throw SetupCodeError.rateLimited
+        case 503: throw SetupCodeError.unavailable
         default: throw APIv2Error.httpStatus(response.statusCode)
         }
     }
