@@ -147,7 +147,7 @@ struct MobilePlayerControls: View {
                             Spacer(minLength: 0)
                             MobilePlayerTimeline(
                                 viewModel: viewModel,
-                                compactHeight: pane.height < 480,
+                                centerActions: pane.width < pane.height,
                                 showsRemainingTime: $showsRemainingTime,
                                 open: { activeSheet = $0 }
                             )
@@ -157,8 +157,8 @@ struct MobilePlayerControls: View {
                             .padding(.horizontal)
                             .ignoresSafeArea(.container, edges: statusColumn?.edgeSet ?? [])
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomStackHeight = $0 }
-                            // Lift text above the visible thumb, not above the
-                            // larger invisible drag target surrounding it.
+                            // The time labels sit at the bottom of their tap
+                            // target. Captions only need to clear the text.
                             .preference(
                                 key: MobilePlayerBottomInsetKey.self,
                                 value: isTabletop ? 0 : max(0, bottomStackHeight - 18) + proxy.safeAreaInsets.bottom + 2
@@ -215,6 +215,8 @@ struct MobilePlayerControls: View {
             // auto-hide once it closes (unless tabletop keeps the deck pinned).
             viewModel.keepsControlsPinned = newValue != nil || tabletopLayout != nil
             if newValue != nil {
+                // Opening a menu with a second finger removes the drag target.
+                if viewModel.showsScrubPreview { viewModel.cancelScrub() }
                 viewModel.pinControlsVisible()
             } else {
                 if tabletopLayout == nil {
@@ -593,8 +595,7 @@ struct MobilePlayerControls: View {
     /// before geometry reports the actual row heights.
     private var skipPillBottomInset: CGFloat {
         let baseBottomPadding: CGFloat = tabletopLayout != nil ? 10 : 2
-        let minimum: CGFloat = containerSize.height > containerSize.width ? 140 : 96
-        return max(bottomStackHeight, minimum) + baseBottomPadding + 8
+        return max(bottomStackHeight, 140) + baseBottomPadding + 8
     }
 
     // MARK: - Helpers
@@ -630,11 +631,10 @@ struct MobilePlayerControls: View {
     }
 }
 
-/// Keep clock ticks local to the timeline. The primary action row gives up
-/// the finish clock before it gives up its labels.
+/// The clocks stay above the ends of the track, independent of the menu widths.
 private struct MobilePlayerTimeline: View {
     let viewModel: PlayerViewModel
-    let compactHeight: Bool
+    let centerActions: Bool
     @Binding var showsRemainingTime: Bool
     let open: (PlayerSheet) -> Void
     /// Set only while a finger drags the scrub bar. Skip buttons and
@@ -650,6 +650,17 @@ private struct MobilePlayerTimeline: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                // Playback updates between ticks. Sample the current instant
+                // with the playhead to keep the finish clock stable.
+                let now = Date()
+                ViewThatFits(in: .horizontal) {
+                    timeRow(now: now, showsClock: true)
+                    timeRow(now: now, showsClock: false)
+                }
+            }
+            .opacity(viewModel.showsScrubPreview ? 0 : 1)
+            .allowsHitTesting(!viewModel.showsScrubPreview)
             progressSlider
                 .mediaLayoutDirection()
                 .disabled(!viewModel.canBeginScrub)
@@ -658,22 +669,13 @@ private struct MobilePlayerTimeline: View {
                     // Losing seek permission can cancel a drag without onEnded.
                     if !allowed { cancelPreview() }
                 }
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                // The playhead updates between scheduled ticks. Sample the same
-                // instant for the finish clock so it doesn't flicker a minute.
-                let now = Date()
-                ViewThatFits(in: .horizontal) {
-                    singleRow(now: now, showsClock: true, labeled: true)
-                    singleRow(now: now, showsClock: false, labeled: true)
-                    singleRow(now: now, showsClock: false, labeled: true, symbols: false)
-                    if compactHeight {
-                        singleRow(now: now, showsClock: false, labeled: false)
-                    }
-                    stackedRows(now: now)
-                }
-                .frame(maxWidth: .infinity)
-                .opacity(viewModel.showsScrubPreview ? 0.12 : 1)
+            ViewThatFits(in: .horizontal) {
+                actions(labeled: true)
+                actions(labeled: true, symbols: false)
+                actions(labeled: false)
             }
+            .frame(maxWidth: .infinity, alignment: centerActions ? .center : .trailing)
+            .opacity(viewModel.showsScrubPreview ? 0.12 : 1)
         }
         .onAppear {
             // A provider may have been added since the last lookup. Even a
@@ -681,29 +683,6 @@ private struct MobilePlayerTimeline: View {
             if viewModel.subtitleTracks.isEmpty, viewModel.subtitleSearchVisible,
                !viewModel.subtitleSearchEnabled {
                 viewModel.refreshSubtitleProviders()
-            }
-        }
-    }
-
-    private func singleRow(now: Date, showsClock: Bool, labeled: Bool, symbols: Bool = true) -> some View {
-        HStack(spacing: 0) {
-            timeRow(now: now, showsClock: showsClock)
-                .fixedSize(horizontal: true, vertical: false)
-            Spacer(minLength: 12)
-            actions(labeled: labeled, symbols: symbols)
-        }
-    }
-
-    private func stackedRows(now: Date) -> some View {
-        VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                timeRow(now: now, showsClock: true)
-                timeRow(now: now, showsClock: false)
-            }
-            ViewThatFits(in: .horizontal) {
-                actions(labeled: true)
-                actions(labeled: true, symbols: false)
-                actions(labeled: false)
             }
         }
     }
@@ -721,16 +700,22 @@ private struct MobilePlayerTimeline: View {
             locale: locale
         ) : time
 
-        return HStack(spacing: 8) {
+        return HStack(alignment: .bottom, spacing: 0) {
             Text(PlayerTimeFormatter.formatHMS(displayTime))
-            Text(verbatim: "·")
-                .accessibilityHidden(true)
+            Spacer(minLength: 8)
+            if viewModel.sleepTimer.isActive {
+                statusChip(
+                    systemImage: "moon.zzz.fill",
+                    text: PlayerTimeFormatter.formatCountdown(viewModel.sleepTimer.remainingSeconds)
+                )
+                Spacer(minLength: 8)
+            }
             Button {
                 showsRemainingTime.toggle()
                 viewModel.resumeAutoHide()
             } label: {
                 Text(text)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: 44, minHeight: 44, alignment: .bottomTrailing)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -739,13 +724,6 @@ private struct MobilePlayerTimeline: View {
                 : .playerProgressDuration))
             .accessibilityValue(text)
             .accessibilityHint(Text(.playerProgressToggleTimeHint))
-
-            if viewModel.sleepTimer.isActive {
-                statusChip(
-                    systemImage: "moon.zzz.fill",
-                    text: PlayerTimeFormatter.formatCountdown(viewModel.sleepTimer.remainingSeconds)
-                )
-            }
         }
         .font(.footnote.weight(.semibold))
         .foregroundStyle(.white)
