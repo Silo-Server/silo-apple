@@ -273,11 +273,8 @@ struct MacSettingsSceneView: View {
     private func detailView(for category: AppleSettingsCategory) -> some View {
         switch category {
         case .gettingStarted:
-            GettingStartedSettingsView(onOpenPlayback: { selectedCategory = .playback }, onOpenForYou: {
-                router.popToRoot()
-                router.switchTab(to: .recommendations)
-                bringMainWindowForward()
-            }, onOpenIntroduction: bringMainWindowForward)
+            GettingStartedSettingsView(onOpenPlayback: { selectedCategory = .playback },
+                                       onOpenIntroduction: bringMainWindowForward)
         case .general:
             GeneralSettingsView(viewModel: viewModel)
         case .appearance:

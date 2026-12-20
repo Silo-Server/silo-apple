@@ -3,13 +3,15 @@ import SwiftUI
 #if !os(tvOS)
 /// The compact introduction on iPhone, iPad and Mac: the welcome, then
 /// the steps the server offers (How you watch prefilled with real values,
-/// then Pick favorites), each with Not now and Start watching. It never
-/// shows or mentions quality.
+/// then Pick favorites, which opens the native picker), each with Not now
+/// and Start watching. It never shows or mentions quality.
 /// It replaces the multi-step tour on servers with `compact_flow`.
 struct OnboardingIntroductionView: View {
     @State private var model: OnboardingIntroductionModel
+    @State private var showsPicker = false
     /// `answered` is true once the introduction ended (Start watching, the
-    /// last step, or Skip went through); `openForYou` after Pick favorites.
+    /// last step, or Skip went through). `openForYou` is never set now that
+    /// Pick favorites has its own screen; the presenters keep handling it.
     let onClose: (_ answered: Bool, _ openForYou: Bool) -> Void
 
     init(marksShown: Bool, onClose: @escaping (_ answered: Bool, _ openForYou: Bool) -> Void) {
@@ -39,6 +41,16 @@ struct OnboardingIntroductionView: View {
                 }
             }
             .background { SettingsBackdrop() }
+            .navigationDestination(isPresented: $showsPicker) {
+                FavoritesPickerView { _ in
+                    // The picker answered the task; the step is done.
+                    showsPicker = false
+                    Task { if await model.stepFinished() { onClose(true, false) } }
+                } onSkip: {
+                    showsPicker = false
+                    Task { if await model.notNow() { onClose(true, false) } }
+                }
+            }
             .toolbar {
                 // An acknowledgment the administrator requires can't be closed.
                 if !model.requireAck {
@@ -184,10 +196,8 @@ struct OnboardingIntroductionView: View {
                 .buttonStyle(.marquee(.primary, isLoading: model.isSaving))
                 .disabled(model.isSaving)
         case .favorites:
-            // Apple has no standalone favorites picker yet; For You stands in,
-            // after the introduction ends.
             Button {
-                Task { if await model.startWatching() { onClose(true, true) } }
+                showsPicker = true
             } label: {
                 Text(.onboardingIntroPickFavorites)
             }
@@ -402,10 +412,10 @@ struct OnboardingFinishSetupCard: View {
 /// behind its choices.
 struct GettingStartedSettingsView: View {
     let onOpenPlayback: () -> Void
-    let onOpenForYou: () -> Void
     /// The Mac also brings the main window forward, where the sheet opens.
     var onOpenIntroduction: (() -> Void)? = nil
     @State private var store = OnboardingFinishSetupStore.shared
+    @State private var showsPicker = false
 
     var body: some View {
         TheatreGlassScrollPage {
@@ -427,10 +437,21 @@ struct GettingStartedSettingsView: View {
                 TheatreGlassDivider(inset: 54)
                 TheatreGlassActionRow(title: .onboardingGettingStartedFavorites,
                                       subtitle: .onboardingGettingStartedFavoritesCaption,
-                                      systemImage: "heart.fill", showsChevron: true, action: onOpenForYou)
+                                      systemImage: "heart.fill", showsChevron: true) { showsPicker = true }
             }
         }
         .settingsPage(title: .onboardingGettingStartedTitle)
+        .sheet(isPresented: $showsPicker) {
+            NavigationStack {
+                FavoritesPickerView { _ in showsPicker = false } onSkip: { showsPicker = false }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button { showsPicker = false } label: { Label(.commonDone, systemImage: "xmark") }
+                                .labelStyle(.iconOnly)
+                        }
+                    }
+            }
+        }
     }
 }
 #endif

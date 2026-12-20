@@ -380,7 +380,7 @@ struct IOSSettingsOverview: View {
     private func detailView(for category: AppleSettingsCategory, isTwoPane: Bool) -> some View {
         switch category {
         case .gettingStarted:
-            GettingStartedSettingsView(onOpenPlayback: { open(.playback, isTwoPane: isTwoPane) }, onOpenForYou: openForYou)
+            GettingStartedSettingsView(onOpenPlayback: { open(.playback, isTwoPane: isTwoPane) })
         case .general:
             GeneralSettingsView(viewModel: viewModel)
         case .appearance:
@@ -437,12 +437,6 @@ struct IOSSettingsOverview: View {
     private func open(_ category: AppleSettingsCategory, isTwoPane: Bool) {
         selectedCategory = category
         if !isTwoPane { pushedCategory = category }
-    }
-
-    /// For You stands in for the favorites picker, as in the introduction.
-    private func openForYou() {
-        router.popToRoot()
-        router.switchTab(to: .recommendations)
     }
 
     // MARK: - Unified Category Search
