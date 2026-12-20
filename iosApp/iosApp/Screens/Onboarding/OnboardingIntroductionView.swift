@@ -102,6 +102,8 @@ struct OnboardingIntroductionView: View {
                     EmptyView()
                 }
             }
+            // Every step starts at the leading edge, however short its text.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .id(model.stepIndex)
             .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
                                     removal: .opacity))
