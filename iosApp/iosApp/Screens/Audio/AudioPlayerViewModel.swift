@@ -257,6 +257,10 @@ final class AudioPlayerViewModel {
             if context != nil {
                 await closePlayback()
             } else {
+                // A close that already cleared `context` (Back on tvOS) may
+                // still be saving the last position. Wait for it so the
+                // resume point read below is the one it saved.
+                await pendingCloseTask?.value
                 // Drop any preview cover left behind by an earlier superseded
                 // start that had not yet installed `context`.
                 nowPlaying.setArtworkURL(nil)
