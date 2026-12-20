@@ -79,6 +79,12 @@ struct FavoritesPickerView: View {
                                             disabled: model.isSaving) {
                             model.toggle(item)
                         }
+                        .onAppear {
+                            // The grid's last card scrolled into view: the next batch.
+                            if model.currentRound == nil, item.contentId == model.cards.last?.contentId {
+                                Task { await model.browseMore() }
+                            }
+                        }
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -185,12 +191,11 @@ struct FavoritesPickerView: View {
                 }
             } else if model.reachedEnd {
                 Text(.tasteSeedEnd).font(.footnote).foregroundStyle(.secondary)
-            } else {
+            } else if model.isLoadingMore {
                 HStack(spacing: 8) {
                     ProgressView()
                     Text(.tasteSeedLoadingMore).font(.footnote).foregroundStyle(.secondary)
                 }
-                .onAppear { Task { await model.browseMore() } }
             }
         }
         .frame(maxWidth: .infinity, minHeight: 48)

@@ -15,6 +15,8 @@ final class FavoritesPickerTests: XCTestCase {
         var loseNextAnswer = false
         /// Membership reads fail.
         var membershipFails = false
+        /// The next removal is sent but its answer is lost.
+        var holdNextRemoval = false
 
         func tasteSeedItems(cursor: String?, limit: Int) async throws -> TasteSeedPage {
             let index = Int(cursor ?? "0") ?? 0
@@ -34,8 +36,14 @@ final class FavoritesPickerTests: XCTestCase {
 
         func removeFavorite(id: String) async throws {
             events.append("remove:\(id)")
+            if holdNextRemoval {
+                holdNextRemoval = false
+                throw URLError(.timedOut)
+            }
             favorites.remove(id)
         }
+
+        func releaseHold(id: String) async { events.append("release:\(id)") }
 
         func isFavorite(id: String) async throws -> Bool {
             events.append("check:\(id)")
@@ -106,7 +114,68 @@ final class FavoritesPickerTests: XCTestCase {
         let saved = await model.save()
         XCTAssertTrue(saved)
         XCTAssertEqual(Array(server.events.dropFirst()),
-                       ["seed:a,b,c", "task:favorites:answered", "check:a", "check:b", "check:c"])
+                       ["seed:a,b,c", "task:favorites:answered", "check:a", "release:a",
+                        "check:b", "release:b", "check:c", "release:c"])
+    }
+
+    /// A short count whose check then fails keeps the batch locked, so a
+    /// retry checks instead of resending.
+    func testAShortCountWithAFailedCheckIsNotResent() async throws {
+        let cards = try ["a", "b", "c"].map { try item($0) }
+        let server = server(cards)
+        server.favorites = ["b"]
+        server.membershipFails = true
+        let model = FavoritesPickerModel(api: server)
+        await model.load()
+        for card in cards { model.toggle(card) }
+        let first = await model.save()
+        XCTAssertFalse(first)
+        XCTAssertEqual(model.lockedIds, ["a", "b", "c"])
+        server.membershipFails = false
+        server.events.removeAll()
+        let second = await model.save()
+        XCTAssertTrue(second)
+        XCTAssertFalse(server.events.contains { $0.hasPrefix("seed:") })
+    }
+
+    /// A removal with no answer is settled by membership and its hold
+    /// released, so the next Done isn't blocked.
+    func testAHeldRemovalIsSettledAndReleased() async throws {
+        let cards = try ["a", "b", "c"].map { try item($0) } + [try item("f", favorite: true)]
+        let server = server(cards)
+        server.holdNextRemoval = true
+        let model = FavoritesPickerModel(api: server)
+        await model.load()
+        model.toggle(cards[3])
+        for card in cards.prefix(3) { model.toggle(card) }
+        let first = await model.save()
+        XCTAssertFalse(first)
+        // The removal didn't land: the check found it still a favorite.
+        XCTAssertTrue(server.events.contains("release:f"))
+        XCTAssertTrue(model.lockedIds.isEmpty)
+        let second = await model.save()
+        XCTAssertTrue(second)
+        XCTAssertEqual(server.events.filter { $0 == "remove:f" }.count, 2)
+        XCTAssertFalse(server.favorites.contains("f"))
+    }
+
+    /// Browsing keeps adding batches as the grid reaches its end.
+    func testBrowsingAddsBatchUntilTheCatalogEnds() async throws {
+        let server = Server()
+        let all = try (0..<150).map { try item("c\($0)") }
+        server.pages = [TasteSeedPage(items: Array(all[0..<30]), nextCursor: "1"),
+                        TasteSeedPage(items: Array(all[30..<90]), nextCursor: "2"),
+                        TasteSeedPage(items: Array(all[90..<150]), nextCursor: nil)]
+        let model = FavoritesPickerModel(api: server)
+        await model.load()
+        XCTAssertEqual(model.cards.count, 30)
+        await model.browseMore()
+        XCTAssertEqual(model.cards.count, 60)
+        await model.browseMore()
+        XCTAssertEqual(model.cards.count, 90)
+        while model.moreToBrowse { await model.browseMore() }
+        XCTAssertEqual(model.cards.count, 150)
+        XCTAssertTrue(model.reachedEnd)
     }
 
     /// A lost answer locks the titles until membership settles them, and a
@@ -133,7 +202,8 @@ final class FavoritesPickerTests: XCTestCase {
         XCTAssertTrue(second)
         XCTAssertTrue(model.lockedIds.isEmpty)
         XCTAssertFalse(server.events.contains { $0.hasPrefix("seed:") })
-        XCTAssertEqual(Set(server.events), ["check:a", "check:b", "check:c", "task:favorites:answered"])
+        XCTAssertEqual(Set(server.events), ["check:a", "check:b", "check:c", "release:a", "release:b", "release:c",
+                                            "task:favorites:answered"])
         XCTAssertTrue(model.addedAny)
     }
 

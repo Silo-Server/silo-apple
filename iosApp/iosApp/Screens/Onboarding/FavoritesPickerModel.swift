@@ -9,6 +9,9 @@ protocol FavoritesPickerAPI: Sendable {
     func submitTasteSeed(ids: [String]) async throws -> Int
     func removeFavorite(id: String) async throws
     func isFavorite(id: String) async throws -> Bool
+    /// A membership read settled `id`: drop any unanswered favorite change
+    /// held for it, which would otherwise block every later write to it.
+    func releaseHold(id: String) async
     /// Answers the introduction's `favorites` task, where the server keeps tasks.
     func recordFavoritesAnswered() async throws
 }
@@ -43,6 +46,13 @@ struct LiveFavoritesPickerAPI: FavoritesPickerAPI {
 
     func isFavorite(id: String) async throws -> Bool {
         try await SiloAPI.shared.apiV2Client.personalMembership(id: id, watchlist: false, auth: owner)
+    }
+
+    @MainActor
+    func releaseHold(id: String) async {
+        if let held = PersonalStateHolds.shared.change(for: .favorite, contentId: id, owner: owner) {
+            PersonalStateHolds.shared.discard(held)
+        }
     }
 
     func recordFavoritesAnswered() async throws {
@@ -94,6 +104,8 @@ final class FavoritesPickerModel {
     /// Every card read so far, and the server's order.
     private var items: [String: BrowseItem] = [:]
     private var serverOrder: [String] = []
+    /// The first page that had cards: the grid before any batch is ranked.
+    private var firstPage: [String] = []
     private var nextCursor: String?
     private var hasNextPage = true
     /// The grid's cards, in the order shown. Empty means the first page.
@@ -118,7 +130,7 @@ final class FavoritesPickerModel {
     /// The cards on the grid: the browse order, or the first page.
     var browsed: [BrowseItem] {
         if !browseOrder.isEmpty { return browseOrder.compactMap { items[$0] } }
-        return Array(serverOrder.prefix(Self.pageSize).compactMap { items[$0] })
+        return Array(firstPage.prefix(Self.pageSize).compactMap { items[$0] })
     }
 
     /// The picks in click order: favorites already on the grid, then the
@@ -203,6 +215,7 @@ final class FavoritesPickerModel {
             serverOrder.append(item.contentId)
             fresh.append(item)
         }
+        if firstPage.isEmpty { firstPage = fresh.map(\.contentId) }
         nextCursor = page.nextCursor
         hasNextPage = page.nextCursor != nil
         return fresh
@@ -255,8 +268,8 @@ final class FavoritesPickerModel {
     /// cards read so far can't fill it.
     func refine() async {
         guard canRefine, !isLoadingMore else { return }
-        let picks = selected
-        let pickedIds = Set(picks.map(\.contentId))
+        var picks = selected
+        var pickedIds = Set(picks.map(\.contentId))
         let onGrid = Set(browsed.map(\.contentId))
         let shown = Set(rounds.flatMap(\.ids))
         var fresh = serverOrder.compactMap { items[$0] }
@@ -277,7 +290,11 @@ final class FavoritesPickerModel {
                 return
             }
         }
-        var pool = fresh
+        // Picks can change during the read: rank with the current ones.
+        guard isReady else { return }
+        picks = selected
+        pickedIds = Set(picks.map(\.contentId))
+        var pool = fresh.filter { !pickedIds.contains($0.contentId) }
         if TasteSeedRanking.pool(pool, picks: picks, size: TasteSeedRanking.roundSize).count < TasteSeedRanking.roundSize {
             pool.append(contentsOf: browsed.filter { isAvailable($0, shown: shown, picked: pickedIds) })
         }
@@ -335,7 +352,9 @@ final class FavoritesPickerModel {
                 if added > 0 { await answered(api) }
                 if added != batch.count {
                     // Some were favorites already, or some weren't written:
-                    // read which before going on.
+                    // read which before going on. Until a read settles a
+                    // title it stays locked, so a retry can't resend it.
+                    lockedIds.formUnion(batch)
                     try await resolve(batch, api: api)
                 } else {
                     for id in batch { markSaved(id, true) }
@@ -373,6 +392,7 @@ final class FavoritesPickerModel {
             if member, edits[id]?.picked == true, edits[id]?.saved == false { addedHere = true }
             markSaved(id, member)
             lockedIds.remove(id)
+            await api.releaseHold(id: id)
         }
         if addedHere { await answered(api) }
     }
