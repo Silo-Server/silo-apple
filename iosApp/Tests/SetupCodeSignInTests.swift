@@ -105,7 +105,36 @@ final class SetupCodeSignInTests: XCTestCase {
         await model.load(serverURL: server, serverId: "server-1")
         _ = await model.continueSignIn()
         XCTAssertEqual(model.state, .offer(name: "Alex"))
-        XCTAssertTrue(model.failedOnce)
+        XCTAssertEqual(model.notice, .failed)
+    }
+
+    /// 503 on the tap isn't a refusal: the offer stays, with "try again later".
+    func testAnUnavailableServerOnTheTapKeepsTheOffer() async {
+        let api = FakeAPI()
+        api.signIn = SetupCodeError.unavailable
+        let model = model(api)
+        await model.load(serverURL: server, serverId: "server-1")
+        _ = await model.continueSignIn()
+        XCTAssertEqual(model.state, .offer(name: "Alex"))
+        XCTAssertEqual(model.notice, .tryLater)
+    }
+
+    /// 503 or 429 on the preview keeps the code for Try again instead of
+    /// falling back to normal sign-in.
+    func testAnUnavailablePreviewKeepsTheCodeForTryAgain() async {
+        let api = FakeAPI()
+        api.preview = .failure(SetupCodeError.unavailable)
+        let model = model(api)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .tryLater(rateLimited: false))
+        api.preview = .failure(SetupCodeError.rateLimited)
+        await model.retry()
+        XCTAssertEqual(model.state, .tryLater(rateLimited: true))
+        api.preview = .success(APIv2SetupCodePreview(accountName: "Alex", expiresIn: 600))
+        await model.retry()
+        XCTAssertEqual(model.state, .offer(name: "Alex"))
+        XCTAssertEqual(api.previews.count, 3)
+        XCTAssertEqual(Set(api.previews).count, 1)
     }
 
     /// A different deployment answering at this address gets no one-tap:
@@ -159,4 +188,111 @@ final class SetupCodeSignInTests: XCTestCase {
         XCTAssertEqual(pending.take(server: "https://media.example.com"), "code")
         XCTAssertNil(pending.take(server: "https://media.example.com"))
     }
+
+    /// The server's 403 `permission_denied` on a TV approval or handoff is
+    /// the setup-code session signal; other refusals aren't.
+    func testOnlyAPermissionDeniedRefusalIsTheSetupCodeSessionSignal() throws {
+        func problem(_ status: Int, _ id: String) throws -> Error {
+            let json = #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(id)","title":"x","status":\#(status),"detail":"x"}"#
+            return APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(json.utf8)))
+        }
+        XCTAssertTrue(SetupCodeSession.refusedApproval(try problem(403, "permission_denied")))
+        XCTAssertFalse(SetupCodeSession.refusedApproval(try problem(403, "forbidden")))
+        XCTAssertFalse(SetupCodeSession.refusedApproval(try problem(404, "permission_denied")))
+        XCTAssertFalse(SetupCodeSession.refusedApproval(URLError(.timedOut)))
+        XCTAssertEqual(SiloControlHandoffError.sessionCantHandOff.errorDescription,
+                       AppLanguage.string(.signInSetupCodeCantHandOff))
+    }
+
+
+    /// The real client turns the server's refusals into the answers the
+    /// screen handles: 404 is a refused code, 429 and 503 mean try later.
+    /// (Without them accepted, the HTTP client threw first and a used code
+    /// read as a generic failure.)
+    func testTheClientMapsTheServersRefusals() async throws {
+        let name = "SetupCodeSignInTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { UserDefaults().removePersistentDomain(forName: name) }
+        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+            defaults: SharedDefaults(suite: suite, standard: suite))
+        await tokens.switchActiveServer(serverId: "server")
+        await tokens.setServerUrl("https://media.example")
+        let stub = APIv2TestStub()
+        let api = APIv2Client(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens),
+            tokenStore: tokens, isUpdateRequired: { false })
+        let identity = await tokens.refreshAccountIdentity()
+        let account = try XCTUnwrap(identity)
+        func problem(_ status: Int, _ id: String) -> APIv2TestStub.Reply {
+            .json(status, #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(id)","title":"x","status":\#(status),"detail":"x"}"#)
+        }
+        stub.sequence([problem(404, "app_code_invalid"), problem(429, "rate_limited"),
+                       problem(503, "dependency_unavailable"),
+                       .json(200, #"{"account_name":"Alex","expires_in":600}"#)])
+        for expected in [SetupCodeError.invalid, .rateLimited, .unavailable] {
+            do {
+                _ = try await api.previewSetupCode("code-1", expectedAccount: account)
+                XCTFail("expected \(expected)")
+            } catch let error as SetupCodeError {
+                XCTAssertEqual(error, expected)
+            }
+        }
+        let preview = try await api.previewSetupCode("code-1", expectedAccount: account)
+        XCTAssertEqual(preview.accountName, "Alex")
+        XCTAssertEqual(stub.requestedPaths.count, 4)
+    }
+
+
+    /// A held code is gone after its ten minutes, and survives connecting's
+    /// upgrade of an http address to HTTPS on the same host.
+    func testAHeldCodeExpiresAndFollowsAnHTTPSUpgrade() {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let pending = PendingSetupCode(now: { clock })
+        pending.hold("code-1", server: "http://media.example:8096")
+        XCTAssertEqual(pending.take(server: "https://media.example"), "code-1")
+        pending.hold("code-2", server: "https://media.example")
+        XCTAssertNil(pending.take(server: "https://other.example"))
+        pending.hold("code-3", server: "https://media.example")
+        clock.addTimeInterval(PendingSetupCode.lifetime + 1)
+        XCTAssertNil(pending.take(server: "https://media.example"))
+        // HTTPS never downgrades to a match on http.
+        pending.hold("code-4", server: "https://media.example")
+        XCTAssertNil(pending.take(server: "http://media.example"))
+    }
+
+    /// Offline on the preview keeps the code for Try again.
+    func testAnOfflinePreviewKeepsTheCode() async {
+        let api = FakeAPI()
+        api.preview = .failure(URLError(.notConnectedToInternet))
+        let model = model(api)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .tryLater(rateLimited: false))
+        api.preview = .success(APIv2SetupCodePreview(accountName: "Alex", expiresIn: 600))
+        await model.retry()
+        XCTAssertEqual(model.state, .offer(name: "Alex"))
+    }
+
+    /// A check cut short because the screen went away puts the code back.
+    func testACancelledCheckPutsTheCodeBack() async {
+        let api = FakeAPI()
+        api.preview = .failure(CancellationError())
+        let pending = PendingSetupCode()
+        pending.hold("code-1", server: server)
+        let model = SetupCodeSignInModel(api: api, pending: pending)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .none)
+        XCTAssertEqual(pending.take(server: server), "code-1")
+    }
+
+    /// An offer past the preview's expires_in isn't sent.
+    func testAnExpiredOfferIsNotSent() async {
+        let api = FakeAPI()
+        api.preview = .success(APIv2SetupCodePreview(accountName: "Alex", expiresIn: 0))
+        let model = model(api)
+        await model.load(serverURL: server, serverId: "server-1")
+        let signedIn = await model.continueSignIn()
+        XCTAssertFalse(signedIn)
+        XCTAssertEqual(model.state, .refused)
+        XCTAssertTrue(api.signIns.isEmpty)
+    }
+
 }

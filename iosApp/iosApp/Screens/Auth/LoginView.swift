@@ -42,8 +42,10 @@ struct LoginView: View {
             await server.load()
         }
         .task {
-            await setupCode.load(serverURL: server.serverURL,
-                                 serverId: ServerRegistry.shared.activeServer?.verifiedServerId)
+            // Fetches the identity when it isn't known yet, so the check
+            // against the capability's server_id always runs.
+            let serverId = await AuthService.shared.verifiedIdentityOfActiveServer()
+            await setupCode.load(serverURL: server.serverURL, serverId: serverId)
         }
         .task {
             await viewModel.loadSignInOptions()
@@ -52,7 +54,7 @@ struct LoginView: View {
         .onChange(of: scenePhase) { _, phase in
             // Back from Settings or another app: read discovery again without
             // blanking the screen, so a failed first read recovers by itself.
-            guard phase == .active, !viewModel.isBusy, viewModel.discovery != .loading else { return }
+            guard phase == .active, !isBusy, viewModel.discovery != .loading else { return }
             Task { await viewModel.loadSignInOptions(showsLoading: false) }
         }
         .confirmationDialog(.signInDifferentAccount, isPresented: $choosesProviderForAccountSwitch,
@@ -70,8 +72,9 @@ struct LoginView: View {
             guard case .server(let address, let code?) = scannedCode else { return }
             scannedCode = nil
             Task {
+                let serverId = await AuthService.shared.verifiedIdentityOfActiveServer()
                 await setupCode.scanned(code: code, server: address, currentServerURL: server.serverURL,
-                                        serverId: ServerRegistry.shared.activeServer?.verifiedServerId)
+                                        serverId: serverId)
             }
         }) {
             SetupCodeScannerSheet { scannedCode = $0 }
@@ -82,7 +85,7 @@ struct LoginView: View {
     @ViewBuilder
     private var stage: some View {
         #if os(iOS)
-        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: isBusy ? nil : { leave() }) {
             signInContent
         }
         .toolbar {
@@ -90,7 +93,7 @@ struct LoginView: View {
                 Button(action: leave) {
                     Label(backLabel, systemImage: "chevron.backward")
                 }
-                .disabled(viewModel.isBusy)
+                .disabled(isBusy)
                 .accessibilityLabel(backLabel)
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -104,13 +107,13 @@ struct LoginView: View {
         }
         .marqueeTransparentNavigation(showsNavigationBar: true)
         #else
-        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: isBusy ? nil : { leave() }) {
             MarqueeTopBar {
                 MarqueeIconButton(systemImage: "chevron.backward",
                                   accessibilityLabel: backLabel) {
                     leave()
                 }
-                .disabled(viewModel.isBusy)
+                .disabled(isBusy)
             } trailing: {
                 serverMenu
             }
@@ -177,7 +180,7 @@ struct LoginView: View {
         }
         .menuStyle(.button)
         .buttonStyle(.marqueePressable)
-        .disabled(viewModel.isBusy)
+        .disabled(isBusy)
         .accessibilityLabel(.shellMarqueeServerChip(server.serverName))
     }
 
@@ -191,7 +194,7 @@ struct LoginView: View {
         } label: {
             Label(server.serverName, systemImage: "server.rack")
         }
-        .disabled(viewModel.isBusy)
+        .disabled(isBusy)
         .accessibilityLabel(.shellMarqueeServerChip(server.serverName))
     }
     #endif
@@ -250,7 +253,7 @@ struct LoginView: View {
                             Label(.tvSignInActionPassword, systemImage: "key")
                         }
                         .buttonStyle(.marqueePlain)
-                        .disabled(viewModel.isBusy)
+                        .disabled(isBusy)
                         // A provider's failure has no form to show it in.
                         if let error = viewModel.error {
                             MarqueeErrorText(error.message)
@@ -290,7 +293,10 @@ struct LoginView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button {
                     Task {
+                        let route = router.authState
                         guard await setupCode.continueSignIn() else { return }
+                        // The person may have left this screen meanwhile.
+                        guard router.authState == route else { return }
                         StartupContentPrefetcher.prefetchProfiles()
                         router.skipsSingleProfilePicker = true
                         router.showProfileSelection()
@@ -299,14 +305,22 @@ struct LoginView: View {
                     Text(signingIn ? LocalizedStringResource.tvSignInFormSubmitting : .signInSetupCodeContinueAs(name))
                 }
                 .buttonStyle(.marquee(.primary, isLoading: signingIn))
-                .disabled(signingIn || viewModel.isBusy)
-                if setupCode.failedOnce {
-                    MarqueeErrorText(AppLanguage.string(.signInSetupCodeFailed))
+                .disabled(signingIn || isBusy)
+                if let notice = setupCode.notice {
+                    MarqueeErrorText(AppLanguage.string(Self.noticeText(notice)))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Button(.signInSetupCodeDifferentAccount) { setupCode.useDifferentAccount() }
                     .buttonStyle(.marquee(.plain))
                     .disabled(signingIn)
+            }
+            .padding(.bottom, 18)
+        case .tryLater(let rateLimited):
+            // Not a refusal: keep the code and let the person try again.
+            VStack(alignment: .leading, spacing: 12) {
+                MarqueeErrorText(AppLanguage.string(rateLimited ? .signInSetupCodeRateLimited : .signInSetupCodeUnavailable))
+                Button(.commonRetry) { Task { await setupCode.retry() } }
+                    .buttonStyle(.marquee(.glass))
             }
             .padding(.bottom, 18)
         case .refused, .wrongServer, .failed:
@@ -326,6 +340,18 @@ struct LoginView: View {
             }
         }
     }
+
+    static func noticeText(_ notice: SetupCodeSignInModel.Notice) -> LocalizedStringResource {
+        switch notice {
+        case .failed: .signInSetupCodeFailed
+        case .tryLater: .signInSetupCodeUnavailable
+        case .rateLimited: .signInSetupCodeRateLimited
+        }
+    }
+
+    /// A password, provider or one-tap sign-in is under way: nothing else
+    /// may start, and the screen can't be left.
+    private var isBusy: Bool { viewModel.isBusy || setupCode.isSigningIn }
 
     private var setupCodeProblem: LocalizedStringResource {
         switch setupCode.state {
@@ -352,7 +378,7 @@ struct LoginView: View {
                 Label(.signInSetupCodeScan, systemImage: "qrcode.viewfinder")
             }
             .buttonStyle(.marquee(.glass))
-            .disabled(viewModel.isBusy)
+            .disabled(isBusy)
         }
     }
 
@@ -390,7 +416,7 @@ struct LoginView: View {
                     }
                 }
                 .buttonStyle(.marquee(.primary, isLoading: inFlight))
-                .disabled(viewModel.isBusy)
+                .disabled(isBusy)
                 .accessibilityLabel(inFlight ? AppLanguage.string(.tvSignInFormSubmitting) : NetworkSignIn.accessibilityLabel(for: provider))
                 .accessibilityIdentifier("login.network.\(provider.id)")
             }
@@ -418,7 +444,7 @@ struct LoginView: View {
                     }
                 }
                 .buttonStyle(.marquee(isPrimary ? .primary : .glass, isLoading: inFlight))
-                .disabled(viewModel.isBusy)
+                .disabled(isBusy)
                 .accessibilityIdentifier("login.provider.\(provider.id)")
             }
         }
@@ -436,7 +462,7 @@ struct LoginView: View {
             }
         }
         .buttonStyle(.marqueePlain)
-        .disabled(viewModel.isBusy)
+        .disabled(isBusy)
         .accessibilityIdentifier("login.differentAccount")
     }
 
@@ -452,7 +478,7 @@ struct LoginView: View {
             .buttonStyle(.marqueePressable)
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(Color.siloOnSurface)
-            .disabled(viewModel.isBusy)
+            .disabled(isBusy)
             .accessibilityIdentifier("login.retryDiscovery")
         }
     }
@@ -503,7 +529,7 @@ struct LoginView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.top, 10)
                 .padding(.trailing, 4)
-                .disabled(viewModel.isBusy)
+                .disabled(isBusy)
                 .accessibilityIdentifier("login.forgotPassword")
             }
 
@@ -512,7 +538,7 @@ struct LoginView: View {
             }
             .buttonStyle(.marquee(.primary, isLoading: viewModel.isLoading))
             .keyboardShortcut(.defaultAction)
-            .disabled(viewModel.isBusy)
+            .disabled(isBusy)
             .padding(.top, 14)
         }
     }
@@ -539,7 +565,7 @@ struct LoginView: View {
     // MARK: - Actions
 
     private func signIn() {
-        guard !viewModel.isBusy else { return }
+        guard !isBusy else { return }
         focusedField = nil
         Task {
             if await !viewModel.login(router: router) { passwordFailures += 1 }
@@ -547,13 +573,13 @@ struct LoginView: View {
     }
 
     private func signInWithNetworkIdentity(_ provider: APIv2AuthProvider) {
-        guard !viewModel.isBusy else { return }
+        guard !isBusy else { return }
         focusedField = nil
         Task { await viewModel.signInWithNetworkIdentity(provider, router: router) }
     }
 
     private func signIn(with provider: APIv2AuthProvider, choosingAccount: Bool = false) {
-        guard !viewModel.isBusy else { return }
+        guard !isBusy else { return }
         focusedField = nil
         Task { await viewModel.signIn(with: provider, router: router, choosingAccount: choosingAccount) }
     }

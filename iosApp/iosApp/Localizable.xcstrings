@@ -1015729,6 +1015729,486 @@
         }
       }
     },
+    "signIn.setupCode.cantApprove" : {
+      "comment" : "Apple (iPhone, iPad, Mac): a phone signed in with a setup code (one tap from the web) has a narrower session; the server refuses some actions for it but doesn't say how the session was opened, so this explains the refusal. Shown when approving a TV's sign-in from this phone is refused.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لتسجيل الدخول على هذا الهاتف الموافقة على أجهزة أخرى. وافق على التلفزيون من جهاز آخر، أو سجّل الخروج ثم سجّل الدخول مرة أخرى على هذا الهاتف."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Входът на този телефон не може да одобрява други устройства. Одобрете телевизора от друго устройство или излезте и влезте отново на този телефон."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La sessió iniciada en aquest telèfon no pot aprovar altres dispositius. Aprova la TV des d’un altre dispositiu, o tanca la sessió i torna a iniciar la sessió en aquest telèfon."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přihlášení v tomto telefonu nemůže schvalovat jiná zařízení. Schvalte přihlášení televize z jiného zařízení, nebo se v tomto telefonu odhlaste a znovu přihlaste."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne telefons login kan ikke godkende andre enheder. Godkend tv’et fra en anden enhed, eller log ud, og log ind igen på denne telefon."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit der Anmeldung auf diesem Smartphone können keine anderen Geräte bestätigt werden. Bestätige den Fernseher über ein anderes Gerät oder melde dich ab und auf diesem Smartphone erneut an."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Η σύνδεση αυτού του τηλεφώνου δεν μπορεί να εγκρίνει άλλες συσκευές. Εγκρίνετε την τηλεόραση από άλλη συσκευή ή αποσυνδεθείτε και συνδεθείτε ξανά σε αυτό το τηλέφωνο."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This phone's sign-in can't approve other devices. Approve the TV from another device, or sign out and sign in again on this phone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El inicio de sesión de este teléfono no puede aprobar otros dispositivos. Aprueba la TV desde otro dispositivo, o cierra sesión y vuelve a iniciar sesión en este teléfono."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selle telefoni sisselogimisega ei saa teisi seadmeid kinnitada. Kinnitage teleri sisselogimine teises seadmes või logige selles telefonis välja ja uuesti sisse."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tämän puhelimen kirjautumisella ei voi hyväksyä muita laitteita. Hyväksy tv:n kirjautuminen toisella laitteella tai kirjaudu ulos ja kirjaudu uudelleen sisään tällä puhelimella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion de ce téléphone ne permet pas d’approuver d’autres appareils. Approuvez la TV depuis un autre appareil, ou déconnectez-vous puis reconnectez-vous sur ce téléphone."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ההתחברות בטלפון הזה לא מאפשרת לאשר מכשירים אחרים. אפשר לאשר את הטלוויזיה ממכשיר אחר, או להתנתק ולהתחבר שוב בטלפון הזה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस फ़ोन के साइन इन से दूसरे डिवाइसों को मंज़ूरी नहीं दी जा सकती। टीवी को किसी दूसरे डिवाइस से मंज़ूरी दें, या इस फ़ोन पर साइन आउट करके फिर से साइन इन करें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prijava na ovom telefonu ne može odobriti druge uređaje. Odobrite TV s drugog uređaja ili se odjavite i ponovno prijavite na ovom telefonu."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ezzel a telefonos bejelentkezéssel nem lehet jóváhagyni más eszközöket. Hagyja jóvá a TV bejelentkezését egy másik eszközről, vagy jelentkezzen ki, majd jelentkezzen be újra ezen a telefonon."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesi masuk di ponsel ini tidak dapat menyetujui perangkat lain. Setujui TV dari perangkat lain, atau keluar lalu masuk lagi di ponsel ini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’accesso effettuato su questo telefono non può approvare altri dispositivi. Approva la TV da un altro dispositivo oppure esci e accedi di nuovo su questo telefono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスマートフォンのサインインでは、他のデバイスを承認できません。別のデバイスからテレビを承認するか、このスマートフォンでサインアウトしてから、もう一度サインインしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 휴대폰의 로그인으로는 다른 기기를 승인할 수 없어요. 다른 기기에서 TV를 승인하거나 이 휴대폰에서 로그아웃한 후 다시 로그인하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šiame telefone naudojamu prisijungimu negalima patvirtinti kitų įrenginių. Patvirtinkite televizoriaus prisijungimą kitame įrenginyje arba atsijunkite ir vėl prisijunkite šiame telefone."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ar šajā tālrunī veikto pierakstīšanos nevar apstiprināt citas ierīces. Apstipriniet televizoru citā ierīcē vai izrakstieties un šajā tālrunī pierakstieties vēlreiz."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesi log masuk pada telefon ini tidak boleh meluluskan peranti lain. Luluskan TV pada peranti lain, atau log keluar dan log masuk semula pada telefon ini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Påloggingen på denne telefonen kan ikke godkjenne andre enheter. Godkjenn TV-en fra en annen enhet, eller logg ut og logg på igjen på denne telefonen."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De inlog op deze telefoon kan geen andere apparaten goedkeuren. Keur de tv goed vanaf een ander apparaat, of log uit en log opnieuw in op deze telefoon."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logowanie na tym telefonie nie pozwala zatwierdzać innych urządzeń. Zatwierdź telewizor na innym urządzeniu albo wyloguj się i zaloguj ponownie na tym telefonie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O login deste celular não pode aprovar outros dispositivos. Aprove a TV em outro dispositivo ou saia e entre novamente neste celular."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O início de sessão deste telemóvel não pode aprovar outros dispositivos. Aprove a TV a partir de outro dispositivo ou termine sessão e inicie sessão novamente neste telemóvel."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectarea de pe acest telefon nu poate aproba alte dispozitive. Aprobați televizorul de pe alt dispozitiv sau deconectați-vă și conectați-vă din nou pe acest telefon."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Способ входа на этом телефоне не позволяет подтверждать другие устройства. Подтвердите вход на телевизоре с другого устройства или выйдите из аккаунта и снова войдите на этом телефоне."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prihlásenie v tomto telefóne nemôže schvaľovať iné zariadenia. Schváľte televízor z iného zariadenia alebo sa v tomto telefóne odhláste a znova prihláste."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prijava v tem telefonu ne more odobriti drugih naprav. Prijavo televizorja odobrite v drugi napravi ali se v tem telefonu odjavite in znova prijavite."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inloggningen på den här telefonen kan inte godkänna andra enheter. Godkänn tv:n från en annan enhet, eller logga ut och logga in igen på den här telefonen."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การลงชื่อเข้าใช้ในโทรศัพท์เครื่องนี้อนุมัติอุปกรณ์อื่นไม่ได้ โปรดอนุมัติทีวีจากอุปกรณ์อื่น หรือออกจากระบบแล้วลงชื่อเข้าใช้อีกครั้งในโทรศัพท์เครื่องนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu telefonda açılan oturum başka cihazları onaylayamaz. TV’yi başka bir cihazdan onaylayın veya bu telefonda oturumu kapatıp tekrar oturum açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вхід на цьому телефоні не дозволяє підтверджувати інші пристрої. Підтвердьте вхід на телевізорі з іншого пристрою або вийдіть і знову ввійдіть на цьому телефоні."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên đăng nhập trên điện thoại này không thể phê duyệt thiết bị khác. Hãy phê duyệt TV từ một thiết bị khác, hoặc đăng xuất rồi đăng nhập lại trên điện thoại này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此手机的登录方式无法批准其他设备。请从其他设备批准这台电视，或在此手机上退出登录后重新登录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這支手機的登入方式無法核准其他裝置。請從其他裝置核准電視，或在這支手機上登出後再重新登入。"
+          }
+        }
+      }
+    },
+    "signIn.setupCode.cantHandOff" : {
+      "comment" : "Apple (iPhone, iPad, Mac): a phone signed in with a setup code (one tap from the web) has a narrower session; the server refuses some actions for it but doesn't say how the session was opened, so this explains the refusal. Shown when sending playback from this phone to a TV is refused.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لتسجيل الدخول على هذا الهاتف نقل التشغيل إلى التلفزيون. سجّل الدخول على التلفزيون، أو سجّل الخروج ثم سجّل الدخول مرة أخرى على هذا الهاتف."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Входът на този телефон не може да прехвърля възпроизвеждането към телевизор. Влезте на телевизора или излезте и влезте отново на този телефон."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La sessió iniciada en aquest telèfon no pot passar la reproducció a una TV. Inicia la sessió a la TV, o tanca la sessió i torna a iniciar la sessió en aquest telèfon."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přihlášení v tomto telefonu neumožňuje předat přehrávání do televize. Přihlaste se na televizi, nebo se v tomto telefonu odhlaste a znovu přihlaste."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne telefons login kan ikke sende afspilningen videre til et tv. Log ind på tv’et, eller log ud, og log ind igen på denne telefon."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit der Anmeldung auf diesem Smartphone kann die Wiedergabe nicht an einen Fernseher übergeben werden. Melde dich auf dem Fernseher an oder melde dich ab und auf diesem Smartphone erneut an."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Η σύνδεση αυτού του τηλεφώνου δεν μπορεί να μεταφέρει την αναπαραγωγή σε τηλεόραση. Συνδεθείτε στην τηλεόραση ή αποσυνδεθείτε και συνδεθείτε ξανά σε αυτό το τηλέφωνο."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This phone's sign-in can't hand playback to a TV. Sign in on the TV, or sign out and sign in again on this phone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El inicio de sesión de este teléfono no puede pasar la reproducción a una TV. Inicia sesión en la TV, o cierra sesión y vuelve a iniciar sesión en este teléfono."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selle telefoni sisselogimisega ei saa esitust telerisse üle anda. Logige sisse teleris või logige selles telefonis välja ja uuesti sisse."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tämän puhelimen kirjautumisella ei voi siirtää toistoa tv:hen. Kirjaudu sisään tv:llä tai kirjaudu ulos ja kirjaudu uudelleen sisään tällä puhelimella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion de ce téléphone ne permet pas de transférer la lecture vers une TV. Connectez-vous sur la TV, ou déconnectez-vous puis reconnectez-vous sur ce téléphone."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ההתחברות בטלפון הזה לא מאפשרת להעביר את ההפעלה לטלוויזיה. אפשר להתחבר בטלוויזיה, או להתנתק ולהתחבר שוב בטלפון הזה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस फ़ोन के साइन इन से प्लेबैक टीवी पर नहीं भेजा जा सकता। टीवी पर साइन इन करें, या इस फ़ोन पर साइन आउट करके फिर से साइन इन करें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prijava na ovom telefonu ne može prenijeti reprodukciju na TV. Prijavite se na TV-u ili se odjavite i ponovno prijavite na ovom telefonu."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ezzel a telefonos bejelentkezéssel nem lehet átadni a lejátszást egy TV-nek. Jelentkezzen be a TV-n, vagy jelentkezzen ki, majd jelentkezzen be újra ezen a telefonon."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesi masuk di ponsel ini tidak dapat meneruskan pemutaran ke TV. Masuk di TV, atau keluar lalu masuk lagi di ponsel ini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’accesso effettuato su questo telefono non può trasferire la riproduzione a una TV. Accedi sulla TV oppure esci e accedi di nuovo su questo telefono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスマートフォンのサインインでは、テレビに再生を引き継げません。テレビでサインインするか、このスマートフォンでサインアウトしてから、もう一度サインインしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 휴대폰의 로그인으로는 TV로 재생을 넘길 수 없어요. TV에서 로그인하거나 이 휴대폰에서 로그아웃한 후 다시 로그인하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šiame telefone naudojamu prisijungimu negalima perduoti atkūrimo į televizorių. Prisijunkite televizoriuje arba atsijunkite ir vėl prisijunkite šiame telefone."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ar šajā tālrunī veikto pierakstīšanos nevar nodot atskaņošanu televizoram. Pierakstieties televizorā vai izrakstieties un šajā tālrunī pierakstieties vēlreiz."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesi log masuk pada telefon ini tidak boleh memindahkan main balik ke TV. Log masuk pada TV, atau log keluar dan log masuk semula pada telefon ini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Påloggingen på denne telefonen kan ikke overføre avspillingen til en TV. Logg på direkte på TV-en, eller logg ut og logg på igjen på denne telefonen."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De inlog op deze telefoon kan het afspelen niet doorgeven aan een tv. Log in op de tv, of log uit en log opnieuw in op deze telefoon."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logowanie na tym telefonie nie pozwala przekazać odtwarzania na telewizor. Zaloguj się na telewizorze albo wyloguj się i zaloguj ponownie na tym telefonie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O login deste celular não pode transferir a reprodução para uma TV. Entre na TV ou saia e entre novamente neste celular."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O início de sessão deste telemóvel não pode passar a reprodução para uma TV. Inicie sessão na TV ou termine sessão e inicie sessão novamente neste telemóvel."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectarea de pe acest telefon nu poate transfera redarea pe un televizor. Conectați-vă pe televizor sau deconectați-vă și conectați-vă din nou pe acest telefon."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Способ входа на этом телефоне не позволяет передавать воспроизведение на телевизор. Войдите на телевизоре или выйдите из аккаунта и снова войдите на этом телефоне."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prihlásenie v tomto telefóne nemôže odovzdať prehrávanie do televízora. Prihláste sa na televízore alebo sa v tomto telefóne odhláste a znova prihláste."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prijava v tem telefonu ne more predati predvajanja televizorju. Prijavite se na televizorju ali se v tem telefonu odjavite in znova prijavite."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inloggningen på den här telefonen kan inte lämna över uppspelningen till en tv. Logga in på tv:n, eller logga ut och logga in igen på den här telefonen."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การลงชื่อเข้าใช้ในโทรศัพท์เครื่องนี้ส่งการเล่นไปยังทีวีไม่ได้ โปรดลงชื่อเข้าใช้ในทีวี หรือออกจากระบบแล้วลงชื่อเข้าใช้อีกครั้งในโทรศัพท์เครื่องนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu telefonda açılan oturum, oynatmayı TV’ye aktaramaz. TV’de oturum açın veya bu telefonda oturumu kapatıp tekrar oturum açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вхід на цьому телефоні не дозволяє передавати відтворення на телевізор. Увійдіть на телевізорі або вийдіть і знову ввійдіть на цьому телефоні."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên đăng nhập trên điện thoại này không thể chuyển việc phát sang TV. Hãy đăng nhập trên TV, hoặc đăng xuất rồi đăng nhập lại trên điện thoại này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此手机的登录方式无法将播放转到电视。请在电视上登录，或在此手机上退出登录后重新登录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這支手機的登入方式無法將播放轉交給電視。請在電視上登入，或在這支手機上登出後再重新登入。"
+          }
+        }
+      }
+    },
     "signIn.setupCode.continueAs" : {
       "comment" : "Apple sign-in (iPhone, iPad, Mac), one-tap sign-in with a setup code the person brought from their computer (a scanned code, or the App Clip's setup link). Primary button that signs in with the code. {name}: the account name. Android phone and tablet: the main button on that one-tap sign-in screen.",
       "extractionState" : "manual",
@@ -1016689,6 +1017169,246 @@
         }
       }
     },
+    "signIn.setupCode.rateLimited" : {
+      "comment" : "Apple sign-in (iPhone, iPad, Mac), one-tap sign-in with a setup code the person brought from their computer (a scanned code, or the App Clip's setup link). Shown when the server asks the app to slow down; a Try again button follows.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "محاولات كثيرة جدًا. انتظر قليلًا، ثم حاول مرة أخرى."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Твърде много опити. Изчакайте малко, след което опитайте отново."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Massa intents. Espera un moment i torna-ho a provar."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Příliš mnoho pokusů. Chvíli počkejte a zkuste to znovu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For mange forsøg. Vent et øjeblik, og prøv igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu viele Versuche. Warte einen Moment und versuche es dann erneut."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Πάρα πολλές προσπάθειες. Περιμένετε λίγο και δοκιμάστε ξανά."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many tries. Wait a moment, then try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demasiados intentos. Espera un momento y vuelve a intentarlo."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liiga palju katseid. Oodake veidi ja proovige siis uuesti."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liian monta yritystä. Odota hetki ja yritä uudelleen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trop de tentatives. Patientez un instant, puis réessayez."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "יותר מדי ניסיונות. יש להמתין רגע ולנסות שוב."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "बहुत ज़्यादा कोशिशें हो गई हैं। थोड़ी देर रुकें, फिर दोबारा कोशिश करें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previše pokušaja. Pričekajte trenutak pa pokušajte ponovno."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Túl sok próbálkozás. Várjon egy kicsit, majd próbálja újra."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terlalu banyak percobaan. Tunggu sebentar, lalu coba lagi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Troppi tentativi. Attendi un momento, poi riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試行回数が多すぎます。しばらく待ってから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시도 횟수가 너무 많아요. 잠시 후 다시 시도해 주세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per daug bandymų. Palaukite akimirką ir bandykite dar kartą."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pārāk daudz mēģinājumu. Brīdi uzgaidiet un mēģiniet vēlreiz."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terlalu banyak percubaan. Tunggu sebentar, kemudian cuba lagi."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For mange forsøk. Vent litt, og prøv igjen."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te veel pogingen. Wacht even en probeer het opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zbyt wiele prób. Odczekaj chwilę, a potem spróbuj ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muitas tentativas. Aguarde um momento e tente novamente."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demasiadas tentativas. Aguarde um momento e tente novamente."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prea multe încercări. Așteptați puțin, apoi încercați din nou."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слишком много попыток. Подождите немного и повторите попытку."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Príliš veľa pokusov. Chvíľu počkajte a skúste to znova."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preveč poskusov. Počakajte trenutek, nato poskusite znova."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "För många försök. Vänta en stund och försök sedan igen."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "พยายามหลายครั้งเกินไป รอสักครู่ แล้วลองอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Забагато спроб. Зачекайте трохи, а потім спробуйте ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quá nhiều lần thử. Chờ một lát, rồi thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尝试次数过多。请稍候，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "嘗試次數過多。請稍候，然後再試一次。"
+          }
+        }
+      }
+    },
     "signIn.setupCode.scan" : {
       "comment" : "Apple sign-in (iPhone, iPad, Mac), one-tap sign-in with a setup code the person brought from their computer (a scanned code, or the App Clip's setup link). Button that opens the camera to scan the setup code shown on the computer (Settings → Your Devices → Set up a phone or tablet).",
       "extractionState" : "manual",
@@ -1017165,6 +1017885,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已在網頁上用 %1$@ 登入"
+          }
+        }
+      }
+    },
+    "signIn.setupCode.unavailable" : {
+      "comment" : "Apple sign-in (iPhone, iPad, Mac), one-tap sign-in with a setup code the person brought from their computer (a scanned code, or the App Clip's setup link). Shown when the server couldn't run its checks for the code just now; a Try again button follows. Not a refusal.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتعذّر على Silo التحقق من هذا الرمز حاليًا. حاول مرة أخرى بعد قليل."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo не може да провери този код в момента. Опитайте отново след малко."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ara mateix Silo no pot comprovar aquest codi. Torna-ho a provar d’aquí a un moment."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo teď nemůže tento kód ověřit. Za chvíli to zkuste znovu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kan ikke kontrollere denne kode lige nu. Prøv igen om lidt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kann diesen Code gerade nicht prüfen. Versuche es gleich noch einmal."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το Silo δεν μπορεί να ελέγξει αυτόν τον κωδικό αυτήν τη στιγμή. Δοκιμάστε ξανά σε λίγο."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo can't check this code right now. Try again in a moment."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo no puede comprobar este código ahora mismo. Vuelve a intentarlo en un momento."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo ei saa seda koodi praegu kontrollida. Proovige hetke pärast uuesti."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo ei voi tarkistaa tätä koodia juuri nyt. Yritä hetken kuluttua uudelleen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo ne peut pas vérifier ce code pour le moment. Réessayez dans un instant."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אין ל-Silo אפשרות לבדוק את הקוד הזה כרגע. אפשר לנסות שוב בעוד רגע."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo अभी यह कोड नहीं जाँच सकता। थोड़ी देर में फिर से कोशिश करें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo trenutačno ne može provjeriti ovaj kôd. Pokušajte ponovno za trenutak."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Silo most nem tudja ellenőrizni ezt a kódot. Próbálja újra egy kis idő múlva."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo tidak dapat memeriksa kode ini sekarang. Coba lagi sebentar lagi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al momento Silo non può verificare questo codice. Riprova tra un momento."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siloは現在このコードを確認できません。しばらくしてから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 Silo에서 이 코드를 확인할 수 없어요. 잠시 후 다시 시도해 주세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Silo“ šiuo metu negali patikrinti šio kodo. Netrukus bandykite dar kartą."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo pašlaik nevar pārbaudīt šo kodu. Pēc brīža mēģiniet vēlreiz."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo tidak dapat menyemak kod ini sekarang. Cuba lagi sebentar lagi."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kan ikke kontrollere denne koden akkurat nå. Prøv igjen om litt."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kan deze code nu niet controleren. Probeer het zo opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplikacja Silo nie może teraz sprawdzić tego kodu. Spróbuj ponownie za chwilę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Silo não consegue verificar este código agora. Tente novamente em instantes."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Silo não consegue verificar este código neste momento. Tente novamente daqui a pouco."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo nu poate verifica acest cod momentan. Încercați din nou peste puțin timp."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo сейчас не удаётся проверить этот код. Повторите попытку чуть позже."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo momentálne nemôže overiť tento kód. O chvíľu to skúste znova."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V aplikaciji Silo te kode trenutno ni mogoče preveriti. Čez trenutek poskusite znova."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kan inte kontrollera koden just nu. Försök igen om en stund."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo ตรวจสอบโค้ดนี้ไม่ได้ในขณะนี้ โปรดลองอีกครั้งในอีกสักครู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo şu anda bu kodu kontrol edemiyor. Birazdan tekrar deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo зараз не може перевірити цей код. Спробуйте ще раз за мить."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo hiện không thể kiểm tra mã này. Vui lòng thử lại sau giây lát."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo目前无法检查此代码。请稍后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo 目前無法檢查這個代碼。請稍後再試一次。"
           }
         }
       }
