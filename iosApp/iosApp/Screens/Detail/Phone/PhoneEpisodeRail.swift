@@ -23,6 +23,7 @@ struct PhoneEpisodeRail: View {
 
     private var uiCustomization: UICustomizationPreferences { .shared }
     @State private var visibleEpisodeId: String?
+    @State private var dragStartX: CGFloat?
     @State private var railWidth: CGFloat = 0
     /// Set while a fold from a run's end card returns the rail to the run's
     /// stack (see `fold`).
@@ -78,6 +79,13 @@ struct PhoneEpisodeRail: View {
         .onAppear {
             visibleEpisodeId = currentContentId ?? episodes.first?.contentId
         }
+        .onScrollVisibilityChange(threshold: 0.01) { visible in
+            // A rail laid out below the fold can lose its initial scroll
+            // position before the page scrolls it into view.
+            guard visible, selectsCenteredEpisode, foldReturn == nil,
+                  let currentContentId else { return }
+            visibleEpisodeId = currentContentId
+        }
         .onChange(of: episodes.map(\.contentId)) { _, newIds in
             guard case .replace(let target) = PhoneEpisodeRailLayout.replacement(
                 in: newIds, visible: visibleEpisodeId, current: currentContentId, foldingTo: foldReturn?.id
@@ -96,12 +104,17 @@ struct PhoneEpisodeRail: View {
                 }
             }
         }
-        .onScrollPhaseChange { _, newPhase in
-            // A new drag takes over from the return animation. Let its
-            // eventual idle phase select the episode the viewer chose.
-            if newPhase == .interacting { cancelFoldReturn() }
-            guard selectsCenteredEpisode, foldReturn == nil,
-                  newPhase == .idle,
+        .onScrollPhaseChange { _, newPhase, context in
+            // Layout and programmatic scrolling can settle on the first
+            // visible card. Only a horizontal drag chooses another episode.
+            if newPhase == .interacting {
+                cancelFoldReturn()
+                dragStartX = context.geometry.contentOffset.x
+            }
+            guard newPhase == .idle else { return }
+            defer { dragStartX = nil }
+            guard selectsCenteredEpisode, foldReturn == nil, let dragStartX,
+                  abs(context.geometry.contentOffset.x - dragStartX) > 0.5,
                   let visibleEpisodeId,
                   visibleEpisodeId != currentContentId,
                   // A gap card has nothing to select.

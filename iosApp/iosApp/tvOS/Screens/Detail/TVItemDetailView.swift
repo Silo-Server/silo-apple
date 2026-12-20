@@ -157,9 +157,13 @@ struct TVItemDetailView: View {
                 && navigationContext?.seriesContentId == contentId
                 ? navigationContext : nil
             didClearSubtitleOverride = false
-            didClearNextUpSubtitleOverride = false
-            nextUpPlaybackDetail = nil
-            nextUpCatalogDetail = nil
+            // A preference refresh can resolve to the very same episode.
+            // Its playback task only restarts when the episode ID changes.
+            if !targetChanged {
+                didClearNextUpSubtitleOverride = false
+                nextUpPlaybackDetail = nil
+                nextUpCatalogDetail = nil
+            }
             if !isReturning {
                 activeSeriesEpisodeContentId = entryContext?.episodeContentId
                 // An edition is picked per visit. The cached model keeps it
@@ -187,6 +191,7 @@ struct TVItemDetailView: View {
             hasStartedDetailLoad = true
             await viewModel.loadDetail(
                 contentId: contentId,
+                preserveSeasonSelection: viewModel.preserveUnavailableSeasonOnRefresh,
                 coalescesMetadataRequests: !targetChanged
             )
             seedSubtitleOverrideIfNeeded()

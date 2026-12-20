@@ -828,6 +828,7 @@ private struct ItemDetailPhoneContent: View {
             }
             await viewModel.loadDetail(
                 contentId: contentId,
+                preserveSeasonSelection: viewModel.preserveUnavailableSeasonOnRefresh,
                 coalescesMetadataRequests: !targetChanged
             )
             reseedSubtitleOverride()
