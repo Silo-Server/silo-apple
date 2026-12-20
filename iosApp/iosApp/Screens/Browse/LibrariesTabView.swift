@@ -328,7 +328,11 @@ struct LibrariesTabView: View {
     private func page(_ tab: LibraryPageTab, activeLibrary: Library) -> some View {
         switch tab {
         case .recommended:
-            LibraryRecommendedView(libraryId: activeLibrary.id, mediaScope: videoScope(for: activeLibrary))
+            LibraryRecommendedView(
+                libraryId: activeLibrary.id,
+                mediaScope: videoScope(for: activeLibrary),
+                cardAspect: activeLibrary.isAudiobookLibrary ? .square : .poster
+            )
         case .library:
             #if os(tvOS)
             TVLibraryGridView(

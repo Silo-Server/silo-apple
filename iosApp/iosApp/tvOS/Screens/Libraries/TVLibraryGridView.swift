@@ -209,7 +209,7 @@ struct TVLibraryGridView: View {
                         spacing: 60
                     ) {
                         ForEach(0..<12, id: \.self) { _ in
-                            PosterSkeletonCard()
+                            PosterSkeletonCard(aspect: viewModel.mediaType == .audiobook ? .square : .poster)
                         }
                     }
                     .padding(.horizontal, SiloTheme.safePadding)
