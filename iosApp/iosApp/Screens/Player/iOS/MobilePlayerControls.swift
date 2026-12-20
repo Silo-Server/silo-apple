@@ -147,7 +147,7 @@ struct MobilePlayerControls: View {
                             Spacer(minLength: 0)
                             MobilePlayerTimeline(
                                 viewModel: viewModel,
-                                centerActions: pane.width < pane.height,
+                                centerActions: pane.width < pane.height || !isCompactPhone,
                                 showsRemainingTime: $showsRemainingTime,
                                 open: { activeSheet = $0 }
                             )
@@ -378,12 +378,15 @@ struct MobilePlayerControls: View {
         }
     }
 
-    /// iPad multitasking and the open Duo display manage their own rotation.
-    /// Only offer the player's orientation requests on a compact phone display.
-    private var showsRotationControls: Bool {
+    /// Only the phone and cover display put the menus on the right in landscape.
+    private var isCompactPhone: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
             && (horizontalSizeClass == .compact || verticalSizeClass == .compact)
-            && tabletopLayout == nil
+    }
+
+    /// iPad multitasking and the open Duo display manage their own rotation.
+    private var showsRotationControls: Bool {
+        isCompactPhone && tabletopLayout == nil
     }
 
     /// Where the controls start: the top of the player, or just below the

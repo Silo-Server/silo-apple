@@ -163,6 +163,7 @@ struct TrackSelectionSheet: View {
                 status: track.hasUnsupportedFormat
                     ? PlayerTrack.unsupportedFormatLabel
                     : viewModel.subtitleSyncStatus(for: track),
+                showsFullTitle: scope == .subtitles,
                 isSelected: isSelected,
                 isDisabled: isDisabled
             ) {
@@ -290,6 +291,7 @@ private struct TrackSelectionRow: View {
     var pills: [String] = []
     /// A subtitle's sync status ("Syncing… 40%", "Synced −3.0 s").
     var status: String? = nil
+    var showsFullTitle = false
     let isSelected: Bool
     var isDisabled: Bool = false
     let action: () -> Void
@@ -298,20 +300,29 @@ private struct TrackSelectionRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(name)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                    if showsFullTitle {
+                        // Same-language tracks can differ only at the end of
+                        // their titles. Give the title the whole second line.
+                        FlowLayout(spacing: 6, lineSpacing: 4, clampsSubviewsToWidth: true) {
+                            Text(name).fontWeight(.medium)
+                            badges
+                        }
                         if let detail {
                             Text(detail)
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                    }
-
-                    if !pills.isEmpty {
-                        pillRow
+                    } else {
+                        HStack(spacing: 6) {
+                            Text(name)
+                            if let detail { Text(detail).foregroundStyle(.secondary) }
+                        }
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        if !pills.isEmpty {
+                            HStack(spacing: 4) { badges }
+                        }
                     }
 
                     if let status {
@@ -336,19 +347,17 @@ private struct TrackSelectionRow: View {
         .opacity(isDisabled ? 0.4 : 1)
     }
 
-    private var pillRow: some View {
-        HStack(spacing: 4) {
-            ForEach(pills, id: \.self) { pill in
-                Text(pill.uppercased(with: locale))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.primary.opacity(0.09))
-                    )
-            }
+    private var badges: some View {
+        ForEach(pills, id: \.self) { pill in
+            Text(pill.uppercased(with: locale))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.primary.opacity(0.09))
+                )
         }
     }
 }
