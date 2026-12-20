@@ -1749,9 +1749,8 @@ final class HomePreferencesModel {
             supportedKeys = resolvedKeys
             isAuthorized = !resolvedKeys.isEmpty
             if reconciledRewatchChanged {
-                Self.invalidateCatalogDetailPlayTargets()
-            }
-            if reconciledConfirmedValueChanged {
+                SessionConfiguration.shared.rewatchChanged(confirmedRewatchNextUp)
+            } else if reconciledConfirmedValueChanged {
                 HomeSectionsEditorModel.refreshScope(.home)
             }
             let hadNewerWriteFailure = writeFailureCount != startWriteFailureCount
@@ -1885,13 +1884,6 @@ final class HomePreferencesModel {
             value: .bool(enabled),
             identity: identity
         )
-    }
-
-    private static func invalidateCatalogDetailPlayTargets() {
-        ResponseCache.shared.invalidateAllItemMetadata()
-        #if os(tvOS)
-        ItemDetailCache.shared.clearAll()
-        #endif
     }
 
     func setHideWatchedItems(_ enabled: Bool) {
@@ -2030,9 +2022,10 @@ final class HomePreferencesModel {
                 )
                 if self.requestIdentity() == identity {
                     if key == .uiNextUpRewatch {
-                        Self.invalidateCatalogDetailPlayTargets()
+                        SessionConfiguration.shared.rewatchChanged(value.boolValue)
+                    } else {
+                        HomeSectionsEditorModel.refreshScope(.home)
                     }
-                    HomeSectionsEditorModel.refreshScope(.home)
                 }
                 guard self.isAuthorizedForWrite(key, identity: identity) else {
                     self.reconcilingKeys.insert(scope)

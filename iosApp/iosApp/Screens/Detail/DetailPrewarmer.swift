@@ -512,9 +512,7 @@ final class DetailPrewarmer {
                 // when it is missing) the page's own pick, as
                 // `ItemDetailViewModel.preferredInitialSeason` makes it.
                 let sorted = seasons.seasons.sortedForDisplay()
-                let season = target.resumeSeasonNumber.flatMap { number in
-                    sorted.first { $0.seasonNumber == number }
-                } ?? sorted.preferredResumeSeason()
+                let season = sorted.initialSeason(requested: target.resumeSeasonNumber, detail: detail)
                 if let season {
                     requests += 1
                     if let episodes = try? await fetchEpisodes(id, season.seasonNumber, libraryId),

@@ -95,12 +95,14 @@ final class MetadataRequestPool: Sendable {
         let scope: RequestScope
         let contentID: String
         let freshnessDiscriminator: String?
+        let invalidationToken: UInt64
     }
 
     private struct SeasonsKey: Hashable, Sendable {
         let scope: RequestScope
         let seriesID: String
         let posters: Bool
+        let invalidationToken: UInt64
     }
 
     private struct EpisodesKey: Hashable, Sendable {
@@ -136,7 +138,10 @@ final class MetadataRequestPool: Sendable {
         let key = ItemDetailKey(
             scope: await requestScope(libraryId: libraryId),
             contentID: contentId,
-            freshnessDiscriminator: freshnessDiscriminator
+            freshnessDiscriminator: freshnessDiscriminator,
+            invalidationToken: await ResponseCache.shared.invalidationToken(
+                for: CacheKey.itemDetail(contentId, libraryId: libraryId)
+            )
         )
         return try await itemDetailFlights.value(for: key) {
             try await self.api.itemDetail(contentId: contentId, libraryId: libraryId)
@@ -144,7 +149,12 @@ final class MetadataRequestPool: Sendable {
     }
 
     func seasons(seriesId: String, libraryId: Int? = nil, posters: Bool = false) async throws -> SeasonsResponse {
-        let key = SeasonsKey(scope: await requestScope(libraryId: libraryId), seriesID: seriesId, posters: posters)
+        let key = SeasonsKey(
+            scope: await requestScope(libraryId: libraryId), seriesID: seriesId, posters: posters,
+            invalidationToken: await ResponseCache.shared.invalidationToken(
+                for: CacheKey.itemSeasons(seriesId, libraryId: libraryId)
+            )
+        )
         return try await seasonsFlights.value(for: key) {
             try await self.api.seasons(seriesId: seriesId, libraryId: libraryId, posters: posters)
         }

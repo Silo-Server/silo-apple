@@ -635,9 +635,6 @@ private struct ItemDetailPhoneContent: View {
     @State private var selectedSeriesEpisodeId: String?
     @State private var hasStartedDetailLoad = false
     @State private var isPageVisible = false
-    /// Set when the item-detail cache family is invalidated while hidden
-    /// (for example after toggling `ui.next_up_rewatch` in Settings).
-    @State private var needsRefreshOnAppear = false
     /// Set when this page starts playback, so it only acts on its own return.
     @State private var awaitsPlaybackReturn = false
     /// `PlayerCleanupBarrier` generation of the player this page presented,
@@ -715,26 +712,6 @@ private struct ItemDetailPhoneContent: View {
     @Environment(AppRouter.self) private var router
 
     var body: some View {
-        detailBody
-            .onReceive(NotificationCenter.default.publisher(for: .responseCacheItemFamilyDropped)) { _ in
-                handleItemFamilyDropped()
-            }
-    }
-
-    private func handleItemFamilyDropped() {
-        guard hasStartedDetailLoad else { return }
-        if isPageVisible {
-            Task {
-                viewModel.initialResumeSeasonNumber = nil
-                await viewModel.loadDetail(contentId: contentId, coalescesMetadataRequests: false)
-                reseedSubtitleOverride()
-            }
-        } else {
-            needsRefreshOnAppear = true
-        }
-    }
-
-    private var detailBody: some View {
         Group {
             // A card seed whose detail failed to load gives way to the error:
             // nothing on it can play until the detail arrives.
@@ -800,7 +777,8 @@ private struct ItemDetailPhoneContent: View {
         #if !os(tvOS)
         .task(id: contentId) { await DownloadManager.shared.ensureCapability() }
         #endif
-        .task(id: contentId) {
+        .task(id: viewModel.playTargetRevision) {
+            let targetChanged = viewModel.consumePlayTargetChange()
             // Returning from the player restarts this task. Keep the episode
             // and season the page was showing instead of the entry context.
             let isReturning = hasStartedDetailLoad
@@ -840,21 +818,17 @@ private struct ItemDetailPhoneContent: View {
                     playerCleanupGeneration = nil
                 }
             }
-            let invalidatedWhileHidden = needsRefreshOnAppear
-            needsRefreshOnAppear = false
-            if isReturning {
-                if !invalidatedWhileHidden {
-                    // Read after the wait, so a Series return that arrived during
-                    // it keeps the season it chose.
-                    viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
-                        ?? viewModel.initialResumeSeasonNumber
-                } else {
-                    viewModel.initialResumeSeasonNumber = nil
-                }
+            if isReturning && !viewModel.shouldReconsiderSeason(
+                targetChanged: targetChanged,
+                hasExplicitSelection: resumeContext?.seasonNumber != nil || selectedSeriesEpisodeId != nil
+            ) {
+                // Keep the season chosen by a playback return during the wait.
+                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
+                    ?? viewModel.initialResumeSeasonNumber
             }
             await viewModel.loadDetail(
                 contentId: contentId,
-                coalescesMetadataRequests: !invalidatedWhileHidden
+                coalescesMetadataRequests: !targetChanged
             )
             reseedSubtitleOverride()
         }
@@ -863,14 +837,6 @@ private struct ItemDetailPhoneContent: View {
             DetailLoadTrace.mark(.pageAppear)
             #endif
             isPageVisible = true
-            if needsRefreshOnAppear, hasStartedDetailLoad {
-                needsRefreshOnAppear = false
-                Task {
-                    viewModel.initialResumeSeasonNumber = nil
-                    await viewModel.loadDetail(contentId: contentId, coalescesMetadataRequests: false)
-                    reseedSubtitleOverride()
-                }
-            }
             // Coming back from the player (or an extra) resumes a poll that
             // `onDisappear` cancelled — without re-POSTing, since the server
             // already spent the item's weekly slot.

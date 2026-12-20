@@ -220,6 +220,26 @@ class ItemDetailViewModel {
     /// playback return that finishes loading after one leaves it alone.
     @ObservationIgnored private var seasonChoiceGeneration = 0
 
+    /// The page already has a per-content SwiftUI identity. Only a change
+    /// to the profile's series targets should restart its detail load.
+    @ObservationIgnored private var lastPlayTargetRevision = SessionConfiguration.shared.playTargetRevision
+
+    var playTargetRevision: UInt64 {
+        if let detail, detail.type != "series" { return lastPlayTargetRevision }
+        return SessionConfiguration.shared.playTargetRevision
+    }
+
+    func consumePlayTargetChange() -> Bool {
+        let revision = playTargetRevision
+        guard lastPlayTargetRevision != revision else { return false }
+        lastPlayTargetRevision = revision
+        return true
+    }
+
+    func shouldReconsiderSeason(targetChanged: Bool, hasExplicitSelection: Bool) -> Bool {
+        targetChanged && !hasExplicitSelection && seasonChoiceGeneration == 0 && initialResumeSeasonNumber == nil
+    }
+
     /// Bumped by every writer of `detail` + `CacheKey.itemDetail`, so a load
     /// that started earlier but finishes later cannot publish over a newer
     /// payload.
@@ -348,7 +368,10 @@ class ItemDetailViewModel {
         // first-ever visit) leaves the corresponding fields nil and the
         // view falls back to its skeleton.
         hydrateFromCache(contentId: contentId)
-        let startSeasonChoiceGen = seasonChoiceGeneration
+        // A successful hierarchy read consumes the one-shot entry season. Remember
+        // it before starting the read so a later catalog reply cannot undo it.
+        let mayCorrectSeason = !preserveSeasonSelection && initialResumeSeasonNumber == nil
+        let startingChoice = seasonChoiceGeneration
 
         #if os(tvOS)
         // Home / library focus may already have warmed this Series hierarchy.
@@ -462,24 +485,9 @@ class ItemDetailViewModel {
             refreshItemCollections(for: enriched)
 
             #if os(tvOS)
-            if cachedDetailForRelatedStructure != nil {
+            let startedEarly = cachedDetailForRelatedStructure != nil
+            if startedEarly {
                 await cachedRelatedStructureLoad
-                if !preserveSeasonSelection,
-                   initialResumeSeasonNumber == nil,
-                   seasonChoiceGeneration == startSeasonChoiceGen,
-                   !Task.isCancelled,
-                   generation == detailGeneration,
-                   enriched.type == "series",
-                   let desired = preferredInitialSeason(seasons: seasons),
-                   desired.seasonNumber != selectedSeason?.seasonNumber {
-                    openingSeasonNumber = desired.seasonNumber
-                    await selectSeason(
-                        desired,
-                        forceRefresh: true,
-                        coalescesMetadataRequest: coalescesMetadataRequests,
-                        fetchEpisodes: fetchEpisodes
-                    )
-                }
             } else {
                 await loadRelatedStructure(
                     for: enriched,
@@ -491,29 +499,14 @@ class ItemDetailViewModel {
                 )
             }
             #else
+            let startedEarly = earlySeriesDetail != nil
             if seededAsSeries, enriched.type != "series" {
                 // The card said series and the server says otherwise. Drop
                 // what the seed started; the structure loads left unawaited
                 // here are cancelled when this scope ends.
                 resetSeriesState()
-            } else if earlySeriesDetail != nil {
+            } else if startedEarly {
                 await earlySeriesStructure
-                if !preserveSeasonSelection,
-                   initialResumeSeasonNumber == nil,
-                   seasonChoiceGeneration == startSeasonChoiceGen,
-                   !Task.isCancelled,
-                   generation == detailGeneration,
-                   enriched.type == "series",
-                   let desired = preferredInitialSeason(seasons: seasons),
-                   desired.seasonNumber != selectedSeason?.seasonNumber {
-                    openingSeasonNumber = desired.seasonNumber
-                    await selectSeason(
-                        desired,
-                        forceRefresh: true,
-                        coalescesMetadataRequest: coalescesMetadataRequests,
-                        fetchEpisodes: fetchEpisodes
-                    )
-                }
             } else if resumeSeason != nil {
                 let didLoadResumeStructure = await resumeStructure
                 // The catalog and hierarchy must both succeed before consuming
@@ -543,6 +536,21 @@ class ItemDetailViewModel {
                 )
             }
             #endif
+
+            // A warm hierarchy can finish before the catalog tells us which season
+            // to play. A user choice during either request always takes priority.
+            if startedEarly, mayCorrectSeason, startingChoice == seasonChoiceGeneration,
+               !Task.isCancelled, generation == detailGeneration, enriched.type == "series",
+               seasonsLoadState == .loaded,
+               let desired = preferredInitialSeason(seasons: seasons),
+               desired.seasonNumber != selectedSeason?.seasonNumber {
+                openingSeasonNumber = desired.seasonNumber
+                await selectSeason(
+                    desired, forceRefresh: true,
+                    coalescesMetadataRequest: coalescesMetadataRequests,
+                    fetchEpisodes: fetchEpisodes
+                )
+            }
         } catch let err {
             guard !Task.isCancelled, loadGeneration == detailLoadGeneration else { return }
             // A card seed is not a loaded page: without the fetched detail
@@ -1335,25 +1343,8 @@ class ItemDetailViewModel {
     }
     #endif
 
-    /// Season to auto-land on: the requested resume season, then the server's
-    /// `playSeasonNumber` (or season carrying `playContentId`), then one with an
-    /// episode in progress, then the first partially watched season, then the
-    /// first unplayed numbered season (Specials only once every numbered
-    /// season is played), then the first season.
     func preferredInitialSeason(seasons: [Season]) -> Season? {
-        if let initialResumeSeasonNumber,
-           let requested = seasons.first(where: { $0.seasonNumber == initialResumeSeasonNumber }) {
-            return requested
-        }
-        if let playSeasonNumber = detail?.playSeasonNumber,
-           let target = seasons.first(where: { $0.seasonNumber == playSeasonNumber }) {
-            return target
-        }
-        if let playContentId = detail?.playContentId,
-           let target = seasons.first(where: { $0.playContentId == playContentId }) {
-            return target
-        }
-        return seasons.preferredResumeSeason()
+        seasons.initialSeason(requested: initialResumeSeasonNumber, detail: detail)
     }
 
     func selectSeason(
@@ -2107,6 +2098,13 @@ class ItemDetailViewModel {
         #if !os(tvOS)
         stopEpisodePagePrefetch()
         #endif
+        // This write changes the server's Play choice. The fresh season list
+        // supplies the replacement target for the season being browsed.
+        _ = beginDetailWrite()
+        detail?.playContentId = nil
+        detail?.playSeasonNumber = nil
+        selectedSeason?.playContentId = nil
+
         // A cached offscreen page must not resurrect its old checkmarks when
         // the user returns. The visible page remains painted until refreshed.
         if selectedSeason?.seasonNumber == seasonNumber {

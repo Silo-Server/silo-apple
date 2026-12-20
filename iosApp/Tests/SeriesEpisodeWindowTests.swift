@@ -174,6 +174,53 @@ final class SeriesEpisodeWindowTests: XCTestCase {
         XCTAssertEqual(model.preferredInitialSeason(seasons: seasons)?.seasonNumber, 1)
     }
 
+    @MainActor
+    func testOnlyRewatchChangeReconsidersAnAutomaticSeason() async throws {
+        let model = ItemDetailViewModel()
+        model.detail = try seriesDetail(playContentId: "s1e1", playSeasonNumber: 1)
+        let cache = ResponseCache.shared
+        cache.clearMemory(withPrefix: "item:")
+        XCTAssertFalse(model.consumePlayTargetChange())
+        let key = CacheKey.itemSeasons("series-1", libraryId: 7)
+        cache.set("old", for: key)
+        let token = cache.writeToken
+        SessionConfiguration.shared.rewatchChanged(true)
+        cache.set("stale", for: key, fetchedAt: token)
+        XCTAssertNil(cache.get(key) as String?)
+        XCTAssertTrue(model.consumePlayTargetChange())
+        XCTAssertFalse(model.consumePlayTargetChange())
+        XCTAssertTrue(model.shouldReconsiderSeason(targetChanged: true, hasExplicitSelection: false))
+        XCTAssertFalse(model.shouldReconsiderSeason(targetChanged: true, hasExplicitSelection: true))
+        await model.selectSeason(try season(2))
+        XCTAssertFalse(model.shouldReconsiderSeason(targetChanged: true, hasExplicitSelection: false))
+    }
+
+    @MainActor
+    func testWarmSeriesLoadKeepsRequestedSeasonAfterConsumingEntryIntent() async throws {
+        let detail = try seriesDetail(playContentId: "s1e1", playSeasonNumber: 1)
+        let hierarchy = try SeasonsResponse(seasons: [season(1), season(2)])
+        let requested = try episode(2, 1)
+        let model = ItemDetailViewModel()
+        model.detail = detail
+        model.initialResumeSeasonNumber = 2
+        defer { ResponseCache.shared.removeItemMetadata(contentId: detail.contentId) }
+
+        await model.loadDetail(
+            contentId: detail.contentId,
+            fetchDetail: { _ in detail },
+            fetchSeasons: { _ in hierarchy },
+            fetchEpisodes: { _, number in
+                XCTAssertEqual(number, 2)
+                return EpisodesResponse(episodes: number == 2 ? [requested] : [])
+            }
+        )
+
+        XCTAssertNil(model.initialResumeSeasonNumber)
+        XCTAssertEqual(model.openingSeasonNumber, 2)
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 2)
+        XCTAssertEqual(model.episodes.first?.contentId, requested.contentId)
+    }
+
     func testCatalogItemDetailDecodesPlayContentIdAndPlaySeasonNumber() throws {
         let json = """
         {

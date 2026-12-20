@@ -55,6 +55,9 @@ final class SessionConfiguration {
     @ObservationIgnored private var needsAccessCheck = false
     @ObservationIgnored private var overrides: [String: SettingJSONValue]?
     @ObservationIgnored private var overrideRevision: UInt64 = 0
+    @ObservationIgnored private var rewatchEnabled: Bool?
+    @ObservationIgnored private var rewatchRead: UInt64 = 0
+    private(set) var playTargetRevision: UInt64 = 0
     nonisolated private static let logger = Logger(subsystem: "org.siloserver.silo", category: "Configuration")
 
     nonisolated static func trace(_ event: String) {
@@ -130,6 +133,7 @@ final class SessionConfiguration {
         flight = nil
         followUpReason = nil
         overrides = nil
+        rewatchEnabled = nil
         overrideRevision &+= 1
         suspended = false
         lastRefresh = nil
@@ -257,6 +261,7 @@ final class SessionConfiguration {
         if changes.libraries { StartupContentPrefetcher.invalidateLibraries(keepSnapshot: afterGap) }
         if changes.profile || accessChanged { StartupContentPrefetcher.invalidateProfiles() }
         if changes.contains(.catalogMetadataLanguageOverrides) { overrideRevision &+= 1 }
+        if changes.contains(.uiNextUpRewatch) { rewatchRead &+= 1 }
         if changes.player { PlayerSettings.shared.invalidateRemoteSettings() }
         if changes.overlays { OverlayPrefsStore.shared.markStale() }
         if changes.contains(.uiTitleArt) { TitleArtPreferences.shared.invalidateRead() }
@@ -302,7 +307,7 @@ final class SessionConfiguration {
         // A gap alone calls for comparison. An explicit edit always invalidates Home.
         var home: Bool {
             !keys.isDisjoint(with: [.uiDisabledLibraryIds, .catalogMetadataLanguage, .catalogMetadataLanguageOverrides,
-                                    .homeHideWatchedItems, .uiNextUpMode, .uiNextUpNewReleasesFirst, .uiNextUpRewatch])
+                                    .homeHideWatchedItems, .uiNextUpMode, .uiNextUpNewReleasesFirst])
         }
         var overlays: Bool { contains(.uiCardOverlays) || contains(.uiCardOverlaysEnabled) }
         var theme: Bool { contains(.uiThemeMusicEnabled) || contains(.uiThemeMusicLoop) }
@@ -320,11 +325,6 @@ final class SessionConfiguration {
         if changes.keys.contains(.catalogMetadataLanguageOverrides) {
             overrides = nil
             invalidateMetadata()
-        } else if changes.keys.contains(.uiNextUpRewatch) {
-            ResponseCache.shared.invalidateAllItemMetadata()
-            #if os(tvOS)
-            ItemDetailCache.shared.clearAll()
-            #endif
         }
         if changes.home { PersonalStateSync.invalidateDerivedLists() }
         await withTaskGroup(of: Void.self) { group in
@@ -334,6 +334,9 @@ final class SessionConfiguration {
                     guard !Task.isCancelled, self.generation == stamp, self.owner == owner else { return }
                     await work()
                 }
+            }
+            schedule(changes.contains(.uiNextUpRewatch)) {
+                await self.refreshRewatch(stamp: stamp, explicit: changes.keys.contains(.uiNextUpRewatch))
             }
             schedule(changes.libraries) { _ = try? await StartupContentPrefetcher.fetchUserLibraries(reusingRecent: false) }
             schedule(changes.contains(.catalogMetadataLanguageOverrides)) {
@@ -367,6 +370,46 @@ final class SessionConfiguration {
             #if !os(tvOS)
             schedule(checkAccess) { await DownloadManager.shared.refreshCapability() }
             #endif
+        }
+    }
+
+    /// A rewatch edit affects series targets and Next Up, not every saved
+    /// browse page. Memory pressure and account changes never advance this revision.
+    func rewatchChanged(_ enabled: Bool?) {
+        rewatchRead &+= 1
+        rewatchEnabled = enabled
+        ResponseCache.shared.removeAll(withPrefix: "item:")
+        #if os(tvOS)
+        ItemDetailCache.shared.clearAll()
+        #endif
+        playTargetRevision &+= 1
+        StartupContentPrefetcher.invalidateAllLibrarySectionsInFlight()
+        ResponseCache.shared.removeAll(withPrefix: "library:")
+        HomeSectionsEditorModel.refreshScope(.home)
+    }
+
+    /// A settings event names the key but not the value. Compare with the
+    /// confirmed local write to avoid refreshing twice for our own echo.
+    private func refreshRewatch(stamp: UInt64, explicit: Bool = false, baseline: Bool = false) async {
+        guard let owner, generation == stamp else { return }
+        rewatchRead &+= 1
+        let read = rewatchRead
+        let key = SettingKey.uiNextUpRewatch
+        if !explicit {
+            guard case .available(let capabilities) = await SiloAPI.shared.getContractCapabilities(requestIdentity: owner),
+                  capabilities.supports(key) else { return }
+        }
+        let response = try? await SiloAPI.shared.getEffectiveValues(keys: [key], requestIdentity: owner)
+        guard !Task.isCancelled, generation == stamp, read == rewatchRead,
+              self.owner == owner, owner == HTTPRequestIdentity.activeProfile() else { return }
+        guard let fresh = response?.value(for: key)?.value.boolValue else {
+            if explicit { rewatchChanged(nil) }
+            return
+        }
+        if baseline && rewatchEnabled == nil {
+            rewatchEnabled = fresh
+        } else if rewatchEnabled != fresh {
+            rewatchChanged(fresh)
         }
     }
 
@@ -412,8 +455,9 @@ final class SessionConfiguration {
     private func refreshSessionProfile(phase: String, stamp: UInt64) async {
         guard phase == "foreground_refresh" || phase == "reconnect" else {
             async let baseline: Void = refreshOverrides(stamp: stamp)
+            async let rewatch: Void = refreshRewatch(stamp: stamp, baseline: true)
             await CurrentProfileStore.shared.refresh()
-            await baseline
+            _ = await (baseline, rewatch)
             return
         }
         // iOS and tvOS start the warm-return profile read alongside diagnostics.
@@ -424,8 +468,9 @@ final class SessionConfiguration {
         #endif
         async let profile: Void = readProfile ? refreshProfile(stamp: stamp) : ()
         async let exceptions: Void = refreshOverrides(stamp: stamp)
+        async let rewatch: Void = refreshRewatch(stamp: stamp)
         _ = await PlayerSettings.shared.refreshFromServerIfStale()
-        _ = await (profile, exceptions)
+        _ = await (profile, exceptions, rewatch)
     }
 
     private func refreshStores(overlayPhase: String) async {
