@@ -306,7 +306,10 @@ struct SubtitleAutoResolver {
         _ sig: SubtitleTrackSignature,
         in tracks: [PlayerTrack]
     ) -> PlayerTrack? {
-        var best: (PlayerTrack, Int)?
+        // A commentary transcribes the commentary, not the film, so the
+        // remembered track's role outranks every trait it shares with another.
+        let sigCommentary = titleIndicatesCommentary(sig.label)
+        var best: (track: PlayerTrack, rank: (Int, Int))?
         for track in tracks {
             // A track in another known language can't be the remembered one,
             // whatever its title or flags share with it.
@@ -338,11 +341,12 @@ struct SubtitleAutoResolver {
                 score += 2
                 strongSignal = true
             }
-            if strongSignal, score > (best?.1 ?? 0) {
-                best = (track, score)
+            let rank = (titleIndicatesCommentary(track.title) == sigCommentary ? 1 : 0, score)
+            if strongSignal, best.map({ rank > $0.rank }) ?? true {
+                best = (track, rank)
             }
         }
-        return best?.0
+        return best?.track
     }
 
     /// Pick the best language-matched track. Prefers non-forced
@@ -426,10 +430,12 @@ struct SubtitleAutoResolver {
 
     /// Ranking within the matching tracks, each tier only breaking ties in
     /// the one before (silo-server #1849's web and Jellyfin rule):
-    /// 1. a track this player renders itself beats one needing a burn-in;
-    /// 2. the track class: full dialogue beats forced, plain beats SDH;
-    /// 3. embedded beats external beats downloaded (`preferredSource`).
-    /// A burn-in track still wins when nothing else matches.
+    /// 1. any other track beats a commentary track, which transcribes a
+    ///    commentary rather than the film;
+    /// 2. a track this player renders itself beats one needing a burn-in;
+    /// 3. the track class: full dialogue beats forced, plain beats SDH;
+    /// 4. embedded beats external beats downloaded (`preferredSource`).
+    /// A commentary or burn-in track still wins when nothing else matches.
     private static func rankedTrackClassPredicates(
         preferForced: Bool,
         preferAccessibility: Bool,
@@ -439,9 +445,15 @@ struct SubtitleAutoResolver {
             preferForced: preferForced,
             preferAccessibility: preferAccessibility
         )
-        return [false, true].flatMap { burnIn in
-            classes.map { matchesClass in
-                { needsBurnIn($0, sourceContainer: sourceContainer) == burnIn && matchesClass($0) }
+        return [false, true].flatMap { commentary in
+            [false, true].flatMap { burnIn in
+                classes.map { matchesClass in
+                    {
+                        titleIndicatesCommentary($0.title) == commentary
+                            && needsBurnIn($0, sourceContainer: sourceContainer) == burnIn
+                            && matchesClass($0)
+                    }
+                }
             }
         }
     }
@@ -510,6 +522,16 @@ struct SubtitleAutoResolver {
             }
         }
         return result
+    }
+
+    /// A commentary track: a word in the title that starts with "comment"
+    /// (Commentary, Commentaire, Comments). The server's audio test
+    /// (`mediatrack.IsCommentaryTrack`) matches "comment" anywhere, but a
+    /// sidecar's title is often its file name, and the French "comment"
+    /// ("how") starts many titles.
+    private static func titleIndicatesCommentary(_ title: String?) -> Bool {
+        guard let title else { return false }
+        return title.lowercased().range(of: #"(^|[^a-z0-9])comment[a-z]"#, options: .regularExpression) != nil
     }
 
     /// CC/SDH detection from the track title, for files that label the
