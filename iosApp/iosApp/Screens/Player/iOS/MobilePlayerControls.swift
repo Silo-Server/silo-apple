@@ -102,6 +102,7 @@ struct MobilePlayerControls: View {
                     // below the fold, clear of the video above it.
                     let paneTop = tabletopControlsTop(in: proxy)
                     let pane = CGSize(width: proxy.size.width, height: proxy.size.height - paneTop)
+                    let statusColumn = StatusColumnLayout(safeArea: proxy.safeAreaInsets)
                     let isTabletop = tabletopLayout != nil
                     let shortDeck = isTabletop && pane.height < 280
                     ZStack {
@@ -138,6 +139,7 @@ struct MobilePlayerControls: View {
 
                         VStack(spacing: 0) {
                             topStrip(compact: pane.width < 360)
+                                .padding(.horizontal)
                                 .opacity(recedingOpacity)
                                 .onGeometryChange(for: CGFloat.self) { proxy in
                                     proxy.frame(in: .named(Self.coordinateSpace)).maxY
@@ -149,6 +151,11 @@ struct MobilePlayerControls: View {
                                 showsRemainingTime: $showsRemainingTime,
                                 open: { activeSheet = $0 }
                             )
+                            // The Duo's status indicators occupy the top of one
+                            // side. The timeline and its buttons can use the
+                            // width below them, including the scrub touch area.
+                            .padding(.horizontal)
+                            .ignoresSafeArea(.container, edges: statusColumn?.edgeSet ?? [])
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomStackHeight = $0 }
                             // Lift text above the visible thumb, not above the
                             // larger invisible drag target surrounding it.
@@ -157,7 +164,6 @@ struct MobilePlayerControls: View {
                                 value: isTabletop ? 0 : max(0, bottomStackHeight - 18) + proxy.safeAreaInsets.bottom + 2
                             )
                         }
-                        .padding(.horizontal)
                         .padding(.top, shortDeck ? 4 : 16)
                         // Hug the bottom: the safe-area inset already keeps
                         // the action row clear of the home indicator, so only
