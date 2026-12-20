@@ -43,7 +43,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     // MARK: Introduction
 
     func testShowingTheSheetMarksItAndReadsTheValues() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         XCTAssertEqual(model.phase, .ready)
         XCTAssertEqual(model.quality, "1080p")
@@ -82,7 +82,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// Next saves the playback step without finishing; the introduction
     /// finishes when it ends.
     func testNextSavesPlaybackThenStartWatchingFinishes() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         model.quality = "2160p"
         await model.next()
@@ -91,6 +91,8 @@ final class OnboardingIntroductionTests: XCTestCase {
         XCTAssertEqual(server.events, [
             "progress:introduction:progress",
             "task:playback_preferences:deferred",
+            // The freshness check before any setting is written.
+            "progress:introduction:progress",
             "setting:playback.preferred_quality=2160p",
             "task:playback_preferences:answered",
         ])
@@ -104,7 +106,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// A failed save keeps the step on screen to try again.
     func testAFailedNextStaysOnTheStep() async throws {
         let failing = try await api(failingSettings: true)
-        let model = OnboardingIntroductionModel(api: failing, marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: failing, marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         model.subtitleMode = "always"
         await model.next()
@@ -116,7 +118,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// Not now dismisses the step and moves on; on the last step it ends
     /// the introduction as Start watching does, saving nothing.
     func testNotNowDismissesEachStepAndTheLastEnds() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         model.quality = "2160p"
         let endedFirst = await model.notNow()
@@ -135,7 +137,7 @@ final class OnboardingIntroductionTests: XCTestCase {
 
     /// A step's own screen finishing the last step ends the introduction.
     func testFinishingTheLastStepEndsTheIntroduction() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         await model.next()
         let ended = await model.stepFinished()
@@ -147,7 +149,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// With only the playback step, Next is Start watching.
     func testNextOnTheOnlyStepFinishes() async throws {
         sheet(quality: "1080p", subtitles: "auto", actions: "[]")
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         XCTAssertEqual(model.steps, [.playback])
         XCTAssertTrue(model.isLastStep)
@@ -161,7 +163,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     }
 
     func testStartWatchingWithNothingChangedFinishesThenAnswers() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         let saved = await model.startWatching()
         XCTAssertTrue(saved)
@@ -174,7 +176,7 @@ final class OnboardingIntroductionTests: XCTestCase {
 
     /// Defer, finish, then the settings, then answer: a stale revision then saves nothing.
     func testStartWatchingWithChangesFollowsTheRecoverableOrder() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         model.quality = "2160p"
         let saved = await model.startWatching()
@@ -192,7 +194,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// settings without finishing again.
     func testAFailedSettingsWriteCanBeRetried() async throws {
         let failing = try await api(failingSettings: true)
-        let model = OnboardingIntroductionModel(api: failing, marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: failing, marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         model.subtitleMode = "always"
         let first = await model.startWatching()
@@ -213,14 +215,14 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// A value the server couldn't read is written even when it looks unchanged.
     func testAnUnresolvedValueIsWrittenAnyway() async throws {
         sheet(quality: "auto", subtitles: "auto", qualityResolved: false)
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         _ = await model.startWatching()
         XCTAssertTrue(server.events.contains("setting:playback.preferred_quality=auto"))
     }
 
     func testSkipSavesNothingButTheSkip() async throws {
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         model.quality = "2160p"
         let skipped = await model.skip()
@@ -231,12 +233,61 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// Reopened after it was finished: the choices save, progress doesn't move.
     func testAReplayWritesNoProgress() async throws {
         server.setState(lastStep: nil, done: true)
-        let model = OnboardingIntroductionModel(api: try await api(), marksShown: false, tasks: true, activeProfileId: { "profile-1" })
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: false, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         model.quality = "2160p"
         _ = await model.startWatching()
         XCTAssertFalse(server.events.contains { $0.hasPrefix("progress:") })
         XCTAssertTrue(server.events.contains("setting:playback.preferred_quality=2160p"))
+    }
+
+    /// Next checks the state is still open before writing a setting: a
+    /// profile finished on another device saves nothing.
+    func testNextSavesNothingOnceFinishedElsewhere() async throws {
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true,
+                                                tapGuard: .zero, activeProfileId: { "profile-1" })
+        await model.load()
+        server.finishElsewhere()
+        model.quality = "2160p"
+        await model.next()
+        XCTAssertEqual(model.phase, .finishedElsewhere)
+        XCTAssertFalse(server.events.contains { $0.hasPrefix("setting:") })
+        XCTAssertFalse(server.events.contains("task:playback_preferences:answered"))
+    }
+
+    /// A second tap right after a step changes doesn't answer the next step.
+    func testATapRightAfterAStepChangeIsIgnored() async throws {
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true,
+                                                tapGuard: .seconds(30), activeProfileId: { "profile-1" })
+        await model.load()
+        await model.next()
+        XCTAssertEqual(model.currentStep, .favorites)
+        let ended = await model.notNow()
+        XCTAssertFalse(ended)
+        XCTAssertFalse(server.events.contains("task:favorites:dismissed"))
+    }
+
+    /// Reopened from Finish setting up: resume at the first step still open.
+    func testResumingSkipsStepsAlreadySettled() async throws {
+        server.setState(lastStep: "introduction", done: false)
+        server.setTask("playback_preferences", state: "answered")
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: false, tasks: true,
+                                                tapGuard: .zero, activeProfileId: { "profile-1" })
+        await model.load()
+        XCTAssertEqual(model.steps, [.favorites])
+        XCTAssertEqual(model.phase, .ready)
+    }
+
+    /// With every step settled, resuming completes the introduction and closes.
+    func testResumingWithNothingLeftCompletes() async throws {
+        server.setState(lastStep: "introduction", done: false)
+        server.setTask("playback_preferences", state: "answered")
+        server.setTask("favorites", state: "dismissed")
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: false, tasks: true,
+                                                tapGuard: .zero, activeProfileId: { "profile-1" })
+        await model.load()
+        XCTAssertEqual(model.phase, .finished)
+        XCTAssertTrue(server.events.contains("progress:none:completed"))
     }
 
     // MARK: Finish setting up
@@ -273,7 +324,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// nothing is saved, on this try or a later one.
     func testAStaleRevisionSavesNothing() async throws {
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true,
-                                                activeProfileId: { "profile-1" })
+                                                tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         server.finishElsewhere()
         model.quality = "2160p"
@@ -288,7 +339,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// stop, don't replay the choices.
     func testAStateFoundDoneAfterALostWriteSavesNothing() async throws {
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true,
-                                                activeProfileId: { "profile-1" })
+                                                tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         model.quality = "2160p"
         server.failNextWrite()
@@ -304,7 +355,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     /// Without the `tasks` capability nothing touches tasks.
     func testWithoutTasksTheSheetStillSaves() async throws {
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: false,
-                                                activeProfileId: { "profile-1" })
+                                                tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         model.quality = "2160p"
         let saved = await model.startWatching()
@@ -332,7 +383,7 @@ final class OnboardingIntroductionTests: XCTestCase {
         server.setState(lastStep: nil, done: true)
         server.setTask("playback_preferences", state: "deferred", surface: "tv")
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: false, tasks: true,
-                                                activeProfileId: { "profile-1" })
+                                                tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         _ = await model.skip()
         XCTAssertEqual(server.events, ["task:playback_preferences:dismissed"])

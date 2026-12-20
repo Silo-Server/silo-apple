@@ -58,7 +58,9 @@ struct OnboardingIntroductionView: View {
         .task { await model.load() }
         // Another device finished first: nothing was saved here.
         .onChange(of: model.phase) { _, phase in
-            if phase == .finishedElsewhere { onClose(true, false) }
+            // Another device finished first, or a resumed introduction had
+            // no step left: close.
+            if phase == .finishedElsewhere || phase == .finished { onClose(true, false) }
         }
         // A swipe down is Skip too. The gate has already closed the sheet
         // as unanswered; a skip that goes through retires that.
