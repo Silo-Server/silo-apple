@@ -5,6 +5,7 @@ import SwiftUI
 /// height is expected on landscape phones, so use the actual available width.
 enum MobilePlayerInspectorLayout {
     static let drawerWidth: CGFloat = 336
+    static let drawerInset: CGFloat = 12
 
     static func usesTrailingDrawer(windowSize: CGSize, isTabletop: Bool) -> Bool {
         !isTabletop && windowSize.width >= 560 && windowSize.width > windowSize.height
@@ -17,6 +18,18 @@ struct MobilePlayerBottomInsetKey: PreferenceKey {
     static var defaultValue: CGFloat { 0 }
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+/// The controls know which part of the picture a menu leaves visible.
+/// When they unmount, the player owns the whole picture again.
+enum MobileSpinnerPlacement: PreferenceKey {
+    case picture, playButton, besideDrawer, aboveSheet
+
+    static var defaultValue: Self { .picture }
+    static func reduce(value: inout Self, nextValue: () -> Self) {
+        let next = nextValue()
+        if next != .picture { value = next }
     }
 }
 
@@ -69,6 +82,16 @@ struct MobilePlayerControls: View {
         )
     }
 
+    private var showsCenterControls: Bool {
+        controlsAreVisible && activeSheet == nil
+    }
+
+    private var spinnerPlacement: MobileSpinnerPlacement {
+        if showsCenterControls { return .playButton }
+        guard activeSheet != nil else { return .picture }
+        return usesTrailingInspectorDrawer ? .besideDrawer : .aboveSheet
+    }
+
     /// Presents a system modal sheet only when not using the trailing glass
     /// inspector drawer.
     private var modalSheetBinding: Binding<PlayerSheet?> {
@@ -89,7 +112,7 @@ struct MobilePlayerControls: View {
         // the sheet mid-interaction — then re-presents it when controls come
         // back, because @State activeSheet survives the rebuild.
         ZStack {
-            if controlsAreVisible && activeSheet == nil {
+            if showsCenterControls {
                 // GeometryReader pins the control stack to the player's own
                 // bounds. The bars are siblings of the shared player notice in
                 // `PlayerView`'s ZStack; inside the player's `.fullScreenCover`
@@ -147,7 +170,6 @@ struct MobilePlayerControls: View {
                             Spacer(minLength: 0)
                             MobilePlayerTimeline(
                                 viewModel: viewModel,
-                                centerActions: pane.width < pane.height || !isCompactPhone,
                                 showsRemainingTime: $showsRemainingTime,
                                 open: { activeSheet = $0 }
                             )
@@ -192,6 +214,7 @@ struct MobilePlayerControls: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .preference(key: MobileSpinnerPlacement.self, value: spinnerPlacement)
         .coordinateSpace(name: Self.coordinateSpace)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
         // Tap-to-toggle and auto-hide flip `showControls` without an
@@ -299,7 +322,7 @@ struct MobilePlayerControls: View {
                         .allowsHitTesting(false)
                 )
                 .shadow(color: .black.opacity(0.45), radius: 26, x: -8, y: 0)
-                .padding(.trailing, 12)
+                .padding(.trailing, MobilePlayerInspectorLayout.drawerInset)
                 .padding(.vertical, 12)
         }
     }
@@ -378,15 +401,11 @@ struct MobilePlayerControls: View {
         }
     }
 
-    /// Only the phone and cover display put the menus on the right in landscape.
-    private var isCompactPhone: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone
-            && (horizontalSizeClass == .compact || verticalSizeClass == .compact)
-    }
-
     /// iPad multitasking and the open Duo display manage their own rotation.
     private var showsRotationControls: Bool {
-        isCompactPhone && tabletopLayout == nil
+        UIDevice.current.userInterfaceIdiom == .phone
+            && (horizontalSizeClass == .compact || verticalSizeClass == .compact)
+            && tabletopLayout == nil
     }
 
     /// Where the controls start: the top of the player, or just below the
@@ -643,7 +662,6 @@ struct MobilePlayerControls: View {
 /// The clocks stay above the ends of the track, independent of the menu widths.
 private struct MobilePlayerTimeline: View {
     let viewModel: PlayerViewModel
-    let centerActions: Bool
     @Binding var showsRemainingTime: Bool
     let open: (PlayerSheet) -> Void
     /// Set only while a finger drags the scrub bar. Skip buttons and
@@ -683,7 +701,8 @@ private struct MobilePlayerTimeline: View {
                 actions(labeled: true, symbols: false)
                 actions(labeled: false)
             }
-            .frame(maxWidth: .infinity, alignment: centerActions ? .center : .trailing)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .mediaLayoutDirection()
             .opacity(viewModel.showsScrubPreview ? 0.12 : 1)
         }
         .onAppear {

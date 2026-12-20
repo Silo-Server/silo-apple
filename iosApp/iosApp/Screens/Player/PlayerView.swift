@@ -49,7 +49,7 @@ struct PlayerView: View {
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     /// Set while an iPhone Duo is half-folded with its fold across the screen.
     @State private var tabletopLayout: PlayerTabletopLayout?
-    @State private var touchesLocked = false
+    @State private var spinnerPlacement: MobileSpinnerPlacement = .picture
     // Touch lock removes the controls, but preserves these display choices.
     @State private var showsRemainingTime = true
     @State private var showsStats = false
@@ -292,11 +292,11 @@ struct PlayerView: View {
                         // controls. tvOS gets this via Menu in `onExitCommand`.
                         if viewModel.isStartingPlayback {
                             loadingCloseButton
-                        } else if touchesLocked {
+                        } else if viewModel.touchesLocked {
                             // Remove the gesture recognizers as well as the buttons.
                             // A glass overlay alone can still let a double tap seek.
                             MobilePlayerTouchLock {
-                                touchesLocked = false
+                                viewModel.touchesLocked = false
                                 viewModel.revealControls()
                             }
                             .zIndex(2)
@@ -319,7 +319,7 @@ struct PlayerView: View {
                                 showsStats: $showsStats,
                                 onDismiss: { dismissPlayer() },
                                 onLockTouches: {
-                                    touchesLocked = true
+                                    viewModel.touchesLocked = true
                                     viewModel.dismissControls()
                                 }
                             )
@@ -328,8 +328,8 @@ struct PlayerView: View {
 
                         subtitleSyncIndicator
                             #if os(iOS)
-                            .allowsHitTesting(!touchesLocked)
-                            .accessibilityHidden(touchesLocked)
+                            .allowsHitTesting(!viewModel.touchesLocked)
+                            .accessibilityHidden(viewModel.touchesLocked)
                             #endif
                     }
 
@@ -379,8 +379,8 @@ struct PlayerView: View {
                         .animation(.easeOut(duration: 0.2), value: viewModel.showBufferingPill)
                         .animation(.easeOut(duration: 0.2), value: viewModel.shouldShowMobilePlayerChrome)
                     }
-                    .allowsHitTesting(!touchesLocked)
-                    .accessibilityHidden(touchesLocked)
+                    .allowsHitTesting(!viewModel.touchesLocked)
+                    .accessibilityHidden(viewModel.touchesLocked)
                     #endif
                     #if os(iOS)
                     // Above the notice, which starts at the same corner.
@@ -405,11 +405,12 @@ struct PlayerView: View {
         }
         .playerLoadingSpinnerVisibility(isActive: isLoadingSpinnerActive, isVisible: $showsLoadingSpinner)
         #if os(iOS)
+        .onPreferenceChange(MobileSpinnerPlacement.self) { spinnerPlacement = $0 }
         .onPreferenceChange(MobilePlayerBottomInsetKey.self) { mobileBottomInset = $0 }
         .onChange(of: viewModel.showNextUpScreen || viewModel.hasReachedEndOfFile
             || viewModel.error != nil || viewModel.isStartingPlayback || partyCountdown != nil
         ) { _, interrupted in
-            if interrupted { touchesLocked = false }
+            if interrupted { viewModel.touchesLocked = false }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientationCoordinator.refreshInterfaceOrientation()
@@ -438,7 +439,7 @@ struct PlayerView: View {
             PlayerTrackpadScrubRecognizer(
                 viewModel: viewModel,
                 isEnabled: !viewModel.isStartingPlayback && viewModel.error == nil
-                    && !viewModel.showNextUpScreen && !touchesLocked
+                    && !viewModel.showNextUpScreen && !viewModel.touchesLocked
             )
         )
         #endif
@@ -852,23 +853,20 @@ struct PlayerView: View {
         return viewModel.isWaitingToPlay && !viewModel.showNextUpScreen
     }
 
-    #if os(iOS)
-    /// While the iPhone and iPad controls show, the spinner takes the
-    /// play/pause button's place instead.
-    private var loadingSpinnerSitsInControls: Bool {
-        !viewModel.isStartingPlayback && viewModel.showControls && !touchesLocked
-    }
-    #endif
-
     /// Centered on the picture: above the fold in the tabletop posture, and
     /// on tvOS below the player menu's panel while it is open.
     private var loadingSpinner: some View {
         ZStack {
             #if os(iOS)
-            if showsLoadingSpinner && !loadingSpinnerSitsInControls {
+            if showsLoadingSpinner && spinnerPlacement != .playButton {
                 GeometryReader { proxy in
+                    let height = pictureHeight(in: proxy)
+                    let aboveSheet = spinnerPlacement == .aboveSheet && tabletopLayout == nil
+                    let drawer = MobilePlayerInspectorLayout.drawerWidth + MobilePlayerInspectorLayout.drawerInset
                     PlayerLoadingSpinner()
-                        .frame(width: proxy.size.width, height: pictureHeight(in: proxy))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: aboveSheet ? height / 2 : height)
+                        .padding(.trailing, spinnerPlacement == .besideDrawer ? drawer : 0)
                 }
                 .ignoresSafeArea()
                 .transition(.opacity)
@@ -886,7 +884,7 @@ struct PlayerView: View {
         }
         #if os(iOS)
         // Moves with the controls' own fade.
-        .animation(.easeOut(duration: 0.18), value: loadingSpinnerSitsInControls)
+        .animation(.easeOut(duration: 0.18), value: spinnerPlacement)
         #else
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: viewModel.isHUDPresented)
         #endif

@@ -744,6 +744,10 @@ class PlayerViewModel {
     #endif
     /// A sheet covers the player where its pills show (iPhone and iPad).
     private(set) var isPlayerCoveredBySheet = false
+    #if os(iOS)
+    /// A locked player still shows notices, but cannot take a quality decision.
+    var touchesLocked = false
+    #endif
     /// A buffering notice waiting for the notice slot: it shows once the
     /// player can show it and no other notice holds the slot.
     @ObservationIgnored private var pendingBufferingNotice: BufferingQualityController.Notice?
@@ -12902,6 +12906,8 @@ extension PlayerViewModel {
         // The Mac player draws the intro pill, but neither segment skip nor
         // Next Up.
         let competingPill = showIntroSkip
+        #elseif os(iOS)
+        let competingPill = touchesLocked || showIntroSkip || showSegmentSkip || showNextUpScreen
         #else
         let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen
         #endif
