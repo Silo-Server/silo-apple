@@ -110,8 +110,8 @@ enum WatchHistoryOption: Hashable, Identifiable {
 
     /// What the server allows, in the order the screen lists it: an
     /// administrator's servers, then the person's own, then watch services.
-    /// A Plex source without an admin token is offered too: the person signs
-    /// in to Plex and the run uses that sign-in's token (C3).
+    /// An administrator's Plex source always imports with the person's own
+    /// Plex sign-in: its admin token would bring in the admin's history (C3).
     static func offered(capability: HistoryImportCapability, policy: HistoryImportPolicy,
                         sources: [HistoryImportSource], providers: [WatchProviderSummary],
                         unusable: Set<String> = []) -> [Self] {
@@ -254,12 +254,8 @@ final class WatchHistoryImportModel {
         serverURL = ""
         apiKeyText = ""
         switch option {
-        case .adminSource(let id, _, let type, true) where type == "plex":
-            var request = HistoryImportRunRequest(profileId: "", source: "plex")
-            request.sourceId = id
-            await startRun(request)
-        case .adminSource(let id, let name, let type, false) where type == "plex":
-            // No admin token: the person's own Plex sign-in reaches it.
+        case .adminSource(let id, let name, let type, _) where type == "plex":
+            // The person's own Plex sign-in, never the admin's token.
             plexSourceName = name
             await startPlexSignIn(source: id)
         case .adminSource, .embyConnect, .embyServer, .jellyfinServer:
