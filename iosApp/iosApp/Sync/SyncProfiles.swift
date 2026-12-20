@@ -106,6 +106,31 @@ struct SyncProfiles {
         }
     }
 
+    // The link sheet cannot authorize a change in restrictions recovered
+    // from a newer participating server. The editor reviews those changes.
+    var recoveredRestrictions: Bool {
+        guard active else { return false }
+        let saved = profiles.mergeRows("items")
+        return items.contains { item in
+            guard let prior = saved.first(where: { $0.sharedID == item.sharedID }) else { return false }
+            return profileFields.dropFirst(2).contains { SyncMerge.canonical(prior[$0]) != SyncMerge.canonical(item[$0]) }
+        }
+    }
+
+    var needsEditDecision: Bool {
+        sensitive || members.contains { !$0.profileChanges.isEmpty }
+    }
+
+    /// An unreviewed picture, rename or setting is just as much a choice as
+    /// a changed PIN. A previously confirmed deletion may finish on its own.
+    func canDeliver(approved token: String?) -> Bool {
+        if disconnect { return true }
+        if let token { return token == edits }
+        if edits.isEmpty && !needsEditDecision { return true }
+        return !deleted.isEmpty && deleted.isSubset(of: Set(pending.keys)) &&
+            members.allSatisfy { $0.profileChanges.isEmpty }
+    }
+
     init(account: SyncAccount, list: SyncJSON, held: SyncJSON, excluded: Set<String>, review: Bool) throws {
         self.account = account
         self.held = held
@@ -294,6 +319,8 @@ struct SyncProfiles {
     }
 
     mutating func fold(accept: Bool) throws {
+        for id in deleted { matches[id] = nil }
+        guard accept else { return }
         let overrides = held["overrides"] as? [SyncJSON] ?? []
         for member in members where selection.contains(member.sharedID) {
             guard let i = items.firstIndex(where: { $0.sharedID == member.sharedID }) else { throw SyncFailure.changed }
@@ -301,7 +328,7 @@ struct SyncProfiles {
             let fields = member.profileChanges.filter { field in
                 !overrides.contains { $0.sharedID == member.sharedID && $0["field"] as? String == field }
             }
-            for field in fields where profileFields.contains(field) && (accept || ["name", "picture"].contains(field)) {
+            for field in fields where profileFields.contains(field) {
                 guard let value = member[field] else { throw SyncFailure.malformed }
                 item.markProfile(field, value)
             }
@@ -309,7 +336,6 @@ struct SyncProfiles {
             try foldSettings(into: &item, from: member["settings"] as? SyncJSON ?? [:], keys: keys, raw: member["_setting_texts"] as? [String: String])
             items[i] = item
         }
-        for id in deleted { matches[id] = nil }
         settleNames()
     }
 

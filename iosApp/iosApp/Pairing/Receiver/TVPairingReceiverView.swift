@@ -20,7 +20,7 @@ struct TVPairingReceiverView: View {
 
     var body: some View {
         Group {
-            if case .completed = coordinator.state, !coordinator.completionPending {
+            if case .completed = coordinator.state, !coordinator.needsCompletionReview {
                 ProgressView().onAppear(perform: advance)
             } else {
                 MarqueeTVScreen {
@@ -32,8 +32,7 @@ struct TVPairingReceiverView: View {
         }
         .defaultFocus($focused, .primary, priority: .userInitiated)
         // Each state draws its own buttons, so the one that had focus is gone;
-        // hand focus to the new state's main action. A state with no buttons
-        // (signed in, finishing) leaves nothing to focus until the next one.
+        // hand focus to the new state's main action.
         .marqueeTVSeedFocus($focused, .primary, reseedOn: coordinator.state)
     }
 
@@ -48,10 +47,10 @@ struct TVPairingReceiverView: View {
             EmptyView()
         case .linked:
             chip(.tvPairingChipConnected, spinner: true)
-            headline(Text(isSignIn ? LocalizedStringResource.tvPairingConnectedTitleSignin : .companionLinkedHeadlineSetup))
+            headline(Text(isSignIn ? LocalizedStringResource.tvPairingConnectedTitleSignin : .siloSyncTvAccountSelection))
             MarqueeTVBody(AppLanguage.string(isSignIn
                 ? LocalizedStringResource.tvPairingConnectedDetailSignin
-                : .tvPairingConnectedDetailServersAppleTv))
+                : .siloSyncTvAccountSelectionHelp))
                 .padding(.top, 28)
             actions { cancelButton(.primary) }
         case let .consentRequested(serverName, accountName):
@@ -94,14 +93,24 @@ struct TVPairingReceiverView: View {
             headline(Text(count <= 1 ? LocalizedStringResource.tvPairingSignedIn : .tvPairingSignedInAccounts(count)))
             MarqueeTVBody(AppLanguage.string(.tvPairingFinishing))
                 .padding(.top, 28)
-            // No Cancel here: this server's sign-in is already committed, so a
-            // cancel button would promise an undo that doesn't exist.
+            // One login may be ready while the phone reviews a failed one.
+            // Back ends the exchange and preserves the committed sign-ins.
+            ProgressView()
+                .padding(.top, 32)
+                .focusable()
+                .focused($focused, equals: .primary)
+                .onExitCommand(perform: cancel)
         case let .completed(serverNames):
             headline(Text(.tvPairingSignedIn))
             MarqueeTVBody(completedSummary(serverNames))
                 .padding(.top, 28)
             if coordinator.registrationPending { MarqueeTVBody(AppLanguage.string(.siloSyncStorageError)) }
-            if coordinator.inboxPending { MarqueeTVBody(AppLanguage.string(.siloSyncTvInboxPending)) }
+            if coordinator.invitationsUnavailable {
+                Label(.siloSyncTvInvitationsUnavailable, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 28, weight: .semibold))
+                    .padding(.top, 22)
+                MarqueeTVBody(AppLanguage.string(.siloSyncTvInboxPending))
+            }
             actions {
                 Button { advance() } label: { Text(.tvPairingContinue) }
                     .buttonStyle(.marquee(.primary, fullWidth: false))
@@ -151,8 +160,14 @@ struct TVPairingReceiverView: View {
             headline(Text(isSignIn ? LocalizedStringResource.companionFailedHeadline : .companionFailedHeadlineSetup))
             MarqueeTVBody(Self.failureText(name: name, code: code, help: help, signIn: isSignIn))
                 .padding(.top, 28)
+            if coordinator.awaitingPhoneAfterFailure {
+                MarqueeTVBody(AppLanguage.string(.siloSyncTvRetryOnPhone)).padding(.top, 16)
+            }
             actions {
-                Button { cancel() } label: { Text(.commonTryAgain) }
+                Button { cancel() } label: {
+                    Text(!coordinator.committedAccounts.isEmpty ? LocalizedStringResource.commonDone
+                         : (coordinator.awaitingPhoneAfterFailure ? .commonCancel : .commonTryAgain))
+                }
                     .buttonStyle(.marquee(.primary, fullWidth: false))
                     .focused($focused, equals: .primary)
             }
@@ -169,7 +184,7 @@ struct TVPairingReceiverView: View {
         case .linked:
             MarqueeTVCardSymbol(systemImage: "iphone")
             cardTitle(Text(.tvPairingCardOnPhone))
-            cardNote(Text(isSignIn ? LocalizedStringResource.tvPairingCardOnPhoneNoteSignin : .companionLinkedCardNoteSetup))
+            cardNote(Text(isSignIn ? LocalizedStringResource.tvPairingCardOnPhoneNoteSignin : .siloSyncTvAccountSelection))
         case let .consentRequested(serverName, _):
             HStack(spacing: 26) {
                 MarqueeTVCardSymbol(systemImage: "iphone", size: 96)
@@ -270,7 +285,7 @@ struct TVPairingReceiverView: View {
     private func completedSummary(_ names: [String]) -> String {
         var seen = Set<String>()
         let servers = names.filter { seen.insert($0).inserted }
-        if coordinator.completionPending { return servers.joined(separator: ", ") }
+        if coordinator.needsCompletionReview { return servers.joined(separator: ", ") }
         return servers.isEmpty
             ? AppLanguage.string(.tvPairingCompletedNone)
             : AppLanguage.string(.tvPairingCompletedNamed(servers.joined(separator: ", ")))

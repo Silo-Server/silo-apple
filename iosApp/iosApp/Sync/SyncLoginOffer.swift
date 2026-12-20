@@ -11,7 +11,7 @@ struct SyncLoginOffer: Identifiable {
 
     static func candidate(_ login: Account?, previous: Set<String>?) -> SyncLoginSelection? {
         guard let login, let previous, !previous.contains(login.id),
-              login.isSignedIn, login.tvOwner == nil, login.serverUserId != nil,
+              login.isSignedIn, login.tvOwner == nil, login.serverUserId?.isEmpty == false,
               (try? SyncWireAddress.typed(login.origin)) != nil else { return nil }
         return SyncLoginSelection(login)
     }
@@ -19,9 +19,10 @@ struct SyncLoginOffer: Identifiable {
     @MainActor
     static func review(_ selection: SyncLoginSelection, current: Account?, child: Bool?,
                        store: SyncStore, canCreate: Bool, server: String?) -> Self? {
-        guard let current, child == false, selection.matches(current), store.vault != nil,
+        guard let current, let server = ServerIdentity.usable(server), child == false, selection.matches(current), store.vault != nil,
               store.enabled || canCreate, store.incomingLink == nil, store.renewedLogin == nil,
               store.vault?.uncertainDelete == nil, store.vault?.pendingRecovery == nil,
+              SyncEnrollmentPlan.membershipStatus(for: current, in: store, verifiedServer: server) == .notSynced,
               !store.accounts.contains(where: {
                   $0.account == current.serverUserId && ($0.server == server || $0.contains(current.origin))
               }) else { return nil }
@@ -34,6 +35,17 @@ extension AppRouter {
     /// Playback and companion setup can temporarily own presentation. Only
     /// observe those changes while there is an offer waiting to be shown.
     var syncOfferDeferred: Bool { syncLoginCandidate != nil && !canOpenSyncAccount }
+
+    var canPresentSyncOffer: Bool {
+        guard authState == .authenticated, canOpenSyncAccount, path.isEmpty,
+              pendingRemoval == nil, accountActionError == nil, accountSignIn == nil,
+              addProfileRequest == nil, pendingSoloPlayback == nil, !watchPartySheetPresented,
+              !isShowingDetailOrPlayer, !isSigningOut else { return false }
+        #if os(iOS)
+        guard activeDestinationID == .app(.home), pendingDeviceApproval == nil else { return false }
+        #endif
+        return true
+    }
 
     func consumeSyncOffer(_ candidate: SyncLoginSelection, choice: SyncLoginOffer?) -> SyncLoginOffer? {
         guard syncLoginCandidate == candidate else { return nil }
@@ -63,77 +75,85 @@ struct SyncAfterLogin: ViewModifier {
 
     private struct Presentation: Identifiable {
         let id = UUID()
-        let entry: SyncEnrollmentCoordinator.Entry
-        let isLaunchOffer: Bool
+        let entry: SyncEnrollmentCoordinator.Entry?
+    }
+
+    private struct Trigger: Equatable {
+        let account: String?
+        let profile: String?
+        let candidate: SyncLoginSelection?
+        let canPresent: Bool
+        let launchOffered: Bool
+        let reminderDue: Bool
+    }
+
+    private var canPresent: Bool {
+        let store = SyncStore.shared
+        return phase == .active && !splash && !tour.showTour && router.canPresentSyncOffer &&
+            store.incomingLink == nil && store.renewedLogin == nil &&
+            store.vault?.uncertainDelete == nil && store.vault?.pendingRecovery == nil
     }
 
     func body(content: Content) -> some View {
+        let trigger = Trigger(account: AccountScope.current?.localAccountId, profile: AuthService.shared.profileId,
+                              candidate: router.syncLoginCandidate, canPresent: canPresent,
+                              launchOffered: launchOffered, reminderDue: SyncStore.shared.backupReminderDue)
         content
-            .task(id: "\(AccountScope.current?.localAccountId ?? "")|\(AuthService.shared.profileId ?? "")|\(splash)|\(router.canOpenSyncAccount)|\(phase == .active)|\(launchOffered)") {
-                guard !splash, phase == .active else { return }
-                let auth = AuthService.shared
-                let profile = auth.profileId
-                let store = SyncStore.shared
-                if let candidate = router.syncLoginCandidate, let profile {
-                    await CurrentProfileStore.shared.refresh()
-                    guard !Task.isCancelled, router.syncLoginCandidate == candidate,
-                          auth.profileId == profile else { return }
-                    let viewer = CurrentProfileStore.shared.freshProfile
-                    try? store.load()
-                    let choice = SyncLoginOffer.review(
-                        candidate, current: auth.openAccount, child: viewer?.id == profile ? viewer?.isChild : nil,
-                        store: store, canCreate: SyncSettings.canCreate(at: SyncServices.selected.store),
-                        server: ServerRegistry.shared.entry(matching: candidate.server)?.verifiedServerId
-                    )
-                    if let ready = router.consumeSyncOffer(candidate, choice: choice) {
-                        enrollment = Presentation(entry: .firstLogin(ready.selection), isLaunchOffer: false)
-                        return
-                    }
-                    if router.syncOfferDeferred { return }
+            .task(id: trigger) {
+                guard trigger.canPresent, enrollment == nil else { return }
+                if let profile = trigger.profile, let account = trigger.account {
+                    await checkOffers(profile: profile, account: account)
                 }
-                if enrollment == nil, let profile, router.canOpenSyncAccount,
-                   router.pendingRemoval == nil, store.incomingLink == nil, store.renewedLogin == nil,
-                   !launchOffered {
-                    try? store.load()
-                    if !store.enabled, SyncSettings.canCreate(at: SyncServices.selected.store),
-                       store.vault?.uncertainDelete == nil, store.vault?.pendingRecovery == nil {
-                        let initialAccount = AccountScope.current?.localAccountId
-                        await CurrentProfileStore.shared.refresh()
-                        guard !Task.isCancelled, phase == .active,
-                              auth.profileId == profile,
-                              AccountScope.current?.localAccountId == initialAccount,
-                              router.canOpenSyncAccount, router.pendingRemoval == nil,
-                              store.incomingLink == nil, store.renewedLogin == nil,
-                              !launchOffered, !store.enabled else { return }
-                        let viewer = CurrentProfileStore.shared.freshProfile
-                        let isChild = viewer?.id == profile ? viewer?.isChild : nil
-                        let accounts = (try? AccountStore.shared.accounts()) ?? []
-                        let plan = SyncEnrollmentPlan(
-                            accounts: accounts,
-                            servers: ServerRegistry.shared.entries,
-                            activeID: initialAccount,
-                            store: store
-                        )
-                        if SyncLaunchOffer.shouldOffer(
-                            offered: launchOffered,
-                            enabled: store.enabled,
-                            canCreate: SyncSettings.canCreate(at: SyncServices.selected.store),
-                            child: isChild,
-                            eligibleCount: plan.eligibleCount
-                        ) {
-                            enrollment = Presentation(entry: .existingAccounts, isLaunchOffer: true)
-                            return
-                        }
-                    }
+                if enrollment == nil && !Task.isCancelled && canPresent {
+                    await tour.check(profileId: trigger.profile)
                 }
-                if enrollment == nil { await tour.check(profileId: profile) }
             }
             .sheet(item: $enrollment, onDismiss: {
                 Task { await tour.check(profileId: AuthService.shared.profileId) }
             }) { active in
-                SyncEnrollmentView(entry: active.entry)
-                    .environment(router)
+                if let entry = active.entry {
+                    SyncEnrollmentView(entry: entry).environment(router)
+                } else {
+                    SyncBackupReminderView(store: .shared).environment(router)
+                }
             }
+    }
+
+    private func checkOffers(profile: String, account: String) async {
+        let store = SyncStore.shared
+        do { try store.load() } catch { return }
+        guard canPresent, store.vault != nil,
+              router.syncLoginCandidate != nil || (!launchOffered && !store.enabled) || store.backupReminderDue else { return }
+        await CurrentProfileStore.shared.refresh()
+        let auth = AuthService.shared
+        guard !Task.isCancelled, canPresent, enrollment == nil, auth.profileId == profile,
+              AccountScope.current?.localAccountId == account, let current = auth.openAccount,
+              current.id == account, current.isSignedIn, current.tvOwner == nil,
+              let viewer = CurrentProfileStore.shared.freshProfile, viewer.id == profile else { return }
+        let canCreate = SyncSettings.canCreate(at: SyncServices.selected.store)
+        if let candidate = router.syncLoginCandidate {
+            let choice = SyncLoginOffer.review(
+                candidate, current: current, child: viewer.isChild, store: store, canCreate: canCreate,
+                server: ServerRegistry.shared.entry(matching: candidate.server)?.verifiedServerId
+            )
+            if let ready = router.consumeSyncOffer(candidate, choice: choice), ready.enabled || !launchOffered {
+                enrollment = Presentation(entry: .firstLogin(ready.selection))
+                return
+            }
+        }
+        guard !viewer.isChild else { return }
+        if store.backupReminderDue {
+            enrollment = Presentation(entry: nil)
+            return
+        }
+        guard !launchOffered, !store.enabled, canCreate,
+              let logins = try? AccountStore.shared.accounts() else { return }
+        let plan = SyncEnrollmentPlan(accounts: logins, servers: ServerRegistry.shared.entries,
+                                      activeID: account, store: store)
+        if SyncLaunchOffer.shouldOffer(offered: launchOffered, enabled: store.enabled, canCreate: canCreate,
+                                       child: viewer.isChild, eligibleCount: plan.eligibleCount) {
+            enrollment = Presentation(entry: .existingAccounts)
+        }
     }
 }
 

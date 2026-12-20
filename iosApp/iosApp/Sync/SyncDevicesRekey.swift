@@ -1,5 +1,4 @@
 #if !os(tvOS)
-import CryptoKit
 import Foundation
 
 enum SyncDeviceRemoval {
@@ -22,7 +21,7 @@ enum SyncDeviceRemoval {
             for server in try list.syncObjects("servers") {
                 for account in try server.syncObjects("accounts") {
                     if account["person_public_key"] != nil {
-                        ids.insert(try account.syncBytes("person_public_key", 65).syncHash.prefix(16).syncEncoded)
+                        ids.insert(try account.syncBytes("person_public_key", 32).syncHash.prefix(16).syncEncoded)
                     }
                     ids.formUnion(account["retired_person_key_ids"] as? [String] ?? [])
                 }
@@ -109,8 +108,8 @@ extension SyncVault.Remote {
             let hash = try device.syncBytes("token_hash", 32)
             var entry: SyncJSON = ["token_hash": hash.syncEncoded]
             if device["wrap_key"] != nil {
-                let point = try device.syncBytes("wrap_key", 65)
-                if hash == token.syncHash, point != (try wrapping.publicKey.x963Representation) {
+                let point = try device.syncBytes("wrap_key", 1184)
+                if hash == token.syncHash, point != (try wrapping.publicKey) {
                     throw SyncFailure.identity
                 }
                 entry["wrapped"] = try copy(point)
@@ -124,7 +123,7 @@ extension SyncVault.Remote {
         for entry in entries {
             let type = try entry.syncString("type")
             let id = try entry.syncString("id")
-            openers.append(["type": type, "id": id, "wrapped": try copy(entry.syncBytes("public_key", 65))])
+            openers.append(["type": type, "id": id, "wrapped": try copy(entry.syncBytes("public_key", 1184))])
         }
         if let adding {
             let (entry, registration) = try adding(self, secret)
@@ -139,14 +138,19 @@ extension SyncVault.Remote {
 
 extension SyncStore {
     func rekey(removing target: SyncAccessEntry? = nil, opener: String? = nil,
+               reviewed: ((SyncVault) throws -> Void)? = nil,
+               willWrite: () -> Void = {},
                adding: ((SyncVault.Remote, Data) throws -> (SyncJSON, SyncJSON))? = nil) async throws {
-        try await performRekey(removing: target, opener: opener, adding: adding) { remote, body in
-            try await SyncTransport(remote.store).request("POST", remote.path + "/rekey",
-                                                         headers: remote.headerForWrite, body: body)
+        try await performRekey(removing: target, opener: opener, reviewed: reviewed, adding: adding) { remote, body in
+            let transport = try SyncTransport(remote.store)
+            try Task.checkCancellation()
+            willWrite()
+            return try await transport.request("POST", remote.path + "/rekey", headers: remote.headerForWrite, body: body)
         }
     }
 
     func performRekey(removing target: SyncAccessEntry?, opener: String? = nil,
+                      reviewed: ((SyncVault) throws -> Void)? = nil,
                       adding: ((SyncVault.Remote, Data) throws -> (SyncJSON, SyncJSON))? = nil,
                       post: @MainActor (SyncVault.Remote, SyncJSON) async throws -> SyncJSON) async throws {
         var removing = target
@@ -166,9 +170,14 @@ extension SyncStore {
             if let replacing {
                 guard try list.syncObjects("openers").map(SyncDeviceRemoval.openerID).contains(replacing)
                 else { throw SyncFailure.changed }
+                // A conflict refresh can remove the backup the user reviewed.
+                try reviewed?(state)
                 skip.insert(replacing)
             }
             _ = try removing?.confirmedDevice(in: list)
+            if replacing?.hasPrefix("passkey/") == true && reviewed == nil { throw SyncFailure.changed }
+            let retiresPasskey = skip.contains { $0.hasPrefix("passkey/") }
+            if retiresPasskey { passkeyApproval = nil }
             try SyncDeviceRemoval.apply(to: &list, own: state.id, removing: removing?.id, openers: skip, now: SyncPlatform.now)
             list["version"] = try list.syncNumber("version") + 1
             var alreadyAdopted = false

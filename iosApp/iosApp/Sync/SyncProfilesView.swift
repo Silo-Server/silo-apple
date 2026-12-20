@@ -1,7 +1,7 @@
 #if !os(tvOS)
 import SwiftUI
 
-struct SyncProfilesView: View {
+struct SyncProfilesEditor: View {
     let store: SyncStore
     let account: SyncAccount
     @Environment(\.dismiss) private var dismiss
@@ -11,45 +11,47 @@ struct SyncProfilesView: View {
     @State private var detach = false
     @State private var deletion: SyncProfilesDeletion?
     @State private var typed = ""
+    @State private var retryAt: Date?
     @State private var failure: LocalizedStringResource?
 
     private var current: SyncAccount {
         store.accounts.first { $0.id == account.id && $0.join == account.join } ?? account
     }
 
-    private var pendingAccounts: [SyncAccount] {
-        guard let list = try? store.profileList() else { return [] }
-        return store.accounts.filter { target in
-            guard let entry = try? list.profileAccount(target) else { return false }
-            return entry["profile_detach"] as? Bool == true ||
-                (entry["profile_deletions"] as? [String: String])?.isEmpty == false
-        }
-    }
-
     var body: some View {
         NavigationStack {
             Form {
                 VStack(alignment: .leading, spacing: 4) {
-                    if deletion == nil { Text(.siloSyncProfileChoice).font(.headline) }
-                    Text(verbatim: account.displayLabel).foregroundStyle(.secondary)
+                    Text(verbatim: store.profileLabel(current)).font(.headline)
+                    if deletion == nil {
+                        if current.consent == true {
+                            let others = store.accounts.filter { $0.id != current.id && $0.consent == true }
+                            if !others.isEmpty {
+                                Text(.siloSyncSharingParticipating).font(.subheadline).foregroundStyle(.secondary)
+                                ForEach(others) { other in
+                                    Text(verbatim: store.profileLabel(other)).foregroundStyle(.secondary)
+                                }
+                            }
+                        } else if !store.profileHasPendingEdits(current) {
+                            Text(.siloSyncProfileChoice).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 if let deletion {
                     deletionForm(deletion)
                 } else {
-                    if !pendingAccounts.isEmpty {
-                        Section(.siloSyncProfilePending) {
-                            ForEach(pendingAccounts) { target in
-                                Text(verbatim: target.displayLabel)
-                            }
-                        }
+                    let pendingEdit = store.profileHasPendingEdits(current)
+                    let retryDelivery = current.consent == true && SyncProfileAttention.shared.contains(current)
+                    if pendingEdit || retryDelivery {
+                        Text(.siloSyncProfilePending).foregroundStyle(.secondary)
                     }
-                    if pendingAccounts.contains(where: { $0.id == current.id }) {
+                    if pendingEdit {
                         mainPIN
                         Button(.siloSyncRefresh) {
                             perform { try await store.retryProfiles(current, pin: pin); dismiss() }
                         }
                     } else if let draft = Binding($review) {
-                        SyncProfilesForm(draft: draft) { id in
+                        SyncProfilesForm(store: store, draft: draft) { id in
                             perform {
                                 typed = ""
                                 deletion = try await store.deletionReview(id)
@@ -59,23 +61,35 @@ struct SyncProfilesView: View {
                         actions(draft.wrappedValue)
                     } else {
                         Button {
-                            perform { review = try await store.profileReview(current) }
+                            perform {
+                                var choice = try await store.profileReview(current)
+                                choice.preparePersonalReview()
+                                review = choice
+                            }
                         } label: {
-                            if current.consent == true { Text(.siloSyncProfileReview) }
-                            else { Text(.siloSyncProfileUse) }
+                            Text(.siloSyncProfileReview)
                         }
                     }
-                    Button(.siloSyncProfileSeparate) {
-                        if current.consent == true { detach = true }
-                        else { separate() }
+                    if current.consent == true {
+                        if review == nil && !pendingEdit {
+                            mainPIN
+                            if retryDelivery {
+                                Button(.commonRetry) {
+                                    perform { try await store.retryProfiles(current, pin: pin); dismiss() }
+                                }
+                            }
+                        }
+                        Section {
+                            Button(.siloSyncProfileSeparateThat) { detach = true }
+                        } footer: { Text(.siloSyncProfileDetach) }
                     }
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
                 if store.busy { ProgressView() }
             }
-            .disabled(store.busy)
+            .disabled(store.busy || retryAt != nil)
             .formStyle(.grouped)
-            .navigationTitle(.accountProfiles)
+            .navigationTitle(current.consent == true ? LocalizedStringResource.siloSyncSharingManage : .siloSyncSharingAdvanced)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(.commonCancel) {
@@ -92,6 +106,11 @@ struct SyncProfilesView: View {
             }
         }
         .privacySensitive()
+        .task(id: retryAt) {
+            guard let until = retryAt else { return }
+            do { try await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow))) } catch { return }
+            if retryAt == until { retryAt = nil; failure = nil }
+        }
         .interactiveDismissDisabled(store.busy)
         .onChange(of: phase) { _, phase in
             if phase == .background { pin = ""; review = nil; deletion = nil; dismiss() }
@@ -102,7 +121,14 @@ struct SyncProfilesView: View {
     }
 
     private var mainPIN: some View {
-        SecureField(AppLanguage.string(.siloSyncProfileMainPIN), text: $pin)
+        VStack(alignment: .leading) {
+            SecureField(AppLanguage.string(.siloSyncProfileMainPIN), text: Binding(
+                get: { pin }, set: { pin = ProfilePIN.sanitized($0) }))
+                #if os(iOS)
+                .keyboardType(.numberPad)
+                #endif
+            Text(.pinForgot).font(.footnote).foregroundStyle(.secondary)
+        }
     }
 
     private func separate() {
@@ -116,11 +142,11 @@ struct SyncProfilesView: View {
         if draft.disconnect || !draft.pending.isEmpty {
             Text(.siloSyncProfilePending)
             Button(.siloSyncRefresh) { perform { try await store.retryProfiles(current, pin: pin); dismiss() } }
-        } else if draft.sensitive {
+        } else if draft.needsEditDecision {
             if draft.deleted.isEmpty {
-                Button(.siloSyncProfileApply) { save(draft, accept: true) }
+                Button(.siloSyncProfileUseEverywhere) { save(draft, accept: true) }
             }
-            Button(.siloSyncProfileRestore) { save(draft, accept: false) }
+            Button(.siloSyncProfileUndoHere) { save(draft, accept: false) }
         } else {
             Button(.siloSyncProfileUse) { save(draft, accept: false) }
         }
@@ -146,6 +172,13 @@ struct SyncProfilesView: View {
                     case .profilePINRequired where review?.items.contains(where: { $0.requiresPINRecovery }) == true:
                         failure = .siloSyncProfileRecoverPIN
                     default: failure = SyncSettings.error(error as? SyncFailure)
+                    }
+                    if let error = error as? ProfileTransitionError, case .pinLockedOut(let delay) = error {
+                        if let delay, delay > 0, delay <= 86_400 {
+                            retryAt = Date().addingTimeInterval(delay)
+                            let minutes = Int((delay / 60).rounded(.up))
+                            failure = .pinLockoutMinutes(count: minutes, LocaleFormat.integer(minutes))
+                        } else { failure = .pinLockoutLater }
                     }
                     review = nil
                     deletion = nil
@@ -196,7 +229,71 @@ private extension Dictionary where Key == String, Value == Any {
     }
 }
 
+struct SyncProfilePicture: View {
+    let profile: SyncJSON
+    let upload: Data?
+    let size: CGFloat
+
+    private var image: Image? {
+        guard let upload else { return nil }
+        #if os(iOS)
+        return UIImage(data: upload).map { Image(uiImage: $0) }
+        #else
+        return NSImage(data: upload).map { Image(nsImage: $0) }
+        #endif
+    }
+
+    var body: some View {
+        let reference = profile.mergeText("picture")
+        if reference.hasPrefix("sha256:") {
+            if let image {
+                image.resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+                    .accessibilityLabel(Text(.siloSyncProfilePhoto))
+            } else {
+                Label(.requestsShortUnavailable, systemImage: "photo.badge.exclamationmark")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } else {
+            ProfileAvatarView(avatar: reference.hasPrefix("preset:") ? reference : nil,
+                              name: profile.profileName, size: size)
+        }
+    }
+}
+
+private struct SyncProfileComparison: View {
+    let store: SyncStore
+    let revision: Int
+    let account: SyncAccount
+    let epoch: UUID?
+    let saved: SyncJSON
+    let member: SyncJSON
+    @State private var previous: Data?
+    @State private var picture: Data?
+
+    var body: some View {
+        HStack {
+            SyncProfilePicture(profile: saved, upload: previous, size: 38)
+                .task(id: saved.mergeText("picture")) {
+                    previous = nil
+                    let bytes = await store.savedPreview(saved, excluding: account, revision: revision)
+                    if !Task.isCancelled { previous = bytes }
+                }
+            Image(systemName: "arrow.right")
+            SyncProfilePicture(profile: member, upload: picture, size: 38)
+        }
+        .accessibilityElement(children: .combine)
+        .task(id: member.mergeText("picture")) {
+            picture = nil
+            guard member.mergeText("picture").hasPrefix("sha256:"), let epoch,
+                  let api = try? await SyncProfilesAPI.connect(account), api.loginEpoch == epoch,
+                  let bytes = await api.preview(member), !Task.isCancelled else { return }
+            picture = bytes
+        }
+    }
+}
+
 struct SyncProfilesForm: View {
+    let store: SyncStore
     @Binding var draft: SyncProfiles
     let erase: (String) -> Void
 
@@ -253,6 +350,22 @@ struct SyncProfilesForm: View {
             if let member, !member.profileChanges.isEmpty {
                 Text(.siloSyncProfileChanges)
                 Text(verbatim: member.profileName)
+                if member.profileChanges.contains("picture") {
+                    SyncProfileComparison(store: store, revision: draft.revision, account: draft.account,
+                                          epoch: draft.loginEpoch, saved: draft.items[i], member: member)
+                }
+                ForEach(member.profileChanges.filter { $0.hasPrefix("settings.") }, id: \.self) { change in
+                    let key = String(change.dropFirst(9))
+                    if !draft.excluded.contains(key) {
+                        let before = draft.items[i].mergeMap("settings").mergeText(key)
+                        let after = member.mergeMap("_setting_texts").mergeText(key)
+                        LabeledContent {
+                            Text(verbatim: before + " → " + after)
+                        } label: {
+                            Text(verbatim: AppLanguage.serverText(key, key: "settingsManifest.\(key).label"))
+                        }
+                    }
+                }
                 if member.profileChanges.contains("pin") {
                     if member["has_pin"] as? Bool == true { Text(.siloSyncProfileNewPIN) }
                     else { Text(.siloSyncProfileClearPIN) }

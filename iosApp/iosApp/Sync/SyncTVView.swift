@@ -95,6 +95,8 @@ struct SyncTVView: View {
     @State private var scanned = ReceiverPairingCoordinator()
     @State private var advanced = false
     @State private var visible = false
+    @FocusState private var fallbackFocus: FallbackControl?
+    private enum FallbackControl { case cancel, retry }
     var requiredServer: String? = nil
     var renewal: TVPairingRenewal? = nil
     var setupRoute: AppRouter.AuthState? = nil
@@ -130,7 +132,9 @@ struct SyncTVView: View {
                         if setupRoute != nil { restart() } else { cancel() }
                     }
                     .buttonStyle(.marquee(.plain, fullWidth: false))
+                    .focused($fallbackFocus, equals: .cancel)
                 }
+                .marqueeTVSeedFocus($fallbackFocus, .cancel)
             } else if let useRemote {
                 TVSetupWelcome(
                     name: AppleDeviceIdentity.current.name, code: code, unavailable: error,
@@ -141,24 +145,31 @@ struct SyncTVView: View {
             } else {
                 HStack(spacing: 96) {
                     VStack(alignment: .leading, spacing: 32) {
+                        MarqueeTVStatusChip(text: AppleDeviceIdentity.current.name, systemImage: "appletv")
                         Text(.siloSyncShowQR).font(.title)
                         if error {
-                            Text(.siloSyncError)
+                            Text(.siloSyncTvCodeUnavailable)
                             Button(.commonTryAgain, action: retryCode)
+                                .focused($fallbackFocus, equals: .retry)
                         } else {
                             Text(.siloSyncTvSetupHelp)
                             Label(.siloSyncPairing, systemImage: "iphone").foregroundStyle(.secondary)
-                            Button(.commonCancel) { cancel() }
                         }
+                        Button(.commonCancel) { cancel() }
+                            .focused($fallbackFocus, equals: .cancel)
                     }
                     .frame(maxWidth: 680, alignment: .leading)
+                    .focusSection()
                     if let code {
                         QRCodeView(content: code, size: 440)
                             .padding(24)
                             .background(.white, in: RoundedRectangle(cornerRadius: 20))
                             .privacySensitive()
+                            .accessibilityHidden(true)
                     }
                 }
+                .defaultFocus($fallbackFocus, .cancel)
+                .marqueeTVSeedFocus($fallbackFocus, .cancel)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -74,6 +74,7 @@ final class SyncTVInvitationPresentationTests: XCTestCase {
     func testSettingsValuePrioritizesPendingInvitationsOverPairedAndUnpaired() throws {
         let unpaired = try makeSlot(id: "empty", withSession: false)
         let paired = try makeSlot(id: "paired", withSession: true)
+        let closed = try makeSlot(id: "closed", closed: true, withSession: true)
         let withOffer = try makeSlot(id: "offer", offers: [try makeOffer(fingerprint: "fp-1")], withSession: true)
 
         XCTAssertEqual(
@@ -82,7 +83,15 @@ final class SyncTVInvitationPresentationTests: XCTestCase {
         )
         XCTAssertEqual(
             AppLanguage.inEnglish { AppLanguage.string(SyncTVSyncStatus.settingsValue(slots: [paired])) },
-            AppLanguage.inEnglish { AppLanguage.string(.settingsOn) }
+            AppLanguage.inEnglish { AppLanguage.string(.siloSyncTvConnected) }
+        )
+        XCTAssertEqual(
+            AppLanguage.inEnglish { AppLanguage.string(SyncTVSyncStatus.settingsValue(slots: [closed])) },
+            AppLanguage.inEnglish { AppLanguage.string(.siloSyncTvInvitationsUnavailable) }
+        )
+        XCTAssertEqual(
+            AppLanguage.inEnglish { AppLanguage.string(SyncTVSyncStatus.settingsValue(slots: [paired], refreshFailed: true)) },
+            AppLanguage.inEnglish { AppLanguage.string(.siloSyncTvInvitationsUnavailable) }
         )
         XCTAssertEqual(
             AppLanguage.inEnglish { AppLanguage.string(SyncTVSyncStatus.settingsValue(slots: [paired, withOffer])) },

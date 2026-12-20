@@ -1237,8 +1237,10 @@ actor TokenStore {
     #if !os(tvOS)
     /// A personal transfer can introduce several accounts on one server.
     /// Only the final picker choice may change the active identity.
+    @discardableResult
     func saveSyncSession(serverID: String, origin: String, accessToken: String, refreshToken: String,
-                         accountID: String, username: String?, expectedRevision: UUID) throws {
+                         accountID: String, username: String?, expectedRevision: UUID,
+                         allowRefreshingLogin: Bool = true) throws -> Account {
         try AccountStore.withCredentialLock {
             guard temporaryScope == nil, selectionRevision == expectedRevision else {
                 throw AccountStoreError.credentialsChanged
@@ -1247,15 +1249,17 @@ actor TokenStore {
                 $0.serverUserId == accountID && $0.origin == origin
             }
             if let existing {
-                guard existing.tvOwner == nil,
+                guard existing.tvOwner == nil, allowRefreshingLogin || !existing.isSignedIn,
                       !(existing.isSignedIn && existing.localAccountId == accounts.selection()?.localAccountId),
                       existing.localAccountId != activeAccount?.localAccountId else {
                     throw AccountStoreError.credentialsChanged
                 }
             }
-            try commitSignIn(serverID: serverID, origin: origin, accessToken: accessToken,
-                             refreshToken: refreshToken, accountID: accountID, username: username,
-                             replacingOtherAccounts: false, clearProfile: true, select: false) { _, _ in }
+            return try commitSignIn(serverID: serverID, origin: origin, accessToken: accessToken,
+                                    refreshToken: refreshToken, accountID: accountID, username: username,
+                                    replacingOtherAccounts: false, clearProfile: true, select: false) { result, _ in
+                result.account
+            }
         }
     }
     #endif

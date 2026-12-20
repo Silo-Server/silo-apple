@@ -147,9 +147,13 @@ enum SyncPage {
     static func selected(_ rows: [SyncJSON], options: [SyncGrantTarget]) throws -> [SyncGrantTarget] {
         let targets = try rows.map { row -> SyncGrantTarget in
             let server = try row.syncString("serverId")
-            let account = row["accountId"] as? String
-            guard (account == nil) == (row["addressesOnly"] as? Bool == true),
-                  let target = options.first(where: { $0.server == server && $0.account == account })
+            let account: String?
+            if let value = row["addressesOnly"] {
+                guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(),
+                      flag.boolValue, row["accountId"] == nil else { throw SyncFailure.identity }
+                account = nil
+            } else { account = try row.syncString("accountId") }
+            guard let target = options.first(where: { $0.server == server && $0.account == account })
             else { throw SyncFailure.identity }
             return target
         }
@@ -161,11 +165,13 @@ enum SyncPage {
 struct SyncPageLink: Identifiable {
     let id = UUID()
     let code: String
+    var expected: SyncPairIntent?
 }
 
 struct SyncPageSession: View {
     let store: SyncStore
     let channel: SyncRelay
+    @State private var approvalPIN = SyncPasskeyPINPrompt()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var relay: SyncRelay?
@@ -211,6 +217,7 @@ struct SyncPageSession: View {
             .navigationTitle(.siloSyncTitle)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(.commonDone) { dismiss() } } }
         }
+        .syncPasskeyPINPrompt(approvalPIN)
         .task { await run() }
         .sensoryFeedback(.success, trigger: connected) { _, connected in connected }
         .sensoryFeedback(.warning, trigger: decision != nil) { _, asking in asking }
@@ -245,7 +252,7 @@ struct SyncPageSession: View {
                 let id = try frame.syncString("id")
                 guard id.utf8.count <= 64, seen.insert(id).inserted else { throw SyncFailure.changed }
                 var status = "failed"
-                var grants: [SyncJSON]?
+                var grants: SyncGrantReply?
                 do {
                     guard store.vault?.listBytes == state.listBytes else { throw SyncFailure.changed }
                     granting = type == "grantRequest"
@@ -274,13 +281,13 @@ struct SyncPageSession: View {
                             grants = try await store.grantList(SyncGrantRequest(frame: frame), targets: targets)
                         } else {
                             if deleting, store.vault?.remote?.version != state.remote?.version { throw SyncFailure.changed }
-                            try await store.applyPageChange(change)
+                            try await approvalPIN.perform { try await store.applyPageChange(change) }
                         }
                         status = "done"
                     } else { status = "declined" }
                 } catch is CancellationError { return }
                 catch { status = "failed" }
-                if let grants { try await channel.send("grants", ["id": id, "servers": grants]) }
+                if let grants { try await channel.sendGrants(grants, id: id) }
                 else {
                     var result: SyncJSON = ["id": id, "status": status]
                     if !deleting, status != "declined", store.vault?.publication != nil {

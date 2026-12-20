@@ -8,6 +8,20 @@ struct SyncAccessEntry: Identifiable {
     let kind: String?
     let affected: [String]
     let scopes: Set<String>
+    let serverCount: Int
+    let addedAt: Date?
+
+    func includes(_ account: SyncAccount) -> Bool { scopes.contains(account.id + "/" + account.join) }
+
+    var icon: String {
+        if app { return "app.badge" }
+        return switch kind {
+        case "tv": "tv"
+        case "computer": "desktopcomputer"
+        case "tablet": "ipad"
+        default: "iphone"
+        }
+    }
     private let snapshot: Data
 
     var prompt: LocalizedStringResource {
@@ -18,7 +32,11 @@ struct SyncAccessEntry: Identifiable {
 
     init(_ item: SyncJSON, accounts: [SyncAccount], app: Bool) throws {
         id = try item.syncString("id")
-        name = item["name"] as? String ?? id
+        let suppliedName = SyncDevicePeer.display(item["name"] as? String ?? "")
+        name = suppliedName.isEmpty ? id : suppliedName
+        addedAt = (item["added_at"] as? String).flatMap {
+            SyncDeviceWork.formatter.date(from: $0) ?? ISO8601DateFormatter().date(from: $0)
+        }
         kind = item["kind"] as? String
         self.app = app
         snapshot = try item.syncData
@@ -34,6 +52,7 @@ struct SyncAccessEntry: Identifiable {
                     && ref["join_id"] as? String == account.join
             }
         }
+        serverCount = Set(included.map(\.server)).count
         affected = included.map(\.displayLabel)
         scopes = Set(included.map { $0.id + "/" + $0.join })
     }
@@ -74,126 +93,302 @@ struct SyncAccessEntry: Identifiable {
 extension SyncStore {
     var connectedApps: [SyncAccessEntry] {
         let items = (try? vault?.list.syncObjects("apps")) ?? []
-        return items.compactMap { try? SyncAccessEntry($0, accounts: accounts, app: true) }
+        let members = accounts
+        return items.compactMap { try? SyncAccessEntry($0, accounts: members, app: true) }
     }
 }
 
-/// One way in for every kind of device. The scanner keeps the purpose picked here.
-struct SyncAddDeviceSection: View {
-    let store: SyncStore
-    let scanOther: () -> Void
-    @State private var adding: SyncPairIntent?
+extension SyncStore {
+    var deviceAccess: [SyncAccessEntry] {
+        let members = accounts
+        return devices.compactMap { try? SyncAccessEntry($0, accounts: members, app: false) }
+    }
 
-    private var canAddPersonal: Bool { store.enabled || !store.accounts.isEmpty }
-
-    var body: some View {
-        Section {
-            Menu {
-                #if os(iOS)
-                Button(.siloSyncPairTV, systemImage: "tv") { adding = .tv }
-                #endif
-                if canAddPersonal {
-                    Button(.siloSyncPersonalDevice, systemImage: "iphone") { adding = .device }
-                }
-                Button(.siloSyncScanOther, systemImage: "qrcode.viewfinder", action: scanOther)
-            } label: {
-                // A menu takes taps only on its label, so the label spans the row.
-                Label(.siloSyncAddDevice, systemImage: "plus")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
+    func removeAccess(_ entry: SyncAccessEntry, lost: Bool = false) async throws {
+        if entry.app {
+            try await refreshIfAvailable()
+            try await edit(revoking: true, offline: true) { list, _ in
+                try entry.disconnect(in: &list, now: SyncPlatform.now)
+                return [:]
             }
-            .disabled(store.busy)
-        } footer: {
-            if canAddPersonal { Text(.siloSyncPersonalAccess) }
+            if hasUnpublishedChanges { return }
+        } else if entry.kind == "tv" {
+            try await removeTV(entry)
+            return
+        } else {
+            try await refresh()
+            if lost, var state = vault, let remote = state.remote {
+                _ = try entry.confirmedDevice(in: state.list)
+                guard entry.id != state.id else { throw SyncFailure.changed }
+                // Save the review before the request. A dropped reply may still have
+                // removed the device. Reveal it only after that removal is confirmed.
+                var reviews = state.lostDeviceReviews ?? [:]
+                reviews[entry.id] = SyncLostDeviceReview(record: remote.record, device: entry.id,
+                    passkeys: Set(registeredPasskeys.map(\.id)), kit: recoveryID)
+                state.lostDeviceReviews = reviews
+                try save(state)
+            }
+            try await rekey(removing: entry)
         }
-        .sheet(item: $adding) { intent in
-            SyncPairingView(store: store, code: "", expected: intent)
-        }
+        try await settleRemovedDevices()
     }
-}
-
-extension SyncPairIntent: Identifiable {
-    var id: Self { self }
 }
 
 struct SyncDevicesSection: View {
     let store: SyncStore
+    let pairTV: () -> Void
     let receive: () -> Void
-    @State private var target: SyncAccessEntry?
-
-    private var devices: [SyncAccessEntry] {
-        store.devices.compactMap { try? SyncAccessEntry($0, accounts: store.accounts, app: false) }
-    }
+    let protect: () -> Void
 
     var body: some View {
+        let devices = store.deviceAccess
+        let personal = devices.filter { $0.kind != "tv" }
+        let tvs = devices.filter { $0.kind == "tv" }
+        let canAdd = store.enabled || !store.accounts.isEmpty
         #if os(iOS)
         SyncSharedTablet()
         #endif
-        Section(.siloSyncDevices) {
+        Section {
             if store.canReceiveDevice {
-                Button(.siloSyncReceiveDevice, systemImage: "qrcode") { receive() }
+                Button(.siloSyncReceiveDevice, systemImage: "qrcode", action: receive)
             }
-            ForEach(devices) { entry in
-                if entry.id == store.vault?.id {
-                    Label { Text(verbatim: entry.name) } icon: { Image(systemName: "checkmark.circle") }
-                } else {
-                    removalRow(entry)
+            if canAdd {
+                Label(.siloSyncManageThisDevice(DeviceNoun.current), systemImage: "checkmark.circle")
+                ForEach(personal.filter { $0.id != store.vault?.id }) { entry in
+                    SyncAccessRow(store: store, entry: entry, protect: protect)
+                }
+                NavigationLink(value: SyncRoute.pairDevice) {
+                    Label(.siloSyncAddDevice, systemImage: "plus")
                 }
             }
+        } header: {
+            if canAdd { Text(.siloSyncDevices) }
+        } footer: {
+            if canAdd { Text(.siloSyncPersonalAccess) }
         }
-        .confirmationDialog(target?.app == true ? .siloSyncDisconnectApp : .siloSyncRemoveDevice,
-            isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
-            titleVisibility: .visible, presenting: target) { entry in
-            Button(entry.app ? .siloSyncDisconnectApp : .siloSyncRemoveDevice, role: .destructive) { remove(entry) }
-            Button(.commonCancel, role: .cancel) {}
-        } message: { entry in
-            Text(verbatim: ([entry.name] + entry.affected).joined(separator: "\n"))
-            Text(entry.prompt)
+        Section(.siloSyncManageTvs) {
+            ForEach(tvs) { entry in SyncAccessRow(store: store, entry: entry, protect: protect) }
+            #if os(iOS)
+            Button(.siloSyncPairTV, systemImage: "tv", action: pairTV)
+            #endif
         }
+    }
+}
+
+struct SyncConnectedAppsSection: View {
+    let store: SyncStore
+
+    var body: some View {
         let apps = store.connectedApps
         if !apps.isEmpty {
             Section(.siloSyncConnectedApps) {
-                ForEach(apps) { entry in removalRow(entry) }
+                ForEach(apps) { entry in SyncAccessRow(store: store, entry: entry, protect: {}) }
             }
         }
     }
+}
 
-    private func removalRow(_ entry: SyncAccessEntry) -> some View {
+private struct SyncAccessRow: View {
+    let store: SyncStore
+    let entry: SyncAccessEntry
+    let protect: () -> Void
+    @State private var confirmation: SyncAccessEntry?
+    @State private var lost = false
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.locale) private var locale
+
+    private var removeTitle: LocalizedStringResource {
+        if entry.app { return .siloSyncDisconnectApp }
+        return entry.kind == "tv" ? .siloSyncManageRemoveTV : .siloSyncRemoveDevice
+    }
+
+    var body: some View {
         DisclosureGroup {
-            Text(verbatim: entry.id).font(.caption.monospaced()).foregroundStyle(.secondary)
-            Button(entry.app ? .siloSyncDisconnectApp : .siloSyncRemoveDevice, role: .destructive) {
-                target = entry
+            if let added = entry.addedAt {
+                Text(.siloSyncManageAdded(added.formatted(date: .abbreviated, time: .omitted)))
+            }
+            ForEach(entry.affected.indices, id: \.self) { index in
+                Text(verbatim: entry.affected[index])
+            }
+            if entry.kind == "tv", !entry.app { television }
+            if entry.app { Text(.siloSyncThirdParty).foregroundStyle(.secondary) }
+            Text(verbatim: entry.id).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            Button(removeTitle, role: .destructive) { lost = false; confirmation = entry }
+            if !entry.app, entry.kind != "tv", store.enabled {
+                Button(.siloSyncManageLost) { lost = true; confirmation = entry }
             }
         } label: {
-            VStack(alignment: .leading) {
-                Text(verbatim: entry.name)
-                if entry.app { Text(.siloSyncThirdParty).foregroundStyle(.secondary) }
-                ForEach(entry.affected.indices, id: \.self) { index in
-                    Text(verbatim: entry.affected[index]).font(.caption).foregroundStyle(.secondary)
+            Label {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: entry.name)
+                    if entry.kind == "tv", !entry.app {
+                        Text(.siloSyncManageServerCount(entry.serverCount)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } icon: { Image(systemName: entry.icon) }
+        }
+        .confirmationDialog(removeTitle, isPresented: Binding(
+            get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
+        ), titleVisibility: .visible, presenting: confirmation) { reviewed in
+            Button(removeTitle, role: .destructive) { remove(reviewed, lost: lost) }
+            Button(.commonCancel, role: .cancel) {}
+        } message: { reviewed in
+            Text(verbatim: ([reviewed.name] + reviewed.affected).joined(separator: "\n"))
+            Text(lost ? LocalizedStringResource.siloSyncManageLostWarning : reviewed.prompt)
+        }
+    }
+
+    @ViewBuilder private var television: some View {
+        let members = store.verifiedAccounts
+        let pending = members.filter { account in
+            (store.vault?.tvOffers ?? [:]).values.contains { offer in
+                offer.tv == entry.id && offer.server == account.server && offer.account == account.account &&
+                offer.expiry > Date() && (try? offer.body.syncObject.syncString("joinId")) == account.join
+            }
+        }
+        if !pending.isEmpty {
+            Text(.siloSyncManageInvitations).font(.subheadline.bold())
+            ForEach(pending) { Text(verbatim: $0.displayLabel) }
+        }
+        Text(.siloSyncManageTvScope).font(.footnote).foregroundStyle(.secondary)
+        #if os(iOS)
+        if let tv = store.pairedTVs.first(where: { $0.id == entry.id }) {
+            let eligible = members.filter { member in
+                !entry.includes(member) && !pending.contains { $0.id == member.id }
+            }
+            if !eligible.isEmpty {
+                DisclosureGroup(.siloSyncManageShareMore) {
+                    ForEach(eligible) { member in
+                        SyncTVInviteMenu(store: store, account: member, destination: tv)
+                    }
+                }
+            }
+        } else {
+            Text(.siloSyncTvInvitationsUnavailable).foregroundStyle(.secondary)
+        }
+        #endif
+    }
+
+    private func remove(_ reviewed: SyncAccessEntry, lost: Bool) {
+        Task {
+            await store.run {
+                try await SyncAuthPolicy.unlock(locale: locale)
+                guard phase != .background else { throw CancellationError() }
+                try await store.removeAccess(reviewed, lost: lost)
+            }
+            if lost, phase != .background, store.lostReview != nil { protect() }
+        }
+    }
+}
+
+/// This is local, encrypted review state. A selected method is retired only
+/// through its normal manager, which checks the credential and record again.
+struct SyncLostDeviceReview: Codable, Equatable {
+    let record: Data
+    let device: String
+    let passkeys: Set<String>
+    let kit: String?
+    var exposed: Set<String>
+    var replaceKit: Bool
+    var secured = false
+
+    init(record: Data, device: String, passkeys: Set<String>, kit: String?) {
+        self.record = record
+        self.device = device
+        self.passkeys = passkeys
+        self.kit = kit
+        exposed = passkeys
+        replaceKit = kit != nil
+    }
+
+    func needsPasskeyWork(active: Set<String>, verified: Set<String>, confirmedKit: Bool = false) -> Bool {
+        guard !exposed.isEmpty else { return false }
+        return !active.isDisjoint(with: exposed) || (!confirmedKit && active.isDisjoint(with: verified))
+    }
+
+    func needsKitWork(current: String?, pending: Bool) -> Bool {
+        replaceKit && (pending || current == nil || current == kit)
+    }
+}
+
+extension SyncStore {
+    var lostReview: SyncLostDeviceReview? {
+        guard let state = vault, let record = state.remote?.record, let reviews = state.lostDeviceReviews else { return nil }
+        let active = Set(devices.map { $0.mergeText("id") })
+        return reviews.values.filter { $0.record == record && !active.contains($0.device) }
+            .min { $0.device < $1.device }
+    }
+
+    func updateLostReview(_ previous: SyncLostDeviceReview, _ updated: SyncLostDeviceReview?) throws {
+        guard var state = vault, lostReview == previous else { throw SyncFailure.changed }
+        state.lostDeviceReviews?[previous.device] = updated
+        if state.lostDeviceReviews?.isEmpty == true { state.lostDeviceReviews = nil }
+        try save(state)
+    }
+}
+
+struct SyncLostDeviceSection: View {
+    let store: SyncStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if let review = store.lostReview {
+            let keys = store.registeredPasskeys
+            let pendingKit = review.needsKitWork(current: store.recoveryID, pending: store.vault?.pendingRecovery != nil)
+            let safeKit = store.vault.flatMap(SyncBackupReview.init)?.kitID != nil &&
+                store.vault?.pendingRecovery == nil && !pendingKit
+            let pendingKeys = review.needsPasskeyWork(active: Set(keys.map(\.id)),
+                verified: Set(keys.filter { $0.verified && !store.needsPasskeyApproval($0.id) }.map(\.id)),
+                confirmedKit: safeKit)
+            Section {
+                if !review.secured {
+                    Text(.siloSyncManageProtect)
+                    ForEach(keys.filter { review.passkeys.contains($0.id) }) { key in
+                        Toggle(isOn: Binding(get: { review.exposed.contains(key.id) }, set: { enabled in
+                            var next = review
+                            if enabled { next.exposed.insert(key.id) } else { next.exposed.remove(key.id) }
+                            save(review, next)
+                        })) { Text(verbatim: key.name) }
+                    }
+                    if review.kit != nil {
+                        Toggle(isOn: Binding(get: { review.replaceKit }, set: { enabled in
+                            var next = review
+                            next.replaceKit = enabled
+                            save(review, next)
+                        })) { Text(.siloSyncRecoveryKit) }
+                    }
+                    Button(review.exposed.isEmpty && !review.replaceKit ? .siloSyncManageNoExposure : .siloSyncManageProtected) {
+                        var next = review
+                        next.secured = true
+                        save(review, next)
+                    }
+                } else if pendingKeys || pendingKit {
+                    Text(.siloSyncManageReplaceMethods)
+                    if pendingKeys {
+                        ForEach(keys.filter { review.exposed.contains($0.id) }) { key in
+                            Text(verbatim: key.name).foregroundStyle(.secondary)
+                        }
+                        NavigationLink(value: SyncRoute.passkeys) { Text(.siloSyncManagePasskeys) }
+                    }
+                    if pendingKit { NavigationLink(value: SyncRoute.kit) { Text(.siloSyncNewRecovery) } }
+                } else if !store.pendingPasskeyRemovals.isEmpty {
+                    Text(.siloSyncPasskeyRemovalFailed).foregroundStyle(.orange)
+                    ForEach(store.pendingPasskeyRemovals) { Text(verbatim: $0.displayLabel) }
+                } else {
+                    if !review.exposed.isEmpty || review.replaceKit {
+                        Label(.siloSyncManageReplaceDone, systemImage: "checkmark.circle")
+                    }
+                    Button(.commonDone) {
+                        if save(review, nil) { dismiss() }
+                    }
                 }
             }
         }
     }
 
-    private func remove(_ entry: SyncAccessEntry) {
-        Task { await store.run {
-            if entry.app {
-                try await store.refreshIfAvailable()
-                try await store.edit(revoking: true, offline: true) { list, _ in
-                    try entry.disconnect(in: &list, now: SyncPlatform.now)
-                    return [:]
-                }
-                if store.hasUnpublishedChanges { return }
-            } else {
-                if entry.kind == "tv" {
-                    try await store.removeTV(entry)
-                    return
-                }
-                try await store.refresh()
-                try await store.rekey(removing: entry)
-            }
-            try await store.settleRemovedDevices()
-        } }
+    @discardableResult private func save(_ before: SyncLostDeviceReview, _ after: SyncLostDeviceReview?) -> Bool {
+        do { try store.updateLostReview(before, after); return true }
+        catch { store.failure = error as? SyncFailure ?? .storage; return false }
     }
 }
 
@@ -206,26 +401,36 @@ struct SyncDeviceReceiver: View {
     @State private var code: String?
     @State private var finished = false
     @State private var running: Task<Void, Never>?
+    @State private var prompt = SyncImportPrompt()
 
     var body: some View {
-        VStack(spacing: 24) {
-            if !finished {
-                Text(.siloSyncReceivePrompt)
-                if let code {
-                    QRCodeView(content: code, size: 236).padding(12).background(.white).privacySensitive()
-                } else { ProgressView() }
-                Button(.commonCancel, role: .cancel) { cancel() }
+        VStack {
+            if let review = prompt.review {
+                Form { SyncImportReviewSection(review: review, prompt: prompt) }
+                    .formStyle(.grouped)
+                    .privacySensitive()
+            } else {
+                VStack(spacing: 24) {
+                    if !finished {
+                        Text(.siloSyncReceivePrompt)
+                        if let code {
+                            QRCodeView(content: code, size: 236).padding(12).background(.white).privacySensitive()
+                        } else { ProgressView() }
+                        Button(.commonCancel, role: .cancel) { cancel() }
+                    }
+                }
+                .padding(28)
+                .syncScrollIfNeeded()
             }
         }
-        .padding(28)
-        .syncScrollIfNeeded()
-        .onAppear { running = Task { await receive() } }
-        .onDisappear { running?.cancel() }
+        .onAppear { running = Task { await SyncImportPrompt.$current.withValue(prompt) { await receive() } } }
+        .onDisappear { running?.cancel(); prompt.resolve(false) }
         .onChange(of: phase) { _, phase in if phase == .background { cancel() } }
     }
 
     private func cancel() {
         running?.cancel()
+        prompt.resolve(false)
         code = nil
         dismiss()
     }
@@ -236,7 +441,7 @@ struct SyncDeviceReceiver: View {
             let relay = try SyncRelay()
             do {
                 code = try await relay.start()
-                _ = try await store.receiveDevice(on: relay, base: base) { code = nil }
+                _ = try await store.receiveDevice(on: relay, base: base, deferIntroductions: true) { code = nil }
                 finished = true
             } catch {
                 code = nil

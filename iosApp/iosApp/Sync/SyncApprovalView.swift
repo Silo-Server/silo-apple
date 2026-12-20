@@ -37,9 +37,18 @@ extension SyncStore {
                         approve: Bool = false, pin: String = "") async throws -> [SyncPendingSignIn] {
         try await refresh()
         guard accounts.contains(where: {
-            $0.id == account.id && $0.join == account.join && $0.created == account.created && $0.address == account.address
-        }), vault?.departures?[account.id] == nil else { throw SyncFailure.changed }
+            $0.id == account.id && $0.join == account.join && $0.created == account.created &&
+                $0.address == account.address && $0.role == "admin" && $0.person == account.person
+        }), vault?.departures?.values.contains(where: {
+            $0.account.id == account.id && $0.account.join == account.join
+        }) != true, vault?.unverified?[account.id] != account.join,
+            vault?.keyChecks?[account.id] != account.join else { throw SyncFailure.changed }
         let (server, session) = try await removalSession(account)
+        guard try AccountStore.shared.accounts().contains(where: { login in
+            login.isSignedIn && login.tvOwner == nil && login.serverUserId == account.account &&
+                account.contains(login.origin) && Self.matchServer(login) == account.server &&
+                login.accessToken.map { "Bearer " + $0 } == session["Authorization"]
+        }) else { throw SyncFailure.changed }
         let route = "/api/v2/auth/keys/pending"
         let response = try await server.request("GET", route, headers: session)
         let current = try SyncPendingSignIn.list(response)
@@ -62,29 +71,31 @@ struct SyncApprovalView: View {
     let store: SyncStore
     let account: SyncAccount
     @State private var requests: [SyncPendingSignIn]?
+    @State private var decision: Task<Void, Never>?
+    @State private var generation = UUID()
     @State private var needsPIN: SyncPendingSignIn?
     @State private var pin = ""
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         Form {
-            Text(.signInTvServerAccount(account.name, account.username))
+            Text(verbatim: account.displayLabel).font(.headline)
             if let requests {
                 if requests.isEmpty { Text(.siloSyncNoPendingSignIns) }
                 ForEach(requests) { request in
                     Section {
                         if request.name.isEmpty { Text(.signInTvCardTitleGeneric) }
-                        else { Text(.signInTvCardTitle(request.name)) }
-                        if !request.platform.isEmpty { Text(verbatim: request.platform) }
+                        else { Text(verbatim: SyncDevicePeer.display(request.name)).font(.headline) }
+                        if !request.platform.isEmpty { Text(verbatim: SyncDevicePeer.display(request.platform)) }
                         Text(.signInTvRequested(request.requested.formatted()))
                         if !request.address.isEmpty { Text(.signInTvNetwork(request.address)).privacySensitive() }
-                        Text(.signInTvWarning).foregroundStyle(.secondary)
+                        Text(.siloSyncManageRequestNotice).foregroundStyle(.secondary)
                         if needsPIN == request {
                             SecureField(AppLanguage.string(.siloSyncProfileMainPIN), text: $pin)
                         }
-                        Button(.signInTvApprove) { Task { await update(request, approve: true) } }
+                        Button(.signInTvApprove) { decide(request, approve: true) }
                             .disabled(needsPIN == request && !SyncProfiles.validPIN(pin))
-                        Button(.signInTvNotNow, role: .destructive) { Task { await update(request) } }
+                        Button(.siloSyncManageDecline, role: .destructive) { decide(request, approve: false) }
                     }
                 }
             }
@@ -95,22 +106,50 @@ struct SyncApprovalView: View {
         .disabled(store.busy)
         .navigationTitle(.siloSyncPendingSignIns)
         .task { await update() }
+        .onDisappear { cancel() }
         .onChange(of: phase) { _, value in
-            if value == .background { pin = ""; requests = nil; needsPIN = nil }
+            if value == .background { cancel() }
+        }
+    }
+
+    private func cancel() {
+        generation = UUID()
+        decision?.cancel()
+        decision = nil
+        pin = ""
+        requests = nil
+        needsPIN = nil
+    }
+
+    private func decide(_ request: SyncPendingSignIn, approve: Bool) {
+        guard decision == nil else { return }
+        let current = generation
+        decision = Task {
+            await update(request, approve: approve)
+            if generation == current { decision = nil }
         }
     }
 
     private func update(_ request: SyncPendingSignIn? = nil, approve: Bool = false) async {
-        await store.run {
+        let current = generation
+        func check() throws {
+            guard !Task.isCancelled, generation == current, phase != .background else { throw CancellationError() }
+        }
+        await store.runWhenIdle {
+            try check()
             let proof = needsPIN == request && approve ? pin : ""
             pin = ""
             needsPIN = nil
             do {
-                requests = try await store.pendingSignIns(account, deciding: request, approve: approve, pin: proof)
+                let fresh = try await store.pendingSignIns(account, deciding: request, approve: approve, pin: proof)
+                try check()
+                requests = fresh
             } catch SyncFailure.profilePINRequired where approve {
+                try check()
                 needsPIN = request
                 throw SyncFailure.profilePINRequired
             } catch {
+                try check()
                 requests = nil
                 throw error
             }

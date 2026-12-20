@@ -1,5 +1,6 @@
 import CommonCrypto
 import CryptoKit
+import CSiloSyncCrypto
 import Foundation
 
 enum SyncFailure: Error, Equatable {
@@ -7,8 +8,11 @@ enum SyncFailure: Error, Equatable {
     case signatureInvalid, serverKeyChanged, personKeyConflict
     case sessionCannotManageKeys, primaryRequired, profilePINRequired
     case providerUnavailable, providerRenewal, providerDenied, renewSignIn, approvalDenied, appCheckRequired
-    case serviceMismatch, diagnosticsCleanup
+    case serviceMismatch, diagnosticsCleanup, legacySync
+    case codeInvalid, codeUnavailable, codeNameTaken, codeKeyConflict, codeTrust
+    case codeServerMismatch, accessCodeInSignIn, serverCodeInPairing
     case server(Int)
+    case rateLimited(until: Date?)
 }
 
 typealias SyncJSON = [String: Any]
@@ -82,7 +86,9 @@ enum SyncCrypto {
     }
 
     static func aad(_ label: String, _ record: Data, _ epoch: Int) -> Data {
-        Data("silo-sync-v1.\(label)\0".utf8) + record + .syncBE(UInt64(epoch))
+        // The encrypted list retained its v1 AAD. Only its wrapping changed.
+        let prefix = label == "wrap" ? "silo-sync-v2." : "silo-sync-v1."
+        return Data((prefix + label + "\0").utf8) + record + .syncBE(UInt64(epoch))
     }
 
     static func seal(_ bytes: Data, key: Data, aad: Data) throws -> Data {
@@ -96,30 +102,37 @@ enum SyncCrypto {
     }
 
     static func wrap(_ key: Data, for recipient: Data, record: Data, epoch: Int, secret: Data) throws -> Data {
-        let ephemeral = P256.KeyAgreement.PrivateKey()
-        let point = ephemeral.publicKey.x963Representation
-        let shared = try ephemeral.sharedSecretFromKeyAgreement(with: .init(x963Representation: recipient))
-        let input = shared.withUnsafeBytes { Data($0) } + point + recipient + secret
-        return try point + seal(key, key: derive(input, record, "silo-sync-v1.wrap"), aad: aad("wrap", record, epoch))
+        guard key.count == 32, record.count == 16, epoch > 0, secret.count == 32 else { throw SyncFailure.malformed }
+        let (shared, ciphertext) = try SyncKEMKey.encapsulate(to: recipient)
+        let input = shared + ciphertext + recipient + secret
+        return try ciphertext + seal(key, key: derive(input, record, "silo-sync-v2.wrap"), aad: aad("wrap", record, epoch))
     }
 
-    static func unseal(_ box: Data, with key: P256.KeyAgreement.PrivateKey,
+    static func unseal(_ box: Data, with key: SyncKEMKey,
                        salt: Data, wrap: (secret: Data, epoch: Int)? = nil) throws -> Data {
-        guard box.count >= 93 else { throw SyncFailure.malformed }
-        let ephemeral = box.prefix(65)
-        let shared = try key.sharedSecretFromKeyAgreement(with: .init(x963Representation: ephemeral))
-        let input = shared.withUnsafeBytes { Data($0) } + ephemeral + key.publicKey.x963Representation + (wrap?.secret ?? Data())
-        let label = wrap == nil ? "silo-sync-v1.reply" : "silo-sync-v1.wrap"
-        return try open(Data(box.dropFirst(65)), key: derive(input, salt, label),
+        let overhead = SyncKEMKey.ciphertextLength + 12 + 16
+        if let wrap {
+            guard box.count == overhead + 32, salt.count == 16, wrap.epoch > 0, wrap.secret.count == 32
+            else { throw SyncFailure.malformed }
+        } else {
+            guard box.count >= overhead, salt.count == 32 else { throw SyncFailure.malformed }
+        }
+        let ciphertext = box.prefix(SyncKEMKey.ciphertextLength)
+        let shared = try key.decapsulate(ciphertext)
+        let input = shared + ciphertext + key.publicKey + (wrap?.secret ?? Data())
+        let label = wrap == nil ? "silo-sync-v2.reply" : "silo-sync-v2.wrap"
+        return try open(Data(box.dropFirst(SyncKEMKey.ciphertextLength)), key: derive(input, salt, label),
                         aad: wrap.map { aad("wrap", salt, $0.epoch) } ?? Data())
     }
 
-    static func appKey(_ secret: Data) throws -> P256.Signing.PrivateKey {
-        for counter in 0..<100 {
-            let bytes = derive(secret, Data(), "silo-sync-v1.app-key.sign.\(counter)")
-            if let key = try? P256.Signing.PrivateKey(rawRepresentation: bytes) { return key }
-        }
-        throw SyncFailure.malformed
+    static func appKey(_ secret: Data) throws -> SyncSigningKey {
+        guard secret.count == 32 else { throw SyncFailure.malformed }
+        return try SyncSigningKey(seed: derive(secret, Data(), "silo-sync-v2.app-key.sign"))
+    }
+
+    static func passkey(_ secret: Data, record: Data) throws -> SyncSigningKey {
+        guard secret.count == 32, record.count == 16 else { throw SyncFailure.malformed }
+        return try SyncSigningKey(seed: derive(secret, record, "silo-sync-v2.passkey.sign"))
     }
 
     static func recoverySecret(_ secret: Data, record: Data, password: String) throws -> Data {
@@ -140,30 +153,117 @@ enum SyncCrypto {
     }
 }
 
-/// A signing key is unique to one account on this installation. Save the
-/// enclave reference, never its private scalar, on supported Apple hardware.
-struct SyncDeviceKey: Codable {
-    private let enclave: Bool
-    private let reference: Data
+/// The list stores a SHA-256 commitment. Each signature carries the full
+/// verification key so a recipient can verify it against that commitment.
+struct SyncSigningKey {
+    let seed: Data
+    let commitment: Data
 
-    init() throws {
-        enclave = SecureEnclave.isAvailable
-        if enclave {
-            reference = try SecureEnclave.P256.Signing.PrivateKey().dataRepresentation
-        } else {
-            reference = P256.Signing.PrivateKey().rawRepresentation
-        }
-    }
+    init() throws { try self.init(seed: .syncRandom()) }
 
-    var point: Data {
-        get throws {
-            if enclave { return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: reference).publicKey.x963Representation }
-            return try P256.Signing.PrivateKey(rawRepresentation: reference).publicKey.x963Representation
-        }
+    init(seed: Data) throws {
+        guard seed.count == 32 else { throw SyncFailure.malformed }
+        var verificationKey = [UInt8](repeating: 0, count: 1_312)
+        let result = seed.withUnsafeBytes { silo_signing_public(&verificationKey, $0.bindMemory(to: UInt8.self).baseAddress) }
+        guard result == 0 else { throw SyncFailure.unavailable }
+        self.seed = seed
+        commitment = Data(verificationKey).syncHash
     }
 
     func sign(_ bytes: Data) throws -> Data {
-        if enclave { return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: reference).signature(for: bytes).rawRepresentation }
-        return try P256.Signing.PrivateKey(rawRepresentation: reference).signature(for: bytes).rawRepresentation
+        let coins = try Data.syncRandom()
+        var signature = [UInt8](repeating: 0, count: 3_732)
+        let result = seed.withUnsafeBytes { raw in
+            silo_sign(&signature, raw.bindMemory(to: UInt8.self).baseAddress, Array(coins), Array(bytes), bytes.count)
+        }
+        guard result == 0 else { throw SyncFailure.unavailable }
+        return Data(signature)
     }
+
+    static func verify(_ signature: Data, for bytes: Data, commitment: Data) -> Bool {
+        guard signature.count == 3_732, commitment.count == 32,
+              signature.prefix(1_312).syncHash == commitment else { return false }
+        return silo_verify(Array(signature), Array(bytes), bytes.count) == 0
+    }
+}
+
+struct SyncKEMKey {
+    static let ciphertextLength = 1_088
+    private static let publicKeyLength = 1_184
+    let seed: Data
+    let publicKey: Data
+
+    init() throws { try self.init(seed: .syncRandom(64)) }
+
+    init(seed: Data) throws {
+        guard seed.count == 64 else { throw SyncFailure.malformed }
+        var bytes = [UInt8](repeating: 0, count: Self.publicKeyLength)
+        let result = seed.withUnsafeBytes { silo_wrapping_public(&bytes, $0.bindMemory(to: UInt8.self).baseAddress) }
+        guard result == 0 else { throw SyncFailure.unavailable }
+        self.seed = seed
+        publicKey = Data(bytes)
+    }
+
+    static func validate(publicKey: Data) throws {
+        guard publicKey.count == publicKeyLength, silo_check_public(Array(publicKey)) == 0 else { throw SyncFailure.malformed }
+    }
+
+    fileprivate static func encapsulate(to recipient: Data) throws -> (shared: Data, ciphertext: Data) {
+        // Encaps also enforces the FIPS 203 modulus check on its input.
+        guard recipient.count == publicKeyLength else { throw SyncFailure.malformed }
+        let coins = try Data.syncRandom()
+        var ciphertext = [UInt8](repeating: 0, count: ciphertextLength)
+        var shared = [UInt8](repeating: 0, count: 32)
+        guard silo_encapsulate(&ciphertext, &shared, Array(recipient), Array(coins)) == 0 else { throw SyncFailure.malformed }
+        return (Data(shared), Data(ciphertext))
+    }
+
+    fileprivate func decapsulate(_ ciphertext: Data) throws -> Data {
+        guard ciphertext.count == Self.ciphertextLength else { throw SyncFailure.malformed }
+        var shared = [UInt8](repeating: 0, count: 32)
+        let result = seed.withUnsafeBytes { silo_decapsulate(&shared, Array(ciphertext), $0.bindMemory(to: UInt8.self).baseAddress) }
+        guard result == 0 else { throw SyncFailure.unavailable }
+        return Data(shared)
+    }
+}
+
+/// Each account gets a local signing seed. On supported hardware the
+/// enclave must participate to recover it. The transient peer's private
+/// key is discarded. Only ML-DSA commitments and signatures go on the wire.
+struct SyncDeviceKey: Codable {
+    private enum Material: Codable {
+        case enclave(reference: Data, peer: Data)
+        case software(seed: Data)
+    }
+
+    private let material: Material
+
+    init() throws {
+        if SecureEnclave.isAvailable {
+            let key = try SecureEnclave.P256.KeyAgreement.PrivateKey()
+            material = .enclave(reference: key.dataRepresentation,
+                                peer: P256.KeyAgreement.PrivateKey().publicKey.x963Representation)
+        } else {
+            material = .software(seed: try .syncRandom())
+        }
+    }
+
+    private var signingKey: SyncSigningKey {
+        get throws {
+            switch material {
+            case .software(let seed):
+                return try SyncSigningKey(seed: seed)
+            case .enclave(let reference, let peer):
+                let enclave = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: reference)
+                let shared = try enclave.sharedSecretFromKeyAgreement(with: .init(x963Representation: peer))
+                let seed = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: peer,
+                                                          sharedInfo: Data("org.siloserver.sync.device.v2".utf8),
+                                                          outputByteCount: 32)
+                return try SyncSigningKey(seed: seed.withUnsafeBytes { Data($0) })
+            }
+        }
+    }
+
+    var point: Data { get throws { try signingKey.commitment } }
+    func sign(_ bytes: Data) throws -> Data { try signingKey.sign(bytes) }
 }

@@ -1,8 +1,7 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// Used inside a Form. Supplying onDone adds the onboarding exit and its
-/// confirmation. Settings can keep managing both ways to open the list.
+/// The same recovery methods appear after enrollment and in Settings.
 struct SyncBackupView: View {
     let store: SyncStore
     var addPasskey: (@MainActor () async throws -> Void)? = nil
@@ -10,150 +9,149 @@ struct SyncBackupView: View {
     var onDone: (() -> Void)? = nil
 
     @Environment(\.scenePhase) private var phase
-    @State private var expanded = false
-    @State private var alternative = false
-    @State private var confirmSkip = false
-    @State private var hasRecoveryDraft = false
-    @State private var saving: Task<Void, Never>?
+    @Environment(\.locale) private var locale
 
     var body: some View {
         if onDone != nil {
             Section {
+                Label(.siloSyncBackupOn, systemImage: "checkmark.circle.fill")
+                    .font(.headline)
+                    .foregroundStyle(.green)
                 if hasUnresolvedIssues {
-                    Label {
-                        Text(.siloSyncAttention).font(.headline)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    }
-                } else {
-                    Label {
-                        Text(.siloSyncReady).font(.headline)
-                    } icon: {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    }
+                    Label(.siloSyncAttention, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
+                if store.recoveryNeedsAttention {
+                    Text(.siloSyncBackupIntro).font(.title2.bold())
+                    Text(.siloSyncBackupChoice).foregroundStyle(.secondary)
                 }
             }
         }
         Section {
-            if store.hasPasskey && onDone != nil {
-                Label {
-                    Text(.siloSyncAddPasskey).font(.headline)
-                } icon: {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                }
-            } else if store.hasPasskey {
-                Button {
-                    savePasskey()
-                } label: {
-                    Label {
-                        Text(.siloSyncAddPasskey)
-                    } icon: {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    }
-                }
-                .disabled(store.busy)
+            if onDone != nil && (!store.hasPasskey || store.busy) {
+                SyncPasskeyRegistration(store: store, addPasskey: addPasskey)
             } else {
-                Button {
-                    savePasskey()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "person.badge.key")
-                        Text(.siloSyncAddPasskey).font(.headline)
+                NavigationLink(value: SyncRoute.passkeys) {
+                    LabeledContent {
+                        if onDone != nil { Text(.siloSyncManagePasskeys) }
+                        else if store.hasPasskey { Text(LocaleFormat.integer(store.registeredPasskeys.count, locale: locale)) }
+                        else { Text(.commonSave) }
+                    } label: {
+                        Label(onDone == nil ? .siloSyncPasskeys : .siloSyncPasskeySaved,
+                              systemImage: "person.badge.key")
                     }
-                    .frame(maxWidth: .infinity, minHeight: 28)
-                }
-                .siloPrimaryButton()
-                .controlSize(.large)
-                .disabled(store.busy)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .listRowBackground(Color.clear)
-            }
-        } footer: {
-            if alternative { Text(.siloSyncPasskeyAlternative) }
-        }
-        Section {
-            DisclosureGroup(isExpanded: $expanded) {
-                SyncRecoverySection(
-                    store: store,
-                    offered: .constant(false),
-                    requestSkip: {},
-                    embedded: true,
-                    hasDraft: $hasRecoveryDraft
-                )
-            } label: {
-                Label {
-                    Text(.siloSyncRecoveryKit)
-                } icon: {
-                    Image(systemName: store.hasRecovery ? "checkmark.circle.fill" : "key")
-                        .foregroundStyle(store.hasRecovery ? .green : .secondary)
                 }
             }
-        } footer: {
-            if onDone != nil && !store.hasRecovery {
-                Text(.siloSyncSavingLater)
+            if store.hasUnboundAdminPasskeys || store.passkeyApprovalIncomplete {
+                Label(.siloSyncPasskeyApprovalIncomplete, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.secondary)
             }
+            NavigationLink(value: SyncRoute.kit) {
+                HStack {
+                    if store.vault?.pendingRecovery != nil {
+                        Label(.siloSyncRecoveryKit, systemImage: "clock")
+                    } else {
+                        Label(store.hasRecovery ? .siloSyncKitSaved : .siloSyncSaveKit,
+                              systemImage: store.hasRecovery ? "checkmark.circle.fill" : "doc.badge.plus")
+                    }
+                    Spacer()
+                    if store.vault?.pendingRecovery == nil, let date = store.recoveryDate {
+                        Text(date, style: .date).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let pending = store.vault?.pendingRecovery {
+                Text(pending.explanation)
+            }
+            if store.busy { ProgressView() }
+        } header: {
+            if onDone == nil { Text(.siloSyncBackupSection) }
         }
         .disabled(store.busy)
-        .onChange(of: store.vault?.pendingRecovery != nil, initial: true) { _, pending in
-            if pending { expanded = true }
-        }
         .onChange(of: phase) { _, phase in
             if phase == .background {
-                saving?.cancel()
-                confirmSkip = false
-                expanded = false
-                hasRecoveryDraft = false
                 store.recoveryCode = nil
             }
         }
         if let onDone {
-            let readyToFinish = (store.hasPasskey || store.hasRecovery) && !hasRecoveryDraft
             Section {
-                if store.busy { ProgressView() }
-                if readyToFinish {
-                    Button {
-                        onDone()
-                    } label: {
-                        Text(.commonDone)
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 28)
+                if store.recoveryNeedsAttention {
+                    Button(.siloSyncRemindLater) {
+                        do {
+                            try store.dismissBackupReminder()
+                            onDone()
+                        } catch { store.failure = .storage }
+                    }
+                } else {
+                    Button(action: onDone) {
+                        Text(.commonDone).font(.headline).frame(maxWidth: .infinity, minHeight: 28)
                     }
                     .siloPrimaryButton()
                     .controlSize(.large)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(store.busy)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .listRowBackground(Color.clear)
-                } else {
-                    Button(.commonDone) {
-                        if store.hasPasskey || store.hasRecovery { onDone() }
-                        else { confirmSkip = true }
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(store.busy || hasRecoveryDraft)
-                    .confirmationDialog(.siloSyncSkipKit, isPresented: $confirmSkip, titleVisibility: .visible) {
-                        Button(.siloSyncSetupLater, action: onDone)
-                        Button(.commonCancel, role: .cancel) {}
-                    } message: { Text(.siloSyncSkipWarning) }
                 }
+            }
+            .disabled(store.busy)
+        }
+    }
+}
+
+// Enrollment and the reminder have their own stacks. Install destinations on
+// the form itself so a row scrolling out of view cannot dismiss a manager.
+extension View {
+    func syncBackupDestinations(store: SyncStore) -> some View {
+        navigationDestination(for: SyncRoute.self) { route in
+            switch route {
+            case .passkeys: SyncPasskeyManager(store: store)
+            case .kit: SyncKitManager(store: store)
+            default: EmptyView()
             }
         }
     }
+}
 
-    private func savePasskey() {
-        saving = Task {
-            await store.run {
-                do {
-                    if let addPasskey { try await addPasskey() }
-                    else { try await store.addPasskey() }
-                    alternative = false
-                } catch is CancellationError { return }
-                catch SyncFailure.unsupported {
-                    alternative = true
-                    expanded = true
+struct SyncBackupReminderView: View {
+    let store: SyncStore
+    @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+    @State private var unlocked = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if unlocked {
+                    SyncBackupView(store: store, onDone: { dismiss() })
+                } else {
+                    ProgressView()
                 }
             }
+            .formStyle(.grouped)
+            .syncBackupDestinations(store: store)
+            .navigationTitle(.siloSyncTitle)
+            .privacySensitive()
         }
+        .interactiveDismissDisabled(store.busy)
+        .task {
+            guard store.backupReminderDue else { dismiss(); return }
+            await store.runWhenIdle {
+                try await store.refreshIfAvailable()
+                guard store.backupReminderDue, let remote = store.vault?.remote else { return }
+                try await SyncAuthPolicy.unlock(locale: locale)
+                try Task.checkCancellation()
+                guard phase == .active, store.backupReminderDue, store.vault?.remote?.record == remote.record,
+                      store.vault?.remote?.store == remote.store else { return }
+                try store.dismissBackupReminder()
+                unlocked = true
+            }
+            if !unlocked { dismiss() }
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .background { unlocked = false; dismiss() }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 420)
+        #endif
     }
 }
 #endif

@@ -33,10 +33,17 @@ enum SyncTVSyncStatus {
         slots.contains { $0.closed != true && !$0.sessions.isEmpty }
     }
 
+    /// Closing an invitation reader does not sign out its existing accounts.
+    static func hasClosedPairing(in slots: [SyncTVSlot]) -> Bool {
+        slots.contains { $0.closed == true && !$0.sessions.isEmpty }
+    }
+
     /// Summary label for the Apple TV Settings Server pane.
-    static func settingsValue(slots: [SyncTVSlot]) -> LocalizedStringResource {
+    static func settingsValue(slots: [SyncTVSlot], refreshFailed: Bool = false) -> LocalizedStringResource {
         if !invitations(from: slots).isEmpty { return .siloSyncTvInvitations }
-        return hasLivePairing(in: slots) ? .settingsOn : .settingsGeneralNotPaired
+        if refreshFailed { return .siloSyncTvInvitationsUnavailable }
+        if hasLivePairing(in: slots) { return .siloSyncTvConnected }
+        return hasClosedPairing(in: slots) ? .siloSyncTvInvitationsUnavailable : .settingsGeneralNotPaired
     }
 
     /// When a focused invitation disappears, choose the adjacent surviving invitation
@@ -87,7 +94,7 @@ private struct SyncTVInvitationDialogModifier: ViewModifier {
 extension View {
     func syncTVInvitationDialog(
         selection: Binding<SyncTVInvitationItem?>,
-        inboxes: SyncTVInboxes = .shared,
+        inboxes: SyncTVInboxes,
         onAccepted: @escaping () -> Void
     ) -> some View {
         modifier(SyncTVInvitationDialogModifier(selection: selection, inboxes: inboxes, onAccepted: onAccepted))

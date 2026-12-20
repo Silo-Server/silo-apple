@@ -10,6 +10,23 @@ extension SyncProfilesAPI {
         return url
     }
 
+    /// The server can resize an upload, so the source hash describes the
+    /// original photo. Recheck it after fetching the image and display only
+    /// those bytes, never a second download from a possibly changed URL.
+    func preview(_ profile: SyncJSON) async -> Data? {
+        let reference = profile.mergeText("picture")
+        guard reference.hasPrefix("sha256:"), !profile.localID.isEmpty,
+              let rows = try? await transport.request("GET", "/api/v2/profiles", headers: headers),
+              let row = rows.mergeRows("items").first(where: {
+                  $0.localID == profile.localID && $0["avatar_source"] as? String == "upload"
+              }), let bytes = try? await picture(row),
+              let fresh = try? await SyncProfilesTexts.decode(SyncProfilesRead.shared.read(self)),
+              (fresh.mergeRows("items") + fresh.mergeRows("local_only")).contains(where: {
+                  $0.localID == profile.localID && $0.sharedID == profile.sharedID && $0.mergeText("picture") == reference
+              }), !Task.isCancelled else { return nil }
+        return bytes
+    }
+
     /// An avatar URL can be a signed CDN URL. Never forward the account session.
     func picture(_ row: SyncJSON) async throws -> Data {
         let url = try avatarURL(row)

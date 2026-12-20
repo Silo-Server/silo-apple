@@ -59,6 +59,9 @@ final class CompanionPairingCoordinator {
         )
         /// Pushing/approving the targets.
         case working(progress: String)
+        /// The receiver has answered every push and can still take a fresh
+        /// request for one of the failed logins before we finalize the inbox.
+        case reviewFailures(signedIn: [String], failed: [FailedServer])
         /// `signedIn` is one line per server ("Home — alex, sam"); `failed`
         /// pairs each target that did not sign in with the reason, already
         /// phrased for the user.
@@ -69,17 +72,24 @@ final class CompanionPairingCoordinator {
     /// One sign-in the phone sends: a server, and which of its saved
     /// accounts approves it. `localAccountId` is nil for the account the
     /// phone uses on that server when no saved account names it.
-    struct PairingTarget: Equatable {
+    struct PairingTarget: Equatable, Sendable {
         let server: ServerEntry
         var localAccountId: String? = nil
         /// Sent as `pushServer.accountName` and named in results.
         var username: String? = nil
+        var retryIdentity: RetryIdentity? = nil
 
         /// "Home — sam", or "Home" when the account has no name.
         var displayName: String {
             guard let username else { return server.displayName }
             return "\(server.displayName) — \(username)"
         }
+    }
+
+    struct RetryIdentity: Equatable, Sendable {
+        let epoch: UUID
+        let account: String
+        let join: String?
     }
 
     /// One line per server, in sending order: "Home — alex, sam".
@@ -112,6 +122,7 @@ final class CompanionPairingCoordinator {
         /// Why the phone itself couldn't approve (no usable session, a
         /// refused approval), already phrased; nil for what the TV reported.
         var message: String? = nil
+        var retry: PairingTarget? = nil
 
         /// What to tell the phone user. The TV shows the detailed recovery
         /// (provider setup, alternate address); the phone summarises it.
@@ -154,6 +165,9 @@ final class CompanionPairingCoordinator {
         static let firstDeviceStartedWithEndpoints: Duration = .seconds(240)
         static let deviceStartedWithEndpoints: Duration = .seconds(180)
         static let serverResult: Duration = .seconds(30)
+        // Finish before the receiver's idle timeout, even if the phone
+        // user leaves the summary open.
+        static let review: Duration = .seconds(90)
     }
 
     private(set) var state: State = .connecting
@@ -166,8 +180,14 @@ final class CompanionPairingCoordinator {
     private let store: SyncStore
     private var scopedSession: SyncTVSession?
     private(set) var missingInbox = false
+    private(set) var invitationsReady = false
+    var isSharedTablet: Bool { sealedPlatform == "ios" }
+    var isAppleTV: Bool { sealedPlatform == "tvos" }
     private var supportsLegacy = false
+    private var selectedProtocol = false
+    private var canRetryAccounts = false
     private var waitingForDone = false
+    private var pendingPush: UUID?
     private var receivedStart = false
     private var approvedStart = false
     private var owner: SyncLANOwner?
@@ -315,7 +335,15 @@ final class CompanionPairingCoordinator {
         if let error {
             Self.logger.error("session error: \(String(describing: error), privacy: .public)")
         }
-        state = .error(AppLanguage.string(.pairingErrorConnectionLostShort(tvName)))
+        state = interruptedSummary() ?? .error(AppLanguage.string(.pairingErrorConnectionLostShort(tvName)))
+    }
+
+    /// A dropped connection during the review or the inbox exchange cannot
+    /// undo sign-ins that the receiver already confirmed.
+    private func interruptedSummary() -> State? {
+        guard queue.isEmpty, !signedIn.isEmpty else { return nil }
+        missingInbox = scopedSuccess && store.enabled && !invitationsReady
+        return .finished(signedIn: Self.summaryLines(signedIn), failed: failed)
     }
 
     // MARK: - Inbound messages
@@ -325,12 +353,13 @@ final class CompanionPairingCoordinator {
         switch message {
         case let .hello(name, tvID, receiverState, supported):
             disarmWatchdog()
-            tvName = name
+            tvName = SyncDevicePeer.display(name)
             if channel.v2 {
                 do {
                     if sealedPlatform != nil { try channel.resumeSender() }
                     owner = try SyncLANOwner(tvID: tvID, name: name, platform: sealedPlatform ?? (isRoku ? "roku" : "tv"))
                     supportsLegacy = supported.contains(PairingProtocol.version)
+                    canRetryAccounts = receiverState == .setup
                 }
                 catch { await conclude(.error(AppLanguage.string(.pairingErrorConnectionLostShort(tvName))), goodbye: nil); return }
             }
@@ -351,6 +380,14 @@ final class CompanionPairingCoordinator {
                 await pushNext()
                 return
             }
+            // A nearby TV that switched from setup to sign-in must be
+            // rediscovered with its advertised server identity. QR requests
+            // already established their purpose in the sealed exchange.
+            guard receiverState == .setup || sealedPlatform != nil else {
+                await conclude(.error(AppLanguage.string(.pairingErrorSetupCancelledOn(tvName))),
+                               goodbye: .cancel(reason: "state_changed"))
+                return
+            }
             var sections: [CompanionServerSection] = []
             for server in await availableServers() {
                 let options = await accounts(server)
@@ -362,10 +399,10 @@ final class CompanionPairingCoordinator {
                 return
             }
             self.sections = sections
-            state = .pickAccounts(tvName: name, sections: sections)
+            state = .pickAccounts(tvName: tvName, sections: sections)
         case let .deviceStarted(url, userCode, matchCode):
             if channel.v2 {
-                guard !isFirstPush, !receivedStart, let target = queue.first,
+                guard pendingPush != nil, !receivedStart, let target = queue.first,
                       ServerRegistry.normalize(url: url) == ServerRegistry.normalize(url: target.server.url)
                 else { await protocolError(); return }
                 receivedStart = true
@@ -375,12 +412,13 @@ final class CompanionPairingCoordinator {
         case let .serverResult(serverURL, status, error):
             // A result names the address it was pushed with. One for another
             // server is late or stray and must not be credited to this target.
-            guard !isFirstPush, let target = queue.first,
+            guard pendingPush != nil, let target = queue.first,
                   ServerRegistry.normalize(url: serverURL) == ServerRegistry.normalize(url: target.server.url) else {
                 if channel.v2 { await protocolError(); return }
                 Self.logger.error("ignoring a result for a server other than the current target")
                 return
             }
+            pendingPush = nil
             disarmWatchdog()
             if channel.v2 && status == .signedIn {
                 guard approvedStart else { await protocolError(); return }
@@ -401,6 +439,8 @@ final class CompanionPairingCoordinator {
             fingerprintsPending = nil
             do {
                 try await owner.save(in: store, inbox: inbox, values: values)
+                invitationsReady = !values.isEmpty
+                missingInbox = !invitationsReady
                 try await sendDone()
             } catch { await protocolError() }
         case .pushServer, .select, .found, .tvInbox:
@@ -507,6 +547,28 @@ final class CompanionPairingCoordinator {
         await pushNext()
     }
 
+    /// Each retry creates a new push. No code or approval is reused. The
+    /// session's successful accounts stay in place and are never requeued.
+    func retry(_ failure: FailedServer) async {
+        guard !concluded, case .reviewFailures = state, queue.isEmpty,
+              let target = failure.retry, let index = failed.firstIndex(of: failure) else { return }
+        disarmWatchdog()
+        failed.remove(at: index)
+        queue = [target]
+        targetCount = 1
+        pendingUserCode = nil
+        pendingTrust = nil
+        state = .working(progress: progressText(for: target))
+        await pushNext()
+    }
+
+    func finishReview() async {
+        guard !concluded, case .reviewFailures = state else { return }
+        disarmWatchdog()
+        state = .working(progress: tvName)
+        await finishBatch()
+    }
+
     /// "2 of 4" while several targets are sent, nil for one.
     private var stepLabel: String? {
         guard let position = stepPosition else { return nil }
@@ -566,6 +628,7 @@ final class CompanionPairingCoordinator {
     var isSignIn: Bool { fixedServer != nil }
 
     private func sendDone() async throws {
+        guard !concluded else { return }
         waitingForDone = true
         armWatchdog(Timeouts.serverResult, stage: "done", AppLanguage.string(.pairingErrorConnectionLostShort(tvName)))
         try await channel.send(.done)
@@ -596,7 +659,8 @@ final class CompanionPairingCoordinator {
 
     private func pushNext() async {
         guard !concluded else { return }
-        if isFirstPush, channel.v2 {
+        if isFirstPush, channel.v2, !selectedProtocol {
+            selectedProtocol = true
             state = .working(progress: AppLanguage.string(isSignIn
                 ? LocalizedStringResource.companionProgressAllowSignIn(tvName, deviceModel)
                 : .companionProgressAllowSetup(tvName, deviceModel)))
@@ -641,9 +705,14 @@ final class CompanionPairingCoordinator {
                     selectedLogin = local
                     accountID = local.serverUserId
                     syncAccount = store.accounts.first { $0.server == identity && $0.account == accountID }
-                    if let syncAccount {
-                        scopedSession = try await SyncTVSession(store: store, member: syncAccount, local: local)
-                    }
+                }
+                if let retry = target.retryIdentity,
+                   retry.epoch != selectedLogin?.epoch || retry.account != accountID || retry.join != syncAccount?.join {
+                    recordResult(target, signedInOK: false, code: .identityMismatch)
+                    continue
+                }
+                if let syncAccount, let selectedLogin {
+                    scopedSession = try await SyncTVSession(store: store, member: syncAccount, local: selectedLogin)
                 }
                 if sealedPlatform != nil, scopedSession == nil {
                     guard PairingSessionBinding.applies(to: target.server.url, supportsBinding: true) else {
@@ -671,22 +740,16 @@ final class CompanionPairingCoordinator {
         }
         guard !concluded, !Task.isCancelled else { return }
         guard let target = queue.first else {
-            if channel.v2 {
-                do {
-                    if scopedSuccess, let owner, let inbox = try await owner.open(in: store) {
-                        fingerprintsPending = inbox
-                        armWatchdog(Timeouts.serverResult, stage: "tvInbox", AppLanguage.string(.pairingErrorConnectionLostShort(tvName)))
-                        try await channel.send(.tvInbox(inbox))
-                    } else {
-                        missingInbox = scopedSuccess && store.enabled
-                        try await sendDone()
-                    }
-                } catch where SyncStore.storeUnavailable(error) && fingerprintsPending == nil && !waitingForDone {
-                    missingInbox = true
-                    do { try await sendDone() } catch { await protocolError() }
-                } catch { await protocolError() }
+            if failed.contains(where: { $0.retry != nil }) {
+                state = .reviewFailures(signedIn: Self.summaryLines(signedIn), failed: failed)
+                watchdog = Task { [weak self] in
+                    do { try await Task.sleep(for: Timeouts.review) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    self?.watchdog = nil
+                    await self?.finishReview()
+                }
             } else {
-                await conclude(.finished(signedIn: Self.summaryLines(signedIn), failed: failed), goodbye: .done)
+                await finishBatch()
             }
             return
         }
@@ -729,6 +792,7 @@ final class CompanionPairingCoordinator {
         do {
             receivedStart = false
             approvedStart = false
+            pendingPush = UUID()
             try await channel.send(.pushServer(
                 serverURL: server.url,
                 serverName: server.displayName,
@@ -741,6 +805,27 @@ final class CompanionPairingCoordinator {
         }
     }
 
+    private func finishBatch() async {
+        if channel.v2 {
+            do {
+                if scopedSuccess, let owner, let inbox = try await owner.open(in: store) {
+                    guard !concluded else { return }
+                    fingerprintsPending = inbox
+                    armWatchdog(Timeouts.serverResult, stage: "tvInbox", AppLanguage.string(.pairingErrorConnectionLostShort(tvName)))
+                    try await channel.send(.tvInbox(inbox))
+                } else {
+                    missingInbox = scopedSuccess && store.enabled
+                    try await sendDone()
+                }
+            } catch where SyncStore.storeUnavailable(error) && fingerprintsPending == nil && !waitingForDone {
+                missingInbox = true
+                do { try await sendDone() } catch { await protocolError() }
+            } catch { await protocolError() }
+        } else {
+            await conclude(.finished(signedIn: Self.summaryLines(signedIn), failed: failed), goodbye: .done)
+        }
+    }
+
     /// "Signing in sam on Home… (2 of 4)".
     private func progressText(for target: PairingTarget) -> String {
         let base = AppLanguage.string(target.username.map { LocalizedStringResource.companionProgressSigningInAccount($0, target.server.displayName) }
@@ -750,10 +835,11 @@ final class CompanionPairingCoordinator {
     }
 
     private func approveCurrent(_ target: PairingTarget) async {
+        guard let push = pendingPush else { return }
         let server = target.server
         state = .working(progress: progressText(for: target))
         let approver = await bearer(for: target)
-        guard !concluded, queue.first == target else { return }
+        guard !concluded, pendingPush == push, queue.first == target else { return }
         guard let token = approver.token else {
             // This target fails; the rest still go (contract §C.6). The TV
             // drops the waiting request when the next push arrives.
@@ -768,7 +854,7 @@ final class CompanionPairingCoordinator {
             if channel.v2 {
                 if let syncAccount, let owner, let binding = channel.incoming?.binding {
                     try await owner.record(in: store, account: syncAccount, binding: binding)
-                    guard !concluded, queue.first == target else { return }
+                    guard !concluded, pendingPush == push, queue.first == target else { return }
                 }
                 approvedStart = true
             }
@@ -779,8 +865,8 @@ final class CompanionPairingCoordinator {
             }
         } catch {
             // The approval is never re-sent, even when its answer was lost.
+            guard !concluded, pendingPush == push, queue.first == target else { return }
             disarmWatchdog()
-            guard !concluded, queue.first == target else { return }
             guard Self.isDefiniteRefusal(error) else {
                 // The server may have approved it after all, and the TV's
                 // late result could then be credited to the next target
@@ -864,7 +950,16 @@ final class CompanionPairingCoordinator {
         if signedInOK {
             signedIn.append(target)
         } else {
-            failed.append(FailedServer(name: target.displayName, code: code))
+            var failure = FailedServer(name: target.displayName, code: code)
+            // Only a completed v2 setup attempt can safely accept another
+            // push. Refusals, uncertain approvals and changed identities stop.
+            if channel.v2, canRetryAccounts, [.unreachable, .expired, .authFailed, .saveFailed].contains(code),
+               let epoch = selectedLogin?.epoch, let account = selectedLogin?.serverUserId {
+                var retry = target
+                retry.retryIdentity = RetryIdentity(epoch: epoch, account: account, join: syncAccount?.join)
+                failure.retry = retry
+            }
+            failed.append(failure)
         }
         queue.removeFirst()
     }
@@ -877,6 +972,7 @@ final class CompanionPairingCoordinator {
         code: PairingFailureCode = .authFailed,
         message: String? = nil
     ) async {
+        pendingPush = nil
         failed.append(FailedServer(name: target.displayName, code: code, message: message))
         if !queue.isEmpty { queue.removeFirst() }
         if channel.v2 {
@@ -894,7 +990,11 @@ final class CompanionPairingCoordinator {
         guard !concluded else { return }
         concluded = true
         disarmWatchdog()
-        state = terminal
+        if case .error = terminal, let summary = interruptedSummary() {
+            state = summary
+        } else {
+            state = terminal
+        }
         if let goodbye {
             await channel.closeGracefully(goodbye: goodbye)
         } else {

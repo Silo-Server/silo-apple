@@ -26,13 +26,26 @@ struct SyncSharedTablet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var inboxes = SyncTVInboxes.shared
 
+    /// Initial shared setup must never open or import a personal list.
+    /// Existing shared sessions can still receive invitations or renew.
+    static func canStart(store: SyncStore) -> Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && store.canReceiveDevice &&
+            !store.hasPrivateData && !SyncPlatformTransfer.available
+    }
+
     var body: some View {
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        let canStart = Self.canStart(store: .shared)
+        if UIDevice.current.userInterfaceIdiom == .pad && (canStart || !inboxes.slots.isEmpty || inboxes.failed) {
             Section(.siloSyncInbox) {
-                NavigationLink {
-                    SyncTabletReceiver(router: router) { dismiss() }
-                } label: { Label(.siloSyncSharedTablet, systemImage: "ipad") }
-                Text(.siloSyncSharedTabletHelp).foregroundStyle(.secondary)
+                if canStart {
+                    NavigationLink {
+                        SyncTabletReceiver(router: router) { dismiss() }
+                    } label: { Label(.siloSyncSharedTablet, systemImage: "ipad") }
+                    Text(.siloSyncSharedTabletHelp).foregroundStyle(.secondary)
+                }
+                if inboxes.failed || inboxes.slots.contains(where: { $0.closed == true && !$0.sessions.isEmpty }) {
+                    Label(.siloSyncTvInvitationsUnavailable, systemImage: "exclamationmark.triangle")
+                }
                 if inboxes.canUpdateTablet {
                     Button(.siloSyncUpdate) { Task { await inboxes.refresh() } }
                 }
@@ -41,7 +54,7 @@ struct SyncSharedTablet: View {
                     Label { Text(verbatim: name) + Text(verbatim: " · ") + Text(.siloSyncTvRemoved) }
                         icon: { Image(systemName: "person.crop.circle.badge.minus") }
                 }
-                ForEach(inboxes.slots) { slot in
+                ForEach(inboxes.slots.filter { $0.closed != true }) { slot in
                     ForEach(slot.offers) { offer in
                         VStack(alignment: .leading) {
                             Text(verbatim: offer.label)
@@ -75,7 +88,7 @@ final class SyncTabletSetup {
 
     func finish(_ pairing: ReceiverPairingCoordinator, allowPending: Bool = false) -> Bool {
         guard let router, case .completed = pairing.state,
-              allowPending || !pairing.completionPending else { return false }
+              allowPending || !pairing.needsCompletionReview else { return false }
         let chooseAccount: Bool
         switch PairingSessionEnd(committed: pairing.committedAccounts) {
         case .nothingSignedIn: return false
@@ -116,6 +129,7 @@ struct SyncTabletReceiver: View {
     @State private var code: String?
     @State private var problem: LocalizedStringResource?
     @State private var attempt = 0
+    @State private var closing = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -125,14 +139,21 @@ struct SyncTabletReceiver: View {
             } else { content }
         }
         .padding()
+        .disabled(closing)
         .syncScrollIfNeeded()
         .navigationTitle(.siloSyncSharedTablet)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden()
+        .interactiveDismissDisabled(!coordinator.committedAccounts.isEmpty || closing)
         .task(id: attempt) { await receive() }
         .toolbar {
-            if renewal != nil {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(.commonCancel) { router.leaveSignIn() }
+            ToolbarItem(placement: .cancellationAction) {
+                if case .completed = coordinator.state {
+                    EmptyView()
+                } else {
+                    Button(coordinator.committedAccounts.isEmpty ? LocalizedStringResource.commonCancel : .commonDone,
+                           action: close)
+                        .disabled(closing)
                 }
             }
         }
@@ -143,9 +164,20 @@ struct SyncTabletReceiver: View {
             Task { [coordinator] in await coordinator.cancel() }
         }
         .onChange(of: phase) { _, value in
-            if value == .background {
-                if renewal != nil { router.leaveSignIn() } else { dismiss() }
-            }
+            if value == .background { close() }
+        }
+    }
+
+    // An exit can arrive just as a credential write commits. Wait for
+    // that boundary and open any accounts that actually signed in.
+    private func close() {
+        guard !closing else { return }
+        closing = true
+        Task { [coordinator] in
+            await coordinator.cancel()
+            if setup?.finish(coordinator, allowPending: true) == true { closeSettings() }
+            else if renewal != nil { router.leaveSignIn() }
+            else { dismiss() }
         }
     }
 
@@ -155,7 +187,8 @@ struct SyncTabletReceiver: View {
             Text(.siloSyncSharedTabletHelp)
             if let code { QRCodeView(content: code).padding(16).background(.white).privacySensitive() }
             else { ProgressView() }
-        case .linked, .preparingCode, .reaching: ProgressView()
+        case .linked: ProgressView(.siloSyncTvAccountSelection)
+        case .preparingCode, .reaching: ProgressView()
         case .consentRequested(let server, let account):
             Text(.siloSyncAllowTablet).font(.headline)
             Text(verbatim: SyncAccount.label(username: account, server: server))
@@ -169,8 +202,10 @@ struct SyncTabletReceiver: View {
         case .awaitingApproval(let server, let account, let code, _, let automatic):
             Text(verbatim: SyncAccount.label(username: account, server: server))
             if !automatic {
-                Text(.siloSyncTvCompare)
+                Text(.siloSyncSharedCompare)
                 Text(verbatim: DeviceUserCode.display(code)).font(.title.monospaced())
+                    .accessibilityLabel(Text(DeviceUserCode.spokenCharacters(code)).speechSpellsOutCharacters())
+                    .privacySensitive()
             }
             ProgressView()
         case .unreachable(let server, let help, let alternate):
@@ -183,9 +218,7 @@ struct SyncTabletReceiver: View {
         case .signedIn: Label(.siloSyncAccountAdded, systemImage: "checkmark")
         case .completed(let names):
             ForEach(Array(names.enumerated()), id: \.offset) { _, name in Text(verbatim: name) }
-            let pending = coordinator.registrationPending || coordinator.inboxPending
-            Label(pending ? LocalizedStringResource.siloSyncAccountAdded : .siloSyncDeviceAdded,
-                  systemImage: "checkmark.circle")
+            Label(.siloSyncTvConnected, systemImage: "checkmark.circle")
             if coordinator.registrationPending {
                 Text(.siloSyncStorageError)
                 Button(.commonTryAgain) {
@@ -193,7 +226,9 @@ struct SyncTabletReceiver: View {
                     if setup?.finish(coordinator) == true { closeSettings() }
                 }
             }
-            if coordinator.inboxPending { Label(.siloSyncError, systemImage: "exclamationmark.triangle") }
+            if coordinator.invitationsUnavailable {
+                Label(.siloSyncTvInvitationsUnavailable, systemImage: "exclamationmark.triangle")
+            }
             Button(.commonDone) {
                 if setup?.finish(coordinator, allowPending: true) == true { closeSettings() }
             }
@@ -202,7 +237,9 @@ struct SyncTabletReceiver: View {
             if let help { Text(verbatim: help) } else { Text(.siloSyncError) }
             // A later server can fail while the phone is still registering
             // earlier successes. Let it finish before replacing the receiver.
-            if coordinator.committedAccounts.isEmpty {
+            if coordinator.awaitingPhoneAfterFailure {
+                ProgressView(.siloSyncTvRetryOnPhone)
+            } else if coordinator.committedAccounts.isEmpty {
                 Button(.commonTryAgain) { attempt += 1 }
             } else { ProgressView() }
         }
@@ -211,6 +248,10 @@ struct SyncTabletReceiver: View {
     private func receive() async {
         problem = nil
         code = nil
+        guard renewal != nil || SyncSharedTablet.canStart(store: .shared) else {
+            problem = .siloSyncError
+            return
+        }
         let pairing = ReceiverPairingCoordinator()
         pairing.requiredServer = renewal?.owner.server
         pairing.renewal = renewal
@@ -218,12 +259,13 @@ struct SyncTabletReceiver: View {
         do {
             let relay = try SyncRelay()
             code = try await relay.start()
+            guard !Task.isCancelled, !closing, coordinator === pairing else { return }
             let nonce = try await relay.acceptSelection()
-            try Task.checkCancellation()
+            guard !Task.isCancelled, !closing, coordinator === pairing else { return }
             code = nil
             let channel = SyncLANReceiver(relay: relay, nonce: nonce)
             await pairing.run(session: channel, stream: channel.stream, sealed: true)
-            guard !Task.isCancelled, coordinator === pairing else { return }
+            guard !Task.isCancelled, !closing, coordinator === pairing else { return }
             if pairing.state == .idle { problem = .siloSyncPairExpired }
             if setup?.finish(pairing) == true { closeSettings() }
         } catch {

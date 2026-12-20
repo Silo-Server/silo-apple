@@ -10,7 +10,7 @@ notice, `LICENSE`, and `APPSTORE-EXCEPTION.md`, and links the build's source
 archive when a release lane stamped one (`SiloSourceURL`). Generated-project
 and built-bundle verification is still required.
 
-The authoritative dependency lock is
+The dependency lock for remote Swift packages is
 `iosApp/Silo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`.
 
 ## Shipped package products
@@ -21,6 +21,12 @@ The authoritative dependency lock is
 | FFmpegBuild 4.1.4 | `1a76a7b839aaf3c1ae226e081c789767b8008084` | Nine separately embedded dynamic frameworks | See the component table below |
 | LibDovi 2.2.0 | `caff700968700467c089a3f38c8b4180620518b5` | Static `Dovi.xcframework` linked through AetherEngine | MIT packaging; embedded libdovi is MIT |
 | Nuke and NukeUI 13.2.3 | `9e37a277bdb527bf3ae71156ded1423f495f5168` | Swift package targets linked into each host app | MIT |
+| mldsa-native 2.1.0 | [`c9999d77599a9f0f0281ad745ad59a83f177b22c`](https://github.com/pq-code-package/mldsa-native/tree/c9999d77599a9f0f0281ad745ad59a83f177b22c/mldsa) | Portable C sources in SiloSyncCrypto | MIT |
+| mlkem-native 2.1.0 | [`4d69d6b0358e678e3a694ea1bb8404a41770f68e`](https://github.com/pq-code-package/mlkem-native/tree/4d69d6b0358e678e3a694ea1bb8404a41770f68e/mlkem) | Portable C sources in SiloSyncCrypto | MIT |
+
+The [local package](iosApp/SiloSyncCrypto/) contains the pinned sources for
+ML-DSA-44 and ML-KEM-768. The MIT notice for both libraries is bundled in
+`OpenSourceLicenses/README.txt`.
 
 SwiftPM also resolves SMBClient 0.3.1 because AetherEngine publishes an
 optional `AetherEngineSMB` product. Silo depends only on the `AetherEngine`

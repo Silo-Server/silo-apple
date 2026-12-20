@@ -260,8 +260,7 @@ struct IOSSettingsOverview: View {
     }
 
     private var syncStatusValue: LocalizedStringResource {
-        if !syncStore.attention.isEmpty { return .siloSyncAttention }
-        return syncStore.enabled ? .settingsOn : .settingsOff
+        syncStore.settingsStatus
     }
 
     private var matchesConnectionName: Bool {

@@ -145,12 +145,13 @@ struct SyncTVSlot: Codable, Identifiable, Equatable {
         for offer in offers where offer.expiry <= now { retire(offer) }
         let held = Set(offers.map(\.id))
         var previous = (retired ?? [:]).filter { held.contains($0.key) || $0.value.until > now }
-        for fingerprint in refresh.subtracting(held) {
+        // An invitation can be delayed for its entire lifetime. At capacity,
+        // defer further rotations instead of discarding a still usable secret.
+        for fingerprint in refresh.subtracting(held).sorted() {
+            guard previous.count < 64 else { break }
             guard let secret = secrets.removeValue(forKey: fingerprint) else { continue }
             previous[fingerprint] = Retired(secret: secret, until: now.addingTimeInterval(2_592_000))
         }
-        let oldest = previous.filter { !held.contains($0.key) }.sorted { $0.value.until < $1.value.until }
-        for item in oldest.prefix(max(0, previous.count - 64)) { previous[item.key] = nil }
         retired = previous.isEmpty ? nil : previous
     }
 

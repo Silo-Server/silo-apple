@@ -1,5 +1,4 @@
 #if !os(tvOS)
-import CryptoKit
 import Foundation
 
 /// Work is reconstructed from the list, including on a 304. A settled
@@ -26,7 +25,7 @@ struct SyncDeviceWork {
         else { throw SyncFailure.changed }
         retired = Set(entry["retired_person_key_ids"] as? [String] ?? [])
         if account.person != nil {
-            personID = try entry.syncBytes("person_public_key", 65).syncHash.prefix(16).syncEncoded
+            personID = try entry.syncBytes("person_public_key", 32).syncHash.prefix(16).syncEncoded
         }
         for record in try removed.syncObjects("devices") {
             let held = record["keys"] as? [SyncJSON] ?? []
@@ -155,7 +154,7 @@ struct SyncDeviceWork {
         return changed
     }
 
-    func finishRotation(_ key: P256.Signing.PrivateKey, in list: inout SyncJSON) throws {
+    func finishRotation(_ key: SyncSigningKey, in list: inout SyncJSON) throws {
         var servers = try list.syncObjects("servers")
         guard let i = servers.firstIndex(where: { $0["server_id"] as? String == account.server }),
               let removed = list["removed"] as? SyncJSON else { throw SyncFailure.changed }
@@ -166,13 +165,13 @@ struct SyncDeviceWork {
               let personID else { throw SyncFailure.changed }
         var retired = Set(entries[j]["retired_person_key_ids"] as? [String] ?? [])
         retired.insert(personID)
-        let point = key.publicKey.x963Representation
+        let point = key.commitment
         guard !retired.contains(point.syncHash.prefix(16).syncEncoded) else { throw SyncFailure.changed }
         var changes = entries[j]["changed"] as? [String: String] ?? [:]
         let latest = try removed.syncObjects("devices").map { try $0.syncString("at") }.max() ?? ""
         let stamp = try Self.stamp(after: max(latest, changes["person_key"] ?? ""))
         changes["person_key"] = max(stamp, account.join)
-        entries[j]["person_key"] = key.rawRepresentation.syncEncoded
+        entries[j]["person_key"] = key.seed.syncEncoded
         entries[j]["person_public_key"] = point.syncEncoded
         entries[j]["retired_person_key_ids"] = retired.sorted()
         entries[j]["changed"] = changes
@@ -211,6 +210,11 @@ extension SyncStore {
     }
 
     func removalSession(_ account: SyncAccount, excluding epoch: UUID? = nil) async throws -> (SyncTransport, [String: String]) {
+        let (server, headers, _) = try await checkedRemovalSession(account, excluding: epoch)
+        return (server, headers)
+    }
+
+    func checkedRemovalSession(_ account: SyncAccount, excluding epoch: UUID? = nil) async throws -> (SyncTransport, [String: String], String?) {
         guard vault?.unverified?[account.id] != account.join,
               let local = try AccountStore.shared.accounts().first(where: {
                   $0.isSignedIn && $0.epoch != epoch && account.contains($0.origin) && $0.serverUserId == account.account
@@ -222,7 +226,7 @@ extension SyncStore {
         let headers = await Self.sessionHeaders(local, token: token)
         let me = try await server.request("GET", "/api/v2/account/me", headers: headers)
         guard try me.syncString("id") == account.account else { throw SyncFailure.identity }
-        return (server, headers)
+        return (server, headers, me["role"] as? String)
     }
 
     private func settle(_ work: SyncDeviceWork) async throws {
@@ -366,29 +370,29 @@ extension SyncStore {
         guard var state = vault, let latest = accounts.first(where: { $0.id == account.id }),
               latest.person == account.person, latest.join == account.join else { throw SyncFailure.changed }
         let pending = try state.pendingPersonKeys?[account.id].map { try $0.syncObject }
-        let candidate: P256.Signing.PrivateKey?
+        let candidate: SyncSigningKey?
         if let pending, pending["join"] as? String == account.join, pending["prior"] as? String == current {
-            candidate = try .init(rawRepresentation: pending.syncBytes("key", 32))
+            candidate = try .init(seed: pending.syncBytes("key", 32))
         } else { candidate = nil }
         guard held == nil || held == current || work.retired.contains(held ?? "") ||
-                held == candidate?.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
+                held == candidate?.commitment.syncHash.prefix(16).syncEncoded
         else { throw SyncFailure.identity }
-        let key: P256.Signing.PrivateKey
+        let key: SyncSigningKey
         if work.rotate {
-            key = candidate ?? P256.Signing.PrivateKey()
+            key = try candidate ?? SyncSigningKey()
             if candidate == nil {
                 // A lost PUT reply is resolved by comparing this candidate
                 // with GET /auth/keys on the next run, before another PUT.
                 var pendingKeys = state.pendingPersonKeys ?? [:]
-                let entry: SyncJSON = ["join": account.join, "prior": current, "key": key.rawRepresentation.syncEncoded]
+                let entry: SyncJSON = ["join": account.join, "prior": current, "key": key.seed.syncEncoded]
                 pendingKeys[account.id] = try entry.syncData
                 state.pendingPersonKeys = pendingKeys
                 try save(state)
             }
         } else {
-            key = try P256.Signing.PrivateKey(rawRepresentation: person)
+            key = try SyncSigningKey(seed: person)
         }
-        let point = key.publicKey.x963Representation
+        let point = key.commitment
         let kid = point.syncHash.prefix(16).syncEncoded
         if held != kid {
             try await refresh(force: true)

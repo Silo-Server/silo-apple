@@ -3,7 +3,7 @@ import XCTest
 import zlib
 @testable import Silo
 
-/// Combined cases from silo-sync vectors/v1/links.json and typed-addresses.json.
+/// Combined cases from silo-sync vectors/v2/links.json and typed-addresses.json.
 final class SyncLinkTests: XCTestCase {
     private func vectors() throws -> [SyncJSON] {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "SyncLinkVectors", withExtension: "json.gz"))
@@ -74,6 +74,7 @@ final class SyncLinkTests: XCTestCase {
                     }
                     XCTAssertEqual(grant.name, expected?["name"] as? String, name)
                     XCTAssertEqual(grant.callback?.absoluteString, expected?["return"] as? String, name)
+                    XCTAssertEqual(grant.viaRelay, relay != nil, name)
                     XCTAssertEqual(grant.keys.map(\.syncEncoded), [expected?["key"] as? String ?? ""] +
                                    (expected?["keys"] as? [String] ?? []), name)
                     if let relay {
