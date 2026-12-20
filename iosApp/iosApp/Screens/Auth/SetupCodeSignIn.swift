@@ -47,7 +47,9 @@ final class PendingSetupCode {
 /// The calls one-tap sign-in makes.
 protocol SetupCodeSignInAPI: Sendable {
     func setupCodeCapability() async throws -> APIv2SetupCodeCapability
-    func previewSetupCode(_ code: String) async throws -> APIv2SetupCodePreview
+    /// `redeem` names the redeem the tap will use, so the preview refuses
+    /// what that redeem would.
+    func previewSetupCode(_ code: String, redeem: SetupCodeRedeem) async throws -> APIv2SetupCodePreview
     /// Redeems the code through `method` and installs the session.
     func redeemSetupCode(_ code: String, using method: SetupCodeRedeem) async throws
 }
@@ -179,7 +181,8 @@ final class SetupCodeSignInModel {
     private func preview(_ candidate: String) async {
         state = .checking
         do {
-            let preview = try await api.previewSetupCode(candidate)
+            guard let method else { return }
+            let preview = try await api.previewSetupCode(candidate, redeem: method)
             code = candidate
             codeExpires = preview.expiresIn.map { Date().addingTimeInterval(TimeInterval(max($0, 0))) }
             state = .offer(name: preview.accountName)
