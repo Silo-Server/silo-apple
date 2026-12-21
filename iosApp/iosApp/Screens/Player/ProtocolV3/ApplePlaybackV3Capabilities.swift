@@ -9,6 +9,14 @@ struct ApplePlaybackV3CapabilitySnapshot: Equatable {
 
     var outputContextId: String? { context.output.outputContextId }
 
+    /// An audio or display change refreshes the output, including its ID.
+    /// The attempt still has the same set of possible input files.
+    func updatingOutput(from observed: Self) -> Self {
+        var updated = observed.capabilities
+        updated.videoDecode = capabilities.videoDecode
+        return Self(capabilities: updated, context: observed.context, hdrAvailability: observed.hdrAvailability)
+    }
+
     /// Privacy-safe fields describing the exact output capability snapshot
     /// sent with this protocol-v3 attempt. Raw route UIDs and the derived
     /// output-context identifier intentionally stay out of hosted logs.
@@ -173,7 +181,7 @@ enum ApplePlaybackV3Capabilities {
 
     static func snapshot(
         videoCapabilityMode requestedMode: AppleDecodeCapabilities.StreamingVideoCapabilityMode? = nil,
-        sourceVideo: VideoTrack? = nil
+        sourceVersions: [FileVersion] = []
     ) -> ApplePlaybackV3CapabilitySnapshot {
         let hdrAvailability = ApplePlaybackHDRAvailability.probe()
         let output = outputSnapshot(hdrAvailability: hdrAvailability)
@@ -184,7 +192,10 @@ enum ApplePlaybackV3Capabilities {
         case .aetherDeclared:
             videoDecode = AppleDecodeCapabilities.playbackV3VideoDecode(AppleDecodeCapabilities.declaredOnlineVideo.decode)
         case .appleTVHD:
-            let interlacedH264 = sourceVideo?.interlaced == true && sourceVideo?.codec?.lowercased() == "h264"
+            let interlacedH264 = sourceVersions.contains { version in
+                let video = version.videoTracks?.first
+                return video?.interlaced == true && (video?.codec ?? version.codecVideo)?.lowercased() == "h264"
+            }
             videoDecode = AppleDecodeCapabilities.playbackV3VideoDecode(
                 AppleDecodeCapabilities.appleTVHDVideoDecode(interlacedH264: interlacedH264)
             )

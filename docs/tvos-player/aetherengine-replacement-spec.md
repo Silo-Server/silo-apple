@@ -264,7 +264,11 @@ persistent-artifact constraints:
   level limit. An above-limit stream can open successfully and show
   corruption after seeking with zero dropped frames. For interlaced H.264
   the engine uses software decoding. The HD uses the 10 Mbps and 30 fps
-  software limits for that source. Its deinterlacer defaults to Film, one
+  software limits for that source. A plan that allows alternate versions
+  uses those limits if any version offers interlaced H.264. This can cause
+  Auto to transcode a progressive file. Choosing that progressive version
+  explicitly keeps the hardware limits. Changing the audio output preserves
+  the attempt's decoder limits. The HD deinterlacer defaults to Film, one
   output frame per field pair. A saved Full Motion choice takes precedence.
   Progressive HLS output still uses VideoToolbox. The HD lets Aether select
   the requested audio stream in an original file;

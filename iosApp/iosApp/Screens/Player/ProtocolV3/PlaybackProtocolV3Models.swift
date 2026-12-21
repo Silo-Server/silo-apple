@@ -249,7 +249,7 @@ struct PlaybackV3CodecCapabilities: Codable, Equatable {
     let hdr: Bool
     let hdrDetails: PlaybackV3HDRCapabilities?
     let audioPassthrough: PlaybackV3AudioPassthrough?
-    let videoDecode: [PlaybackV3VideoDecodeCapability]
+    var videoDecode: [PlaybackV3VideoDecodeCapability]
 }
 
 struct PlaybackV3DeviceContext: Codable, Equatable {

@@ -351,12 +351,8 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
     }
 
     func testHDUsesSoftwareLimitsForInterlacedH264AndStillAcceptsProgressiveHLS() throws {
-        func track(_ json: String) throws -> VideoTrack {
-            let wire = try HTTPClient.makeJSONDecoder().decode(APIv2CatalogRead.VideoTrack.self, from: Data(json.utf8))
-            return try VideoTrack(catalog: wire)
-        }
-        let interlaced = try track(#"{"codec":"h264","height":1080,"interlaced":true}"#)
-        let hd = ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .appleTVHD, sourceVideo: interlaced)
+        let interlaced = try version(track: #"{"codec":"h264","height":1080,"interlaced":true}"#)
+        let hd = ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .appleTVHD, sourceVersions: [interlaced])
         let h264 = try XCTUnwrap(hd.capabilities.videoDecode.first { $0.codec == "h264" && $0.bitDepths.contains(8) })
         XCTAssertFalse(h264.hardware)
         XCTAssertEqual(h264.maxBitrateKbps, 10_000)
@@ -365,12 +361,41 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         XCTAssertTrue(hls.videoCodecs.contains("h264"))
 
         for json in [#"{"codec":"h264","interlaced":false}"#, #"{"codec":"h264"}"#, #"{"codec":"mpeg2video","interlaced":true}"#] {
-            let snapshot = ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .appleTVHD, sourceVideo: try track(json))
+            let snapshot = ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .appleTVHD, sourceVersions: [try version(track: json)])
             XCTAssertTrue(snapshot.capabilities.videoDecode.contains { $0.codec == "h264" && $0.hardware })
         }
-        let other = ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .aetherDeclared, sourceVideo: interlaced)
+        let other = ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .aetherDeclared, sourceVersions: [interlaced])
         XCTAssertEqual(other.capabilities.videoDecode,
                        ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .aetherDeclared).capabilities.videoDecode)
+    }
+
+    func testHDAlternateVersionBudgetSurvivesAnOutputChange() throws {
+        let progressive = try version(track: #"{"codec":"h264","interlaced":false}"#)
+        let interlaced = try version(fileId: 2, track: #"{"codec":"h264","interlaced":true}"#)
+        let pinned = ApplePlaybackV3Capabilities.snapshot(
+            videoCapabilityMode: .appleTVHD, sourceVersions: [progressive]
+        )
+        let auto = ApplePlaybackV3Capabilities.snapshot(
+            videoCapabilityMode: .appleTVHD, sourceVersions: [progressive, interlaced]
+        )
+        func h264Limit(_ snapshot: ApplePlaybackV3CapabilitySnapshot) -> Int? {
+            snapshot.capabilities.videoDecode.first { $0.codec == "h264" && $0.bitDepths.contains(8) }?.maxBitrateKbps
+        }
+        XCTAssertEqual(h264Limit(pinned), 25_000)
+        XCTAssertEqual(h264Limit(auto), 10_000)
+
+        let refreshed = auto.updatingOutput(from: pinned)
+        XCTAssertEqual(h264Limit(refreshed), 10_000)
+        XCTAssertEqual(refreshed.context, pinned.context)
+    }
+
+    private func version(fileId: Int = 1, track: String) throws -> FileVersion {
+        let wire = try HTTPClient.makeJSONDecoder().decode(APIv2CatalogRead.VideoTrack.self, from: Data(track.utf8))
+        return FileVersion(
+            fileId: fileId, fileName: nil, resolution: "1080p", codecVideo: wire.codec, codecAudio: nil,
+            hdr: nil, container: nil, fileSize: nil, duration: nil, bitrate: nil,
+            videoTracks: [try VideoTrack(catalog: wire)], audioTracks: nil, subtitleTracks: nil, chapters: nil
+        )
     }
 
     func testStreamingPolicyUsesAetherForPhysicalIOSAndAppleTV4K() {

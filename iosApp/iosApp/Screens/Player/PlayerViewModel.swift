@@ -1981,9 +1981,7 @@ class PlayerViewModel {
                       let activeProtocolV3 = self.activePreparedProtocolV3,
                       !self.isDisposed,
                       !self.isLoading else { return }
-                let observedSnapshot = ApplePlaybackV3Capabilities.snapshot(
-                    sourceVideo: self.currentSelectedVersion?.videoTracks?.first
-                )
+                let observedSnapshot = ApplePlaybackV3Capabilities.snapshot()
                 guard PlaybackSessionBridge.isMaterialOutputRouteChange(
                     activeOutputContextId: activeProtocolV3.outputContextId,
                     observedOutputContextId: observedSnapshot.outputContextId
