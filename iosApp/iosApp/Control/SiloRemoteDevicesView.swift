@@ -8,7 +8,7 @@ struct SiloRemoteDevicesView: View {
     var devices = SiloRemoteDevices.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selection: String?
+    @State private var selectedDeviceId: String?
     @State private var preview: TVPreview?
     @State private var editingId: String?
 
@@ -84,15 +84,23 @@ struct SiloRemoteDevicesView: View {
             try? await Task.sleep(for: .milliseconds(180))
             if !Task.isCancelled { showProgress = true }
         }
+        .onChange(of: devices.snapshot?.devices, initial: true) { _, _ in
+            if selectedDeviceId == nil, let snapshot = devices.snapshot {
+                selectedDeviceId = initialDevice(in: snapshot)?.id
+            }
+        }
         .onChange(of: devices.joining?.id) { _, id in if id != nil { dismiss() } }
         .onChange(of: devices.snapshot?.selfId) { _, id in if id == nil { dismiss() } }
     }
 
+    private func initialDevice(in snapshot: SiloRemoteSnapshot) -> SiloRemoteDevice? {
+        if let preferredSession { return snapshot.devices.first { $0.sessionId == preferredSession } }
+        return snapshot.sources.count == 1 ? snapshot.sources.first : nil
+    }
+
     private func source(in snapshot: SiloRemoteSnapshot) -> SiloRemoteDevice? {
-        guard let preferred = selection ?? preferredSession else {
-            return snapshot.sources.count == 1 ? snapshot.sources.first : nil
-        }
-        guard let selected = snapshot.devices.first(where: { $0.sessionId == preferred }) else { return nil }
+        let deviceId = selectedDeviceId ?? initialDevice(in: snapshot)?.id
+        guard let selected = snapshot.devices.first(where: { $0.id == deviceId }) else { return nil }
         return snapshot.sources.first { $0.id == selected.id || ($0.groupId != nil && $0.groupId == selected.groupId) }
     }
 
@@ -120,7 +128,7 @@ struct SiloRemoteDevicesView: View {
     private func sources(_ snapshot: SiloRemoteSnapshot, selected: SiloRemoteDevice?) -> some View {
         Section {
             ForEach(snapshot.sources) { device in
-                Button { selection = device.sessionId } label: {
+                Button { selectedDeviceId = device.id } label: {
                     HStack {
                         label(device, snapshot)
                         Spacer()

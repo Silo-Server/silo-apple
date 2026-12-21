@@ -370,6 +370,20 @@ struct SiloControlReceiptLog {
         recent.first { $0.commandId == id }
     }
 
+    enum Admission: Equatable {
+        case perform, rateLimited, playbackChanged
+        case replay(SiloControlCommandReceipt)
+    }
+
+    mutating func admit(_ command: SiloControlCommand, receiptId: String?, session: String?,
+                        budget: inout SiloControlReceiverPolicy.CommandBudget, at now: Date = Date()) -> Admission {
+        resetIfChanged(session: session)
+        if command.targets(session: session), let receiptId, let prior = self[receiptId] { return .replay(prior) }
+        guard budget.allow(at: now) else { return .rateLimited }
+        guard command.targets(session: session) else { return .playbackChanged }
+        return .perform
+    }
+
     mutating func record(_ receipt: SiloControlCommandReceipt) {
         guard self[receipt.commandId] == nil else { return }
         if recent.count >= 64 { recent.removeFirst() }

@@ -218,6 +218,21 @@ extension SiloControlTests {
         }
     }
 
+    @MainActor func testRejectedPauseAndSeekRestoreTheTVClockAtItsPlaybackSpeed() {
+        let clock = RemotePlaybackClock()
+        let start = Date(timeIntervalSince1970: 1000)
+        clock.ingest(.fixture(currentTime: 10, playbackSpeed: 1.5), asOf: start)
+        clock.setOptimisticPlaying(false, asOf: start.addingTimeInterval(1))
+        let rejected = start.addingTimeInterval(3)
+        clock.reject(.pause, asOf: rejected)
+        XCTAssertEqual(clock.displayTime(asOf: rejected), 14.5)
+        clock.setOptimisticTime(70, asOf: rejected)
+        clock.ingest(.fixture(isPlaying: false, currentTime: 19), asOf: start.addingTimeInterval(4))
+        let later = start.addingTimeInterval(6)
+        clock.reject(.seek, asOf: later)
+        XCTAssertEqual(clock.displayTime(asOf: later), 19)
+    }
+
     @MainActor func testClockInterpolatesWhilePlaying() {
         let clock = RemotePlaybackClock()
         let t0 = Date(timeIntervalSince1970: 1000)
@@ -513,7 +528,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         tracker.tag(&play, session: "first")
         tracker.tag(&pause, session: "first")
         XCTAssertNil(tracker.take(try XCTUnwrap(play.commandId)))
-        XCTAssertEqual(tracker.take(try XCTUnwrap(pause.commandId)), .pause)
+        XCTAssertEqual(tracker.take(try XCTUnwrap(pause.commandId))?.name, .pause)
         XCTAssertNil(tracker.take(try XCTUnwrap(pause.commandId)))
         XCTAssertTrue(tracker.accept(revision: 8))
         XCTAssertFalse(tracker.accept(revision: 7))
@@ -521,6 +536,27 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         XCTAssertFalse(tracker.accept(revision: 8))
         XCTAssertTrue(tracker.accept(revision: 9))
         XCTAssertTrue(tracker.accept(revision: nil))
+    }
+
+    func testContextReceiptsRemainIndependentWhileNextStarts() throws {
+        var tracker = SiloControlCommandTracker()
+        var skip = SiloControlCommand(name: .contextAction, value: "intro")
+        var keep = SiloControlCommand(name: .contextAction, value: "keep")
+        var next = SiloControlCommand.playNext
+        let offers = [SiloControlContextAction(id: "intro", name: "skip_intro"),
+                      SiloControlContextAction(id: "keep", name: "keep_watching")]
+        _ = tracker.reconcile(offers)
+        XCTAssertTrue(tracker.consume(action: "intro"))
+        tracker.tag(&skip, session: "s")
+        XCTAssertTrue(tracker.consume(action: "keep"))
+        tracker.tag(&keep, session: "s")
+        let launch = UUID()
+        tracker.tag(&next, session: "s", launchId: launch)
+        let rejected = try XCTUnwrap(tracker.take(try XCTUnwrap(skip.commandId), accepted: false))
+        XCTAssertNil(rejected.launchId)
+        XCTAssertEqual(tracker.availableActions, [offers[0]])
+        XCTAssertEqual(tracker.take(try XCTUnwrap(keep.commandId))?.name, .contextAction)
+        XCTAssertEqual(tracker.take(try XCTUnwrap(next.commandId))?.launchId, launch)
     }
 
     func testConsumedPillStaysHiddenThroughQueuedCountdownTicks() {

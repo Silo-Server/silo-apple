@@ -473,15 +473,28 @@ class PlayerViewModel {
     }
 
     @ObservationIgnored var sendGroupTransport: ((String, Double?) -> Bool)?
+    @ObservationIgnored var pendingGroupPlayIntent: (() -> Bool?)?
     @ObservationIgnored var notifyRemoteSeek: (() -> Void)?
     private var presentedRemoteSessionId: String?
     private var groupCorrectionRate = 1.0
+    private var remoteGroupActive = false
+
+    /// Both leaders and followers use the server's 1x timeline. Keep the
+    /// viewer's saved speed for when this session leaves the group.
+    func setRemoteGroupActive(_ active: Bool) {
+        guard remoteGroupActive != active else { return }
+        remoteGroupActive = active
+        groupCorrectionRate = 1
+        if active { isHoldFastForwarding = false }
+        guard !isDisposed, !isWatchPartyPlayback else { return }
+        aetherPlaybackController.setSpeed(effectivePlaybackSpeed)
+    }
 
     /// A replan of the same session can replace the engine without vacating
     /// this output. Only a committed first frame admits a new session.
     func followRemoteGroup(position: Double?, paused: Bool = false) {
         guard !isDisposed, !isWatchPartyPlayback, !isHoldFastForwarding else { return }
-        guard let position, remoteSessionReady, nominalPlaybackSpeed == 1, !isScrubbing,
+        guard let position, remoteSessionReady, remoteGroupActive, !isScrubbing,
               !isBuffering, !isReconnecting, seekTargetTime == nil, seekReplanTask == nil,
               currentTransportHasShownFrame else {
             setRemoteRate(1)
@@ -530,6 +543,11 @@ class PlayerViewModel {
         }
         sample.subtitlesOff = selectedSubtitleId == nil
         return sample
+    }
+
+    func waitForRemoteRelease() async -> Bool {
+        await waitForCleanupCompletion()
+        return await sessionBridge.waitForRemoteRelease()
     }
 
     func remoteStopConfirmed(sessionId: String) async -> Bool {
@@ -1567,11 +1585,12 @@ class PlayerViewModel {
     private var maximumPlaybackSpeed: Double { Double(aetherPlaybackController.engine.maxSupportedRate) }
 
     var effectivePlaybackSpeed: Double {
-        isWatchPartyPlayback ? watchPartyCorrectionRate : min(settings.playbackSpeed, maximumPlaybackSpeed)
+        if isWatchPartyPlayback { return watchPartyCorrectionRate }
+        return remoteGroupActive ? 1 : min(settings.playbackSpeed, maximumPlaybackSpeed)
     }
 
     var playbackSpeedChoices: [Double] {
-        PlaybackSpeedOptions.choices(current: effectivePlaybackSpeed, maximum: maximumPlaybackSpeed)
+        remoteGroupActive ? [1] : PlaybackSpeedOptions.choices(current: effectivePlaybackSpeed, maximum: maximumPlaybackSpeed)
     }
     /// The speed to quote to the viewer. A party plays at 1x, so its momentary
     /// drift corrections never move a displayed finish time.
@@ -5945,8 +5964,8 @@ class PlayerViewModel {
     }
 
     func applySettingsToPlayer() {
-        // Aether starts a paused player on any rate; a party member's rate is
-        // the room's to set, and only while it plays.
+        // Aether keeps a paused player's speed for its next Play.
+        // A party member's rate belongs to the room.
         // A held 2× keeps its rate; releasing the hold restores the speed.
         if isWatchPartyPlayback {
             syncWatchPartyRate()
@@ -6018,7 +6037,7 @@ class PlayerViewModel {
     }
 
     func setPlaybackSpeed(_ rate: Double) {
-        guard !isWatchPartyPlayback else { return }
+        guard !isWatchPartyPlayback, !remoteGroupActive else { return }
         settings.setPlaybackSpeed(min(rate, maximumPlaybackSpeed))
         aetherPlaybackController.setSpeed(effectivePlaybackSpeed)
         scheduleHideControls()
@@ -6031,7 +6050,7 @@ class PlayerViewModel {
     /// only apply rates to an already-running clock, so this is UX, not
     /// safety).
     func beginHoldFastForward(rate: Double = 2.0) {
-        guard !isWatchPartyPlayback else { return }
+        guard !isWatchPartyPlayback, !remoteGroupActive else { return }
         guard !isHoldFastForwarding, isPlaying else { return }
         stillWatchingGuard.recordViewerAction()
         isHoldFastForwarding = true
@@ -8122,7 +8141,7 @@ class PlayerViewModel {
         // Nothing can play until the reconnect hands over a new transport.
         guard !isReconnecting else { return }
         if watchPartyAdapter?.request(isPlaying ? .pause : .play) == true { return }
-        let playing = playingForToggle
+        let playing = pendingGroupPlayIntent?() ?? playingForToggle
         if sendGroupTransport?(playing ? "pause" : "play", nil) == true { return }
         noteViewerTransportCommand(play: !playing)
         if holdPlayIntentForFreshLoad(!playing) {
@@ -8723,6 +8742,7 @@ class PlayerViewModel {
         }
         let clampedTarget = duration > 0 ? min(max(0, target), duration) : max(0, target)
         if !roomCommand, sendGroupTransport?("seek", clampedTarget) == true {
+            if requestedPaused == false { _ = sendGroupTransport?("play", nil) }
             isScrubbing = false
             scrubPreviewProvider.endInteraction()
             return true

@@ -1134,19 +1134,18 @@ final class TVControlReceiver {
             }
         }
 
-        guard controller.commandBudget.allow() else {
-            if receiptId != nil { reply("rate_limited", remember: false) } else { noteRateLimited(controller) }
-            return
-        }
-        let currentSession = playerViewModel?.currentRemoteSessionId
-        controller.receipts.resetIfChanged(session: currentSession)
-        guard command.targets(session: currentSession) else {
-            reply("command_failed", message: "Playback changed.", remember: false) // i18n-ignore: v2 LAN reply
-            return
-        }
-        if let receiptId, let prior = controller.receipts[receiptId] {
+        switch controller.receipts.admit(command, receiptId: receiptId, session: playerViewModel?.currentRemoteSessionId,
+                                         budget: &controller.commandBudget) {
+        case .replay(let prior):
             controller.session.enqueue(.commandReceipt(prior))
             return
+        case .rateLimited:
+            if receiptId != nil { reply("rate_limited", remember: false) } else { noteRateLimited(controller) }
+            return
+        case .playbackChanged:
+            reply("command_failed", message: "Playback changed.", remember: false) // i18n-ignore: v2 LAN reply
+            return
+        case .perform: break
         }
         if command.name == .contextAction && !controller.supports(SiloControlFeature.contextActions) {
             reply("command_failed", message: "Update the remote.") // i18n-ignore: v2 LAN reply

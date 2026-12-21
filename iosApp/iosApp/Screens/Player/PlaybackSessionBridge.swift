@@ -652,6 +652,66 @@ actor PlaybackSessionBridge {
         }
     }
 
+    // A cancelled start can finish after the player's normal stop. Keep
+    // restoration blocked until that exact allocation has been reclaimed.
+    private struct RemoteAllocation {
+        var sessionId: String?
+        let release = AsyncStream<Bool>.makeStream()
+    }
+    private var remoteAllocation: RemoteAllocation?
+
+    func waitForRemoteRelease() async -> Bool {
+        guard let remoteAllocation else { return true }
+        for await confirmed in remoteAllocation.release.stream { return confirmed }
+        return false
+    }
+
+    private func finishRemoteAllocation(confirmed: Bool) {
+        remoteAllocation?.release.continuation.yield(confirmed)
+        remoteAllocation?.release.continuation.finish()
+        if confirmed { remoteAllocation = nil }
+    }
+
+    private func resolveRemoteStart(_ response: PlaybackV3DecisionResponse) {
+        if let session = Self.allocatedSessionId(in: response) {
+            remoteAllocation?.sessionId = session
+        } else {
+            finishRemoteAllocation(confirmed: true)
+        }
+    }
+
+    private func resolveRemoteStartError(_ error: Error) {
+        // A server refusal allocates nothing. A lost response is ambiguous.
+        if case APIv2Error.problem(let problem) = error, (400..<500).contains(problem.status) {
+            finishRemoteAllocation(confirmed: true)
+        } else {
+            finishRemoteAllocation(confirmed: false)
+        }
+    }
+
+    private func resolveRemoteStop(_ session: String, confirmed: Bool) {
+        if remoteAllocation?.sessionId == session { finishRemoteAllocation(confirmed: confirmed) }
+    }
+
+    func allocateStart(_ request: PlaybackV3StartRequest, authority: PlaybackV2SessionAuthority,
+                       remote: Bool, api: APIv2Client = SiloAPI.shared.apiV2Client) async throws -> PlaybackV3DecisionResponse {
+        try Task.checkCancellation()
+        if remote { remoteAllocation = RemoteAllocation() }
+        return try await PlaybackCancellationShield.run { [self] in
+            do {
+                let response = try await authority.start(request, api: api)
+                if remote { await resolveRemoteStart(response) }
+                return response
+            } catch {
+                if remote { await resolveRemoteStartError(error) }
+                throw error
+            }
+        } reclaim: { [self] abandoned in
+            guard let orphaned = Self.allocatedSessionId(in: abandoned) else { return }
+            await retireAbandonedSession(orphaned, reason: "cancelled_start", authority: authority, api: api)
+        }
+    }
+
     /// Retires a server session this client allocated but will never execute.
     ///
     /// Recovery is impossible here — the server reclaims idle sessions on its
@@ -660,18 +720,22 @@ actor PlaybackSessionBridge {
     private func retireAbandonedSession(
         _ abandonedSessionId: String,
         reason: String,
-        authority explicitAuthority: PlaybackV2SessionAuthority? = nil
+        authority explicitAuthority: PlaybackV2SessionAuthority? = nil,
+        api: APIv2Client = SiloAPI.shared.apiV2Client
     ) async {
         progressSequence.forget(abandonedSessionId)
         guard let authority = explicitAuthority ?? authority else {
+            resolveRemoteStop(abandonedSessionId, confirmed: false)
             logger.error(
                 "abandoned-session stop skipped for \(abandonedSessionId, privacy: .public) (\(reason, privacy: .public)): no playback authority; server-side session may linger until idle timeout"
             )
             return
         }
         do {
-            try await authority.stop(abandonedSessionId, finalSample: nil)
+            try await authority.stop(abandonedSessionId, finalSample: nil, api: api)
+            resolveRemoteStop(abandonedSessionId, confirmed: true)
         } catch {
+            resolveRemoteStop(abandonedSessionId, confirmed: false)
             logger.error(
                 "abandoned-session stop failed for \(abandonedSessionId, privacy: .public) (\(reason, privacy: .public)); server-side session may linger until idle timeout: \(MediaLogRedactor.sanitize(error), privacy: .public)"
             )
@@ -1217,6 +1281,14 @@ actor PlaybackSessionBridge {
             fixedSource: fixedSource,
             remoteStart: remoteStart
         )
+        // The shield can hand the response to this task just before teardown
+        // cancels it. The player's normal stop may already have seen no session.
+        if remoteStart != nil, Task.isCancelled {
+            await Task {
+                await retireAbandonedSession(staged.sessionId, reason: "cancelled_start", authority: staged.authority)
+            }.value
+            throw CancellationError()
+        }
         return adoptProtocolV3Start(staged, watchDetail: watchDetail)
     }
 
@@ -1326,12 +1398,7 @@ actor PlaybackSessionBridge {
             // allocated if the caller has already walked away.
             // The transport retry runs inside the shield so the reclaim path
             // below sees the final outcome, not the ambiguous one.
-            let response = try await PlaybackCancellationShield.run {
-                try await authority.start(request)
-            } reclaim: { [self] abandoned in
-                guard let orphaned = Self.allocatedSessionId(in: abandoned) else { return }
-                await retireAbandonedSession(orphaned, reason: "cancelled_start", authority: authority)
-            }
+            let response = try await allocateStart(request, authority: authority, remote: remoteStart != nil)
             return (capability, playbackAttemptId, authority, response)
         }
         // Optional opt-in: on a server that never advertises it the token is
@@ -2407,7 +2474,9 @@ actor PlaybackSessionBridge {
             guard let stoppingAuthority else { throw HTTPError.requestIdentityChanged }
             try await stoppingAuthority.stop(sid, finalSample: finalSample)
             lastConfirmedStop = sid
+            resolveRemoteStop(sid, confirmed: true)
         } catch {
+            resolveRemoteStop(sid, confirmed: false)
             // Best-effort delete; the server times out idle sessions on its
             // own, but a missed delete extends the grace period. Log so
             // accumulated failures are observable rather than silent.

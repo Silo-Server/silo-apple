@@ -29,6 +29,7 @@ final class SiloRemoteDevices {
     @ObservationIgnored private var poll: Task<SiloRemoteSnapshot, Error>?
     @ObservationIgnored private var handlers: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var receipts: [SiloRemoteResponse] = []
+    @ObservationIgnored private var withheldFailure: String?
     @ObservationIgnored private var accepted: String?
     @ObservationIgnored private var yielded: String?
     @ObservationIgnored private var applyingTransport = false
@@ -125,7 +126,7 @@ final class SiloRemoteDevices {
         timeout?.cancel()
         inviteTimeout?.cancel()
         correction?.cancel()
-        player?.followRemoteGroup(position: nil)
+        player?.setRemoteGroupActive(false)
         clock = WatchPartyClock()
         for task in handlers.values { task.cancel() }
         handlers.removeAll()
@@ -135,6 +136,7 @@ final class SiloRemoteDevices {
         queuedTransport.removeAll()
         joining = nil
         presentation = nil
+        withheldFailure = nil
         accepted = nil
         yielded = nil
         failure = nil
@@ -162,11 +164,24 @@ final class SiloRemoteDevices {
     }
 
     func attach(_ model: PlayerViewModel, start: SiloRemoteStart?) {
-        if player !== model { queuedTransport.removeAll() }
+        if player !== model {
+            player?.setRemoteGroupActive(false)
+            queuedTransport.removeAll()
+        }
         player = model
         playerOwner = client.tokenStore.ownerSnapshot
         mountedStart = start
+        model.setRemoteGroupActive(transportSource?.groupId != nil)
         model.notifyRemoteSeek = { [weak self] in self?.poll?.cancel() }
+        model.pendingGroupPlayIntent = { [weak self, weak model] in
+            guard let self, let model, self.player === model, !self.applyingTransport,
+                  let device = self.transportSource, let group = device.groupId else { return nil }
+            let queued = self.queuedTransport.last { $0.group == group && $0.request.action != "seek" }
+            guard let request = queued?.request ?? self.pending,
+                  request.sourceId == device.id, request.sessionId == device.sessionId,
+                  request.action == "play" || request.action == "pause" else { return nil }
+            return request.action == "play"
+        }
         model.sendGroupTransport = { [weak self, weak model] action, position in
             guard let self, let model, self.player === model, !self.applyingTransport,
                   let device = self.transportSource, let group = device.groupId else { return false }
@@ -188,6 +203,8 @@ final class SiloRemoteDevices {
         player = nil
         playerOwner = nil
         mountedStart = nil
+        model.setRemoteGroupActive(false)
+        model.pendingGroupPlayIntent = nil
         model.notifyRemoteSeek = nil
         model.sendGroupTransport = nil
         if let joining { failLaunch(joining, closing: model) }
@@ -196,6 +213,7 @@ final class SiloRemoteDevices {
 
     func playerChanged(_ model: PlayerViewModel) {
         guard player === model else { return }
+        model.setRemoteGroupActive(transportSource?.groupId != nil)
         drainTransport()
         poll?.cancel()
         guard let joining, mountedStart?.attemptId == joining.playbackAttemptId else { return }
@@ -270,7 +288,7 @@ final class SiloRemoteDevices {
         if let invite, !result.commands.contains(where: { $0.id == invite.id }) { self.invite = nil }
         if let joining, !result.commands.contains(where: { $0.id == joining.id }) { cancelLaunch(joining) }
         for command in result.commands where handlers[command.id] == nil &&
-            invite?.id != command.id && joining?.id != command.id {
+            invite?.id != command.id && joining?.id != command.id && withheldFailure != command.id {
             if let receipt = receipts.first(where: { $0.commandId == command.id }) {
                 deliver(receipt)
             } else {
@@ -286,6 +304,7 @@ final class SiloRemoteDevices {
 
     private func updateFollower(_ result: SiloRemoteSnapshot) {
         correction?.cancel()
+        player?.setRemoteGroupActive(transportSource?.groupId != nil)
         guard let device = result.local, let group = device.groupId, device.leader != true,
               let leader = result.devices.first(where: { $0.leader == true && $0.groupId == group }),
               leader.fileId == device.fileId, leader.contentId == device.contentId,
@@ -460,8 +479,16 @@ final class SiloRemoteDevices {
         presentation = nil
         let epoch = generation
         handlers[command.id] = Task {
-            await model?.waitForCleanupCompletion()
+            let released = await model?.waitForRemoteRelease() ?? true
             guard !Task.isCancelled, generation == epoch else { return }
+            handlers[command.id] = nil
+            guard snapshot?.commands.contains(where: { $0.id == command.id }) == true else { return }
+            // A repeated command must not authorize restoration after an
+            // uncertain stop. The server expires an unanswered start.
+            guard released else {
+                withheldFailure = command.id
+                return
+            }
             deliver(.init(commandId: command.id, result: "failed"))
         }
     }

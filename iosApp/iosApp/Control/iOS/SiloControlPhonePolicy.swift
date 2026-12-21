@@ -552,9 +552,16 @@ struct SiloControlResumeTokens {
 /// Receipt ids belong to one connection. A late refusal can undo only the
 /// matching request, and a consumed pill stays gone through queued TV ticks.
 struct SiloControlCommandTracker {
-    private var latest: [SiloControlCommand.Name: String] = [:]
+    struct Pending {
+        let id: String
+        let name: SiloControlCommand.Name
+        let action: String?
+        let launchId: UUID?
+    }
+
+    private var pending: [Pending] = []
     private var consumed = Set<String>()
-    private var lastAction: String?
+    private var offered: [SiloControlContextAction]?
     private var revision: Int64?
 
     mutating func accept(revision incoming: Int64?) -> Bool {
@@ -565,42 +572,47 @@ struct SiloControlCommandTracker {
     }
 
     mutating func consume(action: String) -> Bool {
-        guard consumed.insert(action).inserted else { return false }
-        lastAction = action
-        return true
+        consumed.insert(action).inserted
     }
 
-    mutating func releaseLastAction() {
-        if let lastAction { consumed.remove(lastAction) }
-        lastAction = nil
+    var availableActions: [SiloControlContextAction]? {
+        offered?.filter { !consumed.contains($0.id) }
     }
 
     mutating func reconcile(_ actions: [SiloControlContextAction]?) -> [SiloControlContextAction]? {
+        offered = actions
         consumed.formIntersection(actions?.map(\.id) ?? [])
-        return actions?.filter { !consumed.contains($0.id) }
+        pending.removeAll { item in
+            guard let action = item.action, item.launchId == nil else { return false }
+            return !consumed.contains(action)
+        }
+        return availableActions
     }
 
     mutating func resetPlayback() {
-        latest.removeAll()
+        pending.removeAll()
         consumed.removeAll()
-        lastAction = nil
+        offered = nil
     }
 
-    mutating func tag(_ command: inout SiloControlCommand, session: String?) {
+    mutating func tag(_ command: inout SiloControlCommand, session: String?, launchId: UUID? = nil) {
         let id = UUID().uuidString
         command.commandId = id
         command.sessionId = session
-        if command.name == .play || command.name == .pause {
-            latest[.play] = nil
-            latest[.pause] = nil
+        let name = command.name
+        let action = name == .contextAction ? command.value : nil
+        pending.removeAll { prior in
+            if name == .play || name == .pause { return prior.name == .play || prior.name == .pause }
+            return prior.name == name && prior.action == action
         }
-        latest[command.name] = id
+        pending.append(Pending(id: id, name: name, action: action, launchId: launchId))
     }
 
-    mutating func take(_ id: String) -> SiloControlCommand.Name? {
-        guard let name = latest.first(where: { $0.value == id })?.key else { return nil }
-        latest[name] = nil
-        return name
+    mutating func take(_ id: String, accepted: Bool = true) -> Pending? {
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return nil }
+        let command = pending.remove(at: index)
+        if !accepted, let action = command.action { consumed.remove(action) }
+        return command
     }
 }
 #endif

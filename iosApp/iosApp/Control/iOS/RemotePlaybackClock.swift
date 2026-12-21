@@ -9,6 +9,7 @@ import Observation
 @Observable
 final class RemotePlaybackClock {
     private(set) var state: SiloControlPlaybackState?
+    private var snapshotDate = Date(timeIntervalSince1970: 0)
     private var anchorTime: Double = 0
     private var anchorDate = Date(timeIntervalSince1970: 0)
 
@@ -47,8 +48,9 @@ final class RemotePlaybackClock {
         default:
             return
         }
-        if optimisticTime == nil {
-            anchorTime = state?.currentTime ?? 0
+        if optimisticTime == nil, let state {
+            let elapsed = state.isPlaying ? max(0, now.timeIntervalSince(snapshotDate)) : 0
+            anchorTime = state.currentTime + elapsed * state.playbackSpeed
             anchorDate = now
         }
     }
@@ -59,6 +61,7 @@ final class RemotePlaybackClock {
         }
         let priorDisplay = displayTime(asOf: now)
         state = next
+        snapshotDate = now
 
         if let optimisticTime,
            now.timeIntervalSince(optimisticTimeDate) < Self.optimisticSeekWindow,

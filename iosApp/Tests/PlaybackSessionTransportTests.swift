@@ -316,6 +316,32 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    func testCancelledRemoteStartHoldsRestorationUntilItsAllocatedSessionStops() async throws {
+        for confirmed in [true, false] {
+            let h = try await makeHarness()
+            let authority = PlaybackV2SessionAuthority(owner: h.auth, installationID: installation)
+            let bridge = PlaybackSessionBridge()
+            let request = startRequest()
+            let start = "/api/v2/playback/start"
+            h.stub.hold(path: start)
+            h.stub.reply(path: start, 201, try fixture("playback_start_opaque_ids"))
+            if confirmed {
+                h.stub.reply(200, #"{"outcome":"replayed","stop_id":"55555555-5555-4555-8555-555555555555"}"#)
+            } else {
+                h.stub.reply(503, #"{"status":503,"title":"Unavailable"}"#)
+            }
+            let task = Task { try await bridge.allocateStart(request, authority: authority, remote: true, api: h.api) }
+            await h.stub.waitUntilHeld()
+            task.cancel()
+            _ = await task.result
+            let release = Task { await bridge.waitForRemoteRelease() }
+            h.stub.release()
+            let restored = await release.value
+            XCTAssertEqual(restored, confirmed)
+            XCTAssertEqual(h.stub.methods, ["POST", "DELETE"])
+        }
+    }
+
     func testRemoteMutationRetriesIdenticalBodyAndFencesChangedProfile() async throws {
         let h = try await makeHarness()
         let current = await h.tokens.profileSelectionGeneration(matchingIdentityOf: h.auth)
@@ -348,6 +374,77 @@ final class PlaybackSessionTransportTests: XCTestCase {
     }
 
     #if os(iOS) || os(tvOS)
+    @MainActor func testGroupKeepsTheLastPlayIntentAndRestoresTheViewersSpeed() async throws {
+        let h = try await makeHarness()
+        let devices = SiloRemoteDevices(client: h.api)
+        let suite = "RemoteSpeed.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let settings = PlayerSettings(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)), scopeIdentifier: { nil })
+        settings.setPlaybackSpeed(1.5)
+        let model = PlayerViewModel(settings: settings)
+        defer { model.cleanup() }
+        let version = try HTTPClient.makeJSONDecoder().decode(FileVersion.self, from: Data(#"{"file_id":42}"#.utf8))
+        model.bindMarkerReconciliationForTesting(
+            sessionId: session, detail: WatchDetail(
+                contentId: "title", type: "movie", title: "Movie", year: nil, overview: nil,
+                versions: [version], subtitles: nil, intro: nil, credits: nil, userData: nil,
+                seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
+                effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+                effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
+            ), version: version
+        )
+        model.isPlaying = true
+        devices.attach(model, start: nil)
+        let sync = "/api/v2/playback/remote/sync"
+        let roster = """
+        {"self_id":"a","revision":1,"server_ms":100,"devices":[{"id":"a","name":"TV","platform":"tvos",
+         "session_id":"\(session)","group_id":"g","leader":true}],"groups":[],"operations":[],"commands":[]}
+        """
+        h.stub.reply(path: "/api/v2/playback/capabilities", 200, """
+        {"revision":"1","state":"available","allowed":true,"protocol_versions":[3],
+         "features":["remote_devices_v1","playback_move_v1","playback_group_v1"]}
+        """)
+        h.stub.reply(path: sync, 200, roster)
+        h.stub.reply(path: "/api/v2/playback/remote/operations", 200, roster)
+        let run = Task { await devices.run(router: AppRouter(), audio: AudioPlaybackStore(), prepare: {}) }
+        defer { run.cancel() }
+        try await waitUntil("group attached") { await MainActor.run { devices.snapshot != nil } }
+        XCTAssertEqual(model.effectivePlaybackSpeed, 1)
+        model.beginHoldFastForward()
+        XCTAssertFalse(model.isHoldFastForwarding)
+        model.endHoldFastForward()
+        model.setPlaybackSpeed(1.75)
+        XCTAssertEqual(settings.playbackSpeed, 1.5)
+
+        model.togglePlayPause()
+        let pause = try XCTUnwrap(devices.pending)
+        XCTAssertEqual(pause.action, "pause")
+        model.togglePlayPause()
+        XCTAssertTrue(model.isPlaying)
+        h.stub.reply(path: sync, 200, roster.replacingOccurrences(of: "\"revision\":1", with: "\"revision\":2")
+            .replacingOccurrences(of: "\"operations\":[]", with: """
+            "operations":[{"id":"\(pause.id)","action":"pause","status":"completed"}]
+            """))
+        try await waitUntil("second tap sent") { await MainActor.run { devices.pending?.id != pause.id } }
+        XCTAssertEqual(devices.pending?.action, "play")
+        run.cancel()
+        await run.value
+        XCTAssertEqual(model.effectivePlaybackSpeed, 1.5)
+    }
+
+    @MainActor func testGroupedScrubResumesOnlyWhenRequested() {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        var sent: [String] = []
+        model.sendGroupTransport = { action, _ in sent.append(action); return true }
+        for resume in [false, true] {
+            model.isScrubbing = true
+            model.scrubPreviewTime = 42
+            model.endScrub(resumePlayback: resume)
+        }
+        XCTAssertEqual(sent, ["seek", "seek", "play"])
+    }
+
     @MainActor func testRemoteOfferRequiresConsentAndNeverConfirmsBeforeFirstFrame() async throws {
         try await exerciseRemoteOffer(backgroundBeforeConsent: false)
     }

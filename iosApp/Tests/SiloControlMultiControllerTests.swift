@@ -543,6 +543,21 @@ extension SiloControlMultiControllerTests {
         XCTAssertNil(receipts["63"])
     }
 
+    func testDuplicateReplaysAtAnEmptyCommandBudgetOnlyForTheSameSession() {
+        var receipts = SiloControlReceiptLog()
+        var budget = Policy.CommandBudget()
+        let now = Date()
+        var pause = SiloControlCommand.pause
+        pause.sessionId = "first"
+        receipts.resetIfChanged(session: "first")
+        let receipt = SiloControlCommandReceipt(commandId: "known", accepted: true)
+        receipts.record(receipt)
+        for _ in 0..<Int(Policy.CommandBudget.burst) { _ = budget.allow(at: now) }
+        XCTAssertEqual(receipts.admit(pause, receiptId: "known", session: "first", budget: &budget, at: now), .replay(receipt))
+        XCTAssertEqual(receipts.admit(pause, receiptId: "new", session: "first", budget: &budget, at: now), .rateLimited)
+        XCTAssertNotEqual(receipts.admit(pause, receiptId: "known", session: "next", budget: &budget, at: now), .replay(receipt))
+    }
+
     func testTaggedCommandAndReceiptKeepLANWireSpelling() throws {
         let command = Data(#"{"v":2,"type":"control","control":{"name":"context_action","commandId":"tap","sessionId":"old","value":"offer"}}"#.utf8)
         guard case let .control(payload) = try JSONDecoder().decode(SiloControlMessage.self, from: command) else {

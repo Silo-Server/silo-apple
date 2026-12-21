@@ -73,7 +73,6 @@ final class SiloControlClient {
     private var volumeReconciler = RemoteVolumeReconciler()
     private var commands = SiloControlCommandTracker()
     private var errorUntil: ContinuousClock.Instant?
-    private var nextActionLaunchId: UUID?
     private var confirmedVolume: (level: Double, muted: Bool)?
 
     private let nowPlaying = NowPlayingController()
@@ -962,15 +961,18 @@ final class SiloControlClient {
 
     func send(_ command: SiloControlCommand) {
         var command = command
+        var launchId: UUID?
         if command.name == .contextAction {
             guard handshake.tvSupports(SiloControlFeature.contextActions), let id = command.value,
                   let action = state?.contextActions?.first(where: { $0.id == id }),
                   commands.consume(action: id) else { return }
             state?.contextActions?.removeAll { $0.id == id }
-            if action.name == "play_next" { prepareNextEpisode() }
+            if action.name == "play_next" { launchId = prepareNextEpisode() }
+        } else if command.name == .playNext {
+            launchId = prepareNextEpisode()
         }
         if handshake.tvSupports(SiloControlFeature.commandReceipt) {
-            commands.tag(&command, session: state?.sessionId)
+            commands.tag(&command, session: state?.sessionId, launchId: launchId)
         }
         if command.name == .stop {
             let preparing = pendingLaunch.map { $0.phase != .starting } == true
@@ -1006,13 +1008,12 @@ final class SiloControlClient {
     }
 
     func playNext() {
-        prepareNextEpisode()
         send(.playNext)
     }
 
-    private func prepareNextEpisode() {
+    private func prepareNextEpisode() -> UUID? {
         if hasActiveSession {
-            nextActionLaunchId = beginPendingLaunch(
+            let id = beginPendingLaunch(
                 contentId: nil,
                 title: state?.nextEpisodeTitle,
                 isSwitching: true,
@@ -1022,7 +1023,9 @@ final class SiloControlClient {
             if let currentPending = pendingLaunch {
                 armPendingLaunchTimeout(for: currentPending)
             }
+            return id
         }
+        return nil
     }
 
     /// Shows the requested level immediately and holds it until the TV reports
@@ -1239,18 +1242,18 @@ final class SiloControlClient {
             handshake.receive(message)
         case .commandReceipt(let receipt):
             guard handshake.tvSupports(SiloControlFeature.commandReceipt),
-                  let name = commands.take(receipt.commandId) else { return }
-            guard !receipt.accepted else { return }
+                  let command = commands.take(receipt.commandId, accepted: receipt.accepted),
+                  !receipt.accepted else { return }
+            let name = command.name
             clock.reject(name)
             if name == .setVolume, let confirmedVolume {
                 volumeReconciler.clear()
                 state?.volume = confirmedVolume.level
             } else if name == .setMuted, let confirmedVolume {
                 state?.isMuted = confirmedVolume.muted
-            } else if name == .playNext || name == .contextAction {
-                if let nextActionLaunchId { clearPendingLaunch(matching: nextActionLaunchId) }
-                if name == .contextAction { commands.releaseLastAction() }
             }
+            if let id = command.launchId { clearPendingLaunch(matching: id) }
+            if command.action != nil { state?.contextActions = commands.availableActions }
             errorMessage = AppLanguage.string(.commonTryAgain)
             errorUntil = .now + .seconds(3)
         case .state(var inbound):
@@ -1463,7 +1466,6 @@ final class SiloControlClient {
         isHandshakeComplete = false
         commands = SiloControlCommandTracker()
         errorUntil = nil
-        nextActionLaunchId = nil
         confirmedVolume = nil
         volumeReconciler.clear()
         clock.reset()
