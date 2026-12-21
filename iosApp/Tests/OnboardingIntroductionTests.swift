@@ -46,11 +46,11 @@ final class OnboardingIntroductionTests: XCTestCase {
         """)
     }
 
-    private func api(failingSettings: Bool = false) async throws -> StubV2API {
+    private func api(failingSettings: Bool = false, failingKey: String? = nil) async throws -> StubV2API {
         let tokens = try await OnboardingServerStub.tokenStore(testCase: self)
         let http = HTTPClient(session: server.makeSession(), tokenStore: tokens)
         return StubV2API(client: APIv2Client(http: http, tokenStore: tokens, isUpdateRequired: { false }),
-                         server: server, failSettings: failingSettings)
+                         server: server, failSettings: failingSettings, failingKey: failingKey)
     }
 
     // MARK: Introduction
@@ -256,6 +256,38 @@ final class OnboardingIntroductionTests: XCTestCase {
             "setting:playback.intro_skip_mode=always",
             "setting:playback.auto_skip_recap=bool:true",
         ])
+        XCTAssertTrue(server.events.contains("adopt-subtitles:fr"))
+    }
+
+    /// A write that fails after another went through: what saved still
+    /// takes effect, and the step stays to try again.
+    func testAPartialSaveStillTakesEffect() async throws {
+        let model = OnboardingIntroductionModel(api: try await api(failingKey: Keys.subtitleKey), marksShown: true, tasks: true,
+                                                tapGuard: .zero, activeProfileId: { "profile-1" })
+        await model.load()
+        model.setValue("ja", for: Keys.audioLanguageKey)
+        model.setValue("always", for: Keys.subtitleKey)
+        await model.next()
+        XCTAssertEqual(model.currentStep, .playback)
+        XCTAssertNotNil(model.saveError)
+        XCTAssertEqual(Array(server.events.suffix(2)), ["setting:playback.audio_language=ja", "refresh"])
+        XCTAssertFalse(server.events.contains("task:playback_preferences:answered"))
+    }
+
+    /// Subtitle language back to None is null; a change made while subtitles
+    /// are off is still written, as on the web; a switch turned off and on
+    /// again writes nothing.
+    func testNoneHiddenChangesAndARoundTripSwitch() async throws {
+        sheet(subtitles: "off", recapSkip: "true", actions: "[]")
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
+        await model.load()
+        XCTAssertFalse(model.showsSubtitleLanguage)
+        model.setValue("", for: Keys.subtitleLanguageKey)
+        model.setOn(false, for: Keys.recapSkipKey)
+        model.setOn(true, for: Keys.recapSkipKey)
+        _ = await model.startWatching()
+        XCTAssertEqual(server.events.filter { $0.hasPrefix("setting:") }, ["setting:playback.subtitle_language=null"])
+        XCTAssertTrue(server.events.contains("adopt-subtitles:none"))
     }
 
     /// A switch shows any value but its second option as off, and turned
@@ -569,11 +601,14 @@ private struct StubV2API: OnboardingV2API {
     let client: APIv2Client
     let server: OnboardingServerStub
     let settingsFail: Flag
+    /// Only this key's write fails.
+    let failingKey: String?
 
-    init(client: APIv2Client, server: OnboardingServerStub, failSettings: Bool) {
+    init(client: APIv2Client, server: OnboardingServerStub, failSettings: Bool, failingKey: String? = nil) {
         self.client = client
         self.server = server
         self.settingsFail = Flag(failSettings)
+        self.failingKey = failingKey
     }
 
     func onboardingCapabilities() async throws -> OnboardingCapabilities { try await client.onboardingCapabilities() }
@@ -588,7 +623,7 @@ private struct StubV2API: OnboardingV2API {
         try await client.onboardingWriteTask(id: id, state: state, surface: surface)
     }
     func writeProfileSetting(key: String, value: SettingJSONValue, profileId: String) async throws {
-        if settingsFail.value { throw URLError(.notConnectedToInternet) }
+        if settingsFail.value || key == failingKey { throw URLError(.notConnectedToInternet) }
         let shown: String
         switch value {
         case .null: shown = "null"
@@ -599,6 +634,7 @@ private struct StubV2API: OnboardingV2API {
         server.record("setting:\(key)=\(shown)")
     }
     func refreshPlayerSettings() async { server.record("refresh") }
+    func adoptSubtitleLanguage(_ code: String?) async { server.record("adopt-subtitles:\(code ?? "none")") }
 }
 
 /// Capabilities fail with a 503; everything else as the stub.
@@ -619,4 +655,5 @@ private struct FailingCapabilities: OnboardingV2API {
         try await base.writeProfileSetting(key: key, value: value, profileId: profileId)
     }
     func refreshPlayerSettings() async {}
+    func adoptSubtitleLanguage(_ code: String?) async {}
 }

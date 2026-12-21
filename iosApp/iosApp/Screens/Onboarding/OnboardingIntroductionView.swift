@@ -307,6 +307,8 @@ struct OnboardingIntroductionView: View {
         }
         .accessibilityLabel(Text(label))
         .accessibilityValue(Text(verbatim: current))
+        // A choice made while saving wouldn't be written.
+        .disabled(model.isSaving)
     }
 
     private func skipToggle(_ title: LocalizedStringResource, key: String) -> some View {
@@ -316,6 +318,7 @@ struct OnboardingIntroductionView: View {
         .tint(.siloSwitchOn)
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
+        .disabled(model.isSaving)
     }
 
     @ViewBuilder

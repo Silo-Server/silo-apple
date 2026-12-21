@@ -18,6 +18,10 @@ protocol OnboardingV2API: Sendable {
     /// Brings the player's cached settings up to date after the introduction
     /// saved, so the next title already plays the way the person chose.
     func refreshPlayerSettings() async
+    /// The subtitle language the introduction saved (nil for None), for the
+    /// screens that read it outside the player settings, such as a title's
+    /// subtitle menu.
+    func adoptSubtitleLanguage(_ code: String?) async
 }
 
 extension SiloAPI: OnboardingV2API {
@@ -55,6 +59,10 @@ extension SiloAPI: OnboardingV2API {
 
     nonisolated func refreshPlayerSettings() async {
         _ = await PlayerSettings.shared.refreshFromServer()
+    }
+
+    nonisolated func adoptSubtitleLanguage(_ code: String?) async {
+        await MainActor.run { ProfilePrefsStore.shared.setPreferredSubtitleLanguage(code) }
     }
 }
 
@@ -502,10 +510,18 @@ final class OnboardingIntroductionModel {
         } else {
             guard try await confirmStillOpen() else { return }
         }
-        for change in toSave {
-            try await writeSetting(key: change.key, value: change.value)
+        var saved: [(key: String, value: SettingJSONValue)] = []
+        do {
+            for change in toSave {
+                try await writeSetting(key: change.key, value: change.value)
+                saved.append(change)
+            }
+        } catch {
+            // What did save takes effect now, even though the step failed.
+            await adopt(saved)
+            throw error
         }
-        await api.refreshPlayerSettings()
+        await adopt(saved)
         try await writeTask(OnboardingTaskID.playbackPreferences, .answered)
     }
 
@@ -561,6 +577,20 @@ final class OnboardingIntroductionModel {
         }
         progressSaved = true
         return true
+    }
+
+    /// Brings the app's cached settings up to date with what was saved, so
+    /// the next title plays as chosen.
+    private func adopt(_ saved: [(key: String, value: SettingJSONValue)]) async {
+        guard !saved.isEmpty else { return }
+        if let subtitleLanguage = saved.first(where: { $0.key == Self.subtitleLanguageKey }) {
+            if case .string(let code) = subtitleLanguage.value {
+                await api.adoptSubtitleLanguage(code)
+            } else {
+                await api.adoptSubtitleLanguage(nil)
+            }
+        }
+        await api.refreshPlayerSettings()
     }
 
     private func writeTask(_ id: String, _ state: OnboardingTaskState) async throws {
