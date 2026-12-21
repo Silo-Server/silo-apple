@@ -139,6 +139,7 @@ final class SessionConfiguration {
         #if !os(tvOS)
         DownloadManager.shared.resetCapabilitySession()
         #endif
+        DirectConnections.shared.accountChanged()
     }
 
     /// The remote playback receiver never reads the household's layout hints.
@@ -363,6 +364,9 @@ final class SessionConfiguration {
             schedule(checkAccess) { await DownloadManager.shared.refreshCapability() }
             #endif
         }
+        // The server sends no event for one capability document; a change of
+        // the account's access is the one that can change this one.
+        if checkAccess { Task { await DirectConnections.shared.refresh(reason: "access_changed") } }
     }
 
     private func invalidateMetadata() {
@@ -439,6 +443,10 @@ final class SessionConfiguration {
         async let spoilers: Void = EpisodeSpoilerPreferences.shared.refresh()
         async let themeMusic: Void = ThemeMusicPreferences.shared.refresh()
         async let appLanguage: Void = AppLanguagePreferences.shared.refresh()
+        // The Direct connections capability is read at the moments the server
+        // contract names: after a profile is selected and on foregrounding.
+        // Nothing in this refresh waits on it.
+        Task { await DirectConnections.shared.refresh(reason: overlayPhase) }
         _ = await (overlay, ai, imageSize, requests, shuffle, ratingSources, subtitles, sectionItemLimit, profile,
                    customization, seek, titleArt, spoilers, themeMusic, appLanguage)
         #if os(iOS)

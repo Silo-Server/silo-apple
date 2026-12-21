@@ -1058,8 +1058,15 @@ final class AuthService: @unchecked Sendable {
     func signOut(expecting expected: Account? = nil) async -> SignOutResult {
         let refused = SignOutResult(outcome: .refused, localAccountId: nil)
         let serverID = serverRegistry.activeServerId
+        // Pin the login before the first suspension, even when a damaged
+        // URL prevents a full request capture.
+        let generation = tokenStore.ownerSnapshot.credentialGenerationID
+        let sameLogin: @Sendable () -> Bool = {
+            self.serverRegistry.activeServerId == serverID &&
+                self.tokenStore.ownerSnapshot.credentialGenerationID == generation
+        }
         let capturedAuth = await tokenStore.captureOrdinaryRequestAuth()
-        guard case .allowed(let account) = Self.signOutAuthorization(
+        guard sameLogin(), case .allowed(let account) = Self.signOutAuthorization(
             activeServerId: serverID, capturedAuth: capturedAuth
         ) else { return refused }
         if let expected {
@@ -1074,14 +1081,31 @@ final class AuthService: @unchecked Sendable {
         // sign-out keeps the server signed in, so its pushes are turned back
         // on.
         if let serverID { await unregisterPush(serverID) }
-        guard let lease = await httpClient.beginIdentityTransition() else {
+        // A new login can reuse the saved account ID during the push wait.
+        // Check the generation at detachment and again at withdrawal, before
+        // the HTTP transition closes dispatch.
+        let directAccountID = account?.localAccountId
+        if let serverID {
+            guard await DirectConnections.shared.signOut(
+                registryServerID: serverID, localAccountID: directAccountID,
+                expectedGeneration: generation, onlyIf: sameLogin
+            ) else {
+                await restorePush(serverID)
+                return refused
+            }
+        }
+        defer {
+            if let serverID {
+                DirectConnections.signOutEnded(registryServerID: serverID, localAccountID: directAccountID)
+            }
+        }
+        guard sameLogin(), let lease = await httpClient.beginIdentityTransition() else {
             if let serverID { await restorePush(serverID) }
             return refused
         }
-        await httpClient.cancelInFlightRequests()
-        guard !Task.isCancelled,
-              serverRegistry.activeServerId == serverID,
-              await tokenStore.refreshAccountIdentity() == account else {
+        // A replacement may have held the lease ahead of us.
+        if sameLogin() { await httpClient.cancelInFlightRequests() }
+        guard !Task.isCancelled, sameLogin(), await tokenStore.refreshAccountIdentity() == account else {
             await httpClient.endIdentityTransition(lease)
             if let serverID { await restorePush(serverID) }
             return refused
