@@ -114,6 +114,36 @@ final class SetupHandoffStoreTests: XCTestCase {
         XCTAssertNil(SetupHandoffStore.takeCode(for: "https://media.example.com",
                                                 now: now.addingTimeInterval(11 * 60), defaults: defaults))
     }
+
+    /// Peeking doesn't take the handoff; a stale one isn't fresh.
+    func testHasFreshPeeksWithoutTaking() {
+        let now = Date()
+        XCTAssertFalse(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
+        SetupHandoffStore.save(handoff(savedAt: now), defaults: defaults)
+        XCTAssertTrue(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
+        XCTAssertTrue(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
+        XCTAssertFalse(SetupHandoffStore.hasFresh(now: now.addingTimeInterval(8 * 24 * 3600), defaults: defaults))
+        XCTAssertNotNil(SetupHandoffStore.take(now: now, defaults: defaults))
+    }
+
+    /// A setup link opened in the installed app is kept as the Clip keeps
+    /// one: the server for setup, and its code for "Continue as …".
+    func testALinkOpenedInTheAppIsKeptLikeTheClipsHandoff() throws {
+        let code = String(repeating: "A", count: 43)
+        let link = try XCTUnwrap(SetupLink(URL(string: "https://silo.example/setup?server=https://media.example.com#code=\(code)")!))
+        SetupHandoffStore.save(link, defaults: defaults)
+        let taken = try XCTUnwrap(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults))
+        XCTAssertEqual(taken.server, "https://media.example.com")
+        XCTAssertEqual(taken.code, code)
+
+        // A later link without a code drops the earlier one's code.
+        SetupHandoffStore.save(link, defaults: defaults)
+        SetupHandoffStore.save(try XCTUnwrap(SetupLink(URL(string: "https://silo.example/setup?server=https://other.example.com")!)),
+                               defaults: defaults)
+        let second = try XCTUnwrap(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults))
+        XCTAssertEqual(second.server, "https://other.example.com")
+        XCTAssertNil(second.code)
+    }
 }
 
 @MainActor
@@ -242,5 +272,42 @@ final class ClipSetupModelTests: XCTestCase {
         await model.handle(URL(string: "https://connect.example.org/menu")!)
         XCTAssertEqual(model.phase, .invalid)
         XCTAssertNil(saved.handoff)
+    }
+}
+
+/// A fresh setup link wins (setup-signin-spec.md, 21 Dec), and only accounts
+/// Change Account can show count as somewhere to go back to.
+@MainActor
+final class SetupLinkRoutingTests: XCTestCase {
+    func testAFreshLinkOpensSetupOnceLaunchHasDecided() {
+        XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .authenticated))
+        XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsLogin))
+        XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsProfile))
+        // Still launching: wait. Setup already showing: it takes the link.
+        XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .loading))
+        XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsServerSetup))
+        XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: false, authState: .authenticated))
+    }
+
+    func testOnlySetupLinksAreTaken() {
+        XCTAssertFalse(SetupLinkRouting.shared.receive(URL(string: "https://silo.example/activate?code=12345678")!))
+        XCTAssertFalse(SetupLinkRouting.shared.receive(URL(string: "silo://play/abc")!))
+    }
+
+    /// After deleting and reinstalling the app, the Keychain still holds
+    /// accounts whose servers are gone. They can't be chosen in Change
+    /// Account, so they don't count.
+    func testAnAccountWhoseServerIsGoneDoesNotCount() {
+        func account(_ id: String, server: String, expired: Bool = false) -> SavedAccountSummary {
+            SavedAccountSummary(Account(localAccountId: id, serverId: server, origin: "https://example.com",
+                                        username: "Alex", accessToken: "test", refreshToken: nil, epoch: UUID(),
+                                        cachedProfiles: [], needsSignIn: expired))
+        }
+        let known: Set<String> = ["East"]
+        XCTAssertFalse(AccountDirectory.hasSignedInAccount([account("a", server: "Gone")]) { known.contains($0) })
+        XCTAssertFalse(AccountDirectory.hasSignedInAccount([account("a", server: "East", expired: true)]) { known.contains($0) })
+        XCTAssertTrue(AccountDirectory.hasSignedInAccount([account("a", server: "Gone"), account("b", server: "East")]) {
+            known.contains($0)
+        })
     }
 }

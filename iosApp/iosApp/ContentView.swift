@@ -375,6 +375,13 @@ struct ContentView: View {
             await maybeDebugAutoLogin()
         }
         #endif
+        #if os(iOS)
+        // A fresh setup link wins: once launch has decided where to start,
+        // or when a link arrives while the app runs, go to server setup for
+        // it, even with other accounts saved.
+        .onChange(of: router.authState, initial: true) { _, _ in openSetupForFreshLink() }
+        .onChange(of: SetupLinkRouting.shared.arrivals) { _, _ in openSetupForFreshLink() }
+        #endif
         .task(id: router.authState) {
             if router.authState != .authenticated {
                 if router.authState != .loading { configuration.leaveProfile() }
@@ -1386,6 +1393,14 @@ struct ContentView: View {
         await diagnosticsModel.handleForeground()
         await diagnosticsModel.createAndSendManualReport()
         print("[DebugDiagnostics] \(diagnosticsModel.notice?.text(in: Locale(identifier: "en")) ?? "No upload result.")")
+    }
+    #endif
+
+    #if os(iOS)
+    private func openSetupForFreshLink() {
+        guard SetupLinkRouting.opensServerSetup(hasFreshHandoff: SetupHandoffStore.hasFresh(),
+                                                authState: router.authState) else { return }
+        router.resetToServerSetup()
     }
     #endif
 

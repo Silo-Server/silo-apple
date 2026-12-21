@@ -52,6 +52,10 @@ struct ServerSetupView: View {
             if let prefill { viewModel.host = prefill }
             takeAppClipHandoff(hasPrefill: prefill != nil)
         }
+        #if os(iOS)
+        // A setup link opened while this screen already shows.
+        .onChange(of: SetupLinkRouting.shared.arrivals) { _, _ in takeAppClipHandoff(hasPrefill: false) }
+        #endif
         .onDisappear {
             discovery.stop()
             viewModel.cancelConnect()
@@ -251,15 +255,16 @@ struct ServerSetupView: View {
         .disabled(viewModel.isLoading)
     }
 
-    /// On first launch after the App Clip, connects to the server its setup
-    /// link named, so sign-in opens with that server filled in and, when the
-    /// link carried a code, offers "Continue as …". A server the
-    /// Clip couldn't reach is tried again here; if it still fails, its
-    /// address stays in the field with the error. Read once.
+    /// After the App Clip, or a setup link opened in the app, connects to
+    /// the server the link named, so sign-in opens with that server filled
+    /// in and, when the link carried a code, offers "Continue as …". The
+    /// link wins even when other accounts are saved; Back still returns to
+    /// Change Account. A server that couldn't be reached is tried again
+    /// here; if it still fails, its address stays in the field with the
+    /// error. Read once.
     private func takeAppClipHandoff(hasPrefill: Bool) {
         #if os(iOS)
-        guard !router.canReturnToPicker,
-              let handoff = SetupHandoffStore.takeForFirstLaunch(hasPrefill: hasPrefill) else { return }
+        guard let handoff = SetupHandoffStore.takeForFirstLaunch(hasPrefill: hasPrefill) else { return }
         use(.server(address: handoff.server, appCode: handoff.code))
         #endif
     }

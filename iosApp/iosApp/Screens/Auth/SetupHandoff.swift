@@ -96,6 +96,26 @@ enum SetupHandoffStore {
         return handoff
     }
 
+    /// Whether a handoff is waiting and still fresh, without taking it.
+    static func hasFresh(now: Date = Date(), defaults: UserDefaults? = shared) -> Bool {
+        guard let defaults, let data = defaults.data(forKey: handoffKey),
+              let handoff = try? JSONDecoder().decode(SetupHandoff.self, from: data) else { return false }
+        return now.timeIntervalSince(handoff.savedAt) < maxAge && handoff.savedAt <= now.addingTimeInterval(60)
+    }
+
+    /// A setup link opened in the installed app: kept the way the Clip keeps
+    /// one, so setup connects to it and offers "Continue as …". The server
+    /// isn't checked here; setup connects to it next.
+    static func save(_ link: SetupLink, now: Date = Date(), defaults: UserDefaults? = shared) {
+        save(SetupHandoff(server: link.server, serverID: nil, serverName: nil, savedAt: now, state: .pending),
+             defaults: defaults)
+        if let code = link.code {
+            saveCode(code, server: link.server, now: now, defaults: defaults)
+        } else {
+            deleteCode(defaults: defaults)
+        }
+    }
+
     /// The app's first launch: the server the Clip left, and its one-time
     /// code if one came and is still good, if setup should connect to it. A
     /// link the person opened in the app itself (`hasPrefill`) wins, and the
