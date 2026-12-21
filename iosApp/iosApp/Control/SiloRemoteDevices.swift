@@ -32,6 +32,7 @@ final class SiloRemoteDevices {
     @ObservationIgnored private var accepted: String?
     @ObservationIgnored private var yielded: String?
     @ObservationIgnored private var applyingTransport = false
+    @ObservationIgnored private var queuedTransport: [(request: SiloRemoteOperation, group: String)] = []
     @ObservationIgnored private var presentation: UUID?
     @ObservationIgnored private var mountedStart: SiloRemoteStart?
     @ObservationIgnored private var timeout: Task<Void, Never>?
@@ -130,6 +131,7 @@ final class SiloRemoteDevices {
         receipts.removeAll()
         invite = nil
         pending = nil
+        queuedTransport.removeAll()
         joining = nil
         presentation = nil
         accepted = nil
@@ -140,16 +142,40 @@ final class SiloRemoteDevices {
         preparePresentation = {}
     }
 
+    private var transportSource: SiloRemoteDevice? {
+        guard let api, playerOwner?.matches(api.owner) == true, playerOwner == client.tokenStore.ownerSnapshot,
+              let device = snapshot?.local, let session = device.sessionId,
+              session == player?.currentRemoteSessionId else { return nil }
+        return device
+    }
+
+    private func drainTransport() {
+        guard let next = queuedTransport.first else { return }
+        guard let api, let device = transportSource, device.id == next.request.sourceId,
+              device.sessionId == next.request.sessionId, device.groupId == next.group else {
+            queuedTransport.removeAll()
+            return
+        }
+        guard pending == nil else { return }
+        submit(queuedTransport.removeFirst().request, via: api)
+    }
+
     func attach(_ model: PlayerViewModel, start: SiloRemoteStart?) {
+        if player !== model { queuedTransport.removeAll() }
         player = model
         playerOwner = client.tokenStore.ownerSnapshot
         mountedStart = start
         model.notifyRemoteSeek = { [weak self] in self?.poll?.cancel() }
         model.sendGroupTransport = { [weak self, weak model] action, position in
             guard let self, let model, self.player === model, !self.applyingTransport,
-                  let device = self.snapshot?.local, device.groupId != nil,
-                  let session = device.sessionId, session == model.currentRemoteSessionId else { return false }
-            self.perform(action, from: device, position: position)
+                  let device = self.transportSource, let group = device.groupId else { return false }
+            // Keep the last absolute seek and the last play/pause in input order.
+            self.queuedTransport.removeAll { ($0.request.action == "seek") == (action == "seek") }
+            let request = SiloRemoteOperation(action: action, sourceId: device.id, sessionId: device.sessionId,
+                                              position: position)
+            if self.pending == nil { self.failure = nil }
+            self.queuedTransport.append((request, group))
+            self.drainTransport()
             return true
         }
         poll?.cancel()
@@ -157,6 +183,7 @@ final class SiloRemoteDevices {
 
     func detach(_ model: PlayerViewModel) {
         guard player === model else { return }
+        queuedTransport.removeAll()
         player = nil
         playerOwner = nil
         mountedStart = nil
@@ -168,6 +195,7 @@ final class SiloRemoteDevices {
 
     func playerChanged(_ model: PlayerViewModel) {
         guard player === model else { return }
+        drainTransport()
         poll?.cancel()
         guard let joining, mountedStart?.attemptId == joining.playbackAttemptId else { return }
         if model.error != nil {
@@ -182,8 +210,12 @@ final class SiloRemoteDevices {
         guard let api, pending == nil, targets?.isEmpty != true else { return }
         let request = SiloRemoteOperation(action: action, sourceId: device?.id, sessionId: device?.sessionId,
                                           targetIds: targets, position: position, name: name, groupId: groupId)
-        pending = request
         failure = nil
+        submit(request, via: api)
+    }
+
+    private func submit(_ request: SiloRemoteOperation, via api: SiloRemoteAPI) {
+        pending = request
         let epoch = generation
         Task {
             do {
@@ -195,6 +227,7 @@ final class SiloRemoteDevices {
             } catch {
                 guard epoch == generation, pending?.id == request.id else { return }
                 pending = nil
+                queuedTransport.removeAll()
                 failure = .remoteDevicesFailed
                 poll?.cancel()
             }
@@ -207,6 +240,7 @@ final class SiloRemoteDevices {
                 (result.revision == snapshot.revision && result.serverMs >= snapshot.serverMs) else { return }
             if snapshot.selfId != result.selfId {
                 pending = nil
+                queuedTransport.removeAll()
                 invite = nil
                 accepted = nil
                 yielded = nil
@@ -223,11 +257,14 @@ final class SiloRemoteDevices {
         let transit = clock.samples.isEmpty ? 0 : min(1, max(0, received.timeIntervalSince(server) + clock.offset))
         anchor = .now - .seconds(transit)
         snapshot = result
-        if let operation = result.operations.first(where: { $0.id == pending?.id }), operation.status != "pending" {
-            failure = operation.status == "failed"
-                ? (operation.reason?.contains("limit") == true ? .remoteDevicesLimit : .remoteDevicesFailed) : nil
+        if let operation = result.operations.first(where: { $0.id == pending?.id }),
+           operation.status == "completed" || operation.status == "failed" {
+            if operation.status == "failed" {
+                failure = operation.reason?.contains("limit") == true ? .remoteDevicesLimit : .remoteDevicesFailed
+            }
             pending = nil
         }
+        drainTransport()
         updateFollower(result)
         if let invite, !result.commands.contains(where: { $0.id == invite.id }) { self.invite = nil }
         if let joining, !result.commands.contains(where: { $0.id == joining.id }) { cancelLaunch(joining) }
