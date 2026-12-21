@@ -345,7 +345,7 @@ struct ContentView: View {
             .map { $0 ?? "-" }.joined(separator: "|")
     }
 
-    private struct ConfigurationKey: Equatable {
+    struct ConfigurationKey: Equatable {
         let signedIn: Bool
         let server: String?
         let profile: String?
@@ -360,20 +360,36 @@ struct ContentView: View {
     }
 
     #if os(iOS) || os(tvOS)
-    private struct RemoteActivity: Equatable {
+    struct RemoteActivity: Equatable {
         let profile: ConfigurationKey
-        let foreground: Bool
+        let enabled: Bool
+
+        init(profile: ConfigurationKey, phase: ScenePhase, showingSplash: Bool, pictureInPicture: Bool) {
+            self.profile = profile
+            // Keep the same polling task while AVKit takes over the playing session.
+            enabled = profile.signedIn && !profile.switching && !showingSplash && (phase == .active || pictureInPicture)
+        }
     }
 
     private var remoteActivity: RemoteActivity {
-        RemoteActivity(profile: configurationKey, foreground: scenePhase == .active && isAuthenticatedAppVisible)
+        #if os(iOS)
+        let engaged = pictureInPicture.isEngaged
+        #else
+        let engaged = false
+        #endif
+        return RemoteActivity(profile: configurationKey, phase: scenePhase,
+                              showingSplash: isShowingStartupSplash, pictureInPicture: engaged)
     }
 
     private var remoteEventContent: some View {
         let devices = SiloRemoteDevices.shared
+        let activity = remoteActivity
         return appEventContent
-            .task(id: remoteActivity) {
-                guard remoteActivity.foreground, !configuration.switchingAccounts else { return }
+            #if os(iOS)
+            .onChange(of: scenePhase, initial: true) { _, phase in devices.sceneIsActive = phase == .active }
+            #endif
+            .task(id: activity) {
+                guard activity.enabled, !Task.isCancelled else { return }
                 await devices.run(router: router, audio: audioStore) {
                     #if os(iOS)
                     siloControl.hideRemoteControl()

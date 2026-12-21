@@ -1,4 +1,5 @@
 #if os(iOS)
+import SwiftUI
 import XCTest
 @testable import Silo
 
@@ -8,6 +9,24 @@ import XCTest
 @MainActor
 final class PictureInPictureForegroundReturnTests: XCTestCase {
     private typealias Coordinator = PictureInPictureCoordinator
+
+    func testRemoteKeepsTheSameTaskUntilBackgroundPictureInPictureEnds() {
+        func activity(_ phase: ScenePhase, engaged: Bool, switching: Bool = false) -> ContentView.RemoteActivity {
+            let profile = ContentView.ConfigurationKey(signedIn: true, server: "server", profile: "one",
+                                                       generation: 1, switching: switching)
+            return ContentView.RemoteActivity(profile: profile, phase: phase, showingSplash: false,
+                                              pictureInPicture: engaged)
+        }
+
+        let playing = activity(.active, engaged: false)
+        XCTAssertTrue(playing.enabled)
+        XCTAssertEqual(activity(.active, engaged: true), playing)
+        XCTAssertEqual(activity(.inactive, engaged: true), playing)
+        XCTAssertEqual(activity(.background, engaged: true), playing)
+        XCTAssertFalse(activity(.background, engaged: false).enabled)
+        XCTAssertFalse(activity(.inactive, engaged: false).enabled)
+        XCTAssertFalse(activity(.background, engaged: true, switching: true).enabled)
+    }
 
     func testActivePictureInPictureStopsWhenTheOwningPlayerIsPresented() {
         XCTAssertEqual(

@@ -39,6 +39,7 @@ final class SiloRemoteDevices {
     @ObservationIgnored private var inviteTimeout: Task<Void, Never>?
     @ObservationIgnored private var preparePresentation: () -> Void = {}
     #if os(iOS)
+    @ObservationIgnored var sceneIsActive = false
     @ObservationIgnored private var covers = Set<UUID>()
     @ObservationIgnored private let coversChanged = SiloControlChangeSignal()
 
@@ -310,7 +311,11 @@ final class SiloRemoteDevices {
     private var idle: Bool { canReceive && joining == nil }
 
     private var canReceive: Bool {
-        router?.authState == .authenticated && router?.presentedPlayer == nil && player == nil &&
+        #if os(iOS)
+        // Picture in Picture may keep sync running after the scene can show invitations.
+        guard sceneIsActive else { return false }
+        #endif
+        return router?.authState == .authenticated && router?.presentedPlayer == nil && player == nil &&
             audio?.player.hasActiveSession != true && !WatchPartySession.shared.isEngaged &&
             client.tokenStore.temporaryOwnerSnapshot == nil
     }

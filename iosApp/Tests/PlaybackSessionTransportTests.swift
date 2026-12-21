@@ -349,10 +349,23 @@ final class PlaybackSessionTransportTests: XCTestCase {
 
     #if os(iOS) || os(tvOS)
     @MainActor func testRemoteOfferRequiresConsentAndNeverConfirmsBeforeFirstFrame() async throws {
+        try await exerciseRemoteOffer(backgroundBeforeConsent: false)
+    }
+
+    #if os(iOS)
+    @MainActor func testBackgroundPhoneCannotAcceptAnOutstandingInvitation() async throws {
+        try await exerciseRemoteOffer(backgroundBeforeConsent: true)
+    }
+    #endif
+
+    @MainActor private func exerciseRemoteOffer(backgroundBeforeConsent: Bool) async throws {
         let h = try await makeHarness()
         let router = AppRouter()
         router.authState = .authenticated
         let devices = SiloRemoteDevices(client: h.api)
+        #if os(iOS)
+        devices.sceneIsActive = true
+        #endif
         let caps = """
         {"revision":"1","state":"available","allowed":true,"protocol_versions":[3],
          "features":["remote_devices_v1","playback_move_v1","playback_group_v1"]}
@@ -376,7 +389,17 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("phone invitation visible") { await MainActor.run { devices.invite != nil } }
         XCTAssertNil(router.presentedPlayer)
         XCTAssertFalse(h.stub.requests.contains { $0.path == responses })
+        devices.sceneIsActive = !backgroundBeforeConsent
         devices.answer(try XCTUnwrap(devices.invite), accept: true)
+        if backgroundBeforeConsent {
+            try await waitUntil("phone replies to invitation") { h.stub.requests.contains { $0.path == responses } }
+            let first = h.stub.requests.first { $0.path == responses }
+            XCTAssertEqual(try body(first)["result"] as? String, "declined")
+            XCTAssertNil(router.presentedPlayer)
+            run.cancel()
+            await run.value
+            return
+        }
         #endif
         try await waitUntil("accepted start reaches player") { await MainActor.run { router.presentedPlayer != nil } }
         let presentation = try XCTUnwrap(router.presentedPlayer)
