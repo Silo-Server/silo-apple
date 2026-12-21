@@ -5149,6 +5149,9 @@ class PlayerViewModel {
         openingBudget: PlaybackOpeningBudget?
     ) async throws {
         try requireCurrentStreamLoad(expectedStreamLoadGeneration)
+        #if os(tvOS)
+        let commandCountBeforeProbe = viewerTransportCommandCount
+        #endif
         streamLocalRoute = nil
         abandonedLoadPlayIntent = nil
         let preferredSubtitles = subtitleOrderingLanguage.map { [$0] } ?? []
@@ -5392,9 +5395,18 @@ class PlayerViewModel {
         isLoadingSubtitles = false
         bufferingProgress = nil
         scrubPreviewProvider.endSession()
+        #if os(tvOS)
+        // Probing the original file can suspend before the new transport
+        // exists. A Play or Pause during that wait supersedes the initial
+        // intent. A Watch Party still waits for the room to release it.
+        let playOnLoad = !isWatchPartyPlayback && viewerTransportCommandCount != commandCountBeforeProbe
+            ? viewerTransportCommand.play : shouldPlayWhenReady
+        #else
+        let playOnLoad = shouldPlayWhenReady
+        #endif
         let loadEpoch = aetherPlaybackController.beginLoad(
             spec,
-            shouldPlayWhenReady: shouldPlayWhenReady
+            shouldPlayWhenReady: playOnLoad
         )
         mountedPlannedDynamicRange = (
             prepared.protocolV3?.plan.source.dynamicRange,
@@ -7994,18 +8006,27 @@ class PlayerViewModel {
         )
     }
 
+    private var playingForToggle: Bool {
+        // A replan can leave the outgoing engine paused under a recorded
+        // Play. Toggle the intent that the replacement will pick up.
+        if seekReplanTask != nil || protocolV3ReplanTask != nil { return viewerWantsToPlay }
+        #if os(tvOS)
+        // Before the first frame, isPlaying can still be false even though
+        // the pending load will play. One press should pause that start.
+        if !isWatchPartyPlayback, isAwaitingFirstFrame {
+            if activeAetherLoadEpoch != nil { return viewerWantsToPlay }
+            if freshLoadTask != nil { return freshLoadPlayIntent ?? true }
+        }
+        #endif
+        return isPlaying
+    }
+
     func togglePlayPause() {
         stillWatchingGuard.recordViewerAction()
         // Nothing can play until the reconnect hands over a new transport.
         guard !isReconnecting else { return }
         if watchPartyAdapter?.request(isPlaying ? .pause : .play) == true { return }
-        // While a replan replaces the transport, the outgoing engine's state
-        // can disagree with the viewer's: it sits paused under a recorded Play
-        // (a resuming scrub's reanchor), and `isPlaying` lags a Pause until the
-        // engine reports it. The press toggles the viewer's intent, so a Pause
-        // keeps the replacement paused instead of starting the old stream.
-        let replacingTransport = seekReplanTask != nil || protocolV3ReplanTask != nil
-        let playing = replacingTransport ? viewerWantsToPlay : isPlaying
+        let playing = playingForToggle
         noteViewerTransportCommand(play: !playing)
         if holdPlayIntentForFreshLoad(!playing) {
             scheduleHideControls()
@@ -8067,15 +8088,20 @@ class PlayerViewModel {
     }
     #endif
 
+    private func noteViewerTransportCommand(play: Bool) {
+        viewerTransportCommand = (viewerTransportCommand.count &+ 1, play)
+        #if os(tvOS)
+        if isAwaitingFirstFrame {
+            TVFrameHitchMonitor.mark(play ? "startup play" : "startup pause")
+        }
+        #endif
+    }
+
     /// While a fresh load prepares and no transport is listening yet, keeps
     /// a Play or Pause (on-screen, timeline Select and its exit, Now Playing,
     /// SiloControl) for the replacement, and shows it, since no engine event
     /// will. False once the load has handed the engine a transport,
     /// which then takes the command itself.
-    private func noteViewerTransportCommand(play: Bool) {
-        viewerTransportCommand = (viewerTransportCommand.count &+ 1, play)
-    }
-
     private func holdPlayIntentForFreshLoad(_ play: Bool) -> Bool {
         guard freshLoadTask != nil, activeAetherLoadEpoch == nil else { return false }
         freshLoadPlayIntent = play

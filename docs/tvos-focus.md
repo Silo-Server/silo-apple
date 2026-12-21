@@ -141,6 +141,11 @@ of a page. Apply `tvPageFocusOwner` to any placeholder that can be a page's
 entire content. It makes the placeholder a real focus target, routes Up back to
 the top menu, and seeds itself from the shell's content hand-down token.
 
+While the player loads its first frame, a single `TVPressCaptureView` keeps
+Play/Pause and Menu in the player's responder chain. Play/Pause toggles
+whether the pending start should play. Select and the arrows act only on a
+visible buffering prompt. The normal controls take over after startup.
+
 Signed-out screens (setup, sign-in, the pairing panels) seed their first
 focus with `marqueeTVSeedFocus`, because `defaultFocus` alone leaves a newly
 shown screen with nothing focused. The seed waits for the startup splash to

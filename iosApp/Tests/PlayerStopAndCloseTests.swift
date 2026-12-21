@@ -193,11 +193,24 @@ final class PlayerStopAndCloseTests: XCTestCase {
         XCTAssertNil(player.lastLoadRequest)
     }
 
-    func testDetailHandoffKeepsPauseUntilTheTransportIsReady() async {
+    func testDetailHandoffKeepsPauseUntilTheTransportIsReady() async throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        startFromDetails(player)
+        try player.applySiloControlCommand(SiloControlCommand(name: .pause))
+
+        await expectEventually("the detail request starts") { player.lastLoadRequest != nil }
+        XCTAssertEqual(player.freshLoadPlayIntent, false)
+    }
+
+    func testPlayPauseBeforeTheFirstFrameTogglesThePendingStart() async {
         let player = PlayerViewModel()
         defer { player.cleanup() }
         startFromDetails(player)
         player.togglePlayPause()
+        XCTAssertEqual(player.freshLoadPlayIntent, false, "one press pauses the pending start")
+        player.togglePlayPause()
+        XCTAssertEqual(player.freshLoadPlayIntent, true, "a second press resumes it")
         player.togglePlayPause()
 
         await expectEventually("the detail request starts") { player.lastLoadRequest != nil }

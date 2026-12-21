@@ -244,16 +244,13 @@ struct PlayerView: View {
                             .ignoresSafeArea()
                         }
 
-                        // A buffering pill can show while a load is starting and
-                        // nothing above is mounted. Give it a sink of its own
-                        // that answers Select, moves between the prompt's
-                        // buttons on Left and Right, and leaves every other
-                        // press inert, as during any start; Menu reaches
-                        // `onExitCommand` through it.
-                        if capturesSelectForBufferingPillWhileLoading {
+                        // Keep a focus target under the player's Play/Pause
+                        // and Menu handlers until the controls can take over.
+                        // Only a visible buffering prompt takes arrows or Select.
+                        if viewModel.isStartingPlayback && !viewModel.isHUDPresented {
                             TVPressCaptureView(
                                 onArrowTap: { _ = moveBufferingSelectTarget($0) },
-                                onSelect: { selectBufferingTarget() }
+                                onSelect: { if showsBufferingPill { selectBufferingTarget() } }
                             )
                             .ignoresSafeArea()
                         }
@@ -925,18 +922,12 @@ struct PlayerView: View {
     }
 
     #if os(tvOS)
-    /// A starting load mounts neither the press capture nor the controls, so
-    /// a buffering pill gets a Select-only sink of its own then.
-    private var capturesSelectForBufferingPillWhileLoading: Bool {
-        viewModel.isStartingPlayback && showsBufferingPill && !viewModel.isHUDPresented
-    }
-
     /// Root Select acts on the pill: a press capture is mounted and no seek
     /// session claims Select first.
     private var bufferingPillIsSelectTarget: Bool {
-        if capturesSelectForBufferingPillWhileLoading { return true }
-        return !viewModel.isStartingPlayback && !viewModel.isHUDPresented && !viewModel.showControls &&
-            !viewModel.isHoldSeeking
+        guard !viewModel.isHUDPresented else { return false }
+        if viewModel.isStartingPlayback { return showsBufferingPill }
+        return !viewModel.showControls && !viewModel.isHoldSeeking
     }
 
     /// One focus owner at a time (docs/tvos-focus.md), as for the intro pill.
