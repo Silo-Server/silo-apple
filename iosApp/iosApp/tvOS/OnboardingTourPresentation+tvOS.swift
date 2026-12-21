@@ -4,7 +4,7 @@ import os
 #if os(tvOS)
 /// The TV welcome (onboarding v2, contract C2): one remote-friendly screen
 /// the first time a profile opens on this Apple TV before it has finished
-/// the introduction anywhere. Quality and subtitles aren't asked here: the
+/// the introduction anywhere. Playback choices aren't asked here: the
 /// TV defers `playback_preferences`, and the profile's next phone or web
 /// visit asks once. Start watching, or Back, finishes the introduction;
 /// there is nothing to skip. Servers without the compact introduction show
@@ -130,8 +130,8 @@ private struct TVWelcomeGateModifier: ViewModifier {
     }
 }
 
-/// "Welcome to Sam's Cinema, Alex", a line on favorites and where quality
-/// and subtitles live, and Start watching. Back counts as Start watching.
+/// "Welcome to Sam's Cinema, Alex", a line on favorites and where subtitles
+/// live, and Start watching. Back counts as Start watching.
 struct TVWelcomeView: View {
     let favoritesHint: Bool
     /// Reopened from Settings: say what to finish on a phone.
