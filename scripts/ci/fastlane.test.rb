@@ -3,6 +3,7 @@
 # Every action and App Store Connect query below uses an in-memory replacement.
 require_relative "fastlane-test-helper"
 require "tmpdir"
+require "fileutils"
 
 module FastlaneCore
   class Configuration
@@ -188,6 +189,39 @@ class FastlaneReleaseTest < Minitest::Test
     assert_equal 2, macos.length
     macos.each { |_, options| assert_equal ["MAC_INSTALLER_DISTRIBUTION"], options[:additional_cert_types] }
     assert_equal ["mac_installer_distribution"], @lane.singleton_class::TESTFLIGHT_PLATFORMS[:macos][:match_cert_types]
+  end
+
+  def test_ios_upload_signs_the_embedded_app_clip
+    ENV["SILO_DEFER_TESTFLIGHT_DISTRIBUTION"] = "true"
+    @lane.run_lane(:beta_ios)
+    ids = ["org.siloserver.silo", "org.siloserver.silo.clip",
+           "org.siloserver.silo.NotificationService", "org.siloserver.silo.DownloadsActivity"]
+    assert_equal ids, action_options(:match)[:app_identifier]
+    signed = @lane.actions.select { |action, _| action == :update_code_signing_settings }
+    assert_equal %w[Silo SiloClip SiloNotificationService SiloDownloadsActivity],
+                 signed.map { |_, options| options[:targets].first }
+    clip = signed.find { |_, options| options[:targets] == ["SiloClip"] }.last
+    assert_equal "clip-profile", clip[:profile_name]
+    assert_equal "clip-profile", action_options(:build_app)[:export_options][:provisioningProfiles]["org.siloserver.silo.clip"]
+  end
+
+  def test_sync_signing_includes_the_app_clip
+    @lane.run_lane(:sync_signing)
+    ios = @lane.actions.find { |action, options| action == :match && options[:platform] == "ios" }.last
+    assert_includes ios[:app_identifier], "org.siloserver.silo.clip"
+    matchfile = File.read(File.expand_path("../../fastlane/Matchfile", __dir__))
+    assert_includes matchfile, '"org.siloserver.silo.clip"'
+  end
+
+  def test_unsigned_ios_ipa_leaves_out_the_app_clip
+    Dir.mktmpdir do |dir|
+      FileUtils.mkdir_p("#{dir}/Silo.xcarchive/Products/Applications/Silo.app/AppClips/SiloClip.app")
+      @lane.send(:package_unsigned_ipa, archive_path: "#{dir}/Silo.xcarchive", app_name: "Silo",
+                 output_dir: dir, output_ipa: "Silo-unsigned.ipa", strip: ["AppClips"])
+      script = @lane.actions.reverse.find { |action, args| action == :sh && args[0].include?("zip -qry") }.last[0]
+      assert_includes script, "rm -rf Payload/Silo.app/AppClips"
+      assert script.index("rm -rf Payload/Silo.app/AppClips") < script.index("zip -qry")
+    end
   end
 
   def test_ios_and_tvos_uploads_keep_their_ipa_names
