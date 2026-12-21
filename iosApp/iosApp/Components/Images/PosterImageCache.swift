@@ -229,24 +229,30 @@ enum PosterImageCache {
         guard let memoryCache = ImagePipeline.shared.configuration.imageCache as? ImageCache else { return }
         let cache = ImagePipeline.shared.cache
         // Backdrops first: one weighs as much as a dozen posters. The newest
-        // are on the pages under the player, which hold their bitmaps anyway,
-        // so they stay cached (and most recently used) on top of the floor.
-        let backdrops = LargeDecodes.shared.drain()
+        // are on the pages under the player, which hold their bitmaps anyway:
+        // set them aside while the rest is trimmed to the floor, then put
+        // them back, since a read alone doesn't protect an entry from Nuke's
+        // second-chance sweep.
+        let backdrops = LargeDecodes.shared.dropOlder()
         for request in backdrops.older {
             cache.removeCachedImage(for: request, caches: .memory)
         }
-        var keptCost = 0
-        for request in backdrops.newest {
-            guard let image = cache.cachedImage(for: request, caches: .memory)?.image.cgImage else { continue }
-            keptCost += image.bytesPerRow * image.height
+        let kept = backdrops.newest.compactMap { request in
+            cache.cachedImage(for: request, caches: .memory).map { (request, $0) }
+        }
+        for (request, _) in kept {
+            cache.removeCachedImage(for: request, caches: .memory)
         }
         let floor = playbackFloor(
             costLimit: memoryCache.costLimit,
             countLimit: memoryCache.countLimit,
             availableMemory: availableMemory()
         )
-        memoryCache.trim(toCost: floor.cost + keptCost)
-        memoryCache.trim(toCount: floor.count + backdrops.newest.count)
+        memoryCache.trim(toCost: floor.cost)
+        memoryCache.trim(toCount: floor.count)
+        for (request, image) in kept {
+            cache.storeCachedImage(image, for: request, caches: .memory)
+        }
     }
 
     /// What the decoded-image cache keeps through playback: a third of its
@@ -297,6 +303,11 @@ enum PosterImageCache {
             let memoryCache = ImageCache()
             memoryCache.costLimit = decodedMemoryCacheBudgetBytes
             memoryCache.countLimit = decodedImageCountLimit
+            #if os(tvOS)
+            // Nuke caches no image above a tenth of the budget by default:
+            // 10 MB on 3 GB Apple TVs, less than one 11 MB hero backdrop.
+            memoryCache.entryCostLimit = 0.15
+            #endif
             config.imageCache = memoryCache
 
             removeLegacyDataCache()
@@ -510,15 +521,16 @@ final class LargeDecodes: Sendable {
         }
     }
 
-    /// The recorded requests split into the `keptCount` newest and the rest,
-    /// oldest first; forgets them all.
-    func drain() -> (older: [ImageRequest], newest: [ImageRequest]) {
-        let requests = entries.withLock { entries in
-            defer { entries.removeAll() }
-            return entries.map(\.request)
+    /// Forgets all but the `keptCount` newest recorded requests and returns
+    /// both groups, oldest first. The newest stay recorded, so a playback
+    /// start that follows another (autoplay, a retry) keeps them too.
+    func dropOlder() -> (older: [ImageRequest], newest: [ImageRequest]) {
+        entries.withLock { entries in
+            let split = max(entries.count - Self.keptCount, 0)
+            let older = entries[..<split].map(\.request)
+            entries.removeFirst(split)
+            return (older, entries.map(\.request))
         }
-        let split = max(requests.count - Self.keptCount, 0)
-        return (Array(requests[..<split]), Array(requests[split...]))
     }
 }
 

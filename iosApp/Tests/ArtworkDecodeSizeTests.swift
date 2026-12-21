@@ -69,20 +69,27 @@ final class ArtworkDecodeSizeTests: XCTestCase {
         XCTAssertEqual(floor.cost, 32 * 1024 * 1024)
     }
 
-    /// Playback drops older backdrop-sized decodes, keeps the two newest
-    /// (the pages under the player) and the posters that fit the floor.
-    func testPlaybackTrimDropsOlderBackdropsAndKeepsPosters() throws {
-        _ = LargeDecodes.shared.drain()
+    /// Playback drops older backdrop-sized decodes and keeps the two newest
+    /// (the pages under the player) while it trims the rest to the floor,
+    /// including on a second playback start with no artwork drawn between.
+    func testPlaybackTrimKeepsNewestBackdropsUnderPressure() throws {
         let previous = ImagePipeline.shared
+        // A 12.5 MB budget: a 4.2 MB floor, smaller than the two kept
+        // backdrops (2.4 MB each) and than the posters (20 × 240 KB).
         let memoryCache = ImageCache()
-        memoryCache.costLimit = 30 * 1024 * 1024
+        memoryCache.costLimit = 12_500_000
+        memoryCache.entryCostLimit = 1
         ImagePipeline.shared = ImagePipeline { $0.imageCache = memoryCache }
         defer { ImagePipeline.shared = previous }
 
         func image(_ width: Int, _ height: Int) -> UIImage {
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
-            return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { _ in }
+            // Colour, so the renderer picks a 4-byte-per-pixel format.
+            return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
+                UIColor(red: 0.8, green: 0.3, blue: 0.2, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            }
         }
         func request(_ name: String, _ pointSize: CGSize) throws -> ImageRequest {
             let url = try XCTUnwrap(URL(string: "https://example.test/\(name)-\(UUID().uuidString).jpg"))
@@ -91,17 +98,25 @@ final class ArtworkDecodeSizeTests: XCTestCase {
         let hero = CGSize(width: 1228.8, height: 756)
         let card = CGSize(width: 176, height: 264)
         let backdrops = try (0..<3).map { try request("backdrop\($0)", hero) }
-        let posters = try (0..<3).map { try request("poster\($0)", card) }
+        let posters = try (0..<20).map { try request("poster\($0)", card) }
         let cache = ImagePipeline.shared.cache
-        for request in backdrops { cache[request] = ImageContainer(image: image(400, 300)) }
-        for request in posters { cache[request] = ImageContainer(image: image(100, 150)) }
+        for request in backdrops { cache[request] = ImageContainer(image: image(1000, 600)) }
+        for request in posters { cache[request] = ImageContainer(image: image(200, 300)) }
 
         PosterImageCache.trimDecodedMemoryForPlayback()
 
         XCTAssertNil(cache[backdrops[0]], "the oldest backdrop is dropped")
         XCTAssertNotNil(cache[backdrops[1]])
         XCTAssertNotNil(cache[backdrops[2]])
-        for poster in posters { XCTAssertNotNil(cache[poster]) }
-        XCTAssertTrue(LargeDecodes.shared.drain().older.isEmpty)
+        XCTAssertTrue(posters.contains { cache[$0] == nil }, "the floor evicted some posters")
+        XCTAssertTrue(posters.contains { cache[$0] != nil }, "and kept others")
+        XCTAssertLessThanOrEqual(memoryCache.totalCost, 12_500_000 / 3 + 2 * 1000 * 600 * 4)
+
+        // Autoplay or a retry starts playback again with nothing drawn between.
+        PosterImageCache.trimDecodedMemoryForPlayback()
+
+        XCTAssertNotNil(cache[backdrops[1]])
+        XCTAssertNotNil(cache[backdrops[2]])
     }
+
 }
