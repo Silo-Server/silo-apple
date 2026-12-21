@@ -2166,6 +2166,9 @@ class PlayerViewModel {
     private func watchSourceStall(epoch: AetherPlaybackController.LoadEpoch) {
         sourceStallWatch?.cancel()
         sourceStallWatch = Task { @MainActor [weak self] in
+            #if os(tvOS)
+            var timer = PlaybackSourceStallTimer()
+            #endif
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self, !Task.isCancelled, !self.isDisposed,
@@ -2173,12 +2176,37 @@ class PlayerViewModel {
                       case .stalled = self.aetherPhase else { return }
                 self.sampleStalledBuffer()
                 let loading = self.currentPhaseIsLoading()
+                #if os(tvOS)
+                // The HD can stay on its last decoded frame indefinitely
+                // without an end or a failure. Reopen the same route through
+                // the existing bounded reconnect cycle once the clock stops.
+                if AppleDecodeCapabilities.isAppleTVHD,
+                   timer.expired(
+                       waitingToPlay: loading && self.canRecoverStalledDirectPlay,
+                       lastMovement: self.playheadSample?.movedAt,
+                       now: .now
+                   ), self.beginReconnect(position: self.sourcePlayhead, resume: true) {
+                    TVFrameHitchMonitor.mark("stalled source reconnect")
+                    return
+                }
+                #endif
                 guard loading != self.isLoading else { continue }
                 self.isLoading = loading
                 self.syncIntroSkipPrompt()
             }
         }
     }
+
+    #if os(tvOS)
+    private var canRecoverStalledDirectPlay: Bool {
+        isPlaying && aetherPlaybackController.shouldPlayWhenReady
+            && currentTransportHasShownFrame && !isWatchPartyPlayback
+            && activePreparedProtocolV3?.plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP
+            && engineBufferMatchesPlayhead && !isHoldSeeking
+            && freshLoadTask == nil && protocolV3ReplanTask == nil
+            && PlaybackReconnectPolicy.isBeforeNaturalEnd(position: sourcePlayhead, duration: duration)
+    }
+    #endif
 
     private func handleAetherEvent(_ scopedEvent: AetherPlaybackController.ScopedEvent) {
         guard !isDisposed, scopedEvent.epoch == activeAetherLoadEpoch else { return }
@@ -2223,6 +2251,14 @@ class PlayerViewModel {
             syncIntroSkipPrompt()
             onSiloControlStateChange?()
         case .phase(let phase):
+            #if os(tvOS)
+            switch phase {
+            case .stalled: TVFrameHitchMonitor.mark("source stalled")
+            case .rebuffering: TVFrameHitchMonitor.mark("rebuffering")
+            case .playing: TVFrameHitchMonitor.mark("playing")
+            default: break
+            }
+            #endif
             sourceWatch.observe(phase)
             aetherPhase = phase
             sampleStalledBuffer()
@@ -2304,6 +2340,9 @@ class PlayerViewModel {
         case .subtitleLoading(let loading):
             isLoadingSubtitles = loading
         case .firstFrame:
+            #if os(tvOS)
+            TVFrameHitchMonitor.mark("first frame")
+            #endif
             handleAetherStartupMilestone(epoch: scopedEvent.epoch)
         case .inventoryChanged:
             adoptAetherInventory()
@@ -2376,6 +2415,9 @@ class PlayerViewModel {
         if !force, now.timeIntervalSince(playbackStatsRevisedAt) < 0.9 { return }
         playbackStatsRevisedAt = now
         playbackStatsRevision &+= 1
+        #if os(tvOS)
+        if isPlaying { TVFrameHitchMonitor.videoSample(playbackStats, position: currentTime) }
+        #endif
     }
 
     /// Shows empty stats until the next refresh.

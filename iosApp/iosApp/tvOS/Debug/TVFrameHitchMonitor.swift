@@ -22,7 +22,7 @@ import os
 final class TVFrameHitchMonitor {
     static let shared = TVFrameHitchMonitor()
 
-    private static let launchArgument = "-perfHitchLog"
+    private static let enabled = CommandLine.arguments.contains("-perfHitchLog")
     private static let summaryInterval: CFTimeInterval = 10
 
     private let logger = Logger(subsystem: "org.siloserver.silo", category: "perf.hitch")
@@ -34,10 +34,31 @@ final class TVFrameHitchMonitor {
     private var hitchCount = 0
     private var lateTotal: CFTimeInterval = 0
     private var lateMax: CFTimeInterval = 0
+    private var lastVideoSample: CFTimeInterval = 0
 
     static func installIfRequested() {
-        guard CommandLine.arguments.contains(launchArgument) else { return }
+        guard enabled else { return }
         shared.start()
+    }
+
+    /// Keep UI callback timing separate from the decoder's own counters.
+    /// Only numeric telemetry goes to the opt-in console, never media labels.
+    static func videoSample(_ stats: @autoclosure () -> PlaybackStats, position: Double) {
+        guard enabled else { return }
+        let now = CACurrentMediaTime()
+        guard now - shared.lastVideoSample >= 5 else { return }
+        shared.lastVideoSample = now
+        let sample = stats()
+        let fps = sample.observedFrameRate.map { String(format: "%.2f", $0) } ?? "n/a"
+        let dropped = sample.droppedVideoFrames.map(String.init) ?? "n/a"
+        let buffered = sample.bufferedAheadSeconds.map { String(format: "%.1f", $0) } ?? "n/a"
+        let clock = String(format: "%.1f", position)
+        shared.emit("video fps \(fps) dropped \(dropped) position \(clock) buffered \(buffered)")
+    }
+
+    static func mark(_ event: StaticString) {
+        guard enabled else { return }
+        shared.emit(String(describing: event))
     }
 
     private func start() {
