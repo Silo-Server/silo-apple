@@ -34,6 +34,7 @@ struct PlayerPresentationModifier: ViewModifier {
                 posterURLHint: presentation.posterURL,
                 backdropURLHint: presentation.backdropURL,
                 watchPartyContext: presentation.watchPartyContext,
+                remoteStart: presentation.remoteStart,
                 shuffle: presentation.shuffle,
                 onDismissRequested: { router.dismissPlayerPresentation(id: presentation.id) }
             )

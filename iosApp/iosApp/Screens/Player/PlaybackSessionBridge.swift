@@ -883,7 +883,8 @@ actor PlaybackSessionBridge {
         // The viewer picked `preferredFileId` in a version picker.
         pinsVersion: Bool = false,
         startsAtFirstPart: Bool = false,
-        prefetchedWatchDetail: WatchDetail? = nil
+        prefetchedWatchDetail: WatchDetail? = nil,
+        remoteStart: SiloRemoteStart? = nil
     ) async throws -> PreparedPlayback {
         let watchDetail: WatchDetail
         if let prefetchedWatchDetail {
@@ -1021,7 +1022,8 @@ actor PlaybackSessionBridge {
             learnedLimit: learnedLimit,
             allowAlternateVersions: start.keepsVersion ? false : allowAlternateVersions,
             watchPartyPreparation: watchPartyPreparation,
-            fixedSource: allowAlternateVersions == false
+            fixedSource: allowAlternateVersions == false,
+            remoteStart: remoteStart
         )
     }
 
@@ -1189,7 +1191,8 @@ actor PlaybackSessionBridge {
         learnedLimit: String? = nil,
         allowAlternateVersions: Bool? = nil,
         watchPartyPreparation: WatchPartyPreparation? = nil,
-        fixedSource: Bool = false
+        fixedSource: Bool = false,
+        remoteStart: SiloRemoteStart?
     ) async throws -> PreparedPlayback {
         let resolvedSubtitleCombinedIndex = subtitleCombinedIndex ?? subtitleTrackIndex.flatMap {
             ApplePlaybackV3PlanAdapter.serverCombinedSubtitleIndex(
@@ -1211,7 +1214,8 @@ actor PlaybackSessionBridge {
             learnedLimit: learnedLimit,
             allowAlternateVersions: allowAlternateVersions,
             watchPartyPreparation: watchPartyPreparation,
-            fixedSource: fixedSource
+            fixedSource: fixedSource,
+            remoteStart: remoteStart
         )
         return adoptProtocolV3Start(staged, watchDetail: watchDetail)
     }
@@ -1244,7 +1248,8 @@ actor PlaybackSessionBridge {
         learnedLimit: String?,
         allowAlternateVersions: Bool?,
         watchPartyPreparation: WatchPartyPreparation?,
-        fixedSource: Bool
+        fixedSource: Bool,
+        remoteStart: SiloRemoteStart?
     ) async throws -> StagedProtocolV3Start {
         // A single capability declaration covers every file the server may
         // pick, including a substitution during a later quality change.
@@ -1263,7 +1268,10 @@ actor PlaybackSessionBridge {
         let gate = PlaybackV3CapabilityGate.shared
         let (capability, playbackAttemptId, authority, response) = try await gate.withInstallationRefresh { capability in
             let authority = PlaybackV2SessionAuthority(owner: owner, installationID: capability.installationID)
-            let playbackAttemptId = "apple:\(UUID().uuidString.lowercased())"
+            if let remoteStart, await TokenStore.shared.profileSelectionGeneration(matchingIdentityOf: owner) != remoteStart.selection {
+                throw HTTPError.requestIdentityChanged
+            }
+            let playbackAttemptId = remoteStart?.attemptId ?? "apple:\(UUID().uuidString.lowercased())"
             // Opts into buffering quality only where the server advertises it.
             // A fresh probe result goes out as the estimate, with source
             // `probe` where the server takes sources; in `never` the start
@@ -2398,6 +2406,7 @@ actor PlaybackSessionBridge {
         do {
             guard let stoppingAuthority else { throw HTTPError.requestIdentityChanged }
             try await stoppingAuthority.stop(sid, finalSample: finalSample)
+            lastConfirmedStop = sid
         } catch {
             // Best-effort delete; the server times out idle sessions on its
             // own, but a missed delete extends the grace period. Log so
@@ -2412,6 +2421,8 @@ actor PlaybackSessionBridge {
         TVTopShelfContentProvider.topShelfContentDidChange()
         #endif
     }
+
+    private(set) var lastConfirmedStop: String?
 
     // MARK: - Helpers
 

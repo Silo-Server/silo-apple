@@ -316,6 +316,95 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    func testRemoteMutationRetriesIdenticalBodyAndFencesChangedProfile() async throws {
+        let h = try await makeHarness()
+        let current = await h.tokens.profileSelectionGeneration(matchingIdentityOf: h.auth)
+        let remote = SiloRemoteAPI(owner: h.auth, selection: try XCTUnwrap(current), client: h.api)
+        let snapshot = """
+        {"self_id":"a","revision":3,"server_ms":101,"devices":[],"groups":[],"commands":[],"operations":[]}
+        """
+        h.stub.sequence([.failure(URLError(.networkConnectionLost)), .json(200, snapshot)])
+        let move = SiloRemoteOperation(action: "move", sourceId: "a", sessionId: session, targetIds: ["b"])
+        let result = try await remote.send("operations", move)
+        XCTAssertEqual(result.revision, 3)
+        let requests = h.stub.requests
+        XCTAssertEqual(requests.count, 2)
+        let first = try XCTUnwrap(requests.first)
+        XCTAssertEqual(first.method, "POST")
+        XCTAssertEqual(first.path, "/api/v2/playback/remote/operations")
+        XCTAssertEqual(first.headers["x-profile-id"], "profile-one")
+        XCTAssertEqual(first.body, requests.last?.body)
+        let wire = try body(first)
+        XCTAssertEqual(wire["id"] as? String, move.id)
+        XCTAssertEqual(wire["target_ids"] as? [String], ["b"])
+        XCTAssertEqual(wire["session_id"] as? String, session)
+        await h.tokens.setProfileId("profile-two")
+        await h.tokens.setProfileId("profile-one")
+        do {
+            _ = try await remote.send("responses", SiloRemoteResponse(commandId: move.id, result: "ready"))
+            XCTFail("A stale invitation must not survive profile reselection.")
+        } catch HTTPError.requestIdentityChanged {}
+        XCTAssertEqual(h.stub.requests.count, 2)
+    }
+
+    #if os(iOS) || os(tvOS)
+    @MainActor func testRemoteOfferRequiresConsentAndNeverConfirmsBeforeFirstFrame() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter()
+        router.authState = .authenticated
+        let devices = SiloRemoteDevices(client: h.api)
+        let caps = """
+        {"revision":"1","state":"available","allowed":true,"protocol_versions":[3],
+         "features":["remote_devices_v1","playback_move_v1","playback_group_v1"]}
+        """
+        let offer = """
+        {"self_id":"a","revision":1,"server_ms":100,"devices":[{"id":"a","name":"Bedroom","platform":"tvos"}],
+         "groups":[],"operations":[],"commands":[{"id":"first","action":"offer","operation_id":"op",
+         "operation_action":"move","source_name":"Living Room","content_id":"title","file_id":"42",
+         "position":0,"paused":true,"subtitles_off":true}]}
+        """
+        let start = offer.replacingOccurrences(of: "\"revision\":1", with: "\"revision\":2")
+            .replacingOccurrences(of: "\"id\":\"first\",\"action\":\"offer\"",
+                                 with: "\"id\":\"second\",\"action\":\"start\",\"playback_attempt_id\":\"\(session)\"")
+        let responses = "/api/v2/playback/remote/responses"
+        h.stub.reply(path: "/api/v2/playback/capabilities", 200, caps)
+        h.stub.reply(path: "/api/v2/playback/remote/sync", 200, offer)
+        h.stub.reply(path: responses, 200, start)
+        let run = Task { await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {}) }
+        defer { run.cancel() }
+        #if os(iOS)
+        try await waitUntil("phone invitation visible") { await MainActor.run { devices.invite != nil } }
+        XCTAssertNil(router.presentedPlayer)
+        XCTAssertFalse(h.stub.requests.contains { $0.path == responses })
+        devices.answer(try XCTUnwrap(devices.invite), accept: true)
+        #endif
+        try await waitUntil("accepted start reaches player") { await MainActor.run { router.presentedPlayer != nil } }
+        let presentation = try XCTUnwrap(router.presentedPlayer)
+        XCTAssertEqual(presentation.remoteStart?.attemptId, session)
+        XCTAssertEqual(presentation.remoteStart?.paused, true)
+        XCTAssertEqual(presentation.remoteStart?.subtitleIndex, -1)
+        XCTAssertEqual(presentation.fileId, 42)
+        XCTAssertTrue(presentation.pinsVersion)
+        XCTAssertEqual(presentation.resumePosition, 0)
+        XCTAssertEqual(devices.joining?.id, "second")
+        let replies = h.stub.requests.filter { $0.path == responses }
+        XCTAssertEqual(replies.count, 1)
+        XCTAssertEqual(try body(replies.first)["result"] as? String, "ready")
+        run.cancel()
+        await run.value
+        XCTAssertNil(devices.snapshot)
+    }
+
+    @MainActor func testUnsupportedServerDoesNotRegisterAnOutput() async throws {
+        let h = try await makeHarness()
+        h.stub.reply(200, #"{"revision":"1","state":"available","allowed":true,"protocol_versions":[3],"features":[]}"#)
+        let devices = SiloRemoteDevices(client: h.api)
+        await devices.run(router: AppRouter(), audio: AudioPlaybackStore(), prepare: {})
+        XCTAssertEqual(h.stub.requests.map(\.path), ["/api/v2/playback/capabilities"])
+        XCTAssertNil(devices.snapshot)
+    }
+    #endif
+
     // MARK: Fences
 
     func testNonCanonicalSessionIDNeverLeavesTheDevice() async throws {

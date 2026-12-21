@@ -527,6 +527,22 @@ final class AppRouter {
         #endif
     }
 
+    /// A transfer is already addressed to this device. Keep the visible
+    /// detail sheet as its owner and bypass the outgoing LAN interceptor.
+    func presentRemoteStart(_ command: SiloRemoteCommand, start: SiloRemoteStart) -> UUID? {
+        guard presentedPlayer == nil, let content = command.contentId,
+              let fileId = command.fileId.flatMap(Int.init) else { return nil }
+        let presentation = PlayerPresentation(
+            contentId: content, fileId: fileId, pinsVersion: true,
+            audioTrackIndex: command.track(command.audioTrackId, kind: "audio"),
+            subtitleTrackIndex: nil, startFromBeginning: false, resumePosition: command.position,
+            prefersLastUsedVersion: false, returnToContentId: nil, detailPresentationID: currentDetailPresentationID,
+            remoteStart: start, posterURL: nil, backdropURL: nil
+        )
+        presentedPlayer = presentation
+        return presentation.id
+    }
+
     struct SoloPlaybackChoice {
         let roomId: String
         let selectionRevision: Int64

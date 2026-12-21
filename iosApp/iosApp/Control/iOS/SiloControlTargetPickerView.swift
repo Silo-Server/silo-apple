@@ -12,6 +12,8 @@ struct SiloControlTargetPickerView: View {
     @Environment(\.scenePhase) private var scenePhase
     private var browser: SiloControlBrowser { controller.browser }
     @State private var searchTimedOut = false
+    @State private var showingDevices = false
+    @State private var coverId = UUID()
     /// Read once: the picker lives for one search.
     @State private var rememberedRoku = SiloControlClient.rememberedRoku
     private let pairingKeys = SiloControlPairingKeys()
@@ -36,6 +38,24 @@ struct SiloControlTargetPickerView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(.commonDone) { dismiss() }
                 }
+            }
+            .safeAreaInset(edge: .top) {
+                if request == nil, SiloRemoteDevices.shared.snapshot?.sources.isEmpty == false {
+                    Button { showingDevices = true } label: {
+                        Label(.remoteDevicesTitle, systemImage: "rectangle.on.rectangle")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.horizontal)
+                }
+            }
+            .sheet(isPresented: $showingDevices) {
+                SiloRemoteDevicesView(preferredSession: controller.state?.sessionId)
+            }
+            .onAppear { SiloRemoteDevices.shared.cover(coverId, isVisible: true) }
+            .onDisappear { SiloRemoteDevices.shared.cover(coverId, isVisible: false) }
+            .onChange(of: SiloRemoteDevices.shared.joining?.id) { _, id in
+                if id != nil { dismiss() }
             }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }

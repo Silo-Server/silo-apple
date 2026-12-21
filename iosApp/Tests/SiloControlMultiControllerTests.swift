@@ -557,4 +557,32 @@ extension SiloControlMultiControllerTests {
         XCTAssertEqual(json["type"] as? String, "command_receipt")
         XCTAssertEqual((json["commandReceipt"] as? [String: Any])?["commandId"] as? String, "tap")
     }
+
+    func testMovePinsAttemptPositionAndTracksToOneFile() throws {
+        let wire = """
+        {"self_id":"phone","revision":2,"server_ms":123,"groups":[],"operations":[],
+         "devices":[{"id":"phone","name":"This device","platform":"ios"},
+                    {"id":"tv","name":"Living room","platform":"tvos","session_id":"active","file_id":"42"}],
+         "commands":[{"id":"cmd","action":"start","operation_id":"op","content_id":"episode","file_id":"42",
+                      "playback_attempt_id":"e0bbe0ae-4d00-4e40-9f20-3eee628a7ee6","position":0,"paused":true,
+                      "audio_track_id":"file:42:audio:1","subtitles_off":true}]}
+        """
+        func decode(_ json: String) throws -> SiloRemoteSnapshot {
+            try HTTPClient.makeJSONDecoder().decode(SiloRemoteSnapshot.self, from: Data(json.utf8))
+        }
+        let snapshot = try decode(wire)
+        XCTAssertEqual(snapshot.sources.map(\.id), ["tv"])
+        XCTAssertEqual(snapshot.local?.isIdle, true)
+        let command = try XCTUnwrap(snapshot.commands.first)
+        let selection = UUID()
+        let launch = try XCTUnwrap(command.launch(selection: selection))
+        XCTAssertEqual(launch.selection, selection)
+        XCTAssertEqual(launch.attemptId, command.playbackAttemptId)
+        XCTAssertTrue(launch.paused)
+        XCTAssertEqual(launch.subtitleIndex, -1)
+        XCTAssertEqual(command.position, 0)
+        XCTAssertEqual(command.track(command.audioTrackId, kind: "audio"), 1)
+        let wrong = try decode(wire.replacingOccurrences(of: "file:42:", with: "file:43:"))
+        XCTAssertNil(wrong.commands.first?.launch(selection: selection))
+    }
 }

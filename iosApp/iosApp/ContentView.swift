@@ -359,8 +359,42 @@ struct ContentView: View {
                          generation: configuration.generation, switching: configuration.switchingAccounts)
     }
 
+    #if os(iOS) || os(tvOS)
+    private struct RemoteActivity: Equatable {
+        let profile: ConfigurationKey
+        let foreground: Bool
+    }
+
+    private var remoteActivity: RemoteActivity {
+        RemoteActivity(profile: configurationKey, foreground: scenePhase == .active && isAuthenticatedAppVisible)
+    }
+
+    private var remoteEventContent: some View {
+        let devices = SiloRemoteDevices.shared
+        return appEventContent
+            .task(id: remoteActivity) {
+                guard remoteActivity.foreground, !configuration.switchingAccounts else { return }
+                await devices.run(router: router, audio: audioStore) {
+                    #if os(iOS)
+                    siloControl.hideRemoteControl()
+                    #endif
+                }
+            }
+            .alert(Text(.remoteDevicesInvite), isPresented: Binding(
+                get: { devices.invite != nil }, set: { _ in }
+            ), presenting: devices.invite) { invitation in
+                Button(.remoteDevicesAccept) { devices.answer(invitation, accept: true) }
+                Button(.remoteDevicesDecline, role: .cancel) { devices.answer(invitation, accept: false) }
+            } message: { invitation in
+                if let name = invitation.sourceName { Text(verbatim: name) }
+            }
+    }
+    #else
+    private var remoteEventContent: some View { appEventContent }
+    #endif
+
     private var sessionTaskContent: some View {
-        appEventContent
+        remoteEventContent
         #if DEBUG
         .task {
             // Debug: auto-play from launch argument -debugPlay <contentId>

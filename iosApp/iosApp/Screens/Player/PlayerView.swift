@@ -30,6 +30,7 @@ struct PlayerView: View {
     let posterURLHint: String?
     let backdropURLHint: String?
     let watchPartyContext: WatchPartyPlaybackContext?
+    let remoteStart: SiloRemoteStart?
     let shuffle: APIv2Shuffle?
     let onPlaybackStarted: (() -> Void)?
     let onDismissRequested: (() -> Void)?
@@ -97,6 +98,7 @@ struct PlayerView: View {
         posterURLHint: String? = nil,
         backdropURLHint: String? = nil,
         watchPartyContext: WatchPartyPlaybackContext? = nil,
+        remoteStart: SiloRemoteStart? = nil,
         shuffle: APIv2Shuffle? = nil,
         onPlaybackStarted: (() -> Void)? = nil,
         onDismissRequested: (() -> Void)? = nil
@@ -115,6 +117,7 @@ struct PlayerView: View {
         self.posterURLHint = posterURLHint
         self.backdropURLHint = backdropURLHint
         self.watchPartyContext = watchPartyContext
+        self.remoteStart = remoteStart
         self.shuffle = shuffle
         self.onPlaybackStarted = onPlaybackStarted
         self.onDismissRequested = onDismissRequested
@@ -347,6 +350,10 @@ struct PlayerView: View {
                     // identity notices remain visible during slow remote starts.
                     remotePlaybackTransitionOverlay
                     #endif
+                    if remoteStart != nil {
+                        SiloRemoteLaunchOverlay(start: remoteStart, title: viewModel.title,
+                                                incoming: SiloRemoteDevices.shared.joining)
+                    }
                     #if os(tvOS)
                     // Keep the pill below Info while it is open.
                     PlayerNoticeStack(pillMinY: showsInfoPanel ? Self.playerMenuPanelBottom : SiloTheme.safePadding) {
@@ -551,6 +558,7 @@ struct PlayerView: View {
             }
         }
         #endif
+        .modifier(RemotePlayerObserver(viewModel: viewModel))
         .onChange(of: viewModel.remoteDismissToken) { _, newValue in
             guard newValue != nil else { return }
             dismissPlayer()
@@ -568,52 +576,7 @@ struct PlayerView: View {
             orientationCoordinator.setPlayerCovered(isPresented)
         }
         #endif
-        .onAppear {
-            if let context = watchPartyContext {
-                #if os(iOS)
-                orientationCoordinator.activatePlayer(owner: viewModel)
-                viewModel.playerPresentationDidAppear()
-                #endif
-                let adapter = WatchPartyPlaybackAdapter(player: viewModel)
-                WatchPartySession.shared.bind(adapter, context: context)
-                #if os(tvOS)
-                TVControlReceiver.shared.registerPlayer(viewModel, contentId: contentId)
-                #endif
-                return
-            }
-            #if os(iOS)
-            // A Picture in Picture restore re-presents this cover for a session
-            // that is still playing. Adopt that view model instead of minting a
-            // new one, and skip the load — the session never stopped.
-            if let restored = PlayerPresentationRestoration.consumeAdoption(matching: contentId) {
-                viewModel = restored
-                orientationCoordinator.activatePlayer(owner: restored)
-                restored.playerPresentationDidAppear()
-                bindPictureInPicture(to: restored)
-                return
-            }
-            #endif
-            let activeViewModel: PlayerViewModel
-            if viewModel.needsReplacementForPresentation {
-                let replacement = PlayerViewModel(libraryId: libraryId)
-                viewModel = replacement
-                activeViewModel = replacement
-            } else {
-                activeViewModel = viewModel
-            }
-            #if os(iOS)
-            orientationCoordinator.activatePlayer(owner: activeViewModel)
-            activeViewModel.playerPresentationDidAppear()
-            bindPictureInPicture(to: activeViewModel)
-            #endif
-            startPlayback(on: activeViewModel)
-            #if os(tvOS)
-            TVControlReceiver.shared.registerPlayer(activeViewModel, contentId: contentId)
-            withAnimation(.easeInOut(duration: 0.2)) {
-                remoteIdentityNotice = RemotePlaybackIdentityManager.shared.activeIdentity
-            }
-            #endif
-        }
+        .onAppear(perform: playerAppeared)
         #if os(tvOS)
         .task(id: remoteIdentityNotice?.generationID) {
             guard remoteIdentityNotice != nil else { return }
@@ -668,6 +631,55 @@ struct PlayerView: View {
         .preferredColorScheme(.dark)
     }
 
+    private func playerAppeared() {
+        if let context = watchPartyContext {
+            #if os(iOS)
+            orientationCoordinator.activatePlayer(owner: viewModel)
+            viewModel.playerPresentationDidAppear()
+            #endif
+            let adapter = WatchPartyPlaybackAdapter(player: viewModel)
+            WatchPartySession.shared.bind(adapter, context: context)
+            #if os(tvOS)
+            TVControlReceiver.shared.registerPlayer(viewModel, contentId: contentId)
+            #endif
+            return
+        }
+        #if os(iOS)
+        // A Picture in Picture restore re-presents this cover for a session
+        // that is still playing. Adopt that view model instead of minting a
+        // new one, and skip the load — the session never stopped.
+        if let restored = PlayerPresentationRestoration.consumeAdoption(matching: contentId) {
+            viewModel = restored
+            orientationCoordinator.activatePlayer(owner: restored)
+            restored.playerPresentationDidAppear()
+            SiloRemoteDevices.shared.attach(restored, start: nil)
+            bindPictureInPicture(to: restored)
+            return
+        }
+        #endif
+        let activeViewModel: PlayerViewModel
+        if viewModel.needsReplacementForPresentation {
+            let replacement = PlayerViewModel(libraryId: libraryId)
+            viewModel = replacement
+            activeViewModel = replacement
+        } else {
+            activeViewModel = viewModel
+        }
+        #if os(iOS)
+        orientationCoordinator.activatePlayer(owner: activeViewModel)
+        activeViewModel.playerPresentationDidAppear()
+        bindPictureInPicture(to: activeViewModel)
+        #endif
+        SiloRemoteDevices.shared.attach(activeViewModel, start: remoteStart)
+        startPlayback(on: activeViewModel)
+        #if os(tvOS)
+        TVControlReceiver.shared.registerPlayer(activeViewModel, contentId: contentId)
+        withAnimation(.easeInOut(duration: 0.2)) {
+            remoteIdentityNotice = RemotePlaybackIdentityManager.shared.activeIdentity
+        }
+        #endif
+    }
+
     private func startPlayback(on activeViewModel: PlayerViewModel) {
         #if os(tvOS)
         if let detailPlayback {
@@ -686,7 +698,8 @@ struct PlayerView: View {
             prefersLastUsedVersion: prefersLastUsedVersion,
             offlineDownloadId: offlineDownloadId,
             artworkURLHint: NowPlayingController.preferredArtworkURL(poster: posterURLHint, backdrop: backdropURLHint),
-            shuffle: shuffle
+            shuffle: shuffle,
+            remoteStart: remoteStart
         )
     }
 
@@ -861,6 +874,7 @@ struct PlayerView: View {
     /// Over playback only: the Next Up screen shows its own progress. On tvOS
     /// the remote playback transition overlay takes its place while active.
     private var isLoadingSpinnerActive: Bool {
+        if let remoteStart, SiloRemoteDevices.shared.joining?.playbackAttemptId == remoteStart.attemptId { return false }
         #if os(tvOS)
         if activeRemoteTransition != nil { return false }
         #endif
@@ -1160,5 +1174,19 @@ private struct PlayerSubtitleLayer: View {
             brightnessPercent: viewModel.activeSubtitleBrightness,
             bottomObstruction: bottomObstruction
         )
+    }
+}
+
+private struct RemotePlayerObserver: ViewModifier {
+    let viewModel: PlayerViewModel
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: viewModel.remoteSessionReady) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
+            .onChange(of: viewModel.currentRemoteSessionId) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
+            .onChange(of: viewModel.isPlaying) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
+            .onChange(of: viewModel.selectedAudioId) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
+            .onChange(of: viewModel.selectedSubtitleId) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
+            .onChange(of: viewModel.error != nil) { _, _ in SiloRemoteDevices.shared.playerChanged(viewModel) }
     }
 }

@@ -472,6 +472,71 @@ class PlayerViewModel {
         lastLoadRequest?.contentId
     }
 
+    @ObservationIgnored var sendGroupTransport: ((String, Double?) -> Bool)?
+    @ObservationIgnored var notifyRemoteSeek: (() -> Void)?
+    private var presentedRemoteSessionId: String?
+    private var groupCorrectionRate = 1.0
+
+    /// A replan of the same session can replace the engine without vacating
+    /// this output. Only a committed first frame admits a new session.
+    func followRemoteGroup(position: Double?, paused: Bool = false) {
+        guard !isDisposed, !isWatchPartyPlayback, !isHoldFastForwarding else { return }
+        guard let position, remoteSessionReady, nominalPlaybackSpeed == 1, !isScrubbing,
+              !isBuffering, !isReconnecting, seekTargetTime == nil, seekReplanTask == nil,
+              currentTransportHasShownFrame else {
+            setRemoteRate(1)
+            return
+        }
+        let drift = position - progressReportPosition
+        let band = paused ? WatchPartyCorrection.settle : WatchPartyCorrection.inPlaceSeek
+        if WatchPartyCorrection.seeks(drift: drift, band: band) {
+            setRemoteRate(1)
+            _ = commitSeek(to: position, source: "remoteGroup", roomCommand: true)
+        } else if !paused, isPlaying, WatchPartyCorrection.correctsByRate {
+            setRemoteRate(WatchPartyCorrection.nudge(drift: drift, currentRate: groupCorrectionRate))
+        } else {
+            setRemoteRate(1)
+        }
+    }
+
+    private func setRemoteRate(_ rate: Double) {
+        guard groupCorrectionRate != rate else { return }
+        groupCorrectionRate = rate
+        if aetherPlaybackController.engine.state == .playing {
+            aetherPlaybackController.setSpeed(rate == 1 ? effectivePlaybackSpeed : rate)
+        }
+    }
+
+    var remoteSessionReady: Bool {
+        !isDisposed && !isWatchPartyPlayback && offlinePlaybackContext == nil &&
+            presentedRemoteSessionId != nil && currentRemoteSessionId == presentedRemoteSessionId && error == nil
+    }
+
+    var remotePlaybackSample: SiloRemoteSync {
+        var sample = SiloRemoteSync()
+        guard !isDisposed, !isWatchPartyPlayback, lastLoadRequest?.offlineDownloadId == nil else { return sample }
+        sample.contentId = currentRemoteContentId
+        guard remoteSessionReady, let file = currentSelectedVersion?.fileId else { return sample }
+        sample.sessionId = currentRemoteSessionId
+        sample.position = max(0, progressReportPosition)
+        sample.paused = !isPlaying
+        if let audio = audioTracks.first(where: { $0.trackId == selectedAudioId }),
+           let index = audioSelectionIndex(for: audio), index >= 0 {
+            sample.audioTrackId = "file:\(file):audio:\(index)"
+        }
+        if let subtitle = subtitleTracks.first(where: { $0.trackId == selectedSubtitleId }),
+           let index = serverCombinedSubtitleIndex(for: subtitle), index >= 0 {
+            sample.subtitleTrackId = "file:\(file):subtitle:\(index)"
+        }
+        sample.subtitlesOff = selectedSubtitleId == nil
+        return sample
+    }
+
+    func remoteStopConfirmed(sessionId: String) async -> Bool {
+        await waitForCleanupCompletion()
+        return await sessionBridge.lastConfirmedStop == sessionId
+    }
+
     var currentRemoteSessionId: String? {
         guard lastLoadRequest == nil || currentWatchDetail?.contentId == lastLoadRequest?.contentId else { return nil }
         return activePlaybackSessionId
@@ -2679,6 +2744,7 @@ class PlayerViewModel {
               let planId = activePreparedProtocolV3?.plan.planId,
               let sessionId = activePlaybackSessionId else { return }
         pendingProtocolV3FirstFrameEpoch = nil
+        presentedRemoteSessionId = sessionId
         startProgressReporting()
         Task { [sessionBridge] in
             await sessionBridge.reportProtocolV3FirstFrame(
@@ -6342,6 +6408,7 @@ class PlayerViewModel {
         stillWatchingGuard.recordViewerAction()
         guard !isReconnecting else { return }
         if watchPartyAdapter?.request(.play) == true { return }
+        if sendGroupTransport?("play", nil) == true { return }
         noteViewerTransportCommand(play: true)
         if !holdPlayIntentForFreshLoad(true) {
             aetherPlaybackController.play()
@@ -6355,6 +6422,7 @@ class PlayerViewModel {
     private func handleNowPlayingPause() {
         stillWatchingGuard.recordViewerAction()
         if watchPartyAdapter?.request(.pause) == true { return }
+        if sendGroupTransport?("pause", nil) == true { return }
         noteViewerTransportCommand(play: false)
         if !holdPlayIntentForFreshLoad(false) {
             aetherPlaybackController.pause()
@@ -6664,6 +6732,7 @@ class PlayerViewModel {
         progressPosition: Double?,
         detailRead: WatchDetailRead? = nil,
         initialPlayIntent: Bool? = nil,
+        remoteStart: SiloRemoteStart? = nil,
         finalizeCurrentSession: Bool = false,
         resumePositionOverride: Double? = nil,
         allowNearEndResume: Bool = false,
@@ -6961,6 +7030,7 @@ class PlayerViewModel {
                     #endif
                     prepared = try await self.runStartSession(
                         request: request,
+                        remoteStart: remoteStart,
                         resumePosition: resumePositionOverride,
                         allowNearEndResume: allowNearEndResume,
                         probeEstimateKbps: probeEstimateKbps,
@@ -7234,6 +7304,7 @@ class PlayerViewModel {
     /// navigated away), we propagate the cancellation unchanged.
     private func runStartSession(
         request: LoadRequest,
+        remoteStart: SiloRemoteStart?,
         resumePosition: Double?,
         allowNearEndResume: Bool,
         probeEstimateKbps: Int?,
@@ -7300,7 +7371,8 @@ class PlayerViewModel {
                 watchPartyPreparation: preparation,
                 pinsVersion: request.pinsVersion,
                 startsAtFirstPart: request.startsAtFirstPart,
-                prefetchedWatchDetail: prefetchedDetail
+                prefetchedWatchDetail: prefetchedDetail,
+                remoteStart: remoteStart
             )
         }
         guard let timeout else {
@@ -7947,6 +8019,7 @@ class PlayerViewModel {
         offlineDownloadId: String? = nil,
         artworkURLHint: URL? = nil,
         shuffle: APIv2Shuffle? = nil,
+        remoteStart: SiloRemoteStart? = nil,
         finalizeCurrentSession: Bool = false
     ) {
         guard !isWatchPartyPlayback else { return }
@@ -7975,9 +8048,15 @@ class PlayerViewModel {
         request.prefersLastUsedVersion = prefersLastUsedVersion
         request.pinsVersion = pinsVersion
         request.startsAtFirstPart = shuffleState != nil
+        if let remoteStart {
+            request.allowAlternateVersions = false
+            request.preferredProtocolV3SubtitleIndex = remoteStart.subtitleIndex
+        }
         beginFreshLoad(
             request: request,
             progressPosition: finalizeCurrentSession ? completionProgressPositionForCurrentItem() : currentTime,
+            initialPlayIntent: remoteStart.map { !$0.paused },
+            remoteStart: remoteStart,
             finalizeCurrentSession: finalizeCurrentSession,
             resumePositionOverride: resumePositionOverride,
             viewerQualityChange: switchesVersion
@@ -8044,6 +8123,7 @@ class PlayerViewModel {
         guard !isReconnecting else { return }
         if watchPartyAdapter?.request(isPlaying ? .pause : .play) == true { return }
         let playing = playingForToggle
+        if sendGroupTransport?(playing ? "pause" : "play", nil) == true { return }
         noteViewerTransportCommand(play: !playing)
         if holdPlayIntentForFreshLoad(!playing) {
             scheduleHideControls()
@@ -8642,6 +8722,12 @@ class PlayerViewModel {
             return true
         }
         let clampedTarget = duration > 0 ? min(max(0, target), duration) : max(0, target)
+        if !roomCommand, sendGroupTransport?("seek", clampedTarget) == true {
+            isScrubbing = false
+            scrubPreviewProvider.endInteraction()
+            return true
+        }
+        defer { notifyRemoteSeek?() }
         if isReconnecting || reconnectCycle.isHandingOff {
             // The transport is dead, or its replacement is not installed
             // yet; the reconnect resumes where the viewer wants to be.
@@ -10387,6 +10473,9 @@ class PlayerViewModel {
     }
 
     func cleanup() {
+        #if os(iOS) || os(tvOS)
+        SiloRemoteDevices.shared.detach(self)
+        #endif
         guard !isDisposed else { return }
         let partyAdapter = watchPartyAdapter
         watchPartyAdapter = nil

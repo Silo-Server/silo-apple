@@ -49,6 +49,7 @@ struct MobilePlayerControls: View {
     let onLockTouches: () -> Void
 
     @State private var activeSheet: PlayerSheet?
+    @State private var showingDevices = false
     @State private var tracksDetent: PresentationDetent = .medium
     @State private var tracksNestedSheetCovers = false
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
@@ -225,6 +226,9 @@ struct MobilePlayerControls: View {
         // Fades in, and out when its timer runs out. Tap takes it down at once
         // (see `PlayerViewModel.activateIntroSkipPrompt` and `skipCurrentSegment`).
         .animation(.easeOut(duration: 0.2), value: viewModel.skipPill?.segment)
+        .sheet(isPresented: $showingDevices, onDismiss: { viewModel.resumeAutoHide() }) {
+            SiloRemoteDevicesView(preferredSession: viewModel.currentRemoteSessionId)
+        }
         .sheet(item: modalSheetBinding) { sheet in
             menuContent(for: sheet)
         }
@@ -369,6 +373,15 @@ struct MobilePlayerControls: View {
 
     @ViewBuilder
     private var externalPlaybackControls: some View {
+        if viewModel.remoteSessionReady,
+           SiloRemoteDevices.shared.snapshot?.local?.sessionId == viewModel.currentRemoteSessionId {
+            controlButton(systemName: "rectangle.on.rectangle") {
+                viewModel.pinControlsVisible()
+                showingDevices = true
+            }
+            .accessibilityLabel(Text(.remoteDevicesTitle))
+            .accessibilityIdentifier("player.remote-devices")
+        }
         if !viewModel.isWatchPartyPlayback, pictureInPicture.isSupported, pictureInPicture.hasSource {
             controlButton(
                 systemName: pictureInPicture.isActive ? "pip.exit" : "pip.enter"
