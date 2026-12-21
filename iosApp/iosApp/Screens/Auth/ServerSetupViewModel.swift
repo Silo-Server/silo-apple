@@ -326,6 +326,14 @@ class ServerSetupViewModel {
                 // A saved server that is still signed in goes straight to its
                 // profiles; only a server without a session needs sign-in.
                 if !status.needsSetup, hasSession() {
+                    // A setup code for this server: sign-in decides. The
+                    // same person switches to their account; someone else
+                    // is offered "Continue as …" as another account.
+                    if PendingSetupCode.shared.holds(server: candidate),
+                       let serverId = ServerRegistry.shared.activeServerId {
+                        router.beginAddAccount(onServer: serverId, returningToChangeAccount: true)
+                        return
+                    }
                     // No sign-in screen will take a held setup code.
                     PendingSetupCode.shared.clear()
                     router.showProfileSelection()

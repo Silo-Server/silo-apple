@@ -42,6 +42,12 @@ final class PendingSetupCode {
     }
 
     func clear() { held = nil }
+
+    /// Whether a code is held for `server`, without taking it.
+    func holds(server: String) -> Bool {
+        guard let held, held.expires > now() else { return false }
+        return Self.sameServer(held.server, ServerRegistry.normalize(url: server))
+    }
 }
 
 /// The calls one-tap sign-in makes.
@@ -93,6 +99,28 @@ final class SetupCodeSignInModel {
         case tryLater(rateLimited: Bool)
         /// The check couldn't finish; normal sign-in is below.
         case failed
+        /// The code is for an account already signed in on this server: the
+        /// app switches to it and leaves the code unused.
+        case alreadySignedIn(name: String, accountId: String, serverId: String)
+    }
+
+    /// A signed-in account saved on the active server for a code's account
+    /// name, if any: (local account ID, registry server ID).
+    typealias SavedAccountLookup = @MainActor (_ name: String) -> (accountId: String, serverId: String)?
+
+    /// The preview names the account only by username, which the server
+    /// keeps unique without regard to case, so the match is the username on
+    /// the server the code is for. Only a signed-in account counts: one that
+    /// must sign in again is better served by the code itself.
+    static func matchingAccount(named name: String, among accounts: [SavedAccountSummary]) -> SavedAccountSummary? {
+        accounts.first { !$0.needsSignIn && $0.username?.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    static let activeServerLookup: SavedAccountLookup = { name in
+        guard let serverId = ServerRegistry.shared.activeServerId,
+              let match = matchingAccount(named: name, among: AccountDirectory.shared.accounts(onServer: serverId))
+        else { return nil }
+        return (match.localAccountId, serverId)
     }
 
     private static let logger = Logger(subsystem: "org.siloserver.silo", category: "setupCode")
@@ -114,11 +142,15 @@ final class SetupCodeSignInModel {
     private let appSupportsSync: Bool
     private let pending: PendingSetupCode
 
+    private let savedAccount: SavedAccountLookup
+
     init(api: any SetupCodeSignInAPI = AuthService.shared, pending: PendingSetupCode = .shared,
-         appSupportsSync: Bool = SetupCodeRedeem.appSupportsSync) {
+         appSupportsSync: Bool = SetupCodeRedeem.appSupportsSync,
+         savedAccount: @escaping SavedAccountLookup = SetupCodeSignInModel.activeServerLookup) {
         self.api = api
         self.pending = pending
         self.appSupportsSync = appSupportsSync
+        self.savedAccount = savedAccount
     }
 
     /// On the sign-in screen for `serverURL`, whose verified identity is
@@ -183,6 +215,13 @@ final class SetupCodeSignInModel {
         do {
             guard let method else { return }
             let preview = try await api.previewSetupCode(candidate, redeem: method)
+            // Same person as an account already signed in here: switch to it
+            // and leave the code unused (setup-signin-spec.md).
+            if let match = savedAccount(preview.accountName) {
+                code = nil
+                state = .alreadySignedIn(name: preview.accountName, accountId: match.accountId, serverId: match.serverId)
+                return
+            }
             code = candidate
             codeExpires = preview.expiresIn.map { Date().addingTimeInterval(TimeInterval(max($0, 0))) }
             // A new code focuses the screen on it again.
@@ -286,7 +325,7 @@ final class SetupCodeSignInModel {
     var hidesOtherSignIn: Bool {
         guard !showsOtherSignIn else { return false }
         switch state {
-        case .offer, .signingIn: return true
+        case .offer, .signingIn, .alreadySignedIn: return true
         default: return false
         }
     }

@@ -138,6 +138,11 @@ struct ContentView: View {
         .environmentObject(overlayPrefs)
         .preferredColorScheme(.dark)
         .modifier(AccountRemovalConfirmationModifier(router: router))
+        #if !os(tvOS)
+        // Above the floating tab bar, which the safe area doesn't count.
+        .undoToast(router.notice.map { UndoToastContent(id: $0.id, message: $0.message, actionTitle: nil) },
+                   bottomInset: 64, onAction: {}, onTimeout: { router.clearNotice($0) })
+        #endif
         .modifier(AddProfileFromMenuModifier(router: router))
         #if !os(tvOS)
         .alert(LegacyDownloadStorage.noticeMessage, isPresented: Binding(

@@ -35,10 +35,65 @@ final class SetupCodeSignInTests: XCTestCase {
 
     private let server = "https://media.example.com"
 
-    private func model(_ api: FakeAPI, holding code: String? = "code-1") -> SetupCodeSignInModel {
+    private func model(_ api: FakeAPI, holding code: String? = "code-1",
+                       savedAccount: @escaping SetupCodeSignInModel.SavedAccountLookup = { _ in nil }) -> SetupCodeSignInModel {
         let pending = PendingSetupCode()
         if let code { pending.hold(code, server: server) }
-        return SetupCodeSignInModel(api: api, pending: pending)
+        return SetupCodeSignInModel(api: api, pending: pending, savedAccount: savedAccount)
+    }
+
+    private func saved(_ id: String, _ username: String, expired: Bool = false) -> SavedAccountSummary {
+        SavedAccountSummary(Account(localAccountId: id, serverId: "server-1", origin: "https://media.example.com",
+                                    username: username, accessToken: "t", refreshToken: nil, epoch: UUID(),
+                                    cachedProfiles: [], needsSignIn: expired))
+    }
+
+    /// The preview names the account by username, unique on the server
+    /// without regard to case; with two accounts saved, the right one is
+    /// found, and one that must sign in again doesn't count.
+    func testTheCodesAccountIsMatchedByUsernameOnTheServer() {
+        let accounts = [saved("a", "Alex"), saved("b", "sam")]
+        XCTAssertEqual(SetupCodeSignInModel.matchingAccount(named: "alex", among: accounts)?.localAccountId, "a")
+        XCTAssertEqual(SetupCodeSignInModel.matchingAccount(named: "Sam", among: accounts)?.localAccountId, "b")
+        XCTAssertNil(SetupCodeSignInModel.matchingAccount(named: "test2", among: accounts))
+        XCTAssertNil(SetupCodeSignInModel.matchingAccount(named: "alex", among: [saved("a", "Alex", expired: true)]))
+    }
+
+    /// Same person: switch to their account and leave the code unused.
+    func testACodeForASignedInAccountSwitchesWithoutRedeeming() async {
+        let api = FakeAPI()
+        let model = model(api) { name in name == "Alex" ? ("a", "server-1") : nil }
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .alreadySignedIn(name: "Alex", accountId: "a", serverId: "server-1"))
+        XCTAssertTrue(model.hidesOtherSignIn)
+        let signedIn = await model.continueSignIn()
+        XCTAssertFalse(signedIn)
+        XCTAssertTrue(api.signIns.isEmpty, "the code is never redeemed")
+    }
+
+    /// Different person, with two accounts already saved: Continue as them,
+    /// and the tap redeems the code to add them.
+    func testACodeForSomeoneElseOnTheServerOffersContinue() async {
+        let api = FakeAPI()
+        api.preview = .success(APIv2SetupCodePreview(accountName: "test2", expiresIn: 600))
+        let accounts = [saved("a", "Alex"), saved("b", "sam")]
+        let model = model(api) { name in
+            SetupCodeSignInModel.matchingAccount(named: name, among: accounts).map { ($0.localAccountId, "server-1") }
+        }
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .offer(name: "test2"))
+        let signedIn = await model.continueSignIn()
+        XCTAssertTrue(signedIn)
+        XCTAssertEqual(api.signIns, ["code-1"])
+    }
+
+    func testPeekingAtAHeldCodeDoesNotTakeIt() {
+        let pending = PendingSetupCode()
+        pending.hold("code-1", server: server)
+        XCTAssertTrue(pending.holds(server: server))
+        XCTAssertFalse(pending.holds(server: "https://other.example.com"))
+        XCTAssertEqual(pending.take(server: server), "code-1")
+        XCTAssertFalse(pending.holds(server: server))
     }
 
     func testAHeldCodeIsPreviewedAndOfferedWithoutSpendingIt() async {

@@ -41,6 +41,19 @@ struct LoginView: View {
             }
             await server.load()
         }
+        // The code is for an account already signed in here: switch to it,
+        // leave the code unused, and say so without stopping anything.
+        .onChange(of: setupCode.state) { _, state in
+            guard case .alreadySignedIn(let name, let accountId, let serverId) = state else { return }
+            Task {
+                do {
+                    try await router.openAccount(accountId, onServer: serverId)
+                    router.showNotice(AppLanguage.string(.signInSetupCodeAlreadySignedIn(name)))
+                } catch {
+                    router.accountActionError = error.localizedDescription
+                }
+            }
+        }
         .task {
             // Fetches the identity when it isn't known yet, so the check
             // against the capability's server_id always runs.
@@ -290,7 +303,7 @@ struct LoginView: View {
     @ViewBuilder
     private var setupCodeSection: some View {
         switch setupCode.state {
-        case .checking:
+        case .checking, .alreadySignedIn:
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: MarqueeMetrics.buttonHeight)
                 .padding(.bottom, 18)

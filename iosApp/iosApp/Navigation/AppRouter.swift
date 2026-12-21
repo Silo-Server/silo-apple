@@ -172,6 +172,24 @@ final class AppRouter {
         accountError = (message, originScene)
     }
 
+    /// A short note over whatever screen is up, that blocks nothing
+    /// ("You're already signed in as …"). iPhone, iPad and Mac show it as a
+    /// toast; `id` changes for each, so a repeat shows again.
+    struct Notice: Equatable {
+        let id: Int
+        let message: String
+    }
+
+    private(set) var notice: Notice?
+
+    func showNotice(_ message: String) {
+        notice = Notice(id: (notice?.id ?? 0) + 1, message: message)
+    }
+
+    func clearNotice(_ id: Int) {
+        if notice?.id == id { notice = nil }
+    }
+
     // MARK: - Accounts
 
     /// What the sign-in screen is for when it isn't a first sign-in: adding
