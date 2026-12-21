@@ -20,6 +20,7 @@ struct TVGeneralSettingsPane: View {
     @State private var navPrefs = AppNavPreferences.shared
     @State private var experimental = ExperimentalFeatures.shared
     @State private var registry = ServerRegistry.shared
+    @State private var gettingStarted = OnboardingFinishSetupStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
 
@@ -39,6 +40,10 @@ struct TVGeneralSettingsPane: View {
             }
 
             featuresSection
+
+            if gettingStarted.isAvailable {
+                gettingStartedSection
+            }
         }
         .task {
             navPrefs.refresh()
@@ -169,6 +174,19 @@ struct TVGeneralSettingsPane: View {
             }
         }
         .focused(detailFocus, equals: .generalWatchParty)
+    }
+
+    // MARK: - Getting Started
+
+    /// The TV welcome again, with what to finish on a phone.
+    @ViewBuilder
+    private var gettingStartedSection: some View {
+        TVSettingsSectionHeader(.settingsSectionGettingStarted)
+
+        TVSettingsPickerRow(title: .settingsGettingStartedReplay, value: .verbatim("")) {
+            gettingStarted.openIntroduction()
+        }
+        .focused(detailFocus, equals: .generalGettingStarted)
     }
 
     private var pairedProfileName: LocalizedStringResource {
