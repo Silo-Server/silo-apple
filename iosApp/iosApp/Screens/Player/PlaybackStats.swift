@@ -46,6 +46,9 @@ struct PlaybackStats: Equatable {
     var source: String?
     var delivery: String?
     var container: String?
+    /// How the media travels: Direct, Local or Regular. Nil when the account
+    /// has no Direct connections client.
+    var connectionPath: String?
 
     // Static and selected media state supplied by Aether.
     var video: MediaStream = .init()
@@ -103,6 +106,7 @@ extension PlaybackStats {
     private func playbackRows(includingWarnings: Bool) -> [Row] {
         var rows: [Row] = []
         append(&rows, "playback", .playerHudPlayback, joined([playMethod, container]))
+        append(&rows, "connectionPath", .settingsManifestPlaybackConnectionPathLabel, connectionPath)
         append(&rows, "video", .playerHudVideo, mediaDescription(video))
         append(&rows, "dynamicRange", .playerStatsDynamicRange, dynamicRange)
         append(&rows, "audio", .playerHudAudio, mediaDescription(audio))

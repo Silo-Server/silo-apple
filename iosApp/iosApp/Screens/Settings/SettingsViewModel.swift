@@ -567,6 +567,7 @@ final class SettingsViewModel {
     /// with `connection_speed_v1`, the Connection group.
     @MainActor
     func loadPlaybackConnection() async {
+        clearStaleDirectRetry(for: BandwidthProbeScheduler.shared.connectionRevision)
         learnedLimitResetError = nil
         // Only the latest read publishes: a cancelled one, or one a newer
         // read overtook, changes nothing.
@@ -620,6 +621,32 @@ final class SettingsViewModel {
         }
     }
 
+    // MARK: Connection path
+
+    static let connectionPathTitle: LocalizedStringResource = .settingsManifestPlaybackConnectionPathLabel
+    static let connectionPathDescription: LocalizedStringResource = .settingsManifestPlaybackConnectionPathDescription
+    static let directDeviceLimitMessage: LocalizedStringResource = .errorDirectDeviceLimit
+
+    /// Whether Playback settings offer the Connection path choice: the
+    /// server offers Direct connections to the account in use, or the
+    /// account is set to Direct only on this device.
+    @MainActor
+    var showsConnectionPath: Bool { DirectConnections.shared.offersConnectionPath }
+
+    /// The account's Connection path on this device.
+    @MainActor
+    var connectionPath: DirectConnectionPath { DirectConnections.shared.connectionPath }
+
+    @MainActor
+    func selectConnectionPath(_ path: DirectConnectionPath) {
+        Task { await DirectConnections.shared.setConnectionPath(path) }
+    }
+
+    /// The server refused to enroll this device for Direct connections
+    /// because the account holds the most devices it may.
+    @MainActor
+    var directDeviceLimitReached: Bool { DirectConnections.shared.deviceLimitReached }
+
     // MARK: Connection speed
 
     /// The server advertises `connection_speed_v1`: Playback settings show a
@@ -637,12 +664,15 @@ final class SettingsViewModel {
     /// in N seconds" clears itself once the N seconds have passed.
     private(set) var connectionSpeedMessage: LocalizedStringResource?
     @ObservationIgnored private var connectionSpeedMessageExpiry: Task<Void, Never>?
+    @ObservationIgnored private var directRetryRevision: UInt64?
     /// When the measurement the server didn't save was taken. Settings keeps
     /// showing the server's reading rather than that one.
     @ObservationIgnored private var unsavedMeasurementAt: Date?
 
     static let connectionSectionTitle: LocalizedStringResource = .settingsConnectionTitle
     static let connectionSpeedTitle: LocalizedStringResource = .settingsConnectionSpeed
+    static let directSpeedTitle: LocalizedStringResource = .settingsConnectionDirectSpeed
+    static let directSpeedUnavailableText: LocalizedStringResource = .settingsConnectionDirectUnavailable
     static let testSpeedAction: LocalizedStringResource = .settingsConnectionTest
     static let testingSpeedLabel: LocalizedStringResource = .settingsConnectionTesting
     static let notMeasuredText: LocalizedStringResource = .settingsConnectionNotMeasured
@@ -685,6 +715,28 @@ final class SettingsViewModel {
         return AppLanguage.string(Self.notMeasuredText)
     }
 
+    /// The Direct connection speed row's line as of `now`: that the last
+    /// **Test speed** found no direct path, or the direct path's speed. Nil
+    /// hides the row: the account has no direct path to measure, or no test
+    /// has tried on this connection since the app started.
+    @MainActor
+    func directSpeedLine(at now: Date) -> String? {
+        guard connectionSpeedSkippedText == nil, DirectConnections.shared.measuresDirectSpeed else { return nil }
+        return Self.directSpeedText(
+            reading: BandwidthProbeScheduler.shared.directReading,
+            unavailable: BandwidthProbeScheduler.shared.directSpeedUnavailable, now: now)
+    }
+
+    /// "Direct unavailable" after a test that found no direct path, else the
+    /// direct path's speed, worded as the regular path's is.
+    static func directSpeedText(reading: BandwidthReading?, unavailable: Bool, now: Date) -> String? {
+        if unavailable { return AppLanguage.string(directSpeedUnavailableText) }
+        guard let reading, case .probe(let transport) = reading.source else { return nil }
+        return connectionSpeedText(
+            kbps: reading.kbps, lowerBound: reading.lowerBound, measuredAt: reading.measuredAt,
+            transport: transport, now: now)
+    }
+
     /// Why speed tests are skipped on the network in use, or nil when they
     /// run. With a note, neither **Test speed** nor the budget shows.
     @MainActor
@@ -709,18 +761,31 @@ final class SettingsViewModel {
     /// connection again for the server's budget.
     @MainActor
     func testConnectionSpeed() async {
+        await testConnectionSpeed(using: .shared, reload: loadPlaybackConnection)
+    }
+
+    @MainActor
+    func testConnectionSpeed(using scheduler: BandwidthProbeScheduler, reload: () async -> Void) async {
         guard !isTestingConnectionSpeed else { return }
         isTestingConnectionSpeed = true
         setConnectionSpeedMessage(nil)
         defer { isTestingConnectionSpeed = false }
-        switch await BandwidthProbeScheduler.shared.runNow() {
+        switch await scheduler.runNow() {
         case .measured:
             unsavedMeasurementAt = nil
-            await loadPlaybackConnection()
+            // The direct leg alone was refused: the Direct line keeps its
+            // earlier reading, and this says why it did not move.
+            if let remaining = scheduler.directRetryAfterSeconds,
+               let seconds = Int(exactly: remaining.rounded(.up)) {
+                // Round up only for the label. Expire at the original deadline.
+                setConnectionSpeedMessage(Self.tryAgainMessage(seconds: seconds), for: .seconds(remaining))
+                directRetryRevision = scheduler.connectionRevision
+            }
+            await reload()
         case .notSaved(let measurement):
             unsavedMeasurementAt = measurement.reading.measuredAt
             setConnectionSpeedMessage(Self.speedTestNotSavedMessage)
-            await loadPlaybackConnection()
+            await reload()
         case .rateLimited(let seconds):
             setConnectionSpeedMessage(Self.tryAgainMessage(seconds: seconds), for: .seconds(seconds))
         case .playbackActive:
@@ -738,17 +803,27 @@ final class SettingsViewModel {
         .settingsConnectionRetry(seconds)
     }
 
+    /// The same connection reloads after each successful measurement. Only
+    /// a different connection invalidates the message about its Direct row.
+    @MainActor
+    func clearStaleDirectRetry(for revision: UInt64) {
+        guard let directRetryRevision, directRetryRevision != revision else { return }
+        setConnectionSpeedMessage(nil)
+    }
+
     /// Shows `message`, for `lifetime` when one is given.
     @MainActor
     private func setConnectionSpeedMessage(_ message: LocalizedStringResource?, for lifetime: Duration? = nil) {
         connectionSpeedMessageExpiry?.cancel()
         connectionSpeedMessageExpiry = nil
+        directRetryRevision = nil
         connectionSpeedMessage = message
         guard let lifetime else { return }
+        let deadline = ContinuousClock.now.advanced(by: lifetime)
         connectionSpeedMessageExpiry = Task { [weak self] in
-            try? await Task.sleep(for: lifetime)
+            try? await Task.sleep(until: deadline, clock: .continuous)
             guard !Task.isCancelled else { return }
-            self?.connectionSpeedMessage = nil
+            self?.setConnectionSpeedMessage(nil)
         }
     }
 

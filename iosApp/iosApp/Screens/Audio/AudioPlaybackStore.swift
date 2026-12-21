@@ -19,12 +19,22 @@ final class AudioPlaybackStore {
     private var lastRequest: AudioPlaybackRequest?
     private var playbackTask: Task<AudioStartOutcome, Never>?
     private var playbackTaskSequence = 0
+    private(set) var isSwitchingToAutomatic = false
     #if os(iOS)
     @ObservationIgnored private var wasPlayingForAwayTracking = false
     #endif
 
     init(player: AudioPlayerViewModel? = nil, tracksBackgroundAwayInterval: Bool = false) {
         self.player = player ?? AudioPlayerViewModel()
+        self.player.onDirectStop = { [weak self] playPressed in
+            guard let self, let stop = self.player.directStop else { return }
+            self.showFullPlayer()
+            // Play after the listener already chose Automatic in Settings
+            // can resume immediately. Play alone never changes the setting.
+            if playPressed, self.canRetryDirectStop(stop), DirectConnections.shared.connectionPath == .automatic {
+                self.retryDirectStop(stop, switchToAutomatic: false)
+            }
+        }
         #if os(iOS)
         // CarPlay offers this book again when the server has nothing to list.
         self.player.onStarted = { context, auth in
@@ -150,6 +160,7 @@ final class AudioPlaybackStore {
         playbackTaskSequence += 1
         playbackTask?.cancel()
         playbackTask = nil
+        isSwitchingToAutomatic = false
         dismissFullPlayer()
         await player.close()
     }
@@ -159,17 +170,58 @@ final class AudioPlaybackStore {
         _ = startRequest(lastRequest)
     }
 
+    /// Use the same test for displaying and accepting a recovery action.
+    func canRetryDirectStop(_ stop: AudioPlayerViewModel.DirectStop) -> Bool {
+        lastRequest?.contentId == stop.contentId && player.canRecover(stop)
+    }
+
+    /// Keep the original library, but resume from the interruption, even
+    /// when the original command was Start Over or a chapter selection.
     @discardableResult
-    private func startRequest(_ request: AudioPlaybackRequest) -> Task<AudioStartOutcome, Never> {
+    func retryDirectStop(
+        _ stop: AudioPlayerViewModel.DirectStop, switchToAutomatic: Bool
+    ) -> Task<AudioStartOutcome, Never>? {
+        guard playbackTask == nil, isShowingFullPlayer, player.directStop === stop else { return nil }
+        guard canRetryDirectStop(stop), let previous = lastRequest else {
+            dismissFullPlayer()
+            return nil
+        }
+        let request = AudioPlaybackRequest(
+            contentId: stop.contentId, restart: false, startPosition: stop.position,
+            libraryId: previous.libraryId, preview: previous.preview,
+            expectedScope: stop.scope, expectedOwner: nil
+        )
+        return startRequest(request, recovering: stop, switchToAutomatic: switchToAutomatic)
+    }
+
+    @discardableResult
+    private func startRequest(
+        _ request: AudioPlaybackRequest,
+        recovering stop: AudioPlayerViewModel.DirectStop? = nil,
+        switchToAutomatic: Bool = false
+    ) -> Task<AudioStartOutcome, Never> {
         playbackTask?.cancel()
         playbackTaskSequence += 1
         let sequence = playbackTaskSequence
+        isSwitchingToAutomatic = switchToAutomatic
         let task = Task { [weak self] () -> AudioStartOutcome in
             guard let self else { return .superseded }
             defer {
                 if self.playbackTaskSequence == sequence {
                     self.playbackTask = nil
+                    self.isSwitchingToAutomatic = false
                 }
+            }
+            if let stop {
+                // A close or a different start may overtake enrollment. An
+                // outgoing book must never change another account's path.
+                guard !Task.isCancelled, self.player.canRecover(stop) else { return .superseded }
+                if switchToAutomatic {
+                    await DirectConnections.shared.setConnectionPath(.automatic)
+                }
+                guard !Task.isCancelled, self.isShowingFullPlayer, self.player.canRecover(stop),
+                      DirectConnections.shared.connectionPath == .automatic else { return .superseded }
+                self.lastRequest = request
             }
             let outcome = await self.player.start(
                 contentId: request.contentId,
@@ -178,7 +230,8 @@ final class AudioPlaybackStore {
                 libraryId: request.libraryId,
                 preview: request.preview,
                 expectedScope: request.expectedScope,
-                expectedOwner: request.expectedOwner
+                expectedOwner: request.expectedOwner,
+                recovering: stop
             )
             if outcome == .superseded,
                self.playbackTaskSequence == sequence,
@@ -197,6 +250,7 @@ final class AudioPlaybackStore {
     }
 
     func dismissFullPlayer() {
+        if isSwitchingToAutomatic, player.directStop != nil { playbackTask?.cancel() }
         isShowingFullPlayer = false
     }
 

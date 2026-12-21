@@ -291,13 +291,39 @@ final class LocalRouteTests: XCTestCase {
         )
     }
 
+    func testSubtitlesAndFontsFollowTheStreamOntoTheRoute() throws {
+        let media = try XCTUnwrap(URL(string: savedOrigin + "/api/v2/stream/session-one"))
+        let request = StreamRequest(url: media, headers: [:], serverUrl: savedOrigin, capturedAuth: owner())
+        let routed = request.routed(over: route())
+        let subtitle = "/api/v2/stream/session-one/subtitles/3"
+        let fonts = "/api/v2/stream/session-one/subtitles/3/fonts"
+
+        let source = routed.subtitleSource
+        XCTAssertEqual(source.origin, localOrigin)
+        XCTAssertEqual(source.resolve(subtitle)?.absoluteString, localOrigin + subtitle)
+        XCTAssertEqual(source.resolve(fonts)?.absoluteString, localOrigin + fonts)
+        // A route the player resolved itself, as for a subtitle picked later.
+        let later = try XCTUnwrap(URL(string: savedOrigin + subtitle))
+        XCTAssertEqual(source.routed(later).absoluteString, localOrigin + subtitle)
+        // What is not the saved address's stays where it is, and what the
+        // stream's resolver refuses is still refused.
+        let elsewhere = try XCTUnwrap(URL(string: "https://subtitles.example/movie.srt"))
+        XCTAssertEqual(source.routed(elsewhere), elsewhere)
+        XCTAssertNil(source.resolve("https://subtitles.example/movie.srt"))
+
+        // A stream that stayed on the saved address has no route to follow.
+        let unrouted = request.subtitleSource
+        XCTAssertEqual(unrouted.origin, savedOrigin)
+        XCTAssertEqual(unrouted.resolve(subtitle)?.absoluteString, savedOrigin + subtitle)
+    }
+
     func testOnlyTheOwnersSavedOriginMediaMovesToTheRoute() throws {
         let media = try XCTUnwrap(URL(string: savedOrigin + "/api/v2/stream/session-one?seek=12"))
         let request = StreamRequest(url: media, headers: ["Authorization": "Bearer token"], serverUrl: savedOrigin, capturedAuth: owner())
 
         let routed = request.routed(over: route())
         XCTAssertEqual(routed.url.absoluteString, localOrigin + "/api/v2/stream/session-one?seek=12")
-        XCTAssertEqual(routed.serverUrl, savedOrigin, "subtitles, fonts and the credentials stay on the saved address")
+        XCTAssertEqual(routed.serverUrl, savedOrigin, "the credentials stay with the saved address")
         XCTAssertEqual(routed.headers, request.headers)
         XCTAssertEqual(routed.localRoute, route())
 

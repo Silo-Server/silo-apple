@@ -254,6 +254,16 @@ final class AetherPlaybackController {
             refreshExternalPlaybackState()
         }
     }
+    /// The load plays a plan on the Direct gateway. Its loopback URLs reach
+    /// no receiver, so the item is never handed to AirPlay; a route change
+    /// replans onto the regular path instead.
+    var holdsGatewayPlan = false {
+        didSet {
+            guard holdsGatewayPlan != oldValue else { return }
+            configureExternalPlaybackPolicy()
+            refreshExternalPlaybackState()
+        }
+    }
     private var desiredVolume: Float = 1
     private var muted = false
     private var aetherSubtitleIDByAppID: [Int64: Int] = [:]
@@ -1601,7 +1611,7 @@ final class AetherPlaybackController {
     private func externalPlaybackPolicy(for player: AVPlayer) -> Bool? {
         guard observedPlayer === player,
               engine.currentAVPlayer === player else { return nil }
-        return permitsExternalPlayback && Self.externalPlaybackAllowed(
+        return permitsExternalPlayback && !holdsGatewayPlan && Self.externalPlaybackAllowed(
             activePolicy: externalPlaybackIsReceiverFetchable,
             preservedReplacementPolicy: replacementExternalPlaybackPolicy,
             preservedPolicyIsReceiverSafe: preservedReplacementPolicyIsReceiverSafe
@@ -1613,7 +1623,7 @@ final class AetherPlaybackController {
     /// request headers; AVURLAsset headers stay on the sending device and are
     /// not credentials an AirPlay receiver can reproduce.
     private var externalPlaybackIsReceiverFetchable: Bool {
-        guard permitsExternalPlayback, hasCommittedActiveLoad, activeSpec != nil else { return false }
+        guard permitsExternalPlayback, !holdsGatewayPlan, hasCommittedActiveLoad, activeSpec != nil else { return false }
         switch engine.videoRoute {
         case .loopback:
             return true
