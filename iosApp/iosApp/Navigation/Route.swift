@@ -21,6 +21,9 @@ enum Route: Hashable {
     /// A movie box set: one TMDB collection's movies in one library. On
     /// iPhone and iPad it opens in the same bottom card as a title.
     case boxSet(id: String, libraryId: Int)
+    #if os(tvOS)
+    indirect case tvDetailPlayer(TVDetailPlayback)
+    #endif
     /// `prefersLastUsedVersion` is the Continue Watching resume intent: pick
     /// the server's last-used file before the profile-wide quality
     /// preference. Audio and subtitle memory ride on the server's

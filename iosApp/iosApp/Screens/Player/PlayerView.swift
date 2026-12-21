@@ -60,6 +60,13 @@ struct PlayerView: View {
     /// The buffering prompt's buttons mirror in RTL; remote presses don't.
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var detailPlayback: TVDetailPlayback?
+
+    init(detailPlayback: TVDetailPlayback) {
+        self.init(contentId: detailPlayback.contentId, libraryId: detailPlayback.libraryId)
+        self.detailPlayback = detailPlayback
+    }
+
     private let controlReceiver = TVControlReceiver.shared
     @State private var remoteIdentityNotice: RemotePlaybackIdentityManager.ActiveIdentity?
     @State private var isTimelinePreviewVisible = false
@@ -602,19 +609,7 @@ struct PlayerView: View {
             activeViewModel.playerPresentationDidAppear()
             bindPictureInPicture(to: activeViewModel)
             #endif
-            activeViewModel.loadAndPlay(
-                contentId: contentId,
-                preferredFileId: preferredFileId,
-                pinsVersion: pinsVersion,
-                preferredAudioTrackIndex: preferredAudioTrackIndex,
-                preferredSubtitleTrackIndex: preferredSubtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePositionOverride: resumePositionOverride,
-                prefersLastUsedVersion: prefersLastUsedVersion,
-                offlineDownloadId: offlineDownloadId,
-                artworkURLHint: NowPlayingController.preferredArtworkURL(poster: posterURLHint, backdrop: backdropURLHint),
-                shuffle: shuffle
-            )
+            startPlayback(on: activeViewModel)
             #if os(tvOS)
             TVControlReceiver.shared.registerPlayer(activeViewModel, contentId: contentId)
             withAnimation(.easeInOut(duration: 0.2)) {
@@ -674,6 +669,28 @@ struct PlayerView: View {
         .navigationBarHidden(true)
         #endif
         .preferredColorScheme(.dark)
+    }
+
+    private func startPlayback(on activeViewModel: PlayerViewModel) {
+        #if os(tvOS)
+        if let detailPlayback {
+            activeViewModel.loadAndPlay(from: detailPlayback)
+            return
+        }
+        #endif
+        activeViewModel.loadAndPlay(
+            contentId: contentId,
+            preferredFileId: preferredFileId,
+            pinsVersion: pinsVersion,
+            preferredAudioTrackIndex: preferredAudioTrackIndex,
+            preferredSubtitleTrackIndex: preferredSubtitleTrackIndex,
+            startFromBeginning: startFromBeginning,
+            resumePositionOverride: resumePositionOverride,
+            prefersLastUsedVersion: prefersLastUsedVersion,
+            offlineDownloadId: offlineDownloadId,
+            artworkURLHint: NowPlayingController.preferredArtworkURL(poster: posterURLHint, backdrop: backdropURLHint),
+            shuffle: shuffle
+        )
     }
 
     private var partyCountdown: WatchPartyUpNext? {

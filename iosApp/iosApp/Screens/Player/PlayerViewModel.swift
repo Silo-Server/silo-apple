@@ -6635,6 +6635,7 @@ class PlayerViewModel {
     private func beginFreshLoad(
         request: LoadRequest,
         progressPosition: Double?,
+        detailRead: WatchDetailRead? = nil,
         finalizeCurrentSession: Bool = false,
         resumePositionOverride: Double? = nil,
         allowNearEndResume: Bool = false,
@@ -6796,26 +6797,13 @@ class PlayerViewModel {
             // Capture the active auth owner, account/server scope, and cache
             // invalidation token so a login replacement or scope switch away
             // and back discards the prefetched detail.
-            let prefetchFence = WatchDetailPrefetchFence(
-                serverId: ServerRegistry.shared.activeServer?.id,
-                accountId: AuthService.shared.accountID,
-                owner: TokenStore.shared.ownerSnapshot,
-                cacheToken: ResponseCache.shared.writeToken,
-                cacheKey: CacheKey.itemWatchDetail(request.contentId, libraryId: request.libraryId)
-            )
-            let watchDetailPrefetch: Task<WatchDetail, Error>? =
-                request.offlineDownloadId == nil && previousContentId != request.contentId
-                ? Task {
-                    try await SiloAPI.shared.watchDetail(
-                        contentId: request.contentId,
-                        libraryId: request.libraryId
-                    )
-                }
+            let watchRead = request.offlineDownloadId == nil && previousContentId != request.contentId
+                ? detailRead ?? WatchDetailRead(contentId: request.contentId, libraryId: request.libraryId)
                 : nil
             var uncommittedPrepared: PreparedPlayback?
             var adoptedBufferingPlan = false
             defer {
-                watchDetailPrefetch?.cancel()
+                watchRead?.task.cancel()
                 self.settleViewerQualityChange(qualityChange, adopted: false)
                 if self.freshLoadGeneration == currentFreshLoadGeneration {
                     // A reconnect handoff this load began but never installed.
@@ -6926,12 +6914,23 @@ class PlayerViewModel {
                     // media takes: a Watch Party's media keeps the saved
                     // address.
                     let startServerId = await TokenStore.shared.captureOrdinaryRequestAuth()?.account.serverId
+                    #if os(tvOS)
+                    // A detail start has already chosen a file and a position
+                    // from this read. Never apply them to another profile.
+                    if let detailRead, !detailRead.hasCurrentOwner {
+                        self.stopAndClose()
+                        return
+                    }
+                    #endif
                     probeEstimateKbps = BandwidthProbeScheduler.shared.freshEstimateKbps(
                         forServer: startServerId,
                         overLocalRoute: !self.isWatchPartyPlayback && startServerId != nil
                             && LocalRoute.active?.serverID == startServerId
                     )
                     BandwidthProbeScheduler.shared.playbackStarting(by: self)
+                    #if os(tvOS)
+                    TVFrameHitchMonitor.mark("plan requested")
+                    #endif
                     prepared = try await self.runStartSession(
                         request: request,
                         resumePosition: resumePositionOverride,
@@ -6939,8 +6938,7 @@ class PlayerViewModel {
                         probeEstimateKbps: probeEstimateKbps,
                         // A Restore this start displaced: its clear rides here.
                         learnedLimit: self.takeOwedBufferingLearnedLimitClear(),
-                        watchDetailPrefetch: watchDetailPrefetch,
-                        watchDetailPrefetchFence: prefetchFence,
+                        watchRead: watchRead,
                         timeout: origin == .userInitiated || origin == .resumeAfterEnd
                             ? nil : Self.autoplayStartSessionTimeout
                     )
@@ -6950,6 +6948,9 @@ class PlayerViewModel {
                     throw CancellationError()
                 }
                 if prepared.protocolV3 != nil {
+                    #if os(tvOS)
+                    TVFrameHitchMonitor.mark("plan received")
+                    #endif
                     uncommittedPrepared = prepared
                 }
                 // A reconnect's new session ends the reconnect; it plays only
@@ -7161,6 +7162,41 @@ class PlayerViewModel {
         syncBufferingQualitySignals()
     }
 
+    /// A single read owned by one playback start. A response is usable only
+    /// for the same item, library and login, before any cache invalidation.
+    private struct WatchDetailRead {
+        let task: Task<WatchDetail, Error>
+        let serverId: String?
+        let accountId: String?
+        let owner: CredentialOwnerSnapshot
+        let cacheToken: UInt64
+        let cacheKey: String
+
+        @MainActor
+        init(contentId: String, libraryId: Int?) {
+            serverId = ServerRegistry.shared.activeServer?.id
+            accountId = AuthService.shared.accountID
+            owner = TokenStore.shared.ownerSnapshot
+            cacheToken = ResponseCache.shared.writeToken
+            cacheKey = CacheKey.itemWatchDetail(contentId, libraryId: libraryId)
+            task = Task { try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId) }
+        }
+
+        @MainActor
+        var hasCurrentOwner: Bool {
+            ServerRegistry.shared.activeServer?.id == serverId
+                && AuthService.shared.accountID == accountId
+                && TokenStore.shared.ownerSnapshot == owner
+        }
+
+        @MainActor
+        func isCurrent(contentId: String, libraryId: Int?) -> Bool {
+            hasCurrentOwner
+                && cacheKey == CacheKey.itemWatchDetail(contentId, libraryId: libraryId)
+                && !ResponseCache.shared.wasInvalidated(cacheKey, after: cacheToken)
+        }
+    }
+
     /// Race `sessionBridge.startSession` against an optional timeout. A nil
     /// `timeout` runs unbounded (matches the historical behavior). A non-nil
     /// timeout cancels the in-flight start when it elapses; URLSession's
@@ -7168,22 +7204,13 @@ class PlayerViewModel {
     /// `BeginFreshLoadError.startSessionTimeout` for the caller's catch block.
     /// If the surrounding `freshLoadTask` itself is cancelled (e.g. user
     /// navigated away), we propagate the cancellation unchanged.
-    private struct WatchDetailPrefetchFence: Equatable, Sendable {
-        let serverId: String?
-        let accountId: String?
-        let owner: CredentialOwnerSnapshot
-        let cacheToken: UInt64
-        let cacheKey: String
-    }
-
     private func runStartSession(
         request: LoadRequest,
         resumePosition: Double?,
         allowNearEndResume: Bool,
         probeEstimateKbps: Int?,
         learnedLimit: String?,
-        watchDetailPrefetch: Task<WatchDetail, Error>? = nil,
-        watchDetailPrefetchFence: WatchDetailPrefetchFence? = nil,
+        watchRead: WatchDetailRead? = nil,
         timeout: TimeInterval?
     ) async throws -> PreparedPlayback {
         let initialSubtitlePreferences = settings.subtitleMatchesSystemAppearance && !hasExplicitSubtitleChoice
@@ -7207,19 +7234,13 @@ class PlayerViewModel {
         let preparation = watchPartyAdapter?.preparation
         let startSession = { [sessionBridge] () async throws -> PreparedPlayback in
             let prefetchedDetail: WatchDetail?
-            if let watchDetailPrefetch {
+            if let watchRead {
                 let candidate = try? await withTaskCancellationHandler {
-                    try await watchDetailPrefetch.value
+                    try await watchRead.task.value
                 } onCancel: {
-                    watchDetailPrefetch.cancel()
+                    watchRead.task.cancel()
                 }
-                let fenceMatches: Bool = await MainActor.run {
-                    guard let fence = watchDetailPrefetchFence else { return true }
-                    return ServerRegistry.shared.activeServer?.id == fence.serverId
-                        && AuthService.shared.accountID == fence.accountId
-                        && TokenStore.shared.ownerSnapshot == fence.owner
-                        && !ResponseCache.shared.wasInvalidated(fence.cacheKey, after: fence.cacheToken)
-                }
+                let fenceMatches = await watchRead.isCurrent(contentId: request.contentId, libraryId: request.libraryId)
                 if let candidate,
                    fenceMatches,
                    candidate.contentId == request.contentId {
@@ -7230,6 +7251,7 @@ class PlayerViewModel {
             } else {
                 prefetchedDetail = nil
             }
+            try Task.checkCancellation()
             return try await sessionBridge.startSession(
                 contentId: request.contentId,
                 libraryId: request.libraryId,
@@ -7821,6 +7843,65 @@ class PlayerViewModel {
         // Nothing to renew unless we actually hold a server session.
         return activePlaybackSessionId != nil
     }
+
+    #if os(tvOS)
+    /// A detail press needs fresh progress to choose a multipart file. Use
+    /// the same /watch response for that decision and the session, while
+    /// the player shows loading feedback and refreshes its settings.
+    func loadAndPlay(from play: TVDetailPlayback) {
+        guard !isDisposed, !isWatchPartyPlayback, play.libraryId == initialLibraryId else { return }
+        TVFrameHitchMonitor.mark("player ready")
+        freshLoadTask?.cancel()
+        freshLoadTask = Task { @MainActor [weak self] in
+            let read: WatchDetailRead?
+            let state: DetailResumeState
+            if !play.startFromBeginning, ConnectionMonitor.shared.isServerReachable {
+                let pending = WatchDetailRead(contentId: play.contentId, libraryId: play.libraryId)
+                let answer = await DetailResumeState.load {
+                    let detail = try await pending.task.value
+                    guard detail.contentId == play.contentId else { throw CancellationError() }
+                    return detail.userData
+                }
+                if case .refreshed = answer, pending.isCurrent(contentId: play.contentId, libraryId: play.libraryId) {
+                    read = pending
+                    state = answer
+                } else {
+                    pending.task.cancel()
+                    read = nil
+                    state = .unavailable
+                }
+            } else {
+                read = nil
+                state = .unavailable
+            }
+            guard let self, !self.isDisposed, !Task.isCancelled else {
+                read?.task.cancel()
+                return
+            }
+            self.freshLoadTask = nil
+            guard play.isCurrentOwner else {
+                read?.task.cancel()
+                self.stopAndClose()
+                return
+            }
+            TVFrameHitchMonitor.mark("watch completed")
+            let start = play.start(using: state)
+            let request = LoadRequest(
+                libraryId: play.libraryId,
+                contentId: play.contentId,
+                preferredFileId: start.fileId,
+                preferredAudioTrackIndex: start.audioTrackIndex,
+                preferredSubtitleTrackIndex: start.subtitleTrackIndex,
+                preferredSidecarSubtitleTrackId: nil,
+                startFromBeginning: play.startFromBeginning,
+                pinsVersion: play.pinnedFileId != nil && start.fileId != nil
+            )
+            self.beginFreshLoad(
+                request: request, progressPosition: nil, detailRead: read, resumePositionOverride: start.resumePosition
+            )
+        }
+    }
+    #endif
 
     func loadAndPlay(
         contentId: String,

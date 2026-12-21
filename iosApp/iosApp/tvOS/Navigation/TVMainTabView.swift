@@ -1734,6 +1734,8 @@ struct TVMainTabView: View {
     @ViewBuilder
     private func hostRouteContent(for route: Route) -> some View {
         switch route {
+        case .tvDetailPlayer(let play):
+            PlayerView(detailPlayback: play)
         case .player(let contentId, let startFromBeginning, let resumePosition, let prefersLastUsedVersion, let libraryId):
             PlayerView(
                 contentId: contentId,
