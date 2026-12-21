@@ -680,11 +680,17 @@ actor PlaybackSessionBridge {
         }
     }
 
-    private func resolveRemoteStartError(_ error: Error) {
-        // A server refusal allocates nothing. A lost response is ambiguous.
-        if case APIv2Error.problem(let problem) = error, (400..<500).contains(problem.status) {
+    private func resolveRemoteStartError(_ error: Error, retried: Bool) {
+        // A refusal of the retry cannot prove the first POST allocated nothing.
+        guard !retried else { return finishRemoteAllocation(confirmed: false) }
+        switch error {
+        case APIv2Error.problem(let problem):
+            finishRemoteAllocation(confirmed: (400..<500).contains(problem.status))
+        case APIv2Error.httpStatus(let status):
+            finishRemoteAllocation(confirmed: (400..<500).contains(status))
+        case APIv2Error.serverUpdateRequired, APIv2Error.jellyfinCompatEndpoint:
             finishRemoteAllocation(confirmed: true)
-        } else {
+        default:
             finishRemoteAllocation(confirmed: false)
         }
     }
@@ -698,12 +704,13 @@ actor PlaybackSessionBridge {
         try Task.checkCancellation()
         if remote { remoteAllocation = RemoteAllocation() }
         return try await PlaybackCancellationShield.run { [self] in
+            var retried = false
             do {
-                let response = try await authority.start(request, api: api)
+                let response = try await authority.start(request, api: api) { retried = true }
                 if remote { await resolveRemoteStart(response) }
                 return response
             } catch {
-                if remote { await resolveRemoteStartError(error) }
+                if remote { await resolveRemoteStartError(error, retried: retried) }
                 throw error
             }
         } reclaim: { [self] abandoned in

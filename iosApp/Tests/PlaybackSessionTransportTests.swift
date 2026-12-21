@@ -316,6 +316,42 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    func testRemoteStartRestoresOnlyAfterADefiniteRefusal() async throws {
+        let lost = APIv2TestStub.Reply.failure(URLError(.networkConnectionLost))
+        let forbidden = APIv2TestStub.Reply.text(403, "Forbidden", contentType: "text/plain")
+        let scenarios: [([APIv2TestStub.Reply], Int?, Bool)] = [
+            ([forbidden], 403, true),
+            ([.text(404, "404 page not found\n", contentType: "text/plain")], 404, true),
+            ([.json(409, try fixture("playback_installation_changed"))], 409, true),
+            ([.text(503, "Unavailable", contentType: "text/plain")], 503, false),
+            ([lost, lost], nil, false),
+            ([lost, forbidden], 403, false),
+        ]
+        for (responses, status, canRestore) in scenarios {
+            let h = try await makeHarness()
+            let authority = PlaybackV2SessionAuthority(owner: h.auth, installationID: installation)
+            let bridge = PlaybackSessionBridge()
+            h.stub.sequence(responses)
+            do {
+                _ = try await bridge.allocateStart(startRequest(), authority: authority, remote: true, api: h.api)
+                return XCTFail("expected a failed start")
+            } catch APIv2Error.httpStatus(let code) {
+                XCTAssertEqual(code, status)
+                XCTAssertNotEqual(code, 404, "the legacy listener should require a server update")
+            } catch APIv2Error.serverUpdateRequired {
+                XCTAssertEqual(status, 404)
+            } catch APIv2Error.problem(let problem) {
+                XCTAssertEqual(problem.status, 409)
+                XCTAssertEqual(status, 409)
+            } catch HTTPError.network {
+                XCTAssertNil(status)
+            }
+            let released = await bridge.waitForRemoteRelease()
+            XCTAssertEqual(released, canRestore, "start \(String(describing: status)), \(responses.count) requests")
+            XCTAssertEqual(h.stub.requests.count, responses.count)
+        }
+    }
+
     func testCancelledRemoteStartHoldsRestorationUntilItsAllocatedSessionStops() async throws {
         for confirmed in [true, false] {
             let h = try await makeHarness()

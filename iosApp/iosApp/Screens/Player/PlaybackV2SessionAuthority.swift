@@ -15,12 +15,14 @@ struct PlaybackV2SessionAuthority: Sendable {
     /// first (``PlanSummaryJournal/waitForSends()``), so the server plans
     /// with the headroom the ending plan reported.
     func start(_ request: PlaybackV3StartRequest,
-               api: APIv2Client = SiloAPI.shared.apiV2Client) async throws -> PlaybackV3DecisionResponse {
+               api: APIv2Client = SiloAPI.shared.apiV2Client,
+               onRetry: () -> Void = {}) async throws -> PlaybackV3DecisionResponse {
         await PlanSummaryJournal.shared.waitForSends()
         do {
             return try await api.startPlayback(request, installationID: installationID, auth: owner)
         } catch let error as HTTPError {
             guard case .network = error else { throw error }
+            onRetry()
             return try await api.startPlayback(request, installationID: installationID, auth: owner)
         }
     }

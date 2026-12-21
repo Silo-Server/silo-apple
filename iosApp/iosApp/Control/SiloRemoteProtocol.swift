@@ -57,16 +57,39 @@ struct SiloRemoteSnapshot: Decodable, Sendable {
         devices.filter { $0.sessionId != nil && ($0.groupId == nil || $0.leader == true) }
     }
 
-    func selectedDevice(id: String?, preferredSession: String?) -> SiloRemoteDevice? {
-        // A title change can replace the session while the same screen
-        // loads. Follow another screen only when the choice is unambiguous.
-        if let id, let selected = devices.first(where: { $0.id == id }),
-           !selected.isIdle || selected.groupId != nil { return selected }
-        if id == nil, let preferredSession, let preferred = devices.first(where: { $0.sessionId == preferredSession }) {
-            return preferred
+    // Keep the last playing roster through the gap between yield and start.
+    // A two-screen group loses its group ID when one screen leaves.
+    struct Selection: Equatable {
+        let id: String
+        let contentId: String?
+        let fileId: String?
+        let destinations: Set<String>
+    }
+
+    func selection(for device: SiloRemoteDevice, pending: SiloRemoteOperation? = nil) -> Selection {
+        let destinations: Set<String>
+        if let pending, pending.action == "move", pending.sessionId == device.sessionId {
+            destinations = Set(pending.targetIds ?? [])
+        } else if pending?.action == "stop_all", participants(device).contains(where: { $0.id == pending?.sourceId }) {
+            destinations = []
+        } else {
+            let possible = device.groupId == nil ? devices.filter(\.isIdle) : participants(device)
+            destinations = Set(possible.map(\.id))
         }
+        return Selection(id: device.id, contentId: device.contentId, fileId: device.fileId, destinations: destinations)
+    }
+
+    func selectedDevice(_ selection: Selection?, preferredSession: String?) -> SiloRemoteDevice? {
+        if let selection, let current = devices.first(where: { $0.id == selection.id }),
+           !current.isIdle || current.groupId != nil { return current }
+        if selection == nil, let preferredSession { return devices.first { $0.sessionId == preferredSession } }
         let active = sources
-        return active.count == 1 ? active.first : nil
+        guard active.count == 1, let candidate = active.first else { return nil }
+        guard let selection else { return candidate }
+        guard selection.destinations.contains(candidate.id),
+              let content = selection.contentId, candidate.contentId == content,
+              let file = selection.fileId, candidate.fileId == file else { return nil }
+        return candidate
     }
 
     func participants(_ source: SiloRemoteDevice) -> [SiloRemoteDevice] {

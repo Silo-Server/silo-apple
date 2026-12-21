@@ -573,23 +573,47 @@ extension SiloControlMultiControllerTests {
         XCTAssertEqual((json["commandReceipt"] as? [String: Any])?["commandId"] as? String, "tap")
     }
 
-    func testPanelFollowsTheSelectedDeviceOrTheOnlyRemainingSource() {
-        func device(_ id: String, _ session: String?, group: String? = nil, leader: Bool = false) -> SiloRemoteDevice {
-            SiloRemoteDevice(id: id, name: id, platform: "tvos", sessionId: session, contentId: nil,
-                             fileId: nil, position: nil, paused: nil, groupId: group, leader: leader)
+    func testPanelFollowsOnlyTheSelectedPlaybackAcrossRosterChanges() {
+        func device(_ id: String, _ session: String?, content: String = "movie", file: String = "42",
+                    group: String? = nil, leader: Bool = false) -> SiloRemoteDevice {
+            SiloRemoteDevice(id: id, name: id, platform: "tvos", sessionId: session,
+                             contentId: session == nil ? nil : content, fileId: session == nil ? nil : file,
+                             position: nil, paused: nil, groupId: group, leader: leader)
         }
-        func selection(_ devices: SiloRemoteDevice...) -> String? {
+        func roster(_ devices: SiloRemoteDevice...) -> SiloRemoteSnapshot {
             SiloRemoteSnapshot(selfId: "phone", revision: 2, serverMs: 1, devices: devices,
                                groups: [], commands: [], operations: [])
-                .selectedDevice(id: "a", preferredSession: "old")?.id
         }
+        let a = device("a", "old")
         let idle = device("a", nil)
-        let b = device("b", "moved")
-        XCTAssertEqual(selection(idle, b), "b")
-        XCTAssertEqual(selection(b), "b")
-        XCTAssertNil(selection(idle, b, device("c", "other")))
-        XCTAssertEqual(selection(device("a", "next"), b), "a")
-        XCTAssertEqual(selection(device("a", "member", group: "g"), device("b", "lead", group: "g", leader: true)), "a")
+        let other = device("b", "other", content: "documentary", file: "99")
+        let stopped = roster(idle, other)
+        let previous = roster(a, other).selection(for: a)
+        XCTAssertNil(stopped.selectedDevice(previous, preferredSession: "old"))
+        XCTAssertNil(stopped.selectedDevice(nil, preferredSession: "old"))
+        XCTAssertEqual(stopped.selectedDevice(nil, preferredSession: nil)?.id, "b")
+        XCTAssertEqual(roster(device("a", "next", content: "episode", file: "7"), other)
+            .selectedDevice(previous, preferredSession: "old")?.id, "a")
+
+        let ready = roster(a, device("b", nil), device("c", nil))
+        let move = SiloRemoteOperation(action: "move", sourceId: "a", sessionId: "old", targetIds: ["b"])
+        let moving = ready.selection(for: a, pending: move)
+        let moved = device("b", "new")
+        XCTAssertNil(roster(idle, device("b", nil)).selectedDevice(moving, preferredSession: nil))
+        XCTAssertEqual(roster(idle, moved).selectedDevice(moving, preferredSession: nil)?.id, "b")
+        XCTAssertEqual(roster(moved).selectedDevice(ready.selection(for: a), preferredSession: nil)?.id, "b")
+        let stop = SiloRemoteOperation(action: "stop_all", sourceId: "a", sessionId: "old")
+        XCTAssertNil(roster(moved).selectedDevice(ready.selection(for: a, pending: stop), preferredSession: nil))
+        XCTAssertNil(roster(device("c", "new")).selectedDevice(moving, preferredSession: nil))
+        XCTAssertNil(roster(device("b", "new", file: "43")).selectedDevice(moving, preferredSession: nil))
+        XCTAssertNil(roster(moved, device("c", "second")).selectedDevice(moving, preferredSession: nil))
+        // An existing independent session is not a move, even on the exact same file.
+        XCTAssertNil(roster(moved).selectedDevice(roster(a, moved).selection(for: a), preferredSession: nil))
+
+        let group = roster(device("a", "old", group: "g"), device("b", "new", group: "g", leader: true))
+        XCTAssertEqual(group.selectedDevice(previous, preferredSession: nil)?.id, "a")
+        let member = group.selection(for: group.devices[0])
+        XCTAssertEqual(roster(idle, moved).selectedDevice(member, preferredSession: nil)?.id, "b")
     }
 
     func testMovePinsAttemptPositionAndTracksToOneFile() throws {
