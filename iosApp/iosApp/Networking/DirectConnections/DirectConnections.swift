@@ -110,6 +110,8 @@ final class DirectConnections {
     /// so no two interleave.
     private var tail: Task<Void, Never>?
     private var retry: Task<Void, Never>?
+    /// The reads made again for the host since the last read the app asked for.
+    private var hostRetries = 0
     /// The sign-outs between ``signOut`` and ``signOutEnded``. No client is
     /// made for an account one of them covers: its enrollment was withdrawn
     /// and its credentials are about to go.
@@ -146,6 +148,12 @@ final class DirectConnections {
     /// The server's `Retry-After` for a store or settings read that is not
     /// ready (`docs/direct-connections-api.md`, "Problem Codes").
     static let unavailableRetryDelay: Duration = .seconds(5)
+    static let hostRetryReason = "host_not_ready"
+    /// A server that restarted offers Direct, but its host takes no
+    /// connections until the engine lease is free, about 100 seconds. A read
+    /// made meanwhile is made again this often, at most this many times.
+    static let hostRetryDelay: Duration = .seconds(30)
+    static let hostRetryLimit = 4
 
     private nonisolated static let logger = Logger(subsystem: "org.siloserver.silo", category: "direct.connections")
 
@@ -165,6 +173,7 @@ final class DirectConnections {
     }
 
     private func performRefresh(reason: String) async {
+        if reason != Self.retryReason, reason != Self.hostRetryReason { hostRetries = 0 }
         // A sign-in or a switch ends in a read. The screens that show the
         // account's Connection path are drawn again for the new account.
         let account = environment.accountInUse()
@@ -222,6 +231,10 @@ final class DirectConnections {
             // A read is made when the app opens or returns: the engine comes
             // up with it.
             await coordinator.bringEngineUp()
+            if hostRetries < Self.hostRetryLimit, Self.hostIsNotReady(document) {
+                hostRetries += 1
+                scheduleRetry(after: Self.hostRetryDelay, reason: Self.hostRetryReason)
+            }
         }
     }
 
@@ -230,12 +243,37 @@ final class DirectConnections {
     /// after that the next refresh the app makes reads again.
     private func retryIfUnavailable(_ error: Error, reason: String) {
         guard reason != Self.retryReason, Self.isUnavailable(error) else { return }
+        scheduleRetry(after: Self.unavailableRetryDelay, reason: Self.retryReason)
+    }
+
+    private func scheduleRetry(after delay: Duration, reason: String) {
         retry?.cancel()
         let sleep = environment.sleep
         retry = Task {
-            guard (try? await sleep(Self.unavailableRetryDelay)) != nil, !Task.isCancelled else { return }
-            await self.refresh(reason: Self.retryReason)
+            guard (try? await sleep(delay)) != nil, !Task.isCancelled else { return }
+            await self.refresh(reason: reason)
         }
+    }
+
+    /// Whether the document offers Direct to this account while the API host
+    /// takes no connections yet. The bundle reads such a document as no host,
+    /// and nothing announces that the host became ready.
+    private static func hostIsNotReady(_ document: Data) -> Bool {
+        struct Capability: Decodable {
+            struct Host: Decodable {
+                let hostId: String
+                let state: String
+            }
+            let state: String
+            let allowed: Bool
+            let hosts: [Host]
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let capability = try? decoder.decode(Capability.self, from: document),
+              capability.state == "available", capability.allowed,
+              let host = capability.hosts.first(where: { $0.hostId == "api" }) else { return false }
+        return host.state != "available"
     }
 
     private static func isUnavailable(_ error: Error) -> Bool {

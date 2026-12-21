@@ -976,6 +976,45 @@ final class DirectConnectionsTests: XCTestCase {
         XCTAssertEqual(made, [])
     }
 
+    /// What a server offers in the first minutes after a restart: Direct is
+    /// on, and its host takes no connections yet.
+    private func capability(host state: String) -> Result<Data, Error> {
+        .success(Data(#"{"state":"available","allowed":true,"hosts":[{"host_id":"api","state":"\#(state)"}]}"#.utf8))
+    }
+
+    private func readingAgainAtOnce() -> DirectConnections {
+        var environment: DirectConnections.Environment = self.environment
+        environment.sleep = { [unowned self] delay in await self.record(delay) }
+        return DirectConnections(environment: environment)
+    }
+
+    /// Nothing announces that the host became ready, so an app opened
+    /// meanwhile would stay without Direct until it was opened again.
+    func testAHostThatIsNotReadyIsReadAgainUntilItIs() async {
+        let direct = readingAgainAtOnce()
+        server.documents = [capability(host: "unavailable"), capability(host: "draining"), capability(host: "available")]
+        await direct.refresh(reason: "foreground_refresh")
+        await settled({ self.server.calls.count == 3 }, "it is read until the host is ready")
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(server.calls, ["capability", "capability", "capability"])
+        XCTAssertEqual(waits.filter { $0 == DirectConnections.hostRetryDelay }.count, 2)
+    }
+
+    /// A server whose host never comes up, as one with several API
+    /// replicas, is not asked for ever. The next read the app makes starts over.
+    func testAHostThatStaysUnavailableIsReadALimitedNumberOfTimes() async {
+        let direct = readingAgainAtOnce()
+        let reads = 1 + DirectConnections.hostRetryLimit
+        server.documents = Array(repeating: capability(host: "unavailable"), count: 4 * reads)
+        await direct.refresh(reason: "foreground_refresh")
+        await settled({ self.server.calls.count == reads }, "the limit is reached")
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(server.calls.count, reads)
+
+        await direct.refresh(reason: "foreground_refresh")
+        await settled({ self.server.calls.count == 2 * reads }, "a new read starts over")
+    }
+
     /// A client the bundle refuses (an address it cannot take, a key store
     /// it cannot read) leaves the account on the regular path.
     func testAClientTheBundleRefusesLeavesNone() async {
