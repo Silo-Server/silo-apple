@@ -16,28 +16,16 @@ struct APIv2SetupCodeCapability: Decodable, Equatable {
     var serverId: String? = nil
 }
 
-/// How a setup code signs in, chosen from the server's capability alone
-/// (contract C1, "Choosing a redeem"):
-/// 1. `app_codes` and an app that supports Silo Sync: the app-key redeem.
-/// 2. Otherwise, `setup_code_sign_in`: the session redeem. This is the
-///    default, and it stays after Sync ships, for servers without Sync on.
-/// 3. Neither: normal sign-in with the server filled in.
-///
-/// Nothing on the "Continue as …" screen depends on which one runs.
+/// How a setup code signs in. Setup codes only ever open the limited
+/// session, also in an app with Silo Sync (setup-signin-spec.md): the
+/// session redeem when the server serves `setup_code_sign_in`, otherwise
+/// normal sign-in with the server filled in. A code is never redeemed as an
+/// app key.
 enum SetupCodeRedeem: Equatable {
-    case appKey
     case session
 
-    /// This build doesn't do Silo Sync, so the app-key redeem is never chosen.
-    /// Sync sets this when it ships, and the session redeem keeps working
-    /// where Sync is off.
-    static let appSupportsSync = false
-
-    static func choose(_ capability: APIv2SetupCodeCapability,
-                       appSupportsSync: Bool = Self.appSupportsSync) -> SetupCodeRedeem? {
-        if capability.appCodes == true, appSupportsSync { return .appKey }
-        if capability.setupCodeSignIn == true { return .session }
-        return nil
+    static func choose(_ capability: APIv2SetupCodeCapability) -> SetupCodeRedeem? {
+        capability.setupCodeSignIn == true ? .session : nil
     }
 }
 
@@ -93,7 +81,7 @@ extension APIv2Client {
     func previewSetupCode(_ code: String, redeem: SetupCodeRedeem,
                           expectedAccount: RefreshAccountIdentity) async throws -> APIv2SetupCodePreview {
         let raw = try await setupCodePost(path: "/api/v2/auth/app-codes/preview", code: code,
-                                          extra: redeem == .session ? ["redeem": "session"] : [:],
+                                          extra: ["redeem": "session"],
                                           expectedAccount: expectedAccount)
         let preview = try HTTPClient.makeJSONDecoder().decode(APIv2SetupCodePreview.self, from: raw.data)
         guard !preview.accountName.isEmpty else { throw APIv2Error.incompleteAuthResponse }

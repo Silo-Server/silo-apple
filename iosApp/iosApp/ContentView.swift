@@ -379,6 +379,15 @@ struct ContentView: View {
         .task {
             await maybeDebugAutoLogin()
         }
+        #if os(iOS)
+        // Debug: a setup link as if tapped (a Universal Link), before the
+        // link site and signing exist: `-debugOpenURL <link>`.
+        .task {
+            if let text = debugLaunchArgValue("-debugOpenURL"), let url = URL(string: text) {
+                SetupLinkRouting.receive(url)
+            }
+        }
+        #endif
         #endif
         #if os(iOS)
         // A fresh setup link wins: once launch has decided where to start,

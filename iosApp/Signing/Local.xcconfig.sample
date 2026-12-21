@@ -65,7 +65,9 @@
 // Apple TV Home Screen rows stay empty when you build under a Personal
 // Team. Likewise, push notifications and notification enrichment are
 // unavailable on Personal Team iOS builds (registration fails gracefully),
-// and the App Clip can't hand a server to the app.
+// and the App Clip can't hand a server to the app. Personal Teams can't use
+// Associated Domains either, so setup links (connect.siloserver.org) open in
+// the browser rather than the app; scan or paste a setup link instead.
 // Everything else (playback, auth, library browsing) works.
 //
 // ----- Development team --------------------------------------------------

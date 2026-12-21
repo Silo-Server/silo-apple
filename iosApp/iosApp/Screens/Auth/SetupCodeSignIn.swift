@@ -17,10 +17,6 @@ extension AuthService: SetupCodeSignInAPI {
         switch method {
         case .session:
             try await signInWithSetupCode(code)
-        case .appKey:
-            // Never chosen in a build without Silo Sync (`SetupCodeRedeem.appSupportsSync`).
-            // Sync supplies its app-key redeem here.
-            throw SetupCodeError.invalid
         }
     }
 }
@@ -91,7 +87,6 @@ final class SetupCodeSignInModel {
     /// How the code signs in on this server, from its capability.
     private var method: SetupCodeRedeem?
     private let api: any SetupCodeSignInAPI
-    private let appSupportsSync: Bool
     private let attempts: SetupAttempt
     private let now: () -> Date
     private let savedAccount: SavedAccountLookup
@@ -112,13 +107,11 @@ final class SetupCodeSignInModel {
     private let sessionCheck: SessionCheck
 
     init(api: any SetupCodeSignInAPI = AuthService.shared, attempts: SetupAttempt = .shared,
-         appSupportsSync: Bool = SetupCodeRedeem.appSupportsSync,
          savedAccount: @escaping SavedAccountLookup = SetupCodeSignInModel.activeServerLookup,
          sessionCheck: @escaping SessionCheck = SetupCodeSignInModel.liveSessionCheck,
          now: @escaping () -> Date = Date.init) {
         self.api = api
         self.attempts = attempts
-        self.appSupportsSync = appSupportsSync
         self.savedAccount = savedAccount
         self.sessionCheck = sessionCheck
         self.now = now
@@ -172,7 +165,7 @@ final class SetupCodeSignInModel {
             return
         }
         guard attemptID == id else { return }
-        method = SetupCodeRedeem.choose(capability, appSupportsSync: appSupportsSync)
+        method = SetupCodeRedeem.choose(capability)
         // A code goes only to the deployment the app connected to: the
         // capability must name it, and so must what the App Clip checked.
         // A different one gets no one-tap at all; an unknown one gets

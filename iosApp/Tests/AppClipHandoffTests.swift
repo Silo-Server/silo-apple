@@ -1,37 +1,80 @@
 @testable import Silo
 import XCTest
 
-/// The App Clip's setup link, its handoff to the full app, and its check of
-/// the server (contract C1: `https://<link host>/setup?server=<origin>#code=<code>`).
+/// The setup link (setup-signin-spec.md, "Setup links"):
+/// `https://connect.siloserver.org/setup#v1.<base64url address>.<code>`, read
+/// strictly, as the server reads the `siloserver.org/join#v1.` link.
 final class SetupLinkTests: XCTestCase {
     private let code = "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o"
+    /// base64url("https://media.example.com"), unpadded.
+    private let media = "aHR0cHM6Ly9tZWRpYS5leGFtcGxlLmNvbQ"
 
-    private func link(_ text: String) -> SetupLink? { SetupLink(URL(string: text)!) }
+    private func link(_ text: String) -> SetupLink? { SetupLink(text: text) }
 
     func testReadsServerAndCode() {
-        let parsed = link("https://connect.example.org/setup?server=https%3A%2F%2Fmedia.example.com#code=\(code)")
+        let parsed = link("https://connect.siloserver.org/setup#v1.\(media).\(code)")
         XCTAssertEqual(parsed?.server, "https://media.example.com")
         XCTAssertEqual(parsed?.code, code)
-        XCTAssertEqual(link("https://connect.example.org/setup?server=http://192.168.1.20:8090")?.server,
+        XCTAssertEqual(SetupLink(URL(string: "https://connect.siloserver.org/setup#v1.\(media).\(code)")!)?.server,
+                       "https://media.example.com")
+        // A local address with a port, and a server behind a path prefix.
+        XCTAssertEqual(link("https://connect.siloserver.org/setup#v1.aHR0cDovLzE5Mi4xNjguMS4yMDo4MDkw.\(code)")?.server,
                        "http://192.168.1.20:8090")
-        XCTAssertNil(link("https://connect.example.org/setup?server=http://192.168.1.20:8090")?.code)
+        XCTAssertEqual(link("https://connect.siloserver.org/setup#v1.aHR0cHM6Ly9tZWRpYS5leGFtcGxlLmNvbS9zaWxv.\(code)")?.server,
+                       "https://media.example.com/silo")
+        XCTAssertEqual(link("https://connect.siloserver.org/setup#v1.aHR0cHM6Ly9bZmQwMDo6MV06ODQ0Mw.\(code)")?.server,
+                       "https://[fd00::1]:8443")
+        // The builder writes what the server writes.
+        XCTAssertEqual(SetupLink.make(server: "https://media.example.com", code: code),
+                       "https://connect.siloserver.org/setup#v1.\(media).\(code)")
     }
 
-    func testRefusesAnythingMore() {
+    func testRefusesAnythingElse() {
         for text in [
-            "http://connect.example.org/setup?server=https://media.example.com",
-            "https://user@connect.example.org/setup?server=https://media.example.com",
-            "https://connect.example.org/join?server=https://media.example.com",
-            "https://connect.example.org/setup?server=https://media.example.com&next=/admin",
-            "https://connect.example.org/setup?server=https://media.example.com/silo",
-            "https://connect.example.org/setup?server=https://user@media.example.com",
-            "https://connect.example.org/setup?server=ftp://media.example.com",
-            "https://connect.example.org/setup?server=https://media.example.com#token=\(code)",
-            "https://connect.example.org/setup?server=https://media.example.com#code=short",
-            "https://connect.example.org/setup",
+            // Host, scheme, path and query.
+            "https://connect.siloserver.org.evil.example/setup#v1.\(media).\(code)",
+            "https://Connect.siloserver.org/setup#v1.\(media).\(code)",
+            "http://connect.siloserver.org/setup#v1.\(media).\(code)",
+            "https://user@connect.siloserver.org/setup#v1.\(media).\(code)",
+            "https://connect.siloserver.org:443/setup#v1.\(media).\(code)",
+            "https://connect.siloserver.org/join#v1.\(media).\(code)",
+            "https://connect.siloserver.org/setup/#v1.\(media).\(code)",
+            "https://connect.siloserver.org/setup?x=1#v1.\(media).\(code)",
+            "https://siloserver.org/join#v1.\(media).\(code)",
+            // The old form, which never shipped.
+            "https://connect.siloserver.org/setup?server=https%3A%2F%2Fmedia.example.com#code=\(code)",
+            // Version and parts.
+            "https://connect.siloserver.org/setup#v2.\(media).\(code)",
+            "https://connect.siloserver.org/setup#v1.\(media)",
+            "https://connect.siloserver.org/setup#v1.\(media).\(code).extra",
+            "https://connect.siloserver.org/setup#",
+            // An address that isn't in its one spelling.
+            "https://connect.siloserver.org/setup#v1.aHR0cHM6Ly9NZWRpYS5leGFtcGxlLmNvbQ.\(code)",
+            "https://connect.siloserver.org/setup#v1.aHR0cHM6Ly9tZWRpYS5leGFtcGxlLmNvbS8.\(code)",
+            "https://connect.siloserver.org/setup#v1.aHR0cHM6Ly9tZWRpYS5leGFtcGxlLmNvbTo0NDM.\(code)",
+            // Strict base64url: padding, a line break, unused bits set, another alphabet.
+            "https://connect.siloserver.org/setup#v1.\(media)==.\(code)",
+            "https://connect.siloserver.org/setup#v1.aHR0cHM6Ly9tZWRp\nYS5leGFtcGxlLmNvbQ.\(code)",
+            "https://connect.siloserver.org/setup#v1.aHR0cHM6Ly9tZWRpYS5leGFtcGxlLmNvbR.\(code)",
+            "https://connect.siloserver.org/setup#v1.aHR0cHM6Ly9tZWRpYS5leGFtcGxlLmNvbQ.2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0p",
+            "https://connect.siloserver.org/setup#v1.aHR0cHM6Ly9tZWRpYS5leGFtcGxlLmNvbQ.2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o+",
+            // An address longer than the link site reads.
+            SetupLink.make(server: "https://example.com/" + String(repeating: "a", count: 2100), code: code),
+            // A code that isn't 32 bytes.
+            "https://connect.siloserver.org/setup#v1.\(media).short",
+            "https://connect.siloserver.org/setup#v1.\(media).",
         ] {
             XCTAssertNil(link(text), text)
         }
+    }
+
+    func testTheScannerAndPasteReadIt() {
+        let text = "https://connect.siloserver.org/setup#v1.\(media).\(code)"
+        XCTAssertEqual(SetupInput.scanned(text), .server(address: "https://media.example.com", appCode: code))
+        XCTAssertEqual(SetupInput.pasted("  \(text)\n"), .server(address: "https://media.example.com", appCode: code))
+        // A malformed setup link is refused, never read as an address.
+        XCTAssertEqual(SetupInput.pasted("https://connect.siloserver.org/setup#v1.\(media).short"), .refusedLink)
+        XCTAssertEqual(SetupInput.scanned("https://connect.siloserver.org/setup#v1.\(media).short"), .notSilo)
     }
 }
 
@@ -123,7 +166,8 @@ final class SetupHandoffStoreTests: XCTestCase {
 
 @MainActor
 final class ClipSetupModelTests: XCTestCase {
-    private let url = URL(string: "https://connect.example.org/setup?server=http://192.168.1.20:8090#code=2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o")!
+    private let url = URL(string: SetupLink.make(server: "http://192.168.1.20:8090",
+                                                 code: "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o"))!
     private let code = "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o"
     private var defaults: UserDefaults!
     private var suite: String!
@@ -280,12 +324,13 @@ final class ClipSetupModelTests: XCTestCase {
         )
         let older = Task { await model.handle(url) }
         try? await Task.sleep(for: .milliseconds(50))
-        await model.handle(URL(string: "https://connect.example.org/setup?server=https://media.example.com")!)
+        await model.handle(URL(string: SetupLink.make(server: "https://media.example.com",
+                                                      code: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))!)
         XCTAssertEqual(saved?.server, "https://media.example.com")
         await older.value
         XCTAssertEqual(saved?.server, "https://media.example.com", "the older not-Silo result removed nothing")
         XCTAssertEqual(saved?.state, .verified)
-        XCTAssertFalse(hasCode)
+        XCTAssertEqual(saved?.usableCode(), "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "the newer link's code")
         XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema", host: "media.example.com"))
     }
 
@@ -332,7 +377,7 @@ final class ClipSetupModelTests: XCTestCase {
 
     func testAnotherLinkIsInvalid() async {
         let model = model(Responses())
-        await model.handle(URL(string: "https://connect.example.org/menu")!)
+        await model.handle(URL(string: "https://connect.siloserver.org/menu")!)
         XCTAssertEqual(model.phase, .invalid)
         XCTAssertNil(saved)
     }
@@ -349,6 +394,39 @@ final class ClipSetupModelTests: XCTestCase {
 /// Change Account can show count as somewhere to go back to.
 @MainActor
 final class SetupLinkRoutingTests: XCTestCase {
+    /// The link site's "Already have Silo? Open it": a server, never a code.
+    func testSiloConnectNamesOnlyAServer() {
+        XCTAssertEqual(SetupLinkRouting.connectServer(URL(string: "silo://connect?server=https%3A%2F%2Fmedia.example.com")!),
+                       "https://media.example.com")
+        XCTAssertEqual(SetupLinkRouting.connectServer(URL(string: "silo://connect?server=http%3A%2F%2F%5Bfd00%3A%3A1%5D%3A8090&code=x&v=1")!),
+                       "http://[fd00::1]:8090", "other parameters are ignored")
+        XCTAssertEqual(SetupLinkRouting.connectServer(URL(string: "silo://connect?server=https%3A%2F%2Fexample.com%2Fsilo")!),
+                       "https://example.com/silo")
+        for text in ["silo://connect", "silo://connect?server=", "silo://connect?server=media.example.com",
+                     "silo://connect?server=https%3A%2F%2Fmedia.example.com%2F", "silo://connect?server=https%3A%2F%2FMEDIA.example.com",
+                     "silo://connect?server=javascript%3Aalert(1)", "silo://join?server=https%3A%2F%2Fmedia.example.com",
+                     "https://connect?server=https%3A%2F%2Fmedia.example.com"] {
+            XCTAssertNil(SetupLinkRouting.connectServer(URL(string: text)!), text)
+        }
+    }
+
+    /// Both link forms start an attempt: the setup link with its code,
+    /// `silo://connect` with the server alone.
+    func testBothLinkFormsStartAnAttempt() throws {
+        let suite = "SetupLinkRoutingTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let attempts = SetupAttempt(defaults: UserDefaults(suiteName: suite))
+        let code = String(repeating: "A", count: 43)
+        XCTAssertTrue(SetupLinkRouting.receive(URL(string: SetupLink.make(server: "https://media.example.com", code: code))!,
+                                               attempts: attempts))
+        XCTAssertEqual(attempts.current?.usableCode(), code)
+        XCTAssertTrue(SetupLinkRouting.receive(URL(string: "silo://connect?server=https%3A%2F%2Fother.example.com")!,
+                                               attempts: attempts))
+        XCTAssertEqual(attempts.current?.server, "https://other.example.com")
+        XCTAssertNil(attempts.current?.code, "the newer link carries none of the earlier one's code")
+        XCTAssertEqual(attempts.arrivals, 2)
+    }
+
     func testOnlySetupLinksAreTaken() {
         let suite = "SetupLinkRoutingTests.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
