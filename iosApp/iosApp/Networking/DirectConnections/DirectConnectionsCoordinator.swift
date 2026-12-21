@@ -114,6 +114,9 @@ final class DirectConnectionsCoordinator {
     private let startPathWait: Duration
     private let appIsActive: @MainActor () -> Bool
     private let appIsInBackground: @MainActor () -> Bool
+    /// Whether the regular path measured much faster than the direct one on
+    /// the network in use (``DirectRouteComparison``).
+    private let regularIsMuchFaster: @MainActor () -> Bool
     private var observer: Task<Void, Never>?
     /// Keeps the engine up while the app is in use. Nil keeps none up.
     private var lifetime: DirectEngineLifetime?
@@ -179,7 +182,8 @@ final class DirectConnectionsCoordinator {
         startPathWait: Duration = DirectConnectionsCoordinator.startPathWait,
         engineRenewal: Duration? = nil,
         appIsActive: @escaping @MainActor () -> Bool = { true },
-        appIsInBackground: @escaping @MainActor () -> Bool = { false }
+        appIsInBackground: @escaping @MainActor () -> Bool = { false },
+        regularIsMuchFaster: @escaping @MainActor () -> Bool = { false }
     ) {
         self.pair = pair
         self.connectionPath = connectionPath
@@ -193,6 +197,7 @@ final class DirectConnectionsCoordinator {
         self.startPathWait = startPathWait
         self.appIsActive = appIsActive
         self.appIsInBackground = appIsInBackground
+        self.regularIsMuchFaster = regularIsMuchFaster
         let statuses = engine.statuses()
         observer = Task { [weak self] in
             for await status in statuses {
@@ -344,7 +349,11 @@ final class DirectConnectionsCoordinator {
     /// an Automatic device, advice that is regular only because the engine
     /// has no path yet is asked for again once the path is up
     /// (``waitForStartPath()``).
+    ///
+    /// Where a speed test found the regular path much faster, an Automatic
+    /// device takes that one, and waits for no other.
     private func advised(waitsForPath: Bool = false) async -> PlaybackTransportAdvice {
+        if connectionPath == .automatic, regularIsMuchFaster() { return named(.regular) }
         do {
             // On a Direct-only device this can wait for enrollment and a
             // path. Cancelling the caller's task ends the wait.
@@ -984,6 +993,13 @@ final class DirectConnectionsCoordinator {
     /// Whether **Test speed** measures the direct path too: the server
     /// offers Direct connections to the account.
     var measuresDirectSpeed: Bool { !isClosed && !isEnding && isOffered }
+
+    /// Whether an automatic test can measure the direct path now, after
+    /// waiting for one that is still coming up.
+    func hasDirectPathToMeasure() async -> Bool {
+        guard measuresDirectSpeed, hasUseForEngine else { return false }
+        return await waitForDirectPath(startPathWait)
+    }
 
     /// How long a speed test waits for the direct path after the engine's
     /// own wait ended without one.

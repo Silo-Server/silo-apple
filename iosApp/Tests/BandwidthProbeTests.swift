@@ -570,6 +570,7 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.recorded.map(\.networkProtocol), ["h2", "http/1.1"])
         XCTAssertEqual(server.recorded.map(\.manual), [true, true])
         XCTAssertEqual(server.recorded.last?.kbps, 80_000)
+        XCTAssertEqual(server.comparisons.map(\.comparison.regularKbps), [115_000])
         // Another network has its own direct path, not yet measured.
         scheduler.networkChanged(Self.otherWifi)
         XCTAssertNil(scheduler.directReading)
@@ -825,15 +826,82 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.recorded.map(\.path), [.regular, .direct])
     }
 
-    /// An automatic test measures the regular path only (contract v1, step
-    /// 10), and the client is told of it as a quick reading.
-    func testAnAutomaticTestNeverMeasuresTheDirectPath() async {
+    /// An automatic test with nothing to compare measures the regular path
+    /// only, and the client is told of it as a quick reading.
+    func testAnAutomaticTestWithNothingToCompareMeasuresTheRegularPath() async {
         server.offersDirect = true
         await signIn()
         XCTAssertEqual(server.modes, [.quick(targetKbps: 115_000)])
         XCTAssertEqual(server.directModes, [])
         XCTAssertEqual(server.recorded.map(\.path), [.regular])
         XCTAssertEqual(server.recorded.map(\.manual), [false])
+    }
+
+    /// Where nothing compared the paths lately, an automatic test measures
+    /// both even with a current reading, neither stopping at the target.
+    func testAnAutomaticTestComparesThePathsWhereNothingDidLately() async {
+        server.needsComparison = true
+        server.stored.probe = probe(kbps: 300_000, ageDays: 1)
+        server.result = .measured(
+            .init(kbps: 484_000, lowerBound: false, bytes: 60_500_000, durationMs: 1_000),
+            receipt: "regular-receipt", networkProtocol: "h2")
+        await signIn()
+        XCTAssertEqual(server.modes, [.quick(targetKbps: nil)])
+        XCTAssertEqual(server.directModes, [.quick(targetKbps: nil)])
+        XCTAssertEqual(server.reports.map(\.manual), [false, false])
+        XCTAssertEqual(server.recorded.map(\.manual), [false, false])
+        XCTAssertEqual(server.comparisons.map(\.network), [Self.wifi.key])
+        XCTAssertEqual(server.comparisons.first?.comparison.regularKbps, 484_000)
+        XCTAssertEqual(server.comparisons.first?.comparison.directKbps, 80_000)
+        XCTAssertEqual(server.comparisons.first?.comparison.prefersRegular, true)
+    }
+
+    /// A direct leg that measured nothing leaves nothing to go by, and the
+    /// next return to the app does not spend the data again.
+    func testAComparisonIsTriedOncePerConnection() async {
+        server.needsComparison = true
+        server.stored.probe = probe(kbps: 300_000, ageDays: 1)
+        server.directResult = .tooLittleData
+        await signIn()
+        XCTAssertEqual(server.directModes.count, 1)
+        XCTAssertEqual(server.comparisons.count, 0)
+
+        scheduler.setForeground(false)
+        scheduler.setForeground(true)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.directModes.count, 1)
+
+        scheduler.networkChanged(Self.otherWifi)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.directModes.count, 2)
+    }
+
+    /// The test starts seconds after the app opens, when a viewer often
+    /// presses Play. A comparison that Play cut short is run again.
+    func testAComparisonCutShortByPlaybackIsRunAgain() async {
+        server.needsComparison = true
+        server.stored.probe = probe(kbps: 300_000, ageDays: 1)
+        let player = NSObject()
+        server.duringDirect = { [unowned self] in self.scheduler.playbackStarting(by: player) }
+        await signIn()
+        XCTAssertEqual(server.directModes.count, 1)
+        XCTAssertEqual(server.comparisons.count, 0)
+
+        server.duringDirect = nil
+        scheduler.playbackEnded(by: player)
+        await advance(seconds: BandwidthProbeScheduler.playbackQuietPeriod)
+        scheduler.setForeground(false)
+        scheduler.setForeground(true)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.comparisons.count, 1)
+    }
+
+    func testNoAutomaticComparisonWhereTheAdminTurnedAutomaticTestsOff() async {
+        server.automatic = false
+        server.needsComparison = true
+        await signIn()
+        XCTAssertEqual(server.modes, [])
+        XCTAssertEqual(server.directModes, [])
     }
 
     func testANetworkChangeDuringTheDirectLegFilesNothingForIt() async {
@@ -1667,6 +1735,16 @@ private final class FakeProbeServer: BandwidthProbeServer {
     var duringDirect: (@MainActor () -> Void)?
 
     func measuresDirect(_ target: BandwidthProbeTarget) async -> Bool { offersDirect }
+
+    /// Nothing compared the two paths on this network lately.
+    var needsComparison = false
+    private(set) var comparisons: [(comparison: DirectRouteComparison, network: String)] = []
+
+    func needsRouteComparison(_ target: BandwidthProbeTarget, network: String) async -> Bool { needsComparison }
+
+    func record(_ comparison: DirectRouteComparison, network: String, for target: BandwidthProbeTarget) async {
+        comparisons.append((comparison, network))
+    }
 
     /// What the direct leg throws in place of a result.
     var directError: Error?
