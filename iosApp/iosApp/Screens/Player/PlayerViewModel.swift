@@ -1739,7 +1739,7 @@ class PlayerViewModel {
     /// engine a transport: the replacement starts that way. The controls stay
     /// up through a same-item reload, and the stopped outgoing transport
     /// would drop the press.
-    private var freshLoadPlayIntent: Bool?
+    private(set) var freshLoadPlayIntent: Bool?
     /// A seek made while a same-item fresh load prepares, before it hands
     /// the engine a transport: the replacement seeks there once it is
     /// committed, instead of the outgoing transport that is about to go. A
@@ -6636,6 +6636,7 @@ class PlayerViewModel {
         request: LoadRequest,
         progressPosition: Double?,
         detailRead: WatchDetailRead? = nil,
+        initialPlayIntent: Bool? = nil,
         finalizeCurrentSession: Bool = false,
         resumePositionOverride: Double? = nil,
         allowNearEndResume: Bool = false,
@@ -6664,7 +6665,7 @@ class PlayerViewModel {
         PosterImageCache.trimDecodedMemory()
         #endif
         isNextUpTransitioning = origin == .autoplay && showNextUpScreen
-        freshLoadPlayIntent = nil
+        freshLoadPlayIntent = initialPlayIntent
         freshLoadHeldSeek = nil
         // A reconnect or renewal of a Keep Watching remount that has not
         // played yet continues that remount: same choices, same retry.
@@ -7852,6 +7853,7 @@ class PlayerViewModel {
         guard !isDisposed, !isWatchPartyPlayback, play.libraryId == initialLibraryId else { return }
         TVFrameHitchMonitor.mark("player ready")
         freshLoadTask?.cancel()
+        freshLoadPlayIntent = nil
         freshLoadTask = Task { @MainActor [weak self] in
             let read: WatchDetailRead?
             let state: DetailResumeState
@@ -7879,6 +7881,9 @@ class PlayerViewModel {
                 return
             }
             self.freshLoadTask = nil
+            // The player is already visible and accepts commands during the
+            // watch read. Starting a new transport would cancel a pending Stop.
+            guard !self.isClosingForRemoteStop else { return }
             guard play.isCurrentOwner else {
                 read?.task.cancel()
                 self.stopAndClose()
@@ -7897,7 +7902,8 @@ class PlayerViewModel {
                 pinsVersion: play.pinnedFileId != nil && start.fileId != nil
             )
             self.beginFreshLoad(
-                request: request, progressPosition: nil, detailRead: read, resumePositionOverride: start.resumePosition
+                request: request, progressPosition: nil, detailRead: read,
+                initialPlayIntent: self.freshLoadPlayIntent, resumePositionOverride: start.resumePosition
             )
         }
     }
