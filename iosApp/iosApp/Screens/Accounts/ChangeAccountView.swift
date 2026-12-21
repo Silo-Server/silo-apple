@@ -10,8 +10,22 @@ struct ChangeAccountView: View {
     @State private var model = ChangeAccountModel.shared
     @State private var directory = AccountDirectory.shared
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     private var isOverMarqueeBackdrop: Bool { router.authState.showsMarqueeBackdrop }
+
+    #if os(iOS)
+    /// Over the app, the floating tab bar would sit on the list's last rows,
+    /// so a compact width (iPhone, or a narrow iPad window, where the bar is at
+    /// the bottom) hides it while this page shows. Leaving the page brings it
+    /// back. A regular-width iPad keeps its top tabs and sidebar, and before a
+    /// profile opens there is no tab bar.
+    static func hidesTabBar(overMarqueeBackdrop: Bool, horizontalSizeClass: UserInterfaceSizeClass?) -> Bool {
+        !overMarqueeBackdrop && horizontalSizeClass == .compact
+    }
+    #endif
 
     var body: some View {
         List {
@@ -39,6 +53,10 @@ struct ChangeAccountView: View {
         .settingsPage(title: .accountsChangeAccountNavigationTitle)
         .siloNavigationTitleDisplayMode(.inline)
         .modifier(MarqueeNavigationWhenNeeded(isActive: isOverMarqueeBackdrop))
+        #if os(iOS)
+        .toolbar(Self.hidesTabBar(overMarqueeBackdrop: isOverMarqueeBackdrop, horizontalSizeClass: horizontalSizeClass)
+                 ? .hidden : .automatic, for: .tabBar)
+        #endif
         .task { model.reload() }
         .onChange(of: directory.accounts) { _, _ in
             model.reload(refreshingDirectory: false)
