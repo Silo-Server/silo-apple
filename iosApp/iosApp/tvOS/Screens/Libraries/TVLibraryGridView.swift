@@ -92,41 +92,34 @@ struct TVLibraryGridView: View {
     }
 
     var body: some View {
-        ZStack {
-            // Center the rail in the grid's trailing inset. Expanding a letter
-            // leaves every poster and its native focus target in place.
-            ZStack(alignment: .trailing) {
-                gridColumn
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .focusSection()
+        // Center the rail in the grid's trailing inset. Expanding a letter
+        // leaves every poster and its native focus target in place.
+        ZStack(alignment: .trailing) {
+            gridColumn
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .focusSection()
 
-                if showsAlphabetRail, viewModel.filter.sort == .title {
-                    TVAlphabetRail(
-                        selected: viewModel.filter.namePrefix,
-                        availableLetters: viewModel.availableLetters
-                    ) { prefix in
-                        Task { await viewModel.jumpToPrefix(prefix) }
-                    }
-                    .frame(width: SiloTheme.safePadding)
+            if showsAlphabetRail, viewModel.filter.sort == .title {
+                TVAlphabetRail(
+                    selected: viewModel.filter.namePrefix,
+                    availableLetters: viewModel.availableLetters
+                ) { prefix in
+                    Task { await viewModel.jumpToPrefix(prefix) }
                 }
-            }
-            // While a panel is open the grid is inert, so focus moves into the
-            // panel and returns to the control row when it closes.
-            .disabled(openPanel != nil)
-
-            if let panel = openPanel {
-                Color.black.opacity(0.55)
-                    .ignoresSafeArea()
-                panelOverlay(panel)
+                .frame(width: SiloTheme.safePadding)
             }
         }
         .environment(\.browseLibraryId, libraryId)
-        // The top bar sits outside this page; the shell disables it while
-        // Sort is open so focus stays in the panel. Not Filter yet: its
-        // opening focus claim doesn't land on Apple TV (#1134), and with the
-        // bar disabled nothing would be focused.
-        .preference(key: TVPagePanelOpenKey.self, value: openPanel == .sort)
-        .animation(.easeOut(duration: 0.18), value: openPanel)
+        // A cover gives Sort and Filter their own focus environment. With
+        // an overlay the bar could take focus behind the panel while the
+        // grid disabled its buttons, even after the panel claimed a row.
+        .fullScreenCover(item: $openPanel) { panel in
+            ZStack {
+                Color.black.opacity(0.55).ignoresSafeArea()
+                panelOverlay(panel)
+            }
+            .presentationBackground(.clear)
+        }
         .siloBackground()
         .task {
             await viewModel.loadInitial()

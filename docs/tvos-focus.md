@@ -197,14 +197,12 @@ page input to that comparison. A page asks for the top menu through
 `TVTopMenuFocusRelay`, not a closure over the shell: a page that skipped an
 update would call an outdated copy of the shell.
 
-A page that opens its own panel over its content, like the library Sort panel,
-publishes `TVPagePanelOpenKey`, and the shell disables the bar while the panel
-is open. The bar sits outside the page, so disabling the page's own content
-does not stop Up from the panel's first row from reaching a tab. Explicit bar
-claims, such as the focus watchdog's last-resort repair, lift that lock until
-the panel closes. Only publish it for a panel that reliably claims focus when it
-opens: with the bar disabled, a failed claim leaves nothing focused until that
-last-resort repair, about ten seconds later.
+Library Sort and Filter use `fullScreenCover(item:)`. The cover gives the
+panel its own focus environment, with the grid and top bar behind it. Set
+the default focus on the list inside the panel. Sort opens on the current
+key. Filter opens on the first available facet and remembers the facet when
+returning from its values. Check that Up from the top row stays in the
+panel and Menu returns to the button that opened it.
 
 The bar's own menus stay mounted when closed, so dwell-opening one does not
 mount a new panel subtree. A closed menu is invisible but still covers the page, and
