@@ -13,21 +13,34 @@ final class OnboardingIntroductionTests: XCTestCase {
         super.setUp()
         server = OnboardingServerStub()
         server.setCapabilities(#"{"available":true,"revision_guarded":true,"compact_flow":true,"tasks":true}"#)
-        sheet(quality: "1080p", subtitles: "auto")
+        sheet()
     }
 
-    private func sheet(quality: String, subtitles: String, max: String? = nil,
+    private typealias Keys = OnboardingIntroductionModel
+
+    /// The How you watch sheet (C2, 21 Dec). A nil language is unset (no
+    /// `value`); a nil skip leaves that switch out, as a server without
+    /// those markers does.
+    private func sheet(audio: String? = nil, subtitles: String = "auto", subtitleLanguage: String? = "en",
+                       introSkip: String? = "ask", recapSkip: String? = "false",
+                       extraSettings: String = "",
                        actions: String = #"[{"id":"favorites","route":"/taste-seed"}]"#) {
-        let resolved = max.map { #","max":"\#($0)""# } ?? ""
+        func value(_ v: String?) -> String { v.map { #","value":"\#($0)""# } ?? "" }
+        var settings = [
+            #"{"target":"setting","key":"playback.audio_language","control":"language","option_set":"playback_audio_languages","unset_label":"Original language"\#(value(audio))}"#,
+            #"{"target":"setting","key":"playback.subtitle_mode","control":"select","options":[{"value":"auto","label":"Only for foreign audio"},{"value":"always","label":"Always on"},{"value":"off","label":"Off"}],"default":"auto","value":"\#(subtitles)"}"#,
+            #"{"target":"setting","key":"playback.subtitle_language","control":"language","option_set":"playback_subtitle_languages","unset_label":"None"\#(value(subtitleLanguage))}"#,
+        ]
+        if let introSkip {
+            settings.append(#"{"target":"setting","key":"playback.intro_skip_mode","control":"toggle","label":"Skip intros","options":[{"value":"ask","label":"Ask to skip"},{"value":"always","label":"Skip automatically"}],"default":"ask","value":"\#(introSkip)"}"#)
+        }
+        if let recapSkip {
+            settings.append(#"{"target":"setting","key":"playback.auto_skip_recap","control":"toggle","label":"Skip recaps","options":[{"value":"false","label":"Off"},{"value":"true","label":"On"}],"default":"false","value":"\#(recapSkip)"}"#)
+        }
+        if !extraSettings.isEmpty { settings.insert(extraSettings, at: 0) }
         server.setFlow(steps: """
         [{"id":"introduction","kind":"sheet",
-          "settings":[
-            {"target":"setting","key":"playback.preferred_quality","control":"segmented",
-             "options":[{"value":"auto","label":"Auto"},{"value":"1080p","label":"1080p"},{"value":"2160p","label":"4K"}],
-             "default":"auto","value":"\(quality)"\(resolved)},
-            {"target":"setting","key":"playback.subtitle_mode","control":"select",
-             "options":[{"value":"auto","label":"Only for foreign audio"},{"value":"always","label":"Always on"}],
-             "default":"auto","value":"\(subtitles)"}],
+          "settings":[\(settings.joined(separator: ","))],
           "actions":\(actions),
           "welcome_message":"","require_ack":false}]
         """)
@@ -46,8 +59,12 @@ final class OnboardingIntroductionTests: XCTestCase {
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         XCTAssertEqual(model.phase, .ready)
-        XCTAssertEqual(model.quality, "1080p")
-        XCTAssertEqual(model.subtitleMode, "auto")
+        XCTAssertEqual(model.value(Keys.audioLanguageKey), "", "no value is Original language")
+        XCTAssertEqual(model.value(Keys.subtitleKey), "auto")
+        XCTAssertEqual(model.value(Keys.subtitleLanguageKey), "en")
+        XCTAssertFalse(model.isOn(Keys.introSkipKey))
+        XCTAssertFalse(model.isOn(Keys.recapSkipKey))
+        XCTAssertTrue(model.offersSkips)
         XCTAssertTrue(model.offersFavorites)
         XCTAssertEqual(model.steps, [.playback, .favorites])
         XCTAssertEqual(model.currentStep, .playback)
@@ -56,25 +73,31 @@ final class OnboardingIntroductionTests: XCTestCase {
 
     // MARK: Steps
 
-    /// Playback, then watch history, then favorites, whatever order the
+    /// How you watch, then watch history, then favorites, whatever order the
     /// actions come in; a step the server or the app doesn't offer is left out.
     func testStepsFollowTheFixedOrderAndWhatIsOffered() throws {
-        let quality = try JSONDecoder().decode(OnboardingSettingSpec.self, from: Data(#"""
+        let audio = try JSONDecoder().decode(OnboardingSettingSpec.self, from: Data(#"""
+        {"target":"setting","key":"playback.audio_language","control":"language"}
+        """#.utf8))
+        let oldQuality = try JSONDecoder().decode(OnboardingSettingSpec.self, from: Data(#"""
         {"target":"setting","key":"playback.preferred_quality","control":"segmented","default":"auto"}
         """#.utf8))
+        // Quality alone is no How you watch step: the introduction never asks it.
+        XCTAssertEqual(OnboardingIntroStep.offered(settings: [oldQuality], actions: [],
+                                                   supported: Set(OnboardingIntroStep.allCases)), [])
         let actions = [OnboardingSheetAction(id: "favorites", route: "/taste-seed"),
                        OnboardingSheetAction(id: "watch_history", route: "/history-import"),
                        OnboardingSheetAction(id: "something_new", route: "/x")]
-        XCTAssertEqual(OnboardingIntroStep.offered(settings: [quality], actions: actions,
+        XCTAssertEqual(OnboardingIntroStep.offered(settings: [audio], actions: actions,
                                                    supported: Set(OnboardingIntroStep.allCases)),
                        [.playback, .watchHistory, .favorites])
-        XCTAssertEqual(OnboardingIntroStep.offered(settings: [quality], actions: actions,
+        XCTAssertEqual(OnboardingIntroStep.offered(settings: [audio], actions: actions,
                                                    supported: [.playback, .favorites]),
                        [.playback, .favorites])
         XCTAssertEqual(OnboardingIntroStep.offered(settings: [], actions: actions,
                                                    supported: Set(OnboardingIntroStep.allCases)),
                        [.watchHistory, .favorites])
-        XCTAssertEqual(OnboardingIntroStep.offered(settings: [quality], actions: [],
+        XCTAssertEqual(OnboardingIntroStep.offered(settings: [audio], actions: [],
                                                    supported: Set(OnboardingIntroStep.allCases)),
                        [.playback])
     }
@@ -84,7 +107,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     func testNextSavesPlaybackThenStartWatchingFinishes() async throws {
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        model.quality = "2160p"
+        model.setValue("ja", for: Keys.audioLanguageKey)
         await model.next()
         XCTAssertEqual(model.currentStep, .favorites)
         XCTAssertEqual(model.phase, .ready)
@@ -93,7 +116,8 @@ final class OnboardingIntroductionTests: XCTestCase {
             "task:playback_preferences:deferred",
             // The freshness check before any setting is written.
             "progress:introduction:progress",
-            "setting:playback.preferred_quality=2160p",
+            "setting:playback.audio_language=ja",
+            "refresh",
             "task:playback_preferences:answered",
         ])
         let ended = await model.startWatching()
@@ -108,7 +132,7 @@ final class OnboardingIntroductionTests: XCTestCase {
         let failing = try await api(failingSettings: true)
         let model = OnboardingIntroductionModel(api: failing, marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        model.subtitleMode = "always"
+        model.setValue("always", for: Keys.subtitleKey)
         await model.next()
         XCTAssertEqual(model.currentStep, .playback)
         XCTAssertNotNil(model.saveError)
@@ -120,7 +144,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     func testNotNowDismissesEachStepAndTheLastEnds() async throws {
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        model.quality = "2160p"
+        model.setValue("ja", for: Keys.audioLanguageKey)
         let endedFirst = await model.notNow()
         XCTAssertFalse(endedFirst)
         XCTAssertEqual(model.currentStep, .favorites)
@@ -148,7 +172,7 @@ final class OnboardingIntroductionTests: XCTestCase {
 
     /// With only the playback step, Next is Start watching.
     func testNextOnTheOnlyStepFinishes() async throws {
-        sheet(quality: "1080p", subtitles: "auto", actions: "[]")
+        sheet(actions: "[]")
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         XCTAssertEqual(model.steps, [.playback])
@@ -178,14 +202,15 @@ final class OnboardingIntroductionTests: XCTestCase {
     func testStartWatchingWithChangesFollowsTheRecoverableOrder() async throws {
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        model.quality = "2160p"
+        model.setValue("ja", for: Keys.audioLanguageKey)
         let saved = await model.startWatching()
         XCTAssertTrue(saved)
         XCTAssertEqual(server.events, [
             "progress:introduction:progress",
             "task:playback_preferences:deferred",
             "progress:none:completed",
-            "setting:playback.preferred_quality=2160p",
+            "setting:playback.audio_language=ja",
+            "refresh",
             "task:playback_preferences:answered",
         ])
     }
@@ -196,7 +221,7 @@ final class OnboardingIntroductionTests: XCTestCase {
         let failing = try await api(failingSettings: true)
         let model = OnboardingIntroductionModel(api: failing, marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        model.subtitleMode = "always"
+        model.setValue("always", for: Keys.subtitleKey)
         let first = await model.startWatching()
         XCTAssertFalse(first)
         XCTAssertNotNil(model.saveError)
@@ -205,26 +230,82 @@ final class OnboardingIntroductionTests: XCTestCase {
         failing.settingsFail.value = false
         let second = await model.startWatching()
         XCTAssertTrue(second)
-        XCTAssertEqual(Array(server.events.suffix(2)), [
+        XCTAssertEqual(Array(server.events.suffix(3)), [
             "setting:playback.subtitle_mode=always",
+            "refresh",
             "task:playback_preferences:answered",
         ])
         XCTAssertEqual(server.events.filter { $0.hasSuffix(":completed") }.count, 1)
     }
 
-    /// Choices above the administrator's limit are left out, except the
-    /// stored one, and the limit is named.
-    func testQualityAboveTheLimitIsLeftOut() async throws {
-        sheet(quality: "2160p", subtitles: "auto", max: "1080p")
+    /// Only the choices that changed are written, each as its JSON type: an
+    /// unset language is null, the recap switch a boolean, the rest strings.
+    func testHowYouWatchWritesOnlyChangesInTheirOwnTypes() async throws {
+        sheet(audio: "en", subtitleLanguage: nil, actions: "[]")
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        XCTAssertEqual(model.qualityOptions.map(\.value), ["auto", "1080p", "2160p"], "the stored choice stays visible")
-        XCTAssertEqual(model.qualityMax?.value, "1080p")
-        model.quality = "1080p"
-        XCTAssertEqual(model.qualityOptions.map(\.value), ["auto", "1080p"])
-        XCTAssertFalse(OnboardingIntroductionModel.isAbove("auto", "720p"))
-        XCTAssertTrue(OnboardingIntroductionModel.isAbove("original", "2160p"))
-        XCTAssertFalse(OnboardingIntroductionModel.isAbove("720p", "1080p"))
+        model.setValue("", for: Keys.audioLanguageKey)           // Original language
+        model.setValue("fr", for: Keys.subtitleLanguageKey)
+        model.setOn(true, for: Keys.introSkipKey)
+        model.setOn(true, for: Keys.recapSkipKey)
+        model.setValue("auto", for: Keys.subtitleKey)            // unchanged
+        _ = await model.startWatching()
+        XCTAssertEqual(server.events.filter { $0.hasPrefix("setting:") }, [
+            "setting:playback.audio_language=null",
+            "setting:playback.subtitle_language=fr",
+            "setting:playback.intro_skip_mode=always",
+            "setting:playback.auto_skip_recap=bool:true",
+        ])
+    }
+
+    /// A switch shows any value but its second option as off, and turned
+    /// back off returns to the value it opened with: intro skip `never`
+    /// stays `never`, and nothing is written.
+    func testASwitchKeepsAnOffValueItDoesNotOffer() async throws {
+        sheet(introSkip: "never", recapSkip: "true", actions: "[]")
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
+        await model.load()
+        XCTAssertFalse(model.isOn(Keys.introSkipKey))
+        XCTAssertTrue(model.isOn(Keys.recapSkipKey))
+        model.setOn(true, for: Keys.introSkipKey)
+        XCTAssertEqual(model.value(Keys.introSkipKey), "always")
+        model.setOn(false, for: Keys.introSkipKey)
+        XCTAssertEqual(model.value(Keys.introSkipKey), "never")
+        model.setOn(false, for: Keys.recapSkipKey)
+        XCTAssertEqual(model.value(Keys.recapSkipKey), "false")
+        _ = await model.startWatching()
+        XCTAssertEqual(server.events.filter { $0.hasPrefix("setting:") }, ["setting:playback.auto_skip_recap=bool:false"])
+    }
+
+    /// Without markers the server leaves the switches out; the subtitle
+    /// language hides while subtitles are off; the original-language
+    /// sentinel reads as unset.
+    func testWhatTheStepShows() async throws {
+        sheet(audio: "x-silo-original", subtitles: "off", introSkip: nil, recapSkip: nil, actions: "[]")
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
+        await model.load()
+        XCTAssertEqual(model.value(Keys.audioLanguageKey), "")
+        XCTAssertFalse(model.offersSkips)
+        XCTAssertNil(model.spec(Keys.introSkipKey))
+        XCTAssertFalse(model.showsSubtitleLanguage)
+        model.setValue("always", for: Keys.subtitleKey)
+        XCTAssertTrue(model.showsSubtitleLanguage)
+        // A switch the server didn't send can't be turned on.
+        model.setOn(true, for: Keys.introSkipKey)
+        XCTAssertEqual(model.value(Keys.introSkipKey), "")
+    }
+
+    /// An older #6461 that still sends quality: the step never shows or
+    /// writes it.
+    func testQualityIsNeverShownOrWritten() async throws {
+        sheet(extraSettings: #"{"target":"setting","key":"playback.preferred_quality","control":"segmented","options":[{"value":"auto","label":"Auto"},{"value":"2160p","label":"4K"}],"default":"auto","value":"2160p"}"#,
+              actions: "[]")
+        let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
+        await model.load()
+        XCTAssertNil(model.spec("playback.preferred_quality"))
+        model.setValue("auto", for: "playback.preferred_quality")
+        _ = await model.startWatching()
+        XCTAssertFalse(server.events.contains { $0.contains("preferred_quality") })
     }
 
     /// The server couldn't read the settings: no playback step, no write
@@ -243,7 +324,7 @@ final class OnboardingIntroductionTests: XCTestCase {
     func testSkipSavesNothingButTheSkip() async throws {
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        model.quality = "2160p"
+        model.setValue("ja", for: Keys.audioLanguageKey)
         let skipped = await model.skip()
         XCTAssertTrue(skipped)
         XCTAssertEqual(server.events, ["progress:introduction:progress", "progress:none:skipped"])
@@ -254,10 +335,10 @@ final class OnboardingIntroductionTests: XCTestCase {
         server.setState(lastStep: nil, done: true)
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: false, tasks: true, tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        model.quality = "2160p"
+        model.setValue("ja", for: Keys.audioLanguageKey)
         _ = await model.startWatching()
         XCTAssertFalse(server.events.contains { $0.hasPrefix("progress:") })
-        XCTAssertTrue(server.events.contains("setting:playback.preferred_quality=2160p"))
+        XCTAssertTrue(server.events.contains("setting:playback.audio_language=ja"))
     }
 
     /// Next checks the state is still open before writing a setting: a
@@ -267,7 +348,7 @@ final class OnboardingIntroductionTests: XCTestCase {
                                                 tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         server.finishElsewhere()
-        model.quality = "2160p"
+        model.setValue("ja", for: Keys.audioLanguageKey)
         await model.next()
         XCTAssertEqual(model.phase, .finishedElsewhere)
         XCTAssertFalse(server.events.contains { $0.hasPrefix("setting:") })
@@ -346,7 +427,7 @@ final class OnboardingIntroductionTests: XCTestCase {
                                                 tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
         server.finishElsewhere()
-        model.quality = "2160p"
+        model.setValue("ja", for: Keys.audioLanguageKey)
         let closed = await model.startWatching()
         XCTAssertTrue(closed)
         XCTAssertEqual(model.phase, .finishedElsewhere)
@@ -360,7 +441,7 @@ final class OnboardingIntroductionTests: XCTestCase {
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: true,
                                                 tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        model.quality = "2160p"
+        model.setValue("ja", for: Keys.audioLanguageKey)
         server.failNextWrite()
         let first = await model.startWatching()
         XCTAssertFalse(first)
@@ -376,11 +457,12 @@ final class OnboardingIntroductionTests: XCTestCase {
         let model = OnboardingIntroductionModel(api: try await api(), marksShown: true, tasks: false,
                                                 tapGuard: .zero, activeProfileId: { "profile-1" })
         await model.load()
-        model.quality = "2160p"
+        model.setValue("ja", for: Keys.audioLanguageKey)
         let saved = await model.startWatching()
         XCTAssertTrue(saved)
         XCTAssertEqual(server.events, [
-            "progress:introduction:progress", "progress:none:completed", "setting:playback.preferred_quality=2160p",
+            "progress:introduction:progress", "progress:none:completed", "setting:playback.audio_language=ja",
+            "refresh",
         ])
     }
 
@@ -391,7 +473,7 @@ final class OnboardingIntroductionTests: XCTestCase {
                                                 activeProfileId: { active })
         await model.load()
         active = "profile-2"
-        model.quality = "2160p"
+        model.setValue("ja", for: Keys.audioLanguageKey)
         let saved = await model.startWatching()
         XCTAssertFalse(saved)
         XCTAssertFalse(server.events.contains { $0.hasPrefix("setting:") || $0.hasPrefix("task:") })
@@ -505,10 +587,18 @@ private struct StubV2API: OnboardingV2API {
     func onboardingWriteTask(id: String, state: OnboardingTaskState, surface: String?) async throws -> OnboardingTask {
         try await client.onboardingWriteTask(id: id, state: state, surface: surface)
     }
-    func writeProfileSetting(key: String, value: String, profileId: String) async throws {
+    func writeProfileSetting(key: String, value: SettingJSONValue, profileId: String) async throws {
         if settingsFail.value { throw URLError(.notConnectedToInternet) }
-        server.record("setting:\(key)=\(value)")
+        let shown: String
+        switch value {
+        case .null: shown = "null"
+        case .bool(let flag): shown = "bool:\(flag)"
+        case .string(let text): shown = text
+        default: shown = "\(value)"
+        }
+        server.record("setting:\(key)=\(shown)")
     }
+    func refreshPlayerSettings() async { server.record("refresh") }
 }
 
 /// Capabilities fail with a 503; everything else as the stub.
@@ -525,7 +615,8 @@ private struct FailingCapabilities: OnboardingV2API {
     func onboardingWriteTask(id: String, state: OnboardingTaskState, surface: String?) async throws -> OnboardingTask {
         try await base.onboardingWriteTask(id: id, state: state, surface: surface)
     }
-    func writeProfileSetting(key: String, value: String, profileId: String) async throws {
+    func writeProfileSetting(key: String, value: SettingJSONValue, profileId: String) async throws {
         try await base.writeProfileSetting(key: key, value: value, profileId: profileId)
     }
+    func refreshPlayerSettings() async {}
 }

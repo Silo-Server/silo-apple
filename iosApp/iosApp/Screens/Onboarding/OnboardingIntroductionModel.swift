@@ -13,7 +13,11 @@ protocol OnboardingV2API: Sendable {
     @discardableResult
     func onboardingWriteTask(id: String, state: OnboardingTaskState, surface: String?) async throws -> OnboardingTask
     /// `PUT /settings/values/{key}` at profile scope, for `profileId` only.
-    func writeProfileSetting(key: String, value: String, profileId: String) async throws
+    /// `.null` clears a language back to its unset choice.
+    func writeProfileSetting(key: String, value: SettingJSONValue, profileId: String) async throws
+    /// Brings the player's cached settings up to date after the introduction
+    /// saved, so the next title already plays the way the person chose.
+    func refreshPlayerSettings() async
 }
 
 extension SiloAPI: OnboardingV2API {
@@ -44,9 +48,13 @@ extension SiloAPI: OnboardingV2API {
         try await apiV2Client.onboardingWriteTask(id: id, state: state, surface: surface)
     }
 
-    nonisolated func writeProfileSetting(key: String, value: String, profileId: String) async throws {
+    nonisolated func writeProfileSetting(key: String, value: SettingJSONValue, profileId: String) async throws {
         guard let settingKey = SettingKey(rawValue: key) else { throw OnboardingIntroductionError.unknownSetting }
-        try await putValue(key: settingKey, scope: .profile, value: .string(value), profileId: profileId)
+        try await putValue(key: settingKey, scope: .profile, value: value, profileId: profileId)
+    }
+
+    nonisolated func refreshPlayerSettings() async {
+        _ = await PlayerSettings.shared.refreshFromServer()
     }
 }
 
@@ -64,9 +72,11 @@ enum OnboardingIntroductionError: LocalizedError, Equatable {
 }
 
 /// The introduction's steps, in the order the maintainer set (C2,
-/// "Three-step introduction"): playback settings, then bringing watch
+/// "Three-step introduction"): How you watch, then bringing watch
 /// history, then picking favorites.
 enum OnboardingIntroStep: String, CaseIterable, Equatable {
+    /// How you watch: audio language, subtitles, and skipping intros and
+    /// recaps. Never quality (21 Dec): nobody is nudged off Auto.
     case playback
     case watchHistory = "watch_history"
     case favorites
@@ -84,8 +94,8 @@ enum OnboardingIntroStep: String, CaseIterable, Equatable {
     /// here is left out, like one the server doesn't offer.
     static let supported: Set<Self> = [.playback, .favorites]
 
-    /// The steps a compact flow's sheet offers, in step order: playback
-    /// when it carries a setting this app knows, then each action.
+    /// The steps a compact flow's sheet offers, in step order: How you
+    /// watch when it carries a setting this app knows, then each action.
     static func offered(settings: [OnboardingSettingSpec], actions: [OnboardingSheetAction],
                         supported: Set<Self> = supported) -> [Self] {
         let keys = Set(settings.map(\.key))
@@ -93,21 +103,20 @@ enum OnboardingIntroStep: String, CaseIterable, Equatable {
         return allCases.filter { step in
             guard supported.contains(step) else { return false }
             if step == .playback {
-                return keys.contains(OnboardingIntroductionModel.qualityKey)
-                    || keys.contains(OnboardingIntroductionModel.subtitleKey)
+                return !keys.isDisjoint(with: OnboardingIntroductionModel.howYouWatchKeys)
             }
             return ids.contains(step.rawValue)
         }
     }
 }
 
-/// The compact introduction: a welcome, then up to three steps (playback
-/// settings, Bring your watch history, Pick favorites), each left out when
+/// The compact introduction: a welcome, then up to three steps (How you
+/// watch, Bring your watch history, Pick favorites), each left out when
 /// the server doesn't offer it. Every step has Not now, which dismisses
 /// its task and moves on, and Start watching, which ends the introduction
 /// keeping what was saved. Closing the sheet is Skip.
 ///
-/// Start watching on the playback step saves its choices in the order the
+/// Start watching on the How you watch step saves its choices in the order the
 /// server documents, so a failure at any point can be recovered: with
 /// nothing to save it writes progress `completed` and then answers
 /// `playback_preferences` as a best effort. With something to save it
@@ -135,14 +144,26 @@ final class OnboardingIntroductionModel {
     }
 
     private static let logger = Logger(subsystem: "org.siloserver.silo", category: "onboarding")
-    static let qualityKey = "playback.preferred_quality"
+    static let audioLanguageKey = "playback.audio_language"
     static let subtitleKey = "playback.subtitle_mode"
+    static let subtitleLanguageKey = "playback.subtitle_language"
+    static let introSkipKey = "playback.intro_skip_mode"
+    static let recapSkipKey = "playback.auto_skip_recap"
+    /// How you watch's settings, in the order the step shows them. The
+    /// introduction never asks about quality.
+    static let howYouWatchKeys: [String] = [audioLanguageKey, subtitleKey, subtitleLanguageKey,
+                                            introSkipKey, recapSkipKey]
 
     private(set) var phase: Phase = .loading
-    private(set) var qualitySpec: OnboardingSettingSpec?
-    private(set) var subtitleSpec: OnboardingSettingSpec?
-    var quality = "auto"
-    var subtitleMode = "auto"
+    /// How you watch's specs the server sent, by key. A skip switch is here
+    /// only when the server has that kind of marker.
+    private(set) var specs: [String: OnboardingSettingSpec] = [:]
+    /// The current choice per key. "" is an unset language: Original
+    /// language for audio, None for subtitles.
+    private(set) var values: [String: String] = [:]
+    /// The values the step opened with: only a choice that differs is
+    /// written, and a switch turned back off returns to its own.
+    private var initialValues: [String: String] = [:]
     /// The steps to walk, in order. Empty leaves just the welcome.
     private(set) var steps: [OnboardingIntroStep] = []
     private(set) var stepIndex = 0
@@ -189,38 +210,70 @@ final class OnboardingIntroductionModel {
     /// A tap on a step's button counts: the step has shown long enough.
     private var takesTaps: Bool { ContinuousClock.now - stepShownAt >= tapGuard }
 
-    /// The quality choices to show: up to the administrator's `max`, plus the
-    /// stored choice even when it is above it.
-    var qualityOptions: [OnboardingSettingOption] {
-        guard let spec = qualitySpec else { return [] }
-        let options = spec.options ?? []
-        guard let max = spec.max else { return options }
-        return options.filter { !Self.isAbove($0.value, max) || $0.value == quality }
+    func spec(_ key: String) -> OnboardingSettingSpec? { specs[key] }
+
+    func value(_ key: String) -> String { values[key] ?? "" }
+
+    /// A select or language choice. Ignored for a key the step doesn't show.
+    func setValue(_ value: String, for key: String) {
+        guard specs[key] != nil else { return }
+        values[key] = value
     }
 
-    /// The administrator's quality limit, when some option is above it.
-    var qualityMax: OnboardingSettingOption? {
-        guard let spec = qualitySpec, let max = spec.max,
-              (spec.options ?? []).contains(where: { Self.isAbove($0.value, max) }) else { return nil }
-        return spec.options?.first { $0.value == max } ?? OnboardingSettingOption(value: max, label: max)
+    /// A switch is on at its second option. Any other value, such as intro
+    /// skip `never`, shows as off.
+    func isOn(_ key: String) -> Bool {
+        guard let on = specs[key]?.options?.dropFirst().first else { return false }
+        return value(key) == on.value
     }
 
-    /// Whether quality `value` is above `max`. Auto never is; Original is
-    /// above any resolution.
-    static func isAbove(_ value: String, _ max: String) -> Bool {
-        func rank(_ v: String) -> Int? {
-            let lower = v.lowercased()
-            if lower == "auto" { return nil }
-            if lower == "original" { return Int.max }
-            if lower == "4k" { return 2160 }
-            return Int(lower.trimmingCharacters(in: CharacterSet(charactersIn: "p")))
+    /// Turned on, a switch takes its second option. Turned off, it returns
+    /// to the value it opened with when that was off (intro skip `never`
+    /// stays `never`), else to its first option.
+    func setOn(_ on: Bool, for key: String) {
+        guard let options = specs[key]?.options, options.count >= 2 else { return }
+        let initial = initialValues[key] ?? ""
+        if on {
+            values[key] = options[1].value
+        } else {
+            values[key] = initial != options[1].value ? initial : options[0].value
         }
-        guard let v = rank(value), let m = rank(max) else { return false }
-        return v > m
+    }
+
+    /// The subtitle language shows only while subtitles can show.
+    var showsSubtitleLanguage: Bool {
+        specs[Self.subtitleLanguageKey] != nil && value(Self.subtitleKey) != "off"
+    }
+
+    var offersSkips: Bool {
+        specs[Self.introSkipKey] != nil || specs[Self.recapSkipKey] != nil
     }
 
     var anyDeviceOverride: Bool {
-        qualitySpec?.deviceOverride == true || subtitleSpec?.deviceOverride == true
+        specs.values.contains { $0.deviceOverride == true }
+    }
+
+    /// A spec's value as the step holds it: a language's absent value (or
+    /// the original-language sentinel) is "" (unset); anything else falls
+    /// back to the spec's default.
+    static func openingValue(_ spec: OnboardingSettingSpec) -> String {
+        if spec.control == "language" {
+            guard let value = spec.value, !PlaybackPrefSentinel.isOriginalLanguage(value) else { return "" }
+            return value
+        }
+        return spec.value ?? spec.default ?? spec.options?.first?.value ?? ""
+    }
+
+    /// What a choice writes: an unset language is `null`, a switch over
+    /// `false`/`true` (recap skip) a JSON boolean, anything else a string.
+    static func jsonValue(_ value: String, spec: OnboardingSettingSpec) -> SettingJSONValue {
+        if spec.control == "language", value.isEmpty { return .null }
+        if spec.control == "toggle",
+           Set((spec.options ?? []).map(\.value)) == ["false", "true"],
+           value == "true" || value == "false" {
+            return .bool(value == "true")
+        }
+        return .string(value)
     }
 
     var currentStep: OnboardingIntroStep? {
@@ -239,12 +292,11 @@ final class OnboardingIntroductionModel {
             guard let step = read.flow?.steps.first(where: { $0.kind == "sheet" }) else {
                 throw OnboardingIntroductionError.noSheet
             }
-            let specs = step.settings ?? []
-            qualitySpec = specs.first { $0.key == Self.qualityKey }
-            subtitleSpec = specs.first { $0.key == Self.subtitleKey }
-            quality = qualitySpec.flatMap { $0.value ?? $0.default } ?? "auto"
-            subtitleMode = subtitleSpec.flatMap { $0.value ?? $0.default } ?? "auto"
-            steps = OnboardingIntroStep.offered(settings: specs, actions: step.actions ?? [],
+            let sent = (step.settings ?? []).filter { Self.howYouWatchKeys.contains($0.key) }
+            specs = Dictionary(sent.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+            initialValues = specs.mapValues(Self.openingValue)
+            values = initialValues
+            steps = OnboardingIntroStep.offered(settings: sent, actions: step.actions ?? [],
                                                 supported: supportedSteps)
             stepIndex = 0
             welcomeMessage = step.welcomeMessage ?? ""
@@ -291,17 +343,15 @@ final class OnboardingIntroductionModel {
         }
     }
 
-    /// What the playback step would change.
-    private var changes: [(key: String, value: String)] {
-        var out: [(String, String)] = []
-        if let spec = qualitySpec, quality != spec.value { out.append((spec.key, quality)) }
-        if let spec = subtitleSpec, subtitleMode != spec.value {
-            out.append((spec.key, subtitleMode))
+    /// What How you watch would change, in the order the step shows it.
+    private var changes: [(key: String, value: SettingJSONValue)] {
+        Self.howYouWatchKeys.compactMap { key in
+            guard let spec = specs[key], value(key) != initialValues[key] else { return nil }
+            return (key, Self.jsonValue(value(key), spec: spec))
         }
-        return out
     }
 
-    /// Next on the playback step: saves its choices and answers its task,
+    /// Next on the How you watch step: saves its choices and answers its task,
     /// then shows the next step. On the last step it is Start watching.
     func next() async {
         guard !isSaving, phase == .ready, currentStep == .playback, takesTaps else { return }
@@ -322,7 +372,7 @@ final class OnboardingIntroductionModel {
         }
     }
 
-    /// Start watching: ends the introduction now. On the playback step it
+    /// Start watching: ends the introduction now. On How you watch it
     /// saves the choices first; later steps keep what was already saved,
     /// and steps not reached get no task write.
     @discardableResult
@@ -433,7 +483,7 @@ final class OnboardingIntroductionModel {
         return true
     }
 
-    /// The playback step's writes. With `progressFirst` (Start watching)
+    /// How you watch's writes. With `progressFirst` (Start watching)
     /// the progress write follows the deferral; otherwise (Next) it waits
     /// for the end of the introduction. A stale state sets the phase to
     /// `.finishedElsewhere` and saves nothing.
@@ -455,6 +505,7 @@ final class OnboardingIntroductionModel {
         for change in toSave {
             try await writeSetting(key: change.key, value: change.value)
         }
+        await api.refreshPlayerSettings()
         try await writeTask(OnboardingTaskID.playbackPreferences, .answered)
     }
 
@@ -518,7 +569,7 @@ final class OnboardingIntroductionModel {
         try await api.onboardingWriteTask(id: id, state: state, surface: nil)
     }
 
-    private func writeSetting(key: String, value: String) async throws {
+    private func writeSetting(key: String, value: SettingJSONValue) async throws {
         guard let profileId else { throw OnboardingIntroductionError.profileChanged }
         try checkOwner(profileId)
         try await api.writeProfileSetting(key: key, value: value, profileId: profileId)

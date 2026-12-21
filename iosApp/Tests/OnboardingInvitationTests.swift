@@ -595,5 +595,6 @@ private struct OlderServerOnboardingV2API: OnboardingV2API {
     func onboardingWriteTask(id: String, state: OnboardingTaskState, surface: String?) async throws -> OnboardingTask {
         throw APIv2Error.httpStatus(404)
     }
-    func writeProfileSetting(key: String, value: String, profileId: String) async throws { throw APIv2Error.httpStatus(404) }
+    func writeProfileSetting(key: String, value: SettingJSONValue, profileId: String) async throws { throw APIv2Error.httpStatus(404) }
+    func refreshPlayerSettings() async {}
 }

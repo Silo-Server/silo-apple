@@ -2,8 +2,9 @@ import SwiftUI
 
 #if !os(tvOS)
 /// The compact introduction on iPhone, iPad and Mac: the welcome, then
-/// the steps the server offers (playback settings prefilled with real
-/// values, then Pick favorites), each with Not now and Start watching.
+/// the steps the server offers (How you watch prefilled with real values,
+/// then Pick favorites), each with Not now and Start watching. It never
+/// shows or mentions quality.
 /// It replaces the multi-step tour on servers with `compact_flow`.
 struct OnboardingIntroductionView: View {
     @State private var model: OnboardingIntroductionModel
@@ -203,62 +204,64 @@ struct OnboardingIntroductionView: View {
         }
     }
 
+    private typealias Keys = OnboardingIntroductionModel
+
+    /// One row of a menu picker: the value written and its shown name.
+    private struct MenuChoice: Hashable {
+        let value: String
+        let label: String
+    }
+
+    /// How you watch: audio language, subtitles and their language, and the
+    /// skip switches the server offers. Quality is left to Settings.
     @ViewBuilder
     private var playbackStep: some View {
+        Label { Text(.onboardingIntroHowYouWatch) } icon: { Image(systemName: "play.fill") }
+            .font(.title2.weight(.bold))
+            .accessibilityAddTraits(.isHeader)
         Text(.onboardingIntroLead)
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
-        if model.qualitySpec != nil {
-            choice(.onboardingIntroQualityLabel) {
-                VStack(alignment: .leading, spacing: 8) {
-                    // Choices above the administrator's limit are left out.
-                    Picker(.onboardingIntroQualityLabel, selection: $model.quality) {
-                        ForEach(model.qualityOptions, id: \.value) { option in
-                            Text(Self.qualityLabel(option)).tag(option.value)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    if let max = model.qualityMax {
-                        Label { Text(.onboardingIntroQualityMax(AppLanguage.string(Self.qualityLabel(max)))) } icon: {
-                            Image(systemName: "lock.fill")
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    }
-                }
+        if model.spec(Keys.audioLanguageKey) != nil {
+            choice(.onboardingIntroAudioLanguageLabel) {
+                menuRow(.onboardingIntroAudioLanguageLabel, key: Keys.audioLanguageKey,
+                        options: languageChoices(.playbackAudioLanguage,
+                                                 unset: SettingPresentationMetadata.audioLanguageUnsetLabel()))
             }
         }
 
-        if let spec = model.subtitleSpec {
+        if let spec = model.spec(Keys.subtitleKey) {
             choice(.onboardingIntroSubtitlesLabel) {
-                // A filled row like the segmented control above, not loose menu text.
-                Menu {
-                    Picker(.onboardingIntroSubtitlesLabel, selection: $model.subtitleMode) {
-                        ForEach(spec.options ?? [], id: \.value) { option in
-                            Text(Self.subtitleLabel(option)).tag(option.value)
-                        }
+                menuRow(.onboardingIntroSubtitlesLabel, key: Keys.subtitleKey,
+                        options: (spec.options ?? []).map { MenuChoice(value: $0.value, label: AppLanguage.string(Self.subtitleLabel($0))) })
+            }
+        }
+
+        if model.showsSubtitleLanguage {
+            choice(.onboardingIntroSubtitleLanguageLabel) {
+                menuRow(.onboardingIntroSubtitleLanguageLabel, key: Keys.subtitleLanguageKey,
+                        options: languageChoices(.playbackSubtitleLanguage,
+                                                 unset: SettingPresentationMetadata.unsetLabel(
+                                                    for: .playbackSubtitleLanguage, fallback: "None")))
+            }
+        }
+
+        if model.offersSkips {
+            choice(.onboardingIntroSkipLabel) {
+                VStack(spacing: 0) {
+                    if model.spec(Keys.introSkipKey) != nil {
+                        skipToggle(.onboardingIntroSkipIntros, key: Keys.introSkipKey)
                     }
-                } label: {
-                    HStack {
-                        Text(Self.subtitleLabel(spec.options?.first { $0.value == model.subtitleMode }
-                            ?? OnboardingSettingOption(value: model.subtitleMode, label: model.subtitleMode)))
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                    if model.spec(Keys.introSkipKey) != nil, model.spec(Keys.recapSkipKey) != nil {
+                        Divider().padding(.leading, 14)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.1)))
-                    .contentShape(Rectangle())
+                    if model.spec(Keys.recapSkipKey) != nil {
+                        skipToggle(.onboardingIntroSkipRecaps, key: Keys.recapSkipKey)
+                    }
                 }
-                .accessibilityLabel(Text(.onboardingIntroSubtitlesLabel))
-                .accessibilityValue(Text(Self.subtitleLabel(spec.options?.first { $0.value == model.subtitleMode }
-                    ?? OnboardingSettingOption(value: model.subtitleMode, label: model.subtitleMode))))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.1)))
             }
         }
 
@@ -267,6 +270,52 @@ struct OnboardingIntroductionView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    /// A language picker's rows: the unset choice first ("Original
+    /// language", "None"), then the manifest's languages and the stored one.
+    private func languageChoices(_ key: SettingKey, unset: String) -> [MenuChoice] {
+        let current = model.value(key.rawValue)
+        let languages = PlaybackLanguageOption.options(for: key, currentValue: current.isEmpty ? nil : current)
+        return [MenuChoice(value: "", label: unset)] + languages.map { MenuChoice(value: $0.code, label: $0.label) }
+    }
+
+    /// A filled menu row, like the rest of the step, not loose menu text.
+    private func menuRow(_ label: LocalizedStringResource, key: String,
+                         options: [MenuChoice]) -> some View {
+        let selection = Binding(get: { model.value(key) }, set: { model.setValue($0, for: key) })
+        let current = options.first { $0.value == model.value(key) }?.label ?? model.value(key)
+        return Menu {
+            Picker(label, selection: selection) {
+                ForEach(options, id: \.value) { option in
+                    Text(verbatim: option.label).tag(option.value)
+                }
+            }
+        } label: {
+            HStack {
+                Text(verbatim: current)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.1)))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(label))
+        .accessibilityValue(Text(verbatim: current))
+    }
+
+    private func skipToggle(_ title: LocalizedStringResource, key: String) -> some View {
+        Toggle(isOn: Binding(get: { model.isOn(key) }, set: { model.setOn($0, for: key) })) {
+            Text(title)
+        }
+        .tint(.siloSwitchOn)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
     }
 
     @ViewBuilder
@@ -290,17 +339,8 @@ struct OnboardingIntroductionView: View {
         }
     }
 
-    /// The app's own words for the values it knows; the server's label
-    /// for one it doesn't (a stored value the sheet adds as an option).
-    static func qualityLabel(_ option: OnboardingSettingOption) -> LocalizedStringResource {
-        switch option.value {
-        case "auto": .onboardingIntroQualityAuto
-        case "2160p": .onboardingIntroQuality4K
-        case "original": .onboardingIntroQualityOriginal
-        default: .verbatim(option.label)
-        }
-    }
-
+    /// The app's own words for the subtitle modes it knows; the server's
+    /// label for one it doesn't (a stored value the sheet adds as an option).
     static func subtitleLabel(_ option: OnboardingSettingOption) -> LocalizedStringResource {
         switch option.value {
         case "auto": .onboardingIntroSubtitlesAuto
@@ -312,7 +352,7 @@ struct OnboardingIntroductionView: View {
 }
 
 /// "Finish setting up" on Home: the introduction was left unanswered, or a
-/// TV left the quality and subtitles for this device to ask.
+/// TV left How you watch for this device to ask.
 struct OnboardingFinishSetupCard: View {
     @State private var store = OnboardingFinishSetupStore.shared
 

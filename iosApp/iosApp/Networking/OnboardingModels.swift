@@ -24,7 +24,7 @@ struct OnboardingStep: Codable, Identifiable, Hashable {
     let actionLabel: String?
     // The compact introduction's one `sheet` step
     // (`GET /onboarding/flow?format=compact`).
-    /// Phone and web: the quality and subtitle choices, prefilled.
+    /// Phone and web: the How you watch choices, prefilled.
     let settings: [OnboardingSettingSpec]?
     /// Phone and web: optional actions under the sheet.
     let actions: [OnboardingSheetAction]?
@@ -52,11 +52,15 @@ struct OnboardingSettingSpec: Codable, Hashable {
     let options: [OnboardingSettingOption]?
     let `default`: String?
     let label: String?
-    /// Compact sheet: the profile's stored choice, even when `max` caps it.
+    /// Compact sheet: the profile's stored choice. Absent for an unset
+    /// language (Original language, or no subtitle language).
     let value: String?
-    /// Compact sheet, quality: the highest choice this profile may make
-    /// (an administrator's limit), such as "1080p". Higher options are off.
-    let max: String?
+    /// Compact sheet, `language` control: the settings manifest's option set
+    /// the picker offers, such as `playback_audio_languages`.
+    let optionSet: String?
+    /// Compact sheet, `language` control: the unset choice, in English. The
+    /// app shows its own translation.
+    let unsetLabel: String?
     /// Compact sheet: this device keeps its own value for the key, which a
     /// profile-wide choice doesn't change.
     let deviceOverride: Bool?
