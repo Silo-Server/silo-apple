@@ -30,7 +30,7 @@ struct TVCollectionsRow: View {
     var onMoveDown: (() -> Void)? = nil
     /// Live ownership gate for focus restoration; see
     /// `MediaRow.focusRestorationOwner`.
-    var focusRestorationOwner: Binding<Bool>? = nil
+    var focusRestorationOwner: TVRowRestoration? = nil
 
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
@@ -73,10 +73,9 @@ struct TVCollectionsRow: View {
         .onChange(of: cards.map(\.rowKey)) { oldKeys, newKeys in
             restoreFocusAfterCardRemoval(from: oldKeys, to: newKeys)
         }
-        .onChange(of: focusRestorationOwner?.wrappedValue ?? false) { _, ownsRestoration in
-            guard !ownsRestoration else { return }
+        .modifier(TVRowRestorationObserver(row: focusRestorationOwner) {
             focusRestorationGeneration += 1
-        }
+        })
     }
 
     // MARK: - Layout
@@ -152,7 +151,7 @@ struct TVCollectionsRow: View {
     private func applyFocusRequest(_ request: Int, proxy: ScrollViewProxy) {
         guard request > 0, request != lastAppliedFocusRequest,
               let target = cards.first,
-              focusRestorationOwner?.wrappedValue != false else { return }
+              focusRestorationOwner?.isOwner != false else { return }
         lastAppliedFocusRequest = request
         focusRestorationGeneration += 1
         let generation = focusRestorationGeneration
@@ -174,7 +173,7 @@ struct TVCollectionsRow: View {
     /// layout that mounts the card can both land after the first write.
     private func claimRequestedFocus(_ key: String, generation: Int, attempt: Int = 0) {
         guard generation == focusRestorationGeneration,
-              focusRestorationOwner?.wrappedValue != false,
+              focusRestorationOwner?.isOwner != false,
               let card = cards.first(where: { $0.rowKey == key }) else { return }
         focusedKey = key
         lastFocusedKey = key
@@ -182,7 +181,7 @@ struct TVCollectionsRow: View {
         guard attempt < 8 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             guard generation == focusRestorationGeneration,
-                  focusRestorationOwner?.wrappedValue != false,
+                  focusRestorationOwner?.isOwner != false,
                   cards.contains(where: { $0.rowKey == key }),
                   focusedKey != key else { return }
             Self.focusLogger.debug("collectionsRow.reclaimFocus attempt=\(attempt + 1, privacy: .public)")
@@ -195,7 +194,7 @@ struct TVCollectionsRow: View {
     /// one before it when it was last, as `MediaRow` does for its titles,
     /// rather than leave the engine to pick a card.
     private func restoreFocusAfterCardRemoval(from oldKeys: [String], to newKeys: [String]) {
-        guard focusRestorationOwner?.wrappedValue == true,
+        guard focusRestorationOwner?.isOwner == true,
               let removedKey = lastFocusedKey,
               let removedIndex = oldKeys.firstIndex(of: removedKey),
               !newKeys.contains(removedKey),
@@ -221,7 +220,7 @@ struct TVCollectionsRow: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.08)) {
             let movedByEngine = attempt < 2 && focusedKey == engineFallbackKey
             guard generation == focusRestorationGeneration,
-                  focusRestorationOwner?.wrappedValue == true,
+                  focusRestorationOwner?.isOwner == true,
                   focusedKey == nil || focusedKey == removedKey || movedByEngine,
                   let card = cards.first(where: { $0.rowKey == key }) else { return }
             focusedKey = key
@@ -240,7 +239,7 @@ struct TVCollectionsRow: View {
         let remembered = lastFocusedKey.flatMap { key in cards.contains { $0.rowKey == key } ? key : nil }
         guard request > 0,
               request != lastAppliedDetailReturnFocusRequest,
-              focusRestorationOwner?.wrappedValue == true,
+              focusRestorationOwner?.isOwner == true,
               let key = remembered ?? cards.first?.rowKey else { return }
         lastFocusedKey = key
         lastAppliedDetailReturnFocusRequest = request
@@ -256,7 +255,7 @@ struct TVCollectionsRow: View {
     /// move the person makes after focus lands is never undone.
     private func claimDetailReturnFocus(_ key: String, generation: Int, attempt: Int = 0) {
         guard generation == focusRestorationGeneration,
-              focusRestorationOwner?.wrappedValue == true,
+              focusRestorationOwner?.isOwner == true,
               lastFocusedKey == key,
               let card = cards.first(where: { $0.rowKey == key }) else { return }
         focusedKey = key
@@ -264,7 +263,7 @@ struct TVCollectionsRow: View {
         guard attempt < 4 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             guard generation == focusRestorationGeneration,
-                  focusRestorationOwner?.wrappedValue == true,
+                  focusRestorationOwner?.isOwner == true,
                   lastFocusedKey == key,
                   focusedKey != key else { return }
             Self.focusLogger.debug(

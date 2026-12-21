@@ -75,10 +75,6 @@ struct EpisodeThumbCard: View {
 
     @FocusState private var standaloneFocused: Bool
 
-    private var isFocused: Bool {
-        guard let focusedItemId else { return standaloneFocused }
-        return focusedItemId.wrappedValue == item.contentId
-    }
     #endif
 
     var body: some View {
@@ -382,17 +378,20 @@ struct EpisodeThumbCard: View {
             itemId: item.contentId,
             standaloneBinding: $standaloneFocused
         )
-        .shadow(
-            color: .black.opacity(isFocused ? 0.5 : 0.2),
-            radius: isFocused ? 20 : 8,
-            y: isFocused ? 10 : 4
-        )
-        .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
         .applyPlayPauseAction(playAction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
 
-        withMenu(button)
+        if AppleDecodeCapabilities.isAppleTVHD {
+            // The button style already marks focus. Reading the row's focus
+            // here for a second shadow rebuilt every thumbnail and its menu.
+            withMenu(button)
+        } else {
+            let focused = focusedItemId.map { $0.wrappedValue == item.contentId } ?? standaloneFocused
+            withMenu(button
+                .shadow(color: .black.opacity(focused ? 0.5 : 0.2), radius: focused ? 20 : 8, y: focused ? 10 : 4)
+                .animation(.easeOut(duration: SiloTheme.fastDuration), value: focused))
+        }
     }
     #endif
 

@@ -178,7 +178,13 @@ struct TVRootHeroBackdrop: View {
         ZStack(alignment: .top) {
             Color.siloBackground
 
-            tintBackground
+            if AppleDecodeCapabilities.isAppleTVHD {
+                // The HD can blend a single sampled color without rendering
+                // the full-screen gradient, glow and dithering shader each frame.
+                if isVisible { tints.base.opacity(0.42) }
+            } else {
+                tintBackground
+            }
 
             if isVisible {
                 backdropImage
@@ -256,7 +262,7 @@ struct TVRootHeroBackdrop: View {
     /// inserted with `.identity` kept it when it was removed, so the first
     /// swap on a page blinked the old art out before the new one faded in.
     private var artworkTransition: AnyTransition {
-        guard !reduceMotion else { return .identity }
+        guard !reduceMotion, !AppleDecodeCapabilities.isAppleTVHD else { return .identity }
         let fade = AnyTransition.opacity.animation(.easeInOut(duration: crossfadeDuration))
         return .asymmetric(insertion: hasDisplayedArtwork ? fade : .identity, removal: fade)
     }
