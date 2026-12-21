@@ -570,6 +570,25 @@ schemes:
       config: Debug
     profile:
       config: Release
+  # The App Clip on its own. Xcode opens it with `_XCAppClipURL` as the
+  # invocation URL: turn the variable on and paste a real setup link (a
+  # fresh code from the web's Set up a phone or tablet panel).
+  SiloClip:
+    build:
+      targets:
+        SiloClip: all
+    run:
+      config: Debug
+      environmentVariables:
+        - variable: _XCAppClipURL
+          value: "https://example.com/setup?server=https%3A%2F%2Fyour-server#code=PASTE_CODE"
+          isEnabled: false
+    archive:
+      config: Release
+    analyze:
+      config: Debug
+    profile:
+      config: Release
   SiloNoDebugger:
     build:
       targets:
