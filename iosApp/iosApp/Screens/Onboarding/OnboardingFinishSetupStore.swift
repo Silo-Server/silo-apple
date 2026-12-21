@@ -17,7 +17,7 @@ final class OnboardingFinishSetupStore {
     enum Reason: Equatable {
         /// The introduction was shown and left unanswered.
         case interrupted
-        /// A TV deferred quality and subtitles.
+        /// A TV deferred How you watch (audio, subtitles).
         case deferred
     }
 
