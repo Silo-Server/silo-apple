@@ -70,6 +70,32 @@ final class ServerSetupRoutingTests: XCTestCase {
         XCTAssertEqual(router.path.count, 1)
     }
 
+    /// A setup link stays saved until a connect to its server succeeds: one
+    /// that connects is dropped, one that fails stays for setup to try again.
+    func testASetupLinkOutlivesItsConnect() async {
+        let suite = "ServerSetupLinkTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SetupHandoffStore.save(SetupHandoff(server: "https://silo.example.com", serverID: nil, serverName: nil,
+                                            savedAt: Date(), state: .pending), defaults: defaults)
+
+        let failing = ServerSetupViewModel(checkServer: { _ in throw URLError(.cannotConnectToHost) },
+                                           hasSession: { false })
+        failing.linkServer = "https://silo.example.com"
+        await failing.connect(scanned: "https://silo.example.com", router: AppRouter())
+        XCTAssertTrue(SetupHandoffStore.hasFresh(defaults: defaults), "a failed connect keeps the link")
+
+        // A connect leads to sign-in, but a late launch re-route can still
+        // land elsewhere: the link waits until sign-in finishes.
+        let router = AppRouter()
+        let connecting = ServerSetupViewModel(checkServer: { _ in APIv2SetupStatus(needsSetup: false) },
+                                              hasSession: { false })
+        connecting.linkServer = "https://silo.example.com"
+        await connecting.connect(scanned: "https://silo.example.com", router: router)
+        XCTAssertEqual(router.authState, .needsLogin)
+        XCTAssertTrue(SetupHandoffStore.hasFresh(defaults: defaults), "a connected link waits for sign-in")
+    }
+
     /// The fields keep the keyboard during a slow connect, but the probe is
     /// for what was submitted; an edit then must not show over that server.
     func testAddressCannotChangeWhileConnecting() async {

@@ -132,6 +132,7 @@ final class LoginViewModel {
 
         do {
             try await auth.login(username: username, password: password)
+            SetupLinkRouting.linkFinished()
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
@@ -158,6 +159,7 @@ final class LoginViewModel {
         do {
             try await auth.signInWithNetworkIdentity(provider)
             guard router.authState == route else { return true }
+            SetupLinkRouting.linkFinished()
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
@@ -186,6 +188,7 @@ final class LoginViewModel {
         do {
             try await ExternalSignInService.live.signIn(with: provider, selectAccount: selectAccount)
             prompt.clear(serverId: serverId)
+            SetupLinkRouting.linkFinished()
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()

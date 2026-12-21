@@ -77,13 +77,14 @@ struct ServerSetupView: View {
     private var stage: some View {
         #if os(iOS)
         MarqueeStage(scrim: .bottom, frostStart: 0.30,
-                     onBack: router.canReturnToPicker && !viewModel.isLoading ? { router.returnToPicker() } : nil) {
+                     onBack: router.canReturnToPicker && !viewModel.isLoading ? { dropLink(); router.returnToPicker() } : nil) {
             setupContent
         }
         .toolbar {
             if router.canReturnToPicker {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
+                        dropLink()
                         router.returnToPicker()
                     } label: {
                         Label(.commonBack, systemImage: "chevron.backward")
@@ -101,6 +102,7 @@ struct ServerSetupView: View {
             if viewModel.isLoading {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        dropLink()
                         viewModel.cancelConnect()
                     } label: {
                         Label(.commonCancel, systemImage: "xmark")
@@ -111,10 +113,11 @@ struct ServerSetupView: View {
         .marqueeTransparentNavigation(showsNavigationBar: true)
         #else
         MarqueeStage(scrim: .bottom, frostStart: 0.30,
-                     onBack: router.canReturnToPicker && !viewModel.isLoading ? { router.returnToPicker() } : nil) {
+                     onBack: router.canReturnToPicker && !viewModel.isLoading ? { dropLink(); router.returnToPicker() } : nil) {
             MarqueeTopBar {
                 if router.canReturnToPicker {
                     MarqueeIconButton(systemImage: "chevron.backward", accessibilityLabel: AppLanguage.string(.commonBack)) {
+                        dropLink()
                         router.returnToPicker()
                     }
                     .disabled(viewModel.isLoading)
@@ -124,7 +127,7 @@ struct ServerSetupView: View {
             } trailing: {
                 // Back and swipe-back wait for a connect; this stops it.
                 if viewModel.isLoading {
-                    Button(.commonCancel) { viewModel.cancelConnect() }
+                    Button(.commonCancel) { dropLink(); viewModel.cancelConnect() }
                         .buttonStyle(.marquee(.plain, fullWidth: false))
                         // The label, not the button's padding, meets the column's edge.
                         .padding(.trailing, -MarqueeMetrics.buttonPadding)
@@ -261,12 +264,23 @@ struct ServerSetupView: View {
     /// link wins even when other accounts are saved; Back still returns to
     /// Change Account. A server that couldn't be reached is tried again
     /// here; if it still fails, its address stays in the field with the
-    /// error. Read once.
+    /// error. The link stays saved until sign-in for it finishes: a launch
+    /// that re-routes meanwhile (a late check of a server that's down)
+    /// brings setup back for it. Back or Cancel drops it, and it stops
+    /// reopening setup after ten minutes.
     private func takeAppClipHandoff(hasPrefill: Bool) {
         #if os(iOS)
-        guard let handoff = SetupHandoffStore.takeForFirstLaunch(hasPrefill: hasPrefill) else { return }
+        guard let handoff = SetupHandoffStore.peekForFirstLaunch(hasPrefill: hasPrefill) else { return }
+        viewModel.linkServer = handoff.server
         use(.server(address: handoff.server, appCode: handoff.code))
         #endif
+    }
+
+    /// Back or Cancel: the person is done with a setup link being tried.
+    private func dropLink() {
+        guard viewModel.linkServer != nil else { return }
+        viewModel.linkServer = nil
+        SetupHandoffStore.drop()
     }
 
     /// Connects to what a scan or paste gave, as if picked or typed.

@@ -75,6 +75,10 @@ class ServerSetupViewModel {
         category: "ServerSetup"
     )
 
+    /// The server of a setup link being connected to, so Back or Cancel can
+    /// drop the link. The link itself stays saved until sign-in finishes.
+    var linkServer: String?
+
     init(
         checkServer: @escaping ServerCheck = { try await AuthService.shared.checkServer(url: $0) },
         hasSession: @escaping @Sendable () -> Bool = { AuthService.shared.isLoggedIn },

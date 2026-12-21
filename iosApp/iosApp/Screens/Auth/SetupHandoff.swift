@@ -119,11 +119,47 @@ enum SetupHandoffStore {
         return handoff
     }
 
-    /// Whether a handoff is waiting and still fresh, without taking it.
+    /// How long a link may send the app to setup by itself: a setup code's
+    /// ten minutes. Past it, a link that never connected stops reopening setup.
+    static let reopenWindow: TimeInterval = 10 * 60
+
+    /// Whether a link is waiting that should open setup now, without taking
+    /// it: saved within `reopenWindow`.
     static func hasFresh(now: Date = Date(), defaults: UserDefaults? = shared) -> Bool {
+        freshServer(now: now, defaults: defaults) != nil
+    }
+
+    /// The server of a link waiting within `reopenWindow`, if any.
+    static func freshServer(now: Date = Date(), defaults: UserDefaults? = shared) -> String? {
         guard let defaults, let data = defaults.data(forKey: handoffKey),
-              let handoff = try? JSONDecoder().decode(SetupHandoff.self, from: data) else { return false }
-        return now.timeIntervalSince(handoff.savedAt) < maxAge && handoff.savedAt <= now.addingTimeInterval(60)
+              let handoff = try? JSONDecoder().decode(SetupHandoff.self, from: data),
+              now.timeIntervalSince(handoff.savedAt) < reopenWindow,
+              handoff.savedAt <= now.addingTimeInterval(60) else { return nil }
+        return handoff.server
+    }
+
+    /// Setup's read of the waiting link: its server and its code if still
+    /// good, left in place until sign-in for it finishes or the person
+    /// backs out (`drop`). A launch that re-routes before then opens setup again
+    /// instead of losing the link. A link opened in the app itself
+    /// (`hasPrefill`) wins: the waiting one is dropped.
+    static func peekForFirstLaunch(hasPrefill: Bool, now: Date = Date(),
+                                   defaults: UserDefaults? = shared) -> (server: String, code: String?)? {
+        guard !hasPrefill, let defaults, let data = defaults.data(forKey: handoffKey),
+              let handoff = try? JSONDecoder().decode(SetupHandoff.self, from: data),
+              now.timeIntervalSince(handoff.savedAt) < maxAge, handoff.savedAt <= now.addingTimeInterval(60)
+        else {
+            drop(defaults: defaults)
+            return nil
+        }
+        return (handoff.server, peekCode(for: handoff.server, now: now, defaults: defaults))
+    }
+
+    /// Removes the waiting link and its code: sign-in for it finished, its
+    /// code can't sign in, or the person backed out of it.
+    static func drop(defaults: UserDefaults? = shared) {
+        defaults?.removeObject(forKey: handoffKey)
+        deleteCode(defaults: defaults)
     }
 
     /// A setup link opened in the installed app: kept the way the Clip keeps
@@ -206,6 +242,15 @@ enum SetupHandoffStore {
         guard let defaults, let data = defaults.data(forKey: codeKey) else { return nil }
         defaults.removeObject(forKey: codeKey)
         guard let stored = try? JSONDecoder().decode(StoredCode.self, from: data),
+              stored.server == server, stored.expiresAt > now
+        else { return nil }
+        return stored.code
+    }
+
+    /// The code for `server`, left in place. Expired or for another server: nil.
+    static func peekCode(for server: String, now: Date = Date(), defaults: UserDefaults? = shared) -> String? {
+        guard let defaults, let data = defaults.data(forKey: codeKey),
+              let stored = try? JSONDecoder().decode(StoredCode.self, from: data),
               stored.server == server, stored.expiresAt > now
         else { return nil }
         return stored.code

@@ -44,7 +44,15 @@ struct LoginView: View {
         // The code is for an account already signed in here: switch to it,
         // leave the code unused, and say so without stopping anything.
         .onChange(of: setupCode.state) { _, state in
+            switch state {
+            case .refused, .wrongServer:
+                // The code can't sign in: the link is done with.
+                SetupLinkRouting.linkFinished()
+            default:
+                break
+            }
             guard case .alreadySignedIn(let name, let accountId, let serverId) = state else { return }
+            SetupLinkRouting.linkFinished()
             Task {
                 do {
                     try await router.openAccount(accountId, onServer: serverId)
@@ -161,6 +169,7 @@ struct LoginView: View {
     /// Change Account while other accounts or servers are saved; otherwise to
     /// server setup, as on a first sign-in (`AppRouter.leaveSignIn`).
     private func leave() {
+        SetupLinkRouting.linkFinished()
         router.leaveSignIn()
     }
 
@@ -327,6 +336,7 @@ struct LoginView: View {
                         let route = router.authState
                         guard await setupCode.continueSignIn() else { return }
                         // The person may have left this screen meanwhile.
+                        SetupLinkRouting.linkFinished()
                         guard router.authState == route else { return }
                         StartupContentPrefetcher.prefetchProfiles()
                         router.skipsSingleProfilePicker = true

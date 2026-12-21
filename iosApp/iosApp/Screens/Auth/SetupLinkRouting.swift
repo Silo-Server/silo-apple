@@ -24,10 +24,28 @@ final class SetupLinkRouting {
         return true
     }
 
-    /// Whether to leave the current screen for server setup: a fresh handoff
-    /// is waiting, the app has finished deciding where it starts, and setup
-    /// isn't showing already (it takes the handoff itself).
-    static func opensServerSetup(hasFreshHandoff: Bool, authState: AppRouter.AuthState) -> Bool {
-        hasFreshHandoff && authState != .loading && authState != .needsServerSetup
+    /// Whether to leave the current screen for server setup: a fresh link
+    /// is waiting, the app has finished deciding where it starts, and the
+    /// link isn't already being followed (setup showing takes it; sign-in
+    /// for the link's server is where it leads). The link stays saved until
+    /// sign-in finishes, so a late re-route of the launch (a session check
+    /// of a server that's down) opens setup for it again.
+    static func opensServerSetup(hasFreshHandoff: Bool, authState: AppRouter.AuthState,
+                                 signInIsForLink: Bool = false) -> Bool {
+        guard hasFreshHandoff, authState != .loading, authState != .needsServerSetup else { return false }
+        return !(authState == .needsLogin && signInIsForLink)
+    }
+
+    /// Whether sign-in showing for `activeServer` is for the link's server.
+    static func isLinkServer(_ linkServer: String?, activeServer: String) -> Bool {
+        guard let linkServer, !activeServer.isEmpty else { return false }
+        return PendingSetupCode.sameServer(ServerRegistry.normalize(url: linkServer),
+                                           ServerRegistry.normalize(url: activeServer))
+    }
+
+    /// A setup link is finished with: sign-in for it completed, its code
+    /// can't sign in, or the person backed out. It stops reopening setup.
+    static func linkFinished() {
+        SetupHandoffStore.drop()
     }
 }

@@ -126,6 +126,41 @@ final class SetupHandoffStoreTests: XCTestCase {
         XCTAssertNotNil(SetupHandoffStore.take(now: now, defaults: defaults))
     }
 
+    /// Setup reads the waiting link without taking it, so a launch that
+    /// re-routes before it connects brings setup back. Dropping it removes
+    /// link and code.
+    func testSetupPeeksUntilTheLinkConnects() throws {
+        let now = Date()
+        SetupHandoffStore.save(handoff(savedAt: now), defaults: defaults)
+        SetupHandoffStore.saveCode("code", server: "https://media.example.com", now: now, defaults: defaults)
+        let first = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
+        XCTAssertEqual(first.server, "https://media.example.com")
+        XCTAssertEqual(first.code, "code")
+        let again = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
+        XCTAssertEqual(again.code, "code", "still there for setup's next appearance")
+        XCTAssertTrue(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
+        SetupHandoffStore.drop(defaults: defaults)
+        XCTAssertNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
+        XCTAssertFalse(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
+    }
+
+    /// A link that never connects stops reopening setup after a setup
+    /// code's ten minutes, though setup still offers its server for a while
+    /// (a Clip handoff can wait for the app's install).
+    func testALinkStopsReopeningSetupAfterTenMinutes() {
+        let now = Date()
+        SetupHandoffStore.save(handoff(savedAt: now.addingTimeInterval(-11 * 60)), defaults: defaults)
+        XCTAssertFalse(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
+        XCTAssertNotNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
+    }
+
+    /// A link the person opened in the app itself wins over a waiting one.
+    func testAPrefillDropsTheWaitingLink() {
+        SetupHandoffStore.save(handoff(savedAt: Date()), defaults: defaults)
+        XCTAssertNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: true, defaults: defaults))
+        XCTAssertNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults))
+    }
+
     /// A setup link opened in the installed app is kept as the Clip keeps
     /// one: the server for setup, and its code for "Continue as …".
     func testALinkOpenedInTheAppIsKeptLikeTheClipsHandoff() throws {
@@ -362,12 +397,27 @@ final class ClipSetupModelTests: XCTestCase {
 final class SetupLinkRoutingTests: XCTestCase {
     func testAFreshLinkOpensSetupOnceLaunchHasDecided() {
         XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .authenticated))
-        XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsLogin))
+        XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsLogin),
+                      "sign-in for another server gives way to a new link")
+        XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsLogin,
+                                                         signInIsForLink: true),
+                       "sign-in for the link's server is where the link leads")
+        // A late re-route away from that sign-in opens setup again.
+        XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsProfile,
+                                                        signInIsForLink: true))
         XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsProfile))
         // Still launching: wait. Setup already showing: it takes the link.
         XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .loading))
         XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsServerSetup))
         XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: false, authState: .authenticated))
+    }
+
+    func testSignInIsForTheLinkOnlyOnItsServer() {
+        XCTAssertTrue(SetupLinkRouting.isLinkServer("https://silo.example.com", activeServer: "https://silo.example.com/"))
+        XCTAssertTrue(SetupLinkRouting.isLinkServer("http://silo.example.com", activeServer: "https://silo.example.com"))
+        XCTAssertFalse(SetupLinkRouting.isLinkServer("https://silo.example.com", activeServer: "https://other.example.com"))
+        XCTAssertFalse(SetupLinkRouting.isLinkServer(nil, activeServer: "https://silo.example.com"))
+        XCTAssertFalse(SetupLinkRouting.isLinkServer("https://silo.example.com", activeServer: ""))
     }
 
     func testOnlySetupLinksAreTaken() {
