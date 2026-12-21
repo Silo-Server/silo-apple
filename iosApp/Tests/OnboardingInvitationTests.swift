@@ -597,4 +597,5 @@ private struct OlderServerOnboardingV2API: OnboardingV2API {
     }
     func writeProfileSetting(key: String, value: SettingJSONValue, profileId: String) async throws { throw APIv2Error.httpStatus(404) }
     func refreshPlayerSettings() async {}
+    func adoptSubtitleLanguage(_ code: String?) async {}
 }
