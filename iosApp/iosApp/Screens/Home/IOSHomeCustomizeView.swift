@@ -86,12 +86,14 @@ struct IOSHomeCustomizeView: View {
             IOSHomeOptionsSheet(editor: editor, preferences: preferences)
                 #if os(iOS)
                 .statusColumnSheetWidth()
-                .presentationDetents([.medium, .large])
+                // Home has four display controls above Reset. Library pages
+                // only need the smaller sheet for Reset.
+                .presentationDetents(editor.scope == .home ? [.height(560), .large] : [.medium, .large])
                 .presentationDragIndicator(.visible)
                 #elseif os(macOS)
                 // A List has no intrinsic height. Without a minimum, the sheet
                 // sizes itself to just the navigation title and Done button.
-                .frame(minWidth: 560, minHeight: editor.scope == .home ? 470 : 240)
+                .frame(minWidth: 560, minHeight: editor.scope == .home ? 360 : 240)
                 #endif
         }
     }
@@ -604,6 +606,7 @@ struct IOSHomeOptionsSheet: View {
                                     .foregroundStyle(Color.siloSecondaryText)
                             }
                         }
+                        .tint(.siloSwitchOn)
                         .disabled(isFinishingDone || !preferences.canEdit(.uiNextUpNewReleasesFirst))
 
                         Toggle(isOn: Binding(
@@ -617,6 +620,7 @@ struct IOSHomeOptionsSheet: View {
                                     .foregroundStyle(Color.siloSecondaryText)
                             }
                         }
+                        .tint(.siloSwitchOn)
                         .disabled(isFinishingDone || !preferences.canEdit(.uiNextUpRewatch))
 
                         Toggle(isOn: Binding(
@@ -630,6 +634,7 @@ struct IOSHomeOptionsSheet: View {
                                     .foregroundStyle(Color.siloSecondaryText)
                             }
                         }
+                        .tint(.siloSwitchOn)
                         .disabled(isFinishingDone || !preferences.canEdit(.homeHideWatchedItems))
                     } header: {
                         Text(.homeCustomizeSectionDisplay)
