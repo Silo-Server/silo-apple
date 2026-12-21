@@ -59,10 +59,15 @@ struct ClipSetupView: View {
         .appStoreOverlay(isPresented: $showsAppOffer) {
             SKOverlay.AppClipConfiguration(position: .bottom)
         }
+        .task { await model.waitForLink() }
         .onChange(of: model.phase) { _, phase in
             switch phase {
             case .ready, .pending: showsAppOffer = true
             default: break
+            }
+            // VoiceOver hears the check finish, and a slow one go on.
+            if let announcement = phase.announcement {
+                AccessibilityNotification.Announcement(String(localized: announcement)).post()
             }
         }
         .animation(.easeInOut(duration: 0.25), value: model.phase)
@@ -71,13 +76,22 @@ struct ClipSetupView: View {
     @ViewBuilder
     private var content: some View {
         switch model.phase {
+        case .opening:
+            // The link is on its way: loading, not "Open the setup link…".
+            headline(Text(.appClipOpeningTitle), lead: nil)
+            spinner
         case .waiting:
             headline(Text(.appClipWaitingTitle), lead: Text(.appClipWaitingBody))
-        case .checking(let host):
-            headline(Text(.appClipCheckingTitle), lead: Text(verbatim: host))
-            ProgressView()
-                .tint(.white)
-                .padding(.top, 24)
+        case .checking(let host, let slow):
+            headline(Text(slow ? .appClipCheckingSlowTitle : .appClipCheckingTitle), lead: Text(verbatim: host))
+            spinner
+            if slow {
+                Text(.appClipCheckingSlowBody)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
+            }
         case .ready(let name, let host):
             headline(Text(.appClipReadyTitle(name)), lead: Text(.appClipReadyBody))
             // The name is the server's own; the address is where Silo will go.
@@ -95,18 +109,26 @@ struct ClipSetupView: View {
         }
     }
 
-    private func headline(_ title: Text, lead: Text) -> some View {
+    private func headline(_ title: Text, lead: Text?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             title
                 .font(.system(size: 34, weight: .heavy))
                 .foregroundStyle(.white)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            lead
-                .font(.system(size: 17))
-                .foregroundStyle(.white.opacity(0.62))
-                .fixedSize(horizontal: false, vertical: true)
+            if let lead {
+                lead
+                    .font(.system(size: 17))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    private var spinner: some View {
+        ProgressView()
+            .tint(.white)
+            .padding(.top, 24)
     }
 
     /// Brings the App Store card back if it was swiped away.

@@ -14,9 +14,14 @@ import OSLog
 @Observable
 final class ClipSetupModel {
     enum Phase: Equatable {
-        /// Opened without a setup link.
+        /// Just opened: the invocation link is on its way. Shown as loading,
+        /// never as "Open the setup link…", so the first frame doesn't flash.
+        case opening
+        /// Opened without a setup link (none came within `linkWait`).
         case waiting
-        case checking(host: String)
+        /// Checking the server. `slow` after `slowAfter`, so a long check
+        /// (the Local Network prompt, a slow connection) doesn't look stuck.
+        case checking(host: String, slow: Bool)
         /// `host` shows the destination beside the name the server gave
         /// itself, which any server can choose.
         case ready(name: String, host: String)
@@ -28,10 +33,13 @@ final class ClipSetupModel {
     /// Fetches a URL's body and HTTP status.
     typealias Fetch = @Sendable (URL) async throws -> (Data, Int)
 
-    private(set) var phase: Phase = .waiting
+    private(set) var phase: Phase = .opening
     private let fetch: Fetch
-    private let save: @Sendable (SetupHandoff, String?) -> Void
+    /// Where the handoff goes: the App Group, or a test's own defaults.
+    private let defaults: UserDefaults?
     private let retryDelays: [Duration]
+    private let linkWait: Duration
+    private let slowAfter: Duration
     /// The link being handled; a newer link replaces it, and an older
     /// check that finishes later changes nothing.
     private var current: SetupLink?
@@ -41,15 +49,33 @@ final class ClipSetupModel {
     /// long enough for someone to answer the Local Network prompt.
     init(
         fetch: @escaping Fetch = ClipSetupModel.urlSessionFetch,
-        save: @escaping @Sendable (SetupHandoff, String?) -> Void = ClipSetupModel.saveToAppGroup,
-        retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(2), .seconds(3)]
+        defaults: UserDefaults? = SetupHandoffStore.shared,
+        retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(2), .seconds(3)],
+        linkWait: Duration = .seconds(2),
+        slowAfter: Duration = .seconds(5)
     ) {
         self.fetch = fetch
-        self.save = save
+        self.defaults = defaults
         self.retryDelays = retryDelays
+        self.linkWait = linkWait
+        self.slowAfter = slowAfter
+    }
+
+    /// Called when the Clip appears: with no link after `linkWait`, says
+    /// how to open one.
+    func waitForLink() async {
+        try? await Task.sleep(for: linkWait)
+        if phase == .opening { phase = .waiting }
     }
 
     /// Handles an invocation URL. The link already being handled is ignored.
+    ///
+    /// The server and code are saved for the app as soon as the link reads,
+    /// before any network call: someone who taps iOS's "Powered by Silo"
+    /// banner during a slow check still gets them. The check then upgrades
+    /// that record to verified, or removes it for a server that isn't Silo,
+    /// but only while it is still this link's: a newer link's record, or
+    /// one the app has already taken, is never touched.
     func handle(_ url: URL) async {
         guard let link = SetupLink(url) else {
             if current == nil { phase = .invalid }
@@ -57,8 +83,24 @@ final class ClipSetupModel {
         }
         guard link != current else { return }
         current = link
+        let linkID = UUID().uuidString
         let host = Self.hostLabel(link.server)
-        phase = .checking(host: host)
+        phase = .checking(host: host, slow: false)
+        SetupHandoffStore.save(SetupHandoff(server: link.server, serverID: nil, serverName: nil,
+                                            savedAt: Date(), state: .pending, linkID: linkID),
+                               defaults: defaults)
+        if let code = link.code {
+            SetupHandoffStore.saveCode(code, server: link.server, defaults: defaults)
+        } else {
+            SetupHandoffStore.deleteCode(defaults: defaults)
+        }
+
+        let slowTimer = Task { [self] in
+            try? await Task.sleep(for: slowAfter)
+            guard !Task.isCancelled, current == link, phase == .checking(host: host, slow: false) else { return }
+            phase = .checking(host: host, slow: true)
+        }
+        defer { slowTimer.cancel() }
 
         let outcome = await check(link.server)
         guard current == link, !Task.isCancelled else { return }
@@ -66,17 +108,19 @@ final class ClipSetupModel {
         case .silo(let identity):
             let name = await serverName(link.server)
             guard current == link, !Task.isCancelled else { return }
-            save(SetupHandoff(server: link.server, serverID: identity, serverName: name,
-                              savedAt: Date(), state: .verified), link.code)
+            SetupHandoffStore.update(linkID: linkID,
+                                     to: SetupHandoff(server: link.server, serverID: identity, serverName: name,
+                                                      savedAt: Date(), state: .verified, linkID: linkID),
+                                     defaults: defaults)
             phase = .ready(name: name ?? host, host: host)
         case .notSilo:
             // A 404 page or another app's JSON: nothing to hand over.
+            SetupHandoffStore.discard(linkID: linkID, defaults: defaults)
             current = nil
             phase = .invalid
         case .unreachable:
-            Self.logger.notice("Server not reachable from the Clip; saved as pending")
-            save(SetupHandoff(server: link.server, serverID: nil, serverName: nil,
-                              savedAt: Date(), state: .pending), link.code)
+            // Already saved as pending: the app tries again.
+            Self.logger.notice("Server not reachable from the Clip; left as pending")
             phase = .pending(host: host)
         }
     }
@@ -159,13 +203,18 @@ final class ClipSetupModel {
         configuration.timeoutIntervalForResource = 8
         return URLSession(configuration: configuration)
     }()
+}
 
-    nonisolated static let saveToAppGroup: @Sendable (SetupHandoff, String?) -> Void = { handoff, code in
-        SetupHandoffStore.save(handoff)
-        if let code {
-            SetupHandoffStore.saveCode(code, server: handoff.server)
-        } else {
-            SetupHandoffStore.deleteCode()
+extension ClipSetupModel.Phase {
+    /// What VoiceOver hears when the Clip's screen changes: the check
+    /// finishing, or a slow one carrying on.
+    var announcement: LocalizedStringResource? {
+        switch self {
+        case .ready(let name, _): .appClipReadyTitle(name)
+        case .pending: .appClipPendingTitle
+        case .invalid: .appClipInvalidTitle
+        case .checking(_, true): .appClipCheckingSlowTitle
+        case .opening, .waiting, .checking: nil
         }
     }
 }

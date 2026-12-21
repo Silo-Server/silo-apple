@@ -82,6 +82,11 @@ struct SetupHandoff: Codable, Equatable, Sendable {
     let serverName: String?
     let savedAt: Date
     let state: State
+    /// The setup link this record came from, so a later result for that
+    /// link updates or removes only its own record: a newer link's, or one
+    /// the app has already taken, is left alone. nil in records saved before
+    /// this field.
+    var linkID: String? = nil
 }
 
 /// Reads and writes the handoff in the shared App Group, where both the
@@ -147,6 +152,32 @@ enum SetupHandoffStore {
             return nil
         }
         return (handoff.server, takeCode(for: handoff.server, now: now, defaults: defaults))
+    }
+
+    // MARK: Updating one link's record
+
+    /// Replaces the record with `handoff` only while it still belongs to
+    /// `linkID`. Returns false, changing nothing, when a newer link replaced
+    /// it or the app already took it.
+    @discardableResult
+    static func update(linkID: String, to handoff: SetupHandoff, defaults: UserDefaults? = shared) -> Bool {
+        guard let defaults, current(defaults)?.linkID == linkID else { return false }
+        save(handoff, defaults: defaults)
+        return true
+    }
+
+    /// Removes the record and its code only while they still belong to
+    /// `linkID`.
+    @discardableResult
+    static func discard(linkID: String, defaults: UserDefaults? = shared) -> Bool {
+        guard let defaults, current(defaults)?.linkID == linkID else { return false }
+        defaults.removeObject(forKey: handoffKey)
+        deleteCode(defaults: defaults)
+        return true
+    }
+
+    private static func current(_ defaults: UserDefaults) -> SetupHandoff? {
+        defaults.data(forKey: handoffKey).flatMap { try? JSONDecoder().decode(SetupHandoff.self, from: $0) }
     }
 
     // MARK: One-time code

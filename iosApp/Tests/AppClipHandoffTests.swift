@@ -149,24 +149,35 @@ final class SetupHandoffStoreTests: XCTestCase {
 @MainActor
 final class ClipSetupModelTests: XCTestCase {
     private let url = URL(string: "https://connect.example.org/setup?server=http://192.168.1.20:8090#code=2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o")!
+    private let code = "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o"
+    private var defaults: UserDefaults!
+    private var suite: String!
 
-    private final class Saved: @unchecked Sendable {
-        var handoff: SetupHandoff?
-        var code: String?
+    override func setUp() {
+        suite = "ClipSetupModelTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suite)
     }
 
     private final class Responses: @unchecked Sendable {
         var failuresBeforeAnswer: Int
         var identityStatus = 200
         var identityCalls = 0
+        /// Holds the identity answer until released, like a slow connection.
+        var gate: AsyncStream<Void>?
         init(failuresBeforeAnswer: Int = 0) { self.failuresBeforeAnswer = failuresBeforeAnswer }
     }
 
-    private func model(_ responses: Responses, saved: Saved) -> ClipSetupModel {
+    private func model(_ responses: Responses, slowAfter: Duration = .seconds(60),
+                       linkWait: Duration = .seconds(60)) -> ClipSetupModel {
         ClipSetupModel(
             fetch: { url in
                 if url.path.hasSuffix("/system/identity") {
                     responses.identityCalls += 1
+                    if let gate = responses.gate { for await _ in gate { break } }
                     if responses.failuresBeforeAnswer > 0 {
                         responses.failuresBeforeAnswer -= 1
                         // What the first local request gets while the Local Network prompt is up.
@@ -176,102 +187,172 @@ final class ClipSetupModelTests: XCTestCase {
                 }
                 return (Data(#"{"server_name":"Sam's Cinema"}"#.utf8), 200)
             },
-            save: { handoff, code in
-                saved.handoff = handoff
-                saved.code = code
-            },
-            retryDelays: [.milliseconds(1), .milliseconds(1), .milliseconds(1)]
+            defaults: defaults,
+            retryDelays: [.milliseconds(1), .milliseconds(1), .milliseconds(1)],
+            linkWait: linkWait,
+            slowAfter: slowAfter
         )
     }
 
+    private var saved: SetupHandoff? {
+        defaults.data(forKey: SetupHandoffStore.handoffKey).flatMap { try? JSONDecoder().decode(SetupHandoff.self, from: $0) }
+    }
+
+    private var hasCode: Bool { defaults.data(forKey: SetupHandoffStore.codeKey) != nil }
+
     func testVerifiedServerIsSavedWithItsNameAndCode() async {
-        let saved = Saved()
-        let model = model(Responses(), saved: saved)
+        let model = model(Responses())
         await model.handle(url)
         XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema", host: "192.168.1.20:8090"))
-        XCTAssertEqual(saved.handoff?.state, .verified)
-        XCTAssertEqual(saved.handoff?.serverID, "server-1")
-        XCTAssertEqual(saved.handoff?.server, "http://192.168.1.20:8090")
-        XCTAssertEqual(saved.code, "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o")
+        XCTAssertEqual(saved?.state, .verified)
+        XCTAssertEqual(saved?.serverID, "server-1")
+        XCTAssertEqual(saved?.serverName, "Sam's Cinema")
+        XCTAssertEqual(saved?.server, "http://192.168.1.20:8090")
+        XCTAssertEqual(SetupHandoffStore.takeCode(for: "http://192.168.1.20:8090", defaults: defaults), code)
+    }
+
+    /// Someone who leaves during a slow check (iOS's "Powered by Silo"
+    /// banner) still hands the server and code to the app.
+    func testTheServerAndCodeAreSavedBeforeTheCheck() async {
+        let responses = Responses()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        responses.gate = gate
+        let model = model(responses)
+        let check = Task { await model.handle(url) }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.phase, .checking(host: "192.168.1.20:8090", slow: false))
+        XCTAssertEqual(saved?.state, .pending)
+        XCTAssertEqual(saved?.server, "http://192.168.1.20:8090")
+        XCTAssertTrue(hasCode)
+        open.yield()
+        open.finish()
+        await check.value
+        XCTAssertEqual(saved?.state, .verified, "the check upgrades it")
+    }
+
+    /// A slow check says so instead of looking stuck.
+    func testASlowCheckSaysSo() async {
+        let responses = Responses()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        responses.gate = gate
+        let model = model(responses, slowAfter: .milliseconds(50))
+        let check = Task { await model.handle(url) }
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.phase, .checking(host: "192.168.1.20:8090", slow: true))
+        open.yield()
+        open.finish()
+        await check.value
+        XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema", host: "192.168.1.20:8090"))
+    }
+
+    /// Loading first; "Open the setup link" only if no link comes.
+    func testOpeningThenWaitingWithoutALink() async {
+        let model = model(Responses(), linkWait: .milliseconds(20))
+        XCTAssertEqual(model.phase, .opening)
+        await model.waitForLink()
+        XCTAssertEqual(model.phase, .waiting)
+
+        let linked = self.model(Responses(), linkWait: .milliseconds(20))
+        await linked.handle(url)
+        await linked.waitForLink()
+        XCTAssertEqual(linked.phase, .ready(name: "Sam's Cinema", host: "192.168.1.20:8090"), "a link that came stays")
     }
 
     /// The first local request fails while iOS asks for Local Network access.
     func testRetriesAfterTheLocalNetworkPrompt() async {
-        let saved = Saved()
         let responses = Responses(failuresBeforeAnswer: 2)
-        let model = model(responses, saved: saved)
+        let model = model(responses)
         await model.handle(url)
         XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema", host: "192.168.1.20:8090"))
         XCTAssertEqual(responses.identityCalls, 3)
-        XCTAssertEqual(saved.handoff?.state, .verified)
+        XCTAssertEqual(saved?.state, .verified)
     }
 
-    func testUnreachableServerIsSavedAsPending() async {
-        let saved = Saved()
-        let model = model(Responses(failuresBeforeAnswer: 10), saved: saved)
+    func testUnreachableServerStaysPending() async {
+        let model = model(Responses(failuresBeforeAnswer: 10))
         await model.handle(url)
         XCTAssertEqual(model.phase, .pending(host: "192.168.1.20:8090"))
-        XCTAssertEqual(saved.handoff?.state, .pending)
-        XCTAssertNil(saved.handoff?.serverID)
-        XCTAssertEqual(saved.handoff?.server, "http://192.168.1.20:8090")
+        XCTAssertEqual(saved?.state, .pending)
+        XCTAssertNil(saved?.serverID)
+        XCTAssertTrue(hasCode)
     }
 
     /// A proxy answering 502 while Silo restarts is retried, not "not Silo".
     func testServerErrorsAreRetried() async {
-        let saved = Saved()
         let responses = Responses()
         responses.identityStatus = 502
-        let model = model(responses, saved: saved)
+        let model = model(responses)
         await model.handle(url)
         XCTAssertEqual(model.phase, .pending(host: "192.168.1.20:8090"))
         XCTAssertEqual(responses.identityCalls, 4)
-        XCTAssertEqual(saved.handoff?.state, .pending)
+        XCTAssertEqual(saved?.state, .pending)
     }
 
-    /// A slow check for an older link, finishing last, never overwrites a newer one.
+    /// A slow check for an older link, finishing last, never overwrites or
+    /// removes a newer one.
     func testANewerLinkWins() async {
-        let saved = Saved()
         let model = ClipSetupModel(
             fetch: { url in
                 if url.host == "192.168.1.20" {
                     try await Task.sleep(for: .milliseconds(300))
-                    throw URLError(.timedOut)
+                    return (Data("<html>".utf8), 404)
                 }
                 if url.path.hasSuffix("/system/identity") { return (Data(#"{"server_id":"server-2"}"#.utf8), 200) }
                 return (Data(#"{"server_name":"Sam's Cinema"}"#.utf8), 200)
             },
-            save: { handoff, code in
-                saved.handoff = handoff
-                saved.code = code
-            },
+            defaults: defaults,
             retryDelays: []
         )
         let older = Task { await model.handle(url) }
         try? await Task.sleep(for: .milliseconds(50))
         await model.handle(URL(string: "https://connect.example.org/setup?server=https://media.example.com")!)
-        XCTAssertEqual(saved.handoff?.server, "https://media.example.com")
+        XCTAssertEqual(saved?.server, "https://media.example.com")
         await older.value
-        XCTAssertEqual(saved.handoff?.server, "https://media.example.com")
-        XCTAssertNil(saved.code)
+        XCTAssertEqual(saved?.server, "https://media.example.com", "the older not-Silo result removed nothing")
+        XCTAssertEqual(saved?.state, .verified)
+        XCTAssertFalse(hasCode)
         XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema", host: "media.example.com"))
     }
 
-    func testNotASiloServerSavesNothing() async {
-        let saved = Saved()
+    /// The app took the handoff while the check ran: a late result puts
+    /// nothing back.
+    func testALateResultDoesNotRestoreWhatTheAppTook() async {
+        let responses = Responses()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        responses.gate = gate
+        let model = model(responses)
+        let check = Task { await model.handle(url) }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertNotNil(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults))
+        open.yield()
+        open.finish()
+        await check.value
+        XCTAssertNil(saved)
+        XCTAssertFalse(hasCode)
+    }
+
+    func testNotASiloServerRemovesWhatWasSaved() async {
         let responses = Responses()
         responses.identityStatus = 404
-        let model = model(responses, saved: saved)
+        let model = model(responses)
         await model.handle(url)
         XCTAssertEqual(model.phase, .invalid)
-        XCTAssertNil(saved.handoff)
+        XCTAssertNil(saved)
+        XCTAssertFalse(hasCode)
     }
 
     func testAnotherLinkIsInvalid() async {
-        let saved = Saved()
-        let model = model(Responses(), saved: saved)
+        let model = model(Responses())
         await model.handle(URL(string: "https://connect.example.org/menu")!)
         XCTAssertEqual(model.phase, .invalid)
-        XCTAssertNil(saved.handoff)
+        XCTAssertNil(saved)
+    }
+
+    func testVoiceOverHearsTheCheckFinish() {
+        XCTAssertNotNil(ClipSetupModel.Phase.ready(name: "Sam's Cinema", host: "x").announcement)
+        XCTAssertNotNil(ClipSetupModel.Phase.checking(host: "x", slow: true).announcement)
+        XCTAssertNil(ClipSetupModel.Phase.checking(host: "x", slow: false).announcement)
+        XCTAssertNil(ClipSetupModel.Phase.opening.announcement)
     }
 }
 
