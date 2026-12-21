@@ -471,4 +471,58 @@ final class WatchPartyCatchupTests: XCTestCase {
         XCTAssertNil(WatchPartyCommandState.realignFollowUp(command(.playing), serverNow: at(20),
                                                             sourceTime: .nan, seekTook: 2))
     }
+
+    // MARK: Remote groups
+
+    /// Runs a Remote follower for two minutes against a leader at 1x, one step
+    /// a second as the app does. `loads` are the seconds each seek takes, in
+    /// turn. Returns where it sought and how far behind it ended.
+    private func followLeader(behind: Double, loads: [TimeInterval], buffered: Bool,
+                              paused: Bool = false) -> (seeks: [Double], drift: Double) {
+        var catchup = SiloRemoteCatchup()
+        var seeks: [Double] = []
+        var local = 100 - behind
+        var since = 0.0
+        func moved(_ from: Double, to now: Double) -> Double { paused ? 0 : max(0, now - from) }
+        for second in 0...120 where Double(second) >= since {
+            let now = Double(second)
+            let position = local + moved(since, to: now)
+            guard let target = catchup.step(local: position, leader: 100 + moved(0, to: now), paused: paused,
+                                            duration: 0, at: at(now), reachable: { _ in buffered }) else { continue }
+            since = now + loads[seeks.count % loads.count]
+            seeks.append(target)
+            local = target
+        }
+        return (seeks, 100 + moved(0, to: 120) - (local + moved(since, to: 120)))
+    }
+
+    func testRemoteFollowerWithSlowSeeksLandsOnTheLeaderInsteadOfSeekingForever() {
+        // One seek to measure how long it takes, one aimed by that.
+        for (behind, load, buffered) in [(3.0, 4.0, false), (1.2, 2.5, true), (3, 6, true)] {
+            let result = followLeader(behind: behind, loads: [load], buffered: buffered)
+            XCTAssertEqual(result.seeks.count, 2, "\(load) s, buffered \(buffered)")
+            XCTAssertEqual(result.drift, 0, accuracy: 0.5, "\(load) s, buffered \(buffered)")
+        }
+        // No lead covers these. It gives up on small drift, then tries rarely.
+        XCTAssertLessThanOrEqual(followLeader(behind: 1.5, loads: [2.5, 0.2], buffered: true).seeks.count, 5)
+        XCTAssertLessThanOrEqual(followLeader(behind: 3, loads: [30], buffered: false).seeks.count, 4)
+    }
+
+    func testPausedRemoteFollowerLeavesASmallGapAndSeeksOnceForALargeOne() {
+        XCTAssertEqual(followLeader(behind: 0.6, loads: [1], buffered: true, paused: true).seeks, [])
+        XCTAssertEqual(followLeader(behind: 3, loads: [1], buffered: true, paused: true).seeks, [100])
+        XCTAssertEqual(followLeader(behind: 3, loads: [5], buffered: false, paused: true).seeks, [100])
+    }
+
+    func testRemoteCorrectionNeverFinishesTheTitleAndAGroupSeekEndsItsBackoff() {
+        var catchup = SiloRemoteCatchup()
+        func step(_ local: Double, _ leader: Double, _ second: Double) -> Double? {
+            catchup.step(local: local, leader: leader, paused: false, duration: 600, at: at(second), reachable: { _ in false })
+        }
+        XCTAssertEqual(step(100, 105, 0), 105)
+        XCTAssertNil(step(105, 113, 8))
+        XCTAssertNil(step(106, 114, 9), "landed eight seconds late; the next rebuild waits")
+        catchup.groupSeeks()
+        XCTAssertEqual(step(580, 595, 9.5), 599, "eight seconds ahead would run past the end")
+    }
 }

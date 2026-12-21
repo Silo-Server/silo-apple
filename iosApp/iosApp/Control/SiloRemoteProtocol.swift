@@ -169,6 +169,87 @@ struct SiloRemoteResponse: Encodable, Sendable {
     var sessionId: String?
 }
 
+/// Paces the seeks that keep a follower on the group's leader. A seek lands
+/// late by the time it takes, so the next aims ahead by what the last one
+/// missed by. Each miss doubles the wait before the next seek, and repeated
+/// misses widen the drift that is left alone, with one retry a minute: a
+/// screen a little apart beats one that keeps stalling.
+///
+/// Watch Party's catch-up types cap that lead at 2 seconds for its host,
+/// which a seek on a slow connection already exceeds.
+struct SiloRemoteCatchup: Equatable {
+    /// Two screens may sit this far apart. A seek costs more than the gap.
+    static let band: Double = 1
+    static let maxLead: Double = 15
+    static let retry: TimeInterval = 60
+
+    private enum Phase: Equatable { case settled, seeking, landed(Date) }
+
+    private var phase = Phase.settled
+    /// The time a seek takes, apart for one that has to rebuild the stream.
+    private var lead = 0.0
+    private var rebuildLead = 0.0
+    private var rebuilds = false
+    private var aimed = 0.0
+    private var misses = 0
+    private var soughtAt = Date.distantPast
+    private var nextAt = Date.distantPast
+
+    /// One step for a player that is ready, which means an earlier correction
+    /// has landed. Returns where to seek, or nil to leave the drift. Paused
+    /// screens aim at the leader itself, which does not move meanwhile.
+    mutating func step(local: Double, leader: Double, paused: Bool, duration: Double, at now: Date,
+                       reachable: (Double) -> Bool) -> Double? {
+        let drift = leader - local
+        guard drift.isFinite else { return nil }
+        switch phase {
+        case .settled: break
+        case .seeking:
+            phase = .landed(now)
+            return nil
+        case .landed(let at):
+            // Let playback run on from the seek before measuring it.
+            guard paused || now.timeIntervalSince(at) >= 1 else { return nil }
+            phase = .settled
+            misses = abs(drift) <= Self.band ? 0 : misses + 1
+            if !paused {
+                let took = min(Self.maxLead, max(0, aimed + drift))
+                if rebuilds { rebuildLead = took } else { lead = took }
+            }
+        }
+        let isRetry = now.timeIntervalSince(soughtAt) >= Self.retry
+        let tolerated = isRetry ? Self.band : min(5, Self.band + Double(max(0, misses - 1)))
+        guard abs(drift) > tolerated, isRetry || now >= nextAt else { return nil }
+
+        let backoff = pow(2, Double(misses))
+        let wait: TimeInterval
+        rebuilds = !reachable(leader)
+        if rebuilds {
+            aimed = rebuildLead
+            wait = min(60, 10 * backoff)
+        } else {
+            // Past the buffer the seek would rebuild the stream after all.
+            aimed = reachable(leader + lead) ? lead : 0
+            wait = min(16, 2 * backoff)
+        }
+        if paused { aimed = 0 }
+        phase = .seeking
+        soughtAt = now
+        nextAt = now.addingTimeInterval(wait)
+        // Aiming past the end would finish the title here before the leader.
+        return duration > 0 ? min(leader + aimed, max(leader, duration - 1)) : leader + aimed
+    }
+
+    /// The whole group seeks, which replaces a correction in flight and ends
+    /// the backoff. What the last seeks took still aims the next.
+    mutating func groupSeeks() {
+        phase = .settled
+        misses = 0
+        soughtAt = .distantPast
+        nextAt = .distantPast
+    }
+}
+
 /// Capture the selected profile once and fence every response. Request bodies
 /// remain byte-for-byte identical across transient transport failures.
 struct SiloRemoteAPI: Sendable {

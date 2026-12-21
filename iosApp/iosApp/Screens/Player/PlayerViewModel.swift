@@ -477,6 +477,7 @@ class PlayerViewModel {
     @ObservationIgnored var notifyRemoteSeek: (() -> Void)?
     private var presentedRemoteSessionId: String?
     private var groupCorrectionRate = 1.0
+    private var groupCatchup = SiloRemoteCatchup()
     private var remoteGroupActive = false
 
     /// Both leaders and followers use the server's 1x timeline. Keep the
@@ -485,28 +486,33 @@ class PlayerViewModel {
         guard remoteGroupActive != active else { return }
         remoteGroupActive = active
         groupCorrectionRate = 1
+        groupCatchup = SiloRemoteCatchup()
         if active { isHoldFastForwarding = false }
         guard !isDisposed, !isWatchPartyPlayback else { return }
         aetherPlaybackController.setSpeed(effectivePlaybackSpeed)
     }
 
+    private static let groupCorrection = "remoteGroup"
+
     /// A replan of the same session can replace the engine without vacating
     /// this output. Only a committed first frame admits a new session.
     func followRemoteGroup(position: Double?, paused: Bool = false) {
         guard !isDisposed, !isWatchPartyPlayback, !isHoldFastForwarding else { return }
+        // A seek or replan in progress is an earlier correction still landing,
+        // even after the seek filter stopped waiting for it.
         guard let position, remoteSessionReady, remoteGroupActive, !isScrubbing,
-              !isBuffering, !isReconnecting, seekTargetTime == nil, seekReplanTask == nil,
-              currentTransportHasShownFrame else {
+              !isReconnecting, !hasReachedEndOfFile, seekTargetTime == nil,
+              currentTransportHasShownFrame, watchPartyPlaybackSnapshot.isReady else {
             setRemoteRate(1)
             return
         }
-        let drift = position - progressReportPosition
-        let band = paused ? WatchPartyCorrection.settle : WatchPartyCorrection.inPlaceSeek
-        if WatchPartyCorrection.seeks(drift: drift, band: band) {
+        let local = progressReportPosition
+        if let target = groupCatchup.step(local: local, leader: position, paused: paused, duration: duration,
+                                          at: Date(), reachable: watchPartyTargetReachableInPlace) {
             setRemoteRate(1)
-            _ = commitSeek(to: position, source: "remoteGroup", roomCommand: true)
+            _ = commitSeek(to: target, source: Self.groupCorrection, roomCommand: true)
         } else if !paused, isPlaying, WatchPartyCorrection.correctsByRate {
-            setRemoteRate(WatchPartyCorrection.nudge(drift: drift, currentRate: groupCorrectionRate))
+            setRemoteRate(WatchPartyCorrection.nudge(drift: position - local, currentRate: groupCorrectionRate))
         } else {
             setRemoteRate(1)
         }
@@ -8747,6 +8753,7 @@ class PlayerViewModel {
             scrubPreviewProvider.endInteraction()
             return true
         }
+        if remoteGroupActive, source != Self.groupCorrection { groupCatchup.groupSeeks() }
         defer { notifyRemoteSeek?() }
         if isReconnecting || reconnectCycle.isHandingOff {
             // The transport is dead, or its replacement is not installed
