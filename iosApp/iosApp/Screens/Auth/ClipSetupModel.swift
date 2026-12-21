@@ -135,8 +135,7 @@ final class ClipSetupModel {
     }
 
     static func hostLabel(_ server: String) -> String {
-        guard let components = URLComponents(string: server), let host = components.host else { return server }
-        return components.port.map { "\(host):\($0)" } ?? host
+        SetupAddress.label(server)
     }
 
     /// Answers over 64 KB are refused: an identity or branding document is

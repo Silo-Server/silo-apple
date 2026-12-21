@@ -46,6 +46,24 @@ struct SetupLink: Equatable, Sendable {
     }
 }
 
+/// A server's address as setup shows it to check where a sign-in goes: the
+/// host, and the port when it isn't the scheme's default. No scheme, path or
+/// user info. The App Clip's ready screen and the sign-in screen's
+/// "Continue as …" both show it, so the two match.
+enum SetupAddress {
+    static func label(_ server: String) -> String {
+        guard let components = URLComponents(string: server), let bare = components.host, !bare.isEmpty else {
+            return server
+        }
+        // An IPv6 address keeps its brackets, so the port stays readable.
+        let host = bare.contains(":") && !bare.hasPrefix("[") ? "[\(bare)]" : bare
+        let scheme = components.scheme?.lowercased()
+        guard let port = components.port,
+              !(scheme == "https" && port == 443), !(scheme == "http" && port == 80) else { return host }
+        return "\(host):\(port)"
+    }
+}
+
 /// What the App Clip hands the full app: the server a setup link named,
 /// whether the Clip could reach it, and when. Kept in the shared App Group
 /// so the full app reads it on first launch (an App Clip and its app share

@@ -162,14 +162,31 @@ final class SetupCodeSignInTests: XCTestCase {
         XCTAssertTrue(api.previews.isEmpty)
     }
 
-    func testUsingADifferentAccountDropsTheCode() async {
+    /// With a code offered, the other ways to sign in wait for "Use a
+    /// different account"; tapping it shows them and keeps Continue.
+    func testADifferentAccountRevealsSignInAndKeepsContinue() async {
         let api = FakeAPI()
         let model = model(api)
+        XCTAssertFalse(model.hidesOtherSignIn, "without a code the screen is unchanged")
         await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .offer(name: "Alex"))
+        XCTAssertTrue(model.hidesOtherSignIn)
         model.useDifferentAccount()
+        XCTAssertFalse(model.hidesOtherSignIn)
+        XCTAssertEqual(model.state, .offer(name: "Alex"))
         let signedIn = await model.continueSignIn()
-        XCTAssertFalse(signedIn)
-        XCTAssertTrue(api.signIns.isEmpty)
+        XCTAssertTrue(signedIn)
+        XCTAssertEqual(api.signIns.count, 1)
+    }
+
+    /// A refused code shows normal sign-in at once.
+    func testARefusedCodeShowsSignIn() async {
+        let api = FakeAPI()
+        api.preview = .failure(SetupCodeError.invalid)
+        let model = model(api)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .refused)
+        XCTAssertFalse(model.hidesOtherSignIn)
     }
 
     /// A scan on the sign-in screen for another server is refused.

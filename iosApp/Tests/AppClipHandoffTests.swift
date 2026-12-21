@@ -311,3 +311,18 @@ final class SetupLinkRoutingTests: XCTestCase {
         })
     }
 }
+
+/// The address the Clip and "Continue as …" show (setup-signin-spec.md).
+@MainActor
+final class SetupAddressTests: XCTestCase {
+    func testShowsTheHostAndAPortThatIsntTheDefault() {
+        XCTAssertEqual(SetupAddress.label("https://media.example.com"), "media.example.com")
+        XCTAssertEqual(SetupAddress.label("https://silo.example.net:9106"), "silo.example.net:9106")
+        XCTAssertEqual(SetupAddress.label("https://media.example.com:443"), "media.example.com")
+        XCTAssertEqual(SetupAddress.label("http://192.168.1.20:80"), "192.168.1.20")
+        XCTAssertEqual(SetupAddress.label("http://192.168.1.20:8096"), "192.168.1.20:8096")
+        XCTAssertEqual(SetupAddress.label("https://user:secret@media.example.com/silo/web"), "media.example.com")
+        XCTAssertEqual(SetupAddress.label("https://[fd00::1]:8443"), "[fd00::1]:8443")
+        XCTAssertEqual(ClipSetupModel.hostLabel("https://silo.example.net:9106"), SetupAddress.label("https://silo.example.net:9106"))
+    }
+}

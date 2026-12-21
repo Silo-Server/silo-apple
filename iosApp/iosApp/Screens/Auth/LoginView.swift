@@ -209,67 +209,77 @@ struct LoginView: View {
             VStack(spacing: 0) {
                 setupCodeSection
 
-                if !viewModel.networkProviders.isEmpty {
-                    networkButtons
-                    if let error = viewModel.networkSignInError {
-                        MarqueeErrorText(error.message)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 10)
-                            .accessibilityIdentifier("login.networkError")
-                    }
-                    if !viewModel.browserProviders.isEmpty || viewModel.showsPasswordForm {
-                        MarqueeLabeledDivider(text: AppLanguage.string(.signInDividerOr))
-                            .padding(.vertical, 18)
-                    }
+                // With a setup code offered, the screen is about continuing:
+                // the other ways to sign in wait for "Use a different account".
+                if !setupCode.hidesOtherSignIn {
+                    otherSignIn
                 }
+            }
+        }
+    }
 
-                if !viewModel.browserProviders.isEmpty {
-                    providerButtons
-                    if viewModel.offersAccountChoice {
-                        differentAccountButton
-                            .padding(.top, 6)
-                    }
+    /// Network and browser sign-in, the password form and the footnote.
+    @ViewBuilder
+    private var otherSignIn: some View {
+        if !viewModel.networkProviders.isEmpty {
+            networkButtons
+            if let error = viewModel.networkSignInError {
+                MarqueeErrorText(error.message)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 10)
+                    .accessibilityIdentifier("login.networkError")
+            }
+            if !viewModel.browserProviders.isEmpty || viewModel.showsPasswordForm {
+                MarqueeLabeledDivider(text: AppLanguage.string(.signInDividerOr))
+                    .padding(.vertical, 18)
+            }
+        }
+
+        if !viewModel.browserProviders.isEmpty {
+            providerButtons
+            if viewModel.offersAccountChoice {
+                differentAccountButton
+                    .padding(.top, 6)
+            }
+        }
+
+        if viewModel.offersNoSignIn {
+            MarqueeErrorText(Self.noSignInText)
+        }
+
+        if viewModel.discovery == .failed {
+            discoveryFailedRow
+                .padding(.bottom, 14)
+        }
+
+        if viewModel.showsPasswordForm {
+            if !viewModel.browserProviders.isEmpty {
+                MarqueeLabeledDivider(text: AppLanguage.string(foldsPasswordForm ? LocalizedStringResource.signInDividerOr : .signInDividerOrPassword))
+                    .padding(.vertical, 18)
+            }
+            if foldsPasswordForm {
+                Button {
+                    withAnimation(SiloTheme.springAnimation) { expandsPasswordForm = true }
+                    focusedField = .username
+                } label: {
+                    Label(.tvSignInActionPassword, systemImage: "key")
                 }
-
-                if viewModel.offersNoSignIn {
-                    MarqueeErrorText(Self.noSignInText)
-                }
-
-                if viewModel.discovery == .failed {
-                    discoveryFailedRow
-                        .padding(.bottom, 14)
-                }
-
-                if viewModel.showsPasswordForm {
-                    if !viewModel.browserProviders.isEmpty {
-                        MarqueeLabeledDivider(text: AppLanguage.string(foldsPasswordForm ? LocalizedStringResource.signInDividerOr : .signInDividerOrPassword))
-                            .padding(.vertical, 18)
-                    }
-                    if foldsPasswordForm {
-                        Button {
-                            withAnimation(SiloTheme.springAnimation) { expandsPasswordForm = true }
-                            focusedField = .username
-                        } label: {
-                            Label(.tvSignInActionPassword, systemImage: "key")
-                        }
-                        .buttonStyle(.marqueePlain)
-                        .disabled(isBusy)
-                        // A provider's failure has no form to show it in.
-                        if let error = viewModel.error {
-                            MarqueeErrorText(error.message)
-                                .padding(.top, 14)
-                        }
-                    } else {
-                        passwordForm
-                    }
-                } else if let error = viewModel.error {
+                .buttonStyle(.marqueePlain)
+                .disabled(isBusy)
+                // A provider's failure has no form to show it in.
+                if let error = viewModel.error {
                     MarqueeErrorText(error.message)
                         .padding(.top, 14)
                 }
-
-                footnote
+            } else {
+                passwordForm
             }
+        } else if let error = viewModel.error {
+            MarqueeErrorText(error.message)
+                .padding(.top, 14)
         }
+
+        footnote
     }
 
     // MARK: - Setup code (one-tap)
@@ -287,10 +297,18 @@ struct LoginView: View {
         case .offer(let name), .signingIn(let name):
             let signingIn = setupCode.state == .signingIn(name: name)
             VStack(spacing: 12) {
-                Text(.signInSetupCodeSignedInOnWeb(name))
-                    .font(.subheadline)
-                    .foregroundStyle(Color.siloOnSurface.opacity(0.7))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(.signInSetupCodeSignedInOnWeb(name))
+                    // The address, not the name an admin typed: the real check
+                    // of where this signs in. Wraps rather than truncating.
+                    Text(.signInSetupCodeOnServer(SetupAddress.label(server.serverURL)))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("login.setupCode.server")
+                }
+                .font(.subheadline)
+                .foregroundStyle(Color.siloOnSurface.opacity(0.7))
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Button {
                     Task {
                         let route = router.authState
@@ -310,9 +328,13 @@ struct LoginView: View {
                     MarqueeErrorText(AppLanguage.string(Self.noticeText(notice)))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Button(.signInSetupCodeDifferentAccount) { setupCode.useDifferentAccount() }
+                if setupCode.hidesOtherSignIn {
+                    Button(.signInSetupCodeDifferentAccount) {
+                        withAnimation(SiloTheme.springAnimation) { setupCode.useDifferentAccount() }
+                    }
                     .buttonStyle(.marquee(.plain))
                     .disabled(signingIn)
+                }
             }
             .padding(.bottom, 18)
         case .tryLater(let rateLimited):

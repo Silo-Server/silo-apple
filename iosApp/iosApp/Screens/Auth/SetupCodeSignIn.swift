@@ -185,6 +185,8 @@ final class SetupCodeSignInModel {
             let preview = try await api.previewSetupCode(candidate, redeem: method)
             code = candidate
             codeExpires = preview.expiresIn.map { Date().addingTimeInterval(TimeInterval(max($0, 0))) }
+            // A new code focuses the screen on it again.
+            showsOtherSignIn = false
             state = .offer(name: preview.accountName)
         } catch SetupCodeError.invalid {
             state = .refused
@@ -273,11 +275,25 @@ final class SetupCodeSignInModel {
     }
     private(set) var notice: Notice?
 
-    /// "Use a different account": the code is dropped.
+    /// "Use a different account" was tapped: the other ways to sign in show
+    /// below, and Continue stays available above.
+    private(set) var showsOtherSignIn = false
+
+    /// While Continue is offered, the screen shows only it and "Use a
+    /// different account" (setup-signin-spec.md); the fields, the other
+    /// sign-in buttons and the footnote wait for that tap. Any other state,
+    /// a failed code included, shows normal sign-in with the server filled in.
+    var hidesOtherSignIn: Bool {
+        guard !showsOtherSignIn else { return false }
+        switch state {
+        case .offer, .signingIn: return true
+        default: return false
+        }
+    }
+
+    /// "Use a different account": shows the other ways to sign in. The code
+    /// is kept, so Continue still works.
     func useDifferentAccount() {
-        code = nil
-        retryCode = nil
-        notice = nil
-        state = .none
+        showsOtherSignIn = true
     }
 }
