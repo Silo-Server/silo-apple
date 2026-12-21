@@ -15187,44 +15187,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "قد يستغرق هذا وقتًا أطول قليلًا إذا كان الاتصال بطيئًا."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "При бавна връзка това може да отнеме малко повече време."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Pot trigar una mica més si la connexió és lenta."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Při pomalém připojení to může trvat o něco déle."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Det kan tage lidt længere tid på en langsom forbindelse."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Bei einer langsamen Verbindung kann das etwas länger dauern."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Αυτό μπορεί να διαρκέσει λίγο περισσότερο με αργή σύνδεση."
           }
         },
         "en" : {
@@ -15235,188 +15235,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Esto puede tardar un poco más con una conexión lenta."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Aeglase ühenduse korral võib see veidi kauem aega võtta."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Hitaalla yhteydellä tämä voi kestää hieman kauemmin."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Cela peut prendre un peu plus de temps avec une connexion lente."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "בחיבור איטי זה עשוי לקחת קצת יותר זמן."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "धीमे कनेक्शन पर इसमें थोड़ा ज़्यादा समय लग सकता है।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Uz sporu vezu ovo može potrajati malo dulje."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Lassú kapcsolat esetén ez kicsit tovább tarthat."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Proses ini dapat memakan waktu sedikit lebih lama pada koneksi yang lambat."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Con una connessione lenta potrebbe volerci un po’ di più."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "接続が遅い場合は、少し時間がかかることがあります。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "연결이 느리면 시간이 조금 더 걸릴 수 있어요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Esant lėtam ryšiui, tai gali užtrukti šiek tiek ilgiau."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Ja savienojums ir lēns, tas var aizņemt nedaudz ilgāku laiku."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Proses ini mungkin mengambil sedikit masa lagi pada sambungan yang perlahan."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Dette kan ta litt lengre tid på en treg tilkobling."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Bij een trage verbinding kan dit wat langer duren."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Przy wolnym połączeniu może to potrwać nieco dłużej."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Isso pode demorar um pouco mais em uma conexão lenta."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Isto pode demorar um pouco mais numa ligação lenta."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Pe o conexiune lentă, acest lucru poate dura puțin mai mult."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "При медленном подключении это может занять немного больше времени."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Pri pomalom pripojení to môže trvať o niečo dlhšie."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Pri počasni povezavi lahko to traja nekoliko dlje."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Det här kan ta lite längre tid med en långsam anslutning."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "หากการเชื่อมต่อช้า อาจใช้เวลานานขึ้นเล็กน้อย"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Bağlantı yavaşsa bu işlem biraz daha uzun sürebilir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Якщо з’єднання повільне, це може тривати трохи довше."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "Quá trình này có thể lâu hơn một chút khi kết nối chậm."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "网络连接较慢时，这可能需要更长一点时间。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "This can take a little longer on a slow connection."
+            "state" : "translated",
+            "value" : "連線速度較慢時，可能需要多花一點時間。"
           }
         }
       }
@@ -15427,44 +15427,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "لا يزال التحقق جاريًا…"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Все още се проверява…"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Encara s’està comprovant…"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Stále kontrolujeme…"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Kontrollerer stadig…"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Wird noch geprüft …"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Ο έλεγχος συνεχίζεται…"
           }
         },
         "en" : {
@@ -15475,188 +15475,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Seguimos comprobando…"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Kontrollimine jätkub…"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Tarkistetaan edelleen…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Vérification toujours en cours…"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "עדיין מתבצעת בדיקה…"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "अब भी जाँच हो रही है…"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Provjera je još u tijeku…"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Még tart az ellenőrzés…"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Masih memeriksa…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Verifica ancora in corso…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "まだ確認しています…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "아직 확인 중…"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Vis dar tikrinama…"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Joprojām notiek pārbaude…"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Masih menyemak…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Sjekker fortsatt …"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Nog steeds bezig met controleren…"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Nadal sprawdzanie…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Ainda verificando…"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Ainda a verificar…"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Se verifică în continuare…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Проверка ещё идёт…"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Stále sa kontroluje…"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Preverjanje še poteka …"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Kontrollerar fortfarande …"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "ยังคงตรวจสอบอยู่…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Hâlâ kontrol ediliyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Ще перевіряємо…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "Vẫn đang kiểm tra…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "仍在检查……"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Still checking…"
+            "state" : "translated",
+            "value" : "仍在檢查……"
           }
         }
       }
@@ -16627,44 +16627,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "جارٍ تجهيز Silo"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Подготвя се Silo…"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "S’està preparant Silo…"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Připravujeme Silo"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Gør Silo klar"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Silo wird vorbereitet"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Προετοιμασία του Silo…"
           }
         },
         "en" : {
@@ -16675,188 +16675,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Preparando Silo"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Silo ettevalmistamine…"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Valmistellaan Siloa"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Préparation de Silo"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "מתבצעת הכנה של Silo…"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Silo तैयार हो रहा है…"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Priprema Sila"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "A Silo előkészítése…"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Menyiapkan Silo"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Preparazione di Silo"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Siloを準備しています"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Silo 준비 중"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Ruošiama „Silo“"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Notiek Silo sagatavošana…"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Menyediakan Silo"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Gjør Silo klar"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Silo wordt klaargemaakt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Przygotowywanie Silo"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Preparando o Silo"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "A preparar o Silo"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Se pregătește Silo…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Подготовка Silo"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Pripravuje sa Silo…"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Pripravljanje aplikacije Silo …"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Gör Silo redo"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "กำลังเตรียม Silo ให้พร้อม…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Silo hazırlanıyor"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Підготовка Silo"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "Đang chuẩn bị Silo…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "正在准备Silo"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Getting Silo ready"
+            "state" : "translated",
+            "value" : "正在準備 Silo"
           }
         }
       }
