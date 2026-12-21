@@ -322,9 +322,7 @@ final class DirectConnections {
             engineRenewal: environment.engineRenewal,
             appIsActive: environment.appIsActive,
             appIsInBackground: environment.appIsInBackground,
-            regularIsMuchFaster: { [environment] in
-                environment.routeComparison(pair.account, environment.network())?.prefersRegular == true
-            })
+            regularIsMuchFaster: { [weak self] in self?.regularIsMuchFaster(for: pair.account) ?? false })
         coordinator = made
         Self.logger.info("client created")
         return made
@@ -440,11 +438,19 @@ final class DirectConnections {
     }
 
     /// Whether an automatic test as `owner` should measure both paths: the
-    /// account has a direct path now, and no comparison of `network` stands.
-    func needsRouteComparison(for owner: CapturedOrdinaryRequestAuth, network: String) async -> Bool {
+    /// account has a direct path now, or with `waitsForPath` shortly, and no
+    /// comparison of `network` stands.
+    func needsRouteComparison(for owner: CapturedOrdinaryRequestAuth, network: String,
+                              waitsForPath: Bool) async -> Bool {
         guard let coordinator = coordinator(serving: owner),
               environment.routeComparison(coordinator.pair.account, network) == nil else { return false }
-        return await coordinator.hasDirectPathToMeasure()
+        return await coordinator.hasDirectPathToMeasure(waits: waitsForPath)
+    }
+
+    /// Whether the last comparison on the network in use found the regular
+    /// path much faster for `account`.
+    private func regularIsMuchFaster(for account: AccountSelection) -> Bool {
+        environment.routeComparison(account, environment.network())?.prefersRegular == true
     }
 
     /// Keeps what a test as `owner` measured on both paths over `network`.
@@ -508,7 +514,12 @@ final class DirectConnections {
         guard !choice.isFixed else { return .unspecified }
         guard playsOnlyDirect(owner) else {
             // On the Local route nothing takes the direct path.
+            // Neither does a start on a network where the regular one is
+            // much faster.
             guard choice == .advised, !environment.localRouteActive(owner.account.serverId),
+                  let localAccountID = owner.account.localAccountId,
+                  !regularIsMuchFaster(
+                    for: AccountSelection(serverId: owner.account.serverId, localAccountId: localAccountID)),
                   awaitsFirstRead(owner) else { return .unspecified }
             await waitForClient(serving: owner, readsAgain: false)
             guard !Task.isCancelled, let coordinator = coordinator(serving: owner) else { return .unspecified }

@@ -44,6 +44,9 @@ final class BandwidthProbeMeterTests: XCTestCase {
         let slow = settled(.compare, windows: 16, megabytes: 20, transferEnds: false)
         XCTAssertEqual(slow?.kbps, 320_000)
         XCTAssertEqual(slow?.lowerBound, false)
+        // The automatic test's legs, on 100 MB: 400 Mbps, then 160 Mbps.
+        XCTAssertEqual(settled(.quickCompare, windows: 4, megabytes: 25, transferEnds: true)?.lowerBound, true)
+        XCTAssertEqual(settled(.quickCompare, windows: 6, megabytes: 10, transferEnds: false)?.lowerBound, false)
         // A transfer that ended short of its bytes proved no such thing.
         XCTAssertEqual(settled(.compare, windows: 6, megabytes: 50, transferEnds: true)?.lowerBound, false)
     }
@@ -846,8 +849,8 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
             .init(kbps: 484_000, lowerBound: false, bytes: 60_500_000, durationMs: 1_000),
             receipt: "regular-receipt", networkProtocol: "h2")
         await signIn()
-        XCTAssertEqual(server.modes, [.quick(targetKbps: nil)])
-        XCTAssertEqual(server.directModes, [.quick(targetKbps: nil)])
+        XCTAssertEqual(server.modes, [.quickCompare])
+        XCTAssertEqual(server.directModes, [.quickCompare])
         XCTAssertEqual(server.reports.map(\.manual), [false, false])
         XCTAssertEqual(server.recorded.map(\.manual), [false, false])
         XCTAssertEqual(server.comparisons.map(\.network), [Self.wifi.key])
@@ -856,9 +859,18 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.comparisons.first?.comparison.prefersRegular, true)
     }
 
-    /// A direct leg that measured nothing leaves nothing to go by, and the
-    /// next return to the app does not spend the data again.
-    func testAComparisonIsTriedOncePerConnection() async {
+    /// A path that is still coming up holds no ordinary test back.
+    func testTheOrdinaryTestRunsBeforeTheWaitForADirectPath() async {
+        server.needsComparison = true
+        server.directPathIsUp = false
+        await signIn()
+        XCTAssertEqual(server.modes, [.quick(targetKbps: 115_000), .quickCompare])
+        XCTAssertEqual(server.directModes, [.quickCompare])
+    }
+
+    /// A direct leg that measured nothing leaves nothing to go by. The next
+    /// return to the app does not spend the data again, a later one does.
+    func testAComparisonThatFailedIsNotRepeatedAtOnce() async {
         server.needsComparison = true
         server.stored.probe = probe(kbps: 300_000, ageDays: 1)
         server.directResult = .tooLittleData
@@ -866,19 +878,26 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.directModes.count, 1)
         XCTAssertEqual(server.comparisons.count, 0)
 
-        scheduler.setForeground(false)
-        scheduler.setForeground(true)
-        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        await returnToTheApp()
         XCTAssertEqual(server.directModes.count, 1)
+        await advance(seconds: BandwidthProbeScheduler.comparisonRetryInterval)
+        await returnToTheApp()
+        XCTAssertEqual(server.directModes.count, 2)
 
         scheduler.networkChanged(Self.otherWifi)
         await advance(seconds: BandwidthProbeScheduler.startDelay)
-        XCTAssertEqual(server.directModes.count, 2)
+        XCTAssertEqual(server.directModes.count, 3, "another network")
+    }
+
+    private func returnToTheApp() async {
+        scheduler.setForeground(false)
+        scheduler.setForeground(true)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
     }
 
     /// The test starts seconds after the app opens, when a viewer often
-    /// presses Play. A comparison that Play cut short is run again.
-    func testAComparisonCutShortByPlaybackIsRunAgain() async {
+    /// presses Play. A comparison that Play cut short runs again after it.
+    func testAComparisonCutShortByPlaybackRunsAgainAfterIt() async {
         server.needsComparison = true
         server.stored.probe = probe(kbps: 300_000, ageDays: 1)
         let player = NSObject()
@@ -889,11 +908,23 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
 
         server.duringDirect = nil
         scheduler.playbackEnded(by: player)
+        await advance(seconds: 0)
         await advance(seconds: BandwidthProbeScheduler.playbackQuietPeriod)
-        scheduler.setForeground(false)
-        scheduler.setForeground(true)
         await advance(seconds: BandwidthProbeScheduler.startDelay)
         XCTAssertEqual(server.comparisons.count, 1)
+    }
+
+    /// The server holds tests after it learned a limit, which the result of
+    /// one could lift.
+    func testTheServersHoldOnTestsAppliesToAComparison() async {
+        server.needsComparison = true
+        server.stored.retestAfter = clock.now.addingTimeInterval(600)
+        await signIn()
+        XCTAssertEqual(server.modes, [])
+        XCTAssertEqual(server.directModes, [])
+        await advance(seconds: 600)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.directModes, [.quickCompare])
     }
 
     func testNoAutomaticComparisonWhereTheAdminTurnedAutomaticTestsOff() async {
@@ -1740,7 +1771,12 @@ private final class FakeProbeServer: BandwidthProbeServer {
     var needsComparison = false
     private(set) var comparisons: [(comparison: DirectRouteComparison, network: String)] = []
 
-    func needsRouteComparison(_ target: BandwidthProbeTarget, network: String) async -> Bool { needsComparison }
+    /// Otherwise it comes up only for a caller that waits.
+    var directPathIsUp = true
+
+    func needsRouteComparison(_ target: BandwidthProbeTarget, network: String, waitsForPath: Bool) async -> Bool {
+        needsComparison && (directPathIsUp || waitsForPath)
+    }
 
     func record(_ comparison: DirectRouteComparison, network: String, for target: BandwidthProbeTarget) async {
         comparisons.append((comparison, network))

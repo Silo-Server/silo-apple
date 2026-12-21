@@ -994,11 +994,15 @@ final class DirectConnectionsCoordinator {
     /// offers Direct connections to the account.
     var measuresDirectSpeed: Bool { !isClosed && !isEnding && isOffered }
 
-    /// Whether an automatic test can measure the direct path now, after
-    /// waiting for one that is still coming up.
-    func hasDirectPathToMeasure() async -> Bool {
-        guard measuresDirectSpeed, hasUseForEngine else { return false }
-        return await waitForDirectPath(startPathWait)
+    /// Whether an automatic test can measure the direct path now. With
+    /// `waits`, a path the engine is still looking for is given what is left
+    /// of its time, and none where it already found nothing.
+    func hasDirectPathToMeasure(waits: Bool) async -> Bool {
+        guard measuresDirectSpeed, hasUseForEngine, let status else { return false }
+        if status.path == .direct { return true }
+        guard waits, !Self.rulesOutThePath(status.facts),
+              let left = pathSearch.timeLeft(at: now(), wall: wallNow(), of: startPathWait) else { return false }
+        return await waitForDirectPath(left)
     }
 
     /// How long a speed test waits for the direct path after the engine's

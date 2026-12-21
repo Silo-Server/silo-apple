@@ -664,7 +664,9 @@ final class DirectConnectionsTests: XCTestCase {
                 self.storedPaths[key] = path
                 self.savedPaths.append("\(key) \(path.rawValue)")
             },
-            routeComparison: { [unowned self] _, network in self.comparisons[network] },
+            routeComparison: { [unowned self] account, network in
+                account.localAccountId == "local-1" ? self.comparisons[network] : nil
+            },
             saveRouteComparison: { [unowned self] comparison, _, network in self.comparisons[network] = comparison },
             network: { [unowned self] in self.network },
             localRouteActive: { [unowned self] registryServerID in self.localRoute && registryServerID == "registry-1" }
@@ -1728,6 +1730,15 @@ extension DirectConnectionsTests {
         XCTAssertEqual(close, .transport(.direct), "faster, but not by enough")
     }
 
+    /// The first start after launch waits for the account's client only where
+    /// it could take the direct path.
+    func testAStartWithNoClientYetDoesNotWaitWhereTheRegularPathIsMuchFaster() async {
+        comparisons["home"] = Self.comparison(regular: 484_000, direct: 160_000)
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .unspecified)
+        XCTAssertEqual(server.calls, [])
+    }
+
     func testADirectOnlyDeviceKeepsTheDirectPathHoweverSlow() async {
         storedPath = .directOnly
         engineAdvice = directAdvice
@@ -1744,18 +1755,18 @@ extension DirectConnectionsTests {
         await direct.refresh(reason: "test")
         engines[0].publish(status(2, reason: "udp_blocked"))
         await settled({ self.direct.coordinator?.status?.generation == 2 }, "the status is read")
-        let without = await direct.needsRouteComparison(for: auth(), network: "home")
+        let without = await direct.needsRouteComparison(for: auth(), network: "home", waitsForPath: false)
         XCTAssertFalse(without, "no direct path")
 
         engines[0].publish(directStatus(3))
         await settled({ self.direct.coordinator?.status?.path == .direct }, "the path is up")
-        let needed = await direct.needsRouteComparison(for: auth(), network: "home")
+        let needed = await direct.needsRouteComparison(for: auth(), network: "home", waitsForPath: false)
         XCTAssertTrue(needed)
 
         direct.record(Self.comparison(regular: 100_000, direct: 100_000), network: "home", for: auth())
-        let again = await direct.needsRouteComparison(for: auth(), network: "home")
+        let again = await direct.needsRouteComparison(for: auth(), network: "home", waitsForPath: false)
         XCTAssertFalse(again)
-        let elsewhere = await direct.needsRouteComparison(for: auth(), network: "office")
+        let elsewhere = await direct.needsRouteComparison(for: auth(), network: "office", waitsForPath: false)
         XCTAssertTrue(elsewhere)
     }
 
