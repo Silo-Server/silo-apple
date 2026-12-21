@@ -694244,7 +694244,7 @@
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không còn luồng khả dụng. Hãy chuyển phát lại sang thiết bị này."
+            "value" : "Không còn luồng khả dụng. Thay vào đó, chuyển phát lại."
           }
         },
         "zh-Hans" : {
@@ -696266,7 +696266,7 @@
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "यहाँ चलाएँ"
+            "value" : "इस पर चलाएँ"
           }
         },
         "hr" : {
