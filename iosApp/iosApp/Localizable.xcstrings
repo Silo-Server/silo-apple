@@ -75938,7 +75938,7 @@
       }
     },
     "common.back" : {
-      "comment" : "Back button that returns to the previous screen or panel. Roku: for example in the Up Next panel and on screens that cannot load content. Android phone: screen reader label of the back chevron in a player menu panel, the ebook reader's back arrow, and back buttons in Remote Control and Downloads. Android TV: the Back button of the player's Up Next panel, the server address screen, and the secondary button of the audiobook player's error screen. Apple iOS and tvOS: button in the subtitle search sheet or panel after a search failed, returning to the language list. Web: back buttons in admin pages such as backup restore and AI providers.",
+      "comment" : "Back button that returns to the previous screen or panel. Roku: for example in the Up Next panel and on screens that cannot load content. Android phone: screen reader label of the back chevron in a player menu panel, the ebook reader's back arrow, and back buttons in Remote Control and Downloads. Android TV: the server address screen and the secondary button of the audiobook player's error screen. Apple iOS and tvOS: button in the subtitle search sheet or panel after a search failed, returning to the language list. Web: back buttons in admin pages such as backup restore and AI providers.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -359899,6 +359899,246 @@
         }
       }
     },
+    "error.personal_import_not_allowed" : {
+      "comment" : "Error message shown when the server answers with the v2 problem type `personal_import_not_allowed` (server title: \"Personal import not allowed\"): the server's personal import policy refuses a watch history import the person started from their own settings, because an admin turned personal imports off or allows only servers the admin set up. Clients show it instead of the server's English detail in a translated interface, so it must make sense on its own, without the request's specifics.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Your server admin doesn’t allow this import."
+          }
+        }
+      }
+    },
     "error.playback_session_ended" : {
       "comment" : "Error message shown when the server answers with the v2 problem type `playback_session_ended` (server title: \"Playback session ended\"). Clients show it instead of the server's English detail in a translated interface, so it must make sense on its own, without the request's specifics.",
       "extractionState" : "manual",
@@ -550875,6 +551115,1446 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "匯入你的觀看紀錄"
+          }
+        }
+      }
+    },
+    "onboarding.tvWelcome.body" : {
+      "comment" : "TV apps: body of the TV welcome when recommendations are off, so favorites aren't mentioned (onboarding.tvWelcome.bodyFavorites otherwise).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "غيّر الترجمة من الإعدادات، أو من هاتفك."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Можете да промените субтитрите в екрана „Настройки“ или от телефона си."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canvia els subtítols a Configuració o al telèfon."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Titulky změníte v Nastavení nebo v telefonu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skift undertekster i Indstillinger eller på din telefon."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ändere Untertitel in den Einstellungen oder auf deinem Smartphone."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αλλάξτε τους υπότιτλους στις Ρυθμίσεις ή στο τηλέφωνό σας."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change subtitles in Settings, or on your phone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambia los subtítulos en Configuración o en tu teléfono."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muutke subtiitreid jaotises „Seaded“ või oma telefonis."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muuta tekstitystä Asetuksissa tai puhelimellasi."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifiez les sous-titres dans Paramètres, ou sur votre téléphone."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אפשר לשנות את הכתוביות בהגדרות או בטלפון שלך."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "सबटाइटल सेटिंग में या अपने फ़ोन पर बदलें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Titlove promijenite u Postavkama ili na telefonu."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A feliratokat a Beállítások menüben vagy a telefonján módosíthatja."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ubah subtitel di Pengaturan, atau di ponsel Anda."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambia i sottotitoli in Impostazioni o dal telefono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字幕は、設定またはスマートフォンで変更できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자막은 설정이나 휴대폰에서 변경하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subtitrus pakeiskite skiltyje „Nustatymai“ arba telefone."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mainiet subtitrus sadaļā „Iestatījumi” vai savā tālrunī."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tukar sari kata dalam Tetapan, atau pada telefon anda."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endre undertekster i Innstillinger eller på telefonen."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wijzig ondertitels in Instellingen of op je telefoon."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Napisy zmienisz w Ustawieniach lub na telefonie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altere as legendas em Configurações ou no seu celular."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altere as legendas em Definições ou no seu telemóvel."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schimbați subtitrările în Setări sau pe telefon."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Субтитры можно изменить в разделе «Настройки» или на телефоне."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Titulky zmeníte v Nastaveniach alebo v telefóne."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podnapise spremenite v Nastavitvah ali v telefonu."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ändra undertexter under Inställningar eller på telefonen."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เปลี่ยนคำบรรยายได้ในการตั้งค่า หรือในโทรศัพท์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altyazıları Ayarlar’dan veya telefonunuzdan değiştirin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Змінюйте субтитри в налаштуваннях або на телефоні."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thay đổi phụ đề trong Cài đặt hoặc trên điện thoại của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你可以在设置中或在手机上更改字幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你可以在設定中或在手機上更改字幕。"
+          }
+        }
+      }
+    },
+    "onboarding.tvWelcome.bodyFavorites" : {
+      "comment" : "TV apps: body of the TV welcome when recommendations are on. Subtitles and other playback choices are asked once on the person's next phone or web visit. Onboarding never mentions quality, so people stay on Auto.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحدد المفضلة ما يقترحه Silo. غيّر الترجمة من الإعدادات، أو من هاتفك."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Любимите ви заглавия определят какво предлага Silo. Можете да промените субтитрите в екрана „Настройки“ или от телефона си."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Els preferits determinen què et suggereix Silo. Canvia els subtítols a Configuració o al telèfon."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podle vašich oblíbených titulů Silo vybírá doporučení. Titulky změníte v Nastavení nebo v telefonu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dine favoritter påvirker, hvad Silo foreslår. Skift undertekster i Indstillinger eller på din telefon."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Favoriten bestimmen, was Silo vorschlägt. Ändere Untertitel in den Einstellungen oder auf deinem Smartphone."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Τα Αγαπημένα σας διαμορφώνουν τις προτάσεις του Silo. Αλλάξτε τους υπότιτλους στις Ρυθμίσεις ή στο τηλέφωνό σας."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favorites shape what Silo suggests. Change subtitles in Settings, or on your phone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tus favoritos influyen en lo que Silo te sugiere. Cambia los subtítulos en Configuración o en tu teléfono."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lemmikud mõjutavad seda, mida Silo soovitab. Muutke subtiitreid jaotises „Seaded“ või oma telefonis."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suosikit vaikuttavat siihen, mitä Silo ehdottaa. Muuta tekstitystä Asetuksissa tai puhelimellasi."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vos favoris orientent les suggestions de Silo. Modifiez les sous-titres dans Paramètres, ou sur votre téléphone."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "המועדפים משפיעים על ההצעות של Silo. אפשר לשנות את הכתוביות בהגדרות או בטלפון שלך."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पसंदीदा से तय होता है कि Silo क्या सुझाता है। सबटाइटल सेटिंग में या अपने फ़ोन पर बदलें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favoriti oblikuju prijedloge aplikacije Silo. Titlove promijenite u Postavkama ili na telefonu."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A kedvencek befolyásolják, mit javasol a Silo. A feliratokat a Beállítások menüben vagy a telefonján módosíthatja."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favorit memengaruhi saran dari Silo. Ubah subtitel di Pengaturan, atau di ponsel Anda."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I preferiti influenzano i suggerimenti di Silo. Cambia i sottotitoli in Impostazioni o dal telefono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お気に入りはSiloのおすすめに反映されます。字幕は、設定またはスマートフォンで変更できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "즐겨찾기에 따라 Silo의 추천이 달라져요. 자막은 설정이나 휴대폰에서 변경하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mėgstamiausi kūriniai lemia, ką siūlo „Silo“. Subtitrus pakeiskite skiltyje „Nustatymai“ arba telefone."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izlase ietekmē Silo ieteikumus. Mainiet subtitrus sadaļā „Iestatījumi” vai savā tālrunī."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kegemaran menentukan perkara yang dicadangkan oleh Silo. Tukar sari kata dalam Tetapan, atau pada telefon anda."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favorittene dine påvirker hva Silo foreslår. Endre undertekster i Innstillinger eller på telefonen."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je favorieten bepalen wat Silo voorstelt. Wijzig ondertitels in Instellingen of op je telefoon."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ulubione wpływają na to, co proponuje Silo. Napisy zmienisz w Ustawieniach lub na telefonie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os favoritos orientam o que o Silo sugere. Altere as legendas em Configurações ou no seu celular."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os favoritos influenciam as sugestões do Silo. Altere as legendas em Definições ou no seu telemóvel."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Titlurile favorite influențează ce vă sugerează Silo. Schimbați subtitrările în Setări sau pe telefon."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Избранное влияет на рекомендации Silo. Субтитры можно изменить в разделе «Настройки» или на телефоне."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obľúbené ovplyvňujú, čo vám Silo navrhuje. Titulky zmeníte v Nastaveniach alebo v telefóne."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Priljubljeni naslovi vplivajo na predloge aplikacije Silo. Podnapise spremenite v Nastavitvah ali v telefonu."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dina favoriter påverkar vad Silo föreslår. Ändra undertexter under Inställningar eller på telefonen."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รายการโปรดช่วยกำหนดสิ่งที่ Silo แนะนำ เปลี่ยนคำบรรยายได้ในการตั้งค่า หรือในโทรศัพท์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favorileriniz Silo’nun önerilerini şekillendirir. Altyazıları Ayarlar’dan veya telefonunuzdan değiştirin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обране впливає на те, що пропонує Silo. Змінюйте субтитри в налаштуваннях або на телефоні."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục yêu thích định hình những gì Silo đề xuất. Thay đổi phụ đề trong Cài đặt hoặc trên điện thoại của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的收藏会影响Silo的推荐内容。你可以在设置中或在手机上更改字幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo 會根據你的最愛推薦內容。你可以在設定中或在手機上更改字幕。"
+          }
+        }
+      }
+    },
+    "onboarding.tvWelcome.phone" : {
+      "comment" : "TV apps: extra line on the TV welcome when it is opened again from the TV's Settings, saying what to finish on a phone. \"Getting started\" is the name of the phone and web Settings page.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لاختيار المفضلة، أو جلب سجل المشاهدة، أو ضبط الترجمة في كل مكان، افتح Silo على هاتفك وانتقل إلى الإعدادات ← بدء الاستخدام."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "За да изберете любими, да пренесете историята на гледане или да зададете субтитри навсякъде, отворете Silo на телефона си и отидете в Настройки → Първи стъпки."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per triar preferits, portar l’historial de visualització o configurar els subtítols a tot arreu, obre Silo al telèfon i ves a Configuració → Primers passos."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chcete-li vybrat oblíbené tituly, přenést historii sledování nebo nastavit titulky všude, otevřete Silo v telefonu a přejděte do Nastavení → Začínáme."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvis du vil vælge favoritter, tage din seerhistorik med eller indstille undertekster overalt, skal du åbne Silo på din telefon og gå til Indstillinger → Kom godt i gang."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um Favoriten auszuwählen, deinen Wiedergabeverlauf zu übernehmen oder Untertitel überall festzulegen, öffne Silo auf deinem Smartphone und gehe zu Einstellungen → Erste Schritte."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Για να επιλέξετε αγαπημένα, να μεταφέρετε το ιστορικό παρακολούθησης ή να ορίσετε υπότιτλους παντού, ανοίξτε το Silo στο τηλέφωνό σας και μεταβείτε στις Ρυθμίσεις → Πρώτα βήματα."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To pick favorites, bring your watch history, or set subtitles everywhere, open Silo on your phone and go to Settings → Getting started."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para elegir favoritos, traer tu historial de reproducción o configurar los subtítulos en todas partes, abre Silo en tu teléfono y ve a Configuración → Primeros pasos."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lemmikute valimiseks, vaatamisajaloo toomiseks või subtiitrite kõikjal seadistamiseks avage oma telefonis Silo ja valige Seaded → Alustamine."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jos haluat valita suosikkeja, tuoda katseluhistoriasi tai asettaa tekstityksen kaikille laitteille, avaa Silo puhelimellasi ja siirry kohtaan Asetukset → Aloitus."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour choisir des favoris, importer votre historique de visionnage ou régler les sous-titres partout, ouvrez Silo sur votre téléphone et accédez à Paramètres → Premiers pas."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "כדי לבחור מועדפים, לייבא את היסטוריית הצפייה או לקבוע כתוביות בכל המכשירים, יש לפתוח את Silo בטלפון שלך ולעבור אל הגדרות ← צעדים ראשונים."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पसंदीदा चुनने, अपना देखने का इतिहास लाने, या सबटाइटल हर जगह के लिए सेट करने के लिए, अपने फ़ोन पर Silo खोलें और सेटिंग → शुरुआत पर जाएँ।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Da biste odabrali favorite, prenijeli povijest gledanja ili postavili titlove na svim uređajima, otvorite Silo na telefonu i idite na Postavke → Prvi koraci."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ha kedvenceket szeretne választani, át szeretné hozni a megtekintési előzményeit, vagy mindenhol be szeretné állítani a feliratokat, nyissa meg a Silót a telefonján, és lépjen a Beállítások → Első lépések oldalra."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untuk memilih favorit, membawa riwayat tontonan Anda, atau mengatur subtitel di semua perangkat, buka Silo di ponsel Anda, lalu buka Pengaturan → Memulai."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per scegliere i preferiti, importare la cronologia di visione o impostare i sottotitoli ovunque, apri Silo sul telefono e vai in Impostazioni → Per iniziare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お気に入りを選んだり、視聴履歴を取り込んだり、すべてのデバイスで字幕を設定したりするには、スマートフォンでSiloを開き、「設定」→「はじめに」に進んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "즐겨찾기를 선택하거나, 시청 기록을 가져오거나, 모든 기기에서 자막을 설정하려면 휴대폰에서 Silo를 열고 설정 → 시작하기로 이동하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kad pasirinktumėte mėgstamiausius, perkeltumėte žiūrėjimo istoriją arba visur nustatytumėte subtitrus, atidarykite „Silo“ telefone ir eikite į Nustatymai → Darbo pradžia."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lai izvēlētos izlasi, pārnestu skatīšanās vēsturi vai iestatītu subtitrus visur, atveriet Silo lietotni savā tālrunī un dodieties uz sadaļu „Iestatījumi → Darba sākšana”."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untuk memilih kegemaran, membawa masuk sejarah tontonan anda atau menetapkan sari kata di semua peranti, buka Silo pada telefon anda dan pergi ke Tetapan → Bermula."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For å velge favoritter, hente inn seerhistorikken din eller angi undertekster overalt, åpner du Silo på telefonen og går til Innstillinger → Kom i gang."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wil je favorieten kiezen, je kijkgeschiedenis meenemen of ondertitels overal instellen? Open Silo op je telefoon en ga naar Instellingen → Aan de slag."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aby wybrać ulubione, przenieść historię oglądania lub ustawić napisy na wszystkich urządzeniach, otwórz aplikację Silo na telefonie i przejdź do sekcji Ustawienia → Pierwsze kroki."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para escolher favoritos, trazer seu histórico de exibição ou definir as legendas em todos os dispositivos, abra o Silo no celular e acesse Configurações → Primeiros passos."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para escolher favoritos, trazer o seu histórico de visualização ou definir as legendas em todo o lado, abra o Silo no seu telemóvel e aceda a Definições → Primeiros passos."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pentru a alege titluri favorite, a vă aduce istoricul de vizionare sau a seta subtitrările peste tot, deschideți aplicația Silo pe telefon și accesați Setări → Primii pași."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы выбрать избранное, перенести историю просмотра или задать субтитры на всех устройствах, откройте Silo на телефоне и перейдите в раздел «Настройки → Начало работы»."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ak chcete vybrať obľúbené, preniesť históriu pozerania alebo nastaviť titulky všade, otvorte aplikáciu Silo v telefóne a prejdite do časti Nastavenia → Začíname."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Če želite izbrati priljubljene naslove, uvoziti zgodovino ogledov ali povsod nastaviti podnapise, odprite aplikacijo Silo v telefonu in pojdite na Nastavitve → Prvi koraki."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Om du vill välja favoriter, ta med din tittarhistorik eller ställa in undertexter överallt öppnar du Silo på telefonen och går till Inställningar → Kom igång."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "หากต้องการเลือกรายการโปรด นำเข้าประวัติการดู หรือตั้งค่าคำบรรยายสำหรับทุกอุปกรณ์ ให้เปิด Silo ในโทรศัพท์แล้วไปที่ การตั้งค่า → เริ่มต้นใช้งาน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Favori seçmek, izleme geçmişinizi aktarmak veya altyazıları her yerde ayarlamak için telefonunuzda Silo’yu açın ve Ayarlar → Başlarken sayfasına gidin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Щоб вибрати обране, перенести історію переглядів або задати субтитри для всіх пристроїв, відкрийте Silo на телефоні й перейдіть у Налаштування → Початок роботи."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Để chọn mục yêu thích, chuyển lịch sử xem sang Silo hoặc đặt phụ đề cho mọi nơi, mở Silo trên điện thoại của bạn và vào Cài đặt → Bắt đầu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要挑选收藏、导入观看记录，或在所有设备上设置字幕，请在手机上打开Silo，然后前往设置 → 入门。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要挑選最愛、匯入觀看記錄，或在所有裝置上設定字幕，請在手機上開啟 Silo，前往「設定 → 開始使用」。"
+          }
+        }
+      }
+    },
+    "onboarding.tvWelcome.start" : {
+      "comment" : "TV apps: the TV welcome's only button. It closes the welcome and opens Home.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بدء المشاهدة"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Към гледането"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comença a veure"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Začít sledovat"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Begynd at se"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jetzt ansehen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Έναρξη παρακολούθησης"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start watching"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empezar a ver"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alusta vaatamist"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aloita katselu"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commencer à regarder"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "התחלת צפייה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "देखना शुरू करें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Počni gledati"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Megtekintés indítása"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mulai menonton"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inizia a guardare"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "視聴を開始"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시청 시작"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pradėti žiūrėti"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sākt skatīties"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mula menonton"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Begynn å se"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beginnen met kijken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zacznij oglądać"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Começar a assistir"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Começar a ver"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Începeți vizionarea"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Начать просмотр"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Začať pozerať"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Začni gledati"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Börja titta"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เริ่มดู"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzlemeye başla"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Почати перегляд"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bắt đầu xem"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始观看"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開始觀看"
+          }
+        }
+      }
+    },
+    "onboarding.tvWelcome.title" : {
+      "comment" : "TV apps (Apple TV, Android TV, Roku): headline of the one-screen welcome a profile sees the first time it opens on a TV, before it has finished the introduction anywhere. {server}: the server's name; {name}: the profile's name.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مرحبًا بك في %1$@، %2$@"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добре дошли в сървъра %1$@, %2$@"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Et donem la benvinguda a %1$@, %2$@"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vítejte na serveru %1$@, %2$@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velkommen til %1$@, %2$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Willkommen bei %1$@, %2$@"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Καλώς ήρθατε στον διακομιστή %1$@, %2$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welcome to %1$@, %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te damos la bienvenida a %1$@, %2$@"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tere tulemast serverisse %1$@, %2$@"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tervetuloa palvelimelle %1$@, %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bienvenue sur %1$@, %2$@"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ברוכים הבאים לשרת %1$@, %2$@"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@, %1$@ में आपका स्वागत है"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dobro došli na %1$@, %2$@"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Üdvözöljük a(z) %1$@ szerveren, %2$@"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selamat datang di %1$@, %2$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ti diamo il benvenuto su %1$@, %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@へようこそ、%2$@さん"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@님, %1$@에 오신 것을 환영해요"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sveiki atvykę į serverį %1$@, %2$@"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laipni lūdzam serverī %1$@, %2$@"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selamat datang ke %1$@, %2$@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velkommen til %1$@, %2$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welkom bij %1$@, %2$@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Witaj na serwerze %1$@, %2$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boas-vindas ao %1$@, %2$@"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boas-vindas ao servidor %1$@, %2$@"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bine ați venit pe serverul %1$@, %2$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добро пожаловать на сервер «%1$@», %2$@"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vitajte na serveri %1$@, %2$@"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dobrodošli na strežniku %1$@, %2$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Välkommen till %1$@, %2$@"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$@ ยินดีต้อนรับสู่ %1$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ sunucusuna hoş geldiniz, %2$@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ласкаво просимо на сервер %1$@, %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chào mừng %2$@ đến với %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎来到%1$@，%2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歡迎使用 %1$@，%2$@"
+          }
+        }
+      }
+    },
+    "onboarding.tvWelcome.titleNoName" : {
+      "comment" : "TV apps: headline of the TV welcome when the profile has no name to show (onboarding.tvWelcome.title otherwise). {server}: the server's name.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مرحبًا بك في %1$@"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добре дошли в сървъра %1$@"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Et donem la benvinguda a %1$@"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vítejte na serveru %1$@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velkommen til %1$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Willkommen bei %1$@"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Καλώς ήρθατε στον διακομιστή %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welcome to %1$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te damos la bienvenida a %1$@"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tere tulemast serverisse %1$@"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tervetuloa palvelimelle %1$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bienvenue sur %1$@"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ברוכים הבאים לשרת %1$@"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ में आपका स्वागत है"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dobro došli na %1$@"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Üdvözöljük a(z) %1$@ szerveren"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selamat datang di %1$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ti diamo il benvenuto su %1$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@へようこそ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@에 오신 것을 환영해요"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sveiki atvykę į serverį %1$@"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laipni lūdzam serverī %1$@"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selamat datang ke %1$@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velkommen til %1$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welkom bij %1$@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Witaj na serwerze %1$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boas-vindas ao %1$@"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boas-vindas ao servidor %1$@"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bine ați venit pe serverul %1$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добро пожаловать на сервер «%1$@»"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vitajte na serveri %1$@"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dobrodošli na strežniku %1$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Välkommen till %1$@"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ยินดีต้อนรับสู่ %1$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ sunucusuna hoş geldiniz"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ласкаво просимо на сервер %1$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chào mừng đến với %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎来到%1$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歡迎使用 %1$@"
           }
         }
       }
@@ -822919,6 +824599,486 @@
         }
       }
     },
+    "settings.gettingStarted.caption" : {
+      "comment" : "Roku Settings: help shown under the list while Show Welcome Again (settings.gettingStarted.replay) is focused. Android TV Settings → General: line under the Show Welcome Again row. Apple TV: the explainer shown under the list while that row is focused.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اعرض الترحيب مجددًا، واطّلع على ما يمكنك إكمال إعداده على هاتفك."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вижте отново приветствието и какво още можете да настроите от телефона си."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Torna a veure la benvinguda i el que pots acabar de configurar al telèfon."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Znovu zobrazte uvítání a podívejte se, co ještě můžete nastavit v telefonu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se velkomsten igen, og se, hvad du stadig kan konfigurere på din telefon."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sieh dir die Begrüßung erneut an und erfahre, was du auf deinem Smartphone noch einrichten kannst."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Δείτε ξανά την οθόνη καλωσορίσματος και όσα μπορείτε να ολοκληρώσετε στη ρύθμιση από το τηλέφωνό σας."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See the welcome again, and what you can finish setting up on your phone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a ver la bienvenida y lo que puedes terminar de configurar en tu teléfono."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaadake tervitust uuesti ja seda, mida saate oma telefonis lõpuni seadistada."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Näytä tervetulonäkymä uudelleen ja katso, mitä voit vielä viimeistellä puhelimellasi."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoyez le message de bienvenue et ce que vous pouvez finir de configurer sur votre téléphone."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "צפייה שוב במסך הפתיחה ובמה שאפשר להמשיך להגדיר בטלפון שלך."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "स्वागत स्क्रीन फिर से देखें, और जानें कि अपने फ़ोन पर किन चीज़ों का सेटअप पूरा किया जा सकता है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ponovno pogledajte dobrodošlicu i saznajte što još možete postaviti na telefonu."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tekintse meg újra az üdvözlőképernyőt, és azt, hogy mit állíthat még be a telefonján."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lihat sambutan lagi, serta penyiapan yang dapat Anda selesaikan di ponsel Anda."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rivedi il benvenuto e scopri cosa puoi finire di configurare sul telefono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウェルカム画面をもう一度表示し、スマートフォンで完了できる設定を確認します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "환영 화면을 다시 보고 휴대폰에서 마저 설정할 수 있는 항목을 확인하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dar kartą peržiūrėkite pasveikinimą ir sužinokite, ką galite baigti nustatyti savo telefone."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vēlreiz skatiet sveiciena ekrānu un to, ko varat pabeigt iestatīt savā tālrunī."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lihat skrin alu-aluan sekali lagi, serta persediaan yang boleh anda selesaikan pada telefon."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se velkomsten igjen, og hva du kan gjøre ferdig av oppsettet på telefonen."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bekijk het welkomstscherm opnieuw en wat je nog op je telefoon kunt instellen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobacz ponownie powitanie i sprawdź, co możesz jeszcze skonfigurować na telefonie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Veja as boas-vindas novamente e o que você pode terminar de configurar no celular."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Veja novamente as boas-vindas e o que pode terminar de configurar no seu telemóvel."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revedeți mesajul de bun venit și aflați ce puteți termina de configurat pe telefon."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снова показать приветствие и узнать, что ещё можно настроить на телефоне."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Znova si pozrite uvítanie a zistite, ktoré nastavenia môžete dokončiť v telefóne."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Znova si oglejte pozdravni zaslon in preverite, kaj lahko še nastavite v svojem telefonu."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se välkomstskärmen igen och vad du kan göra klart på telefonen."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ดูหน้าต้อนรับอีกครั้ง และสิ่งที่คุณตั้งค่าต่อให้เสร็จได้ในโทรศัพท์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karşılama ekranını yeniden görün ve telefonunuzda nelerin kurulumunu tamamlayabileceğinizi öğrenin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перегляньте вітання ще раз і дізнайтеся, що можна доналаштувати на телефоні."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xem lại màn hình chào mừng và những gì bạn có thể hoàn tất thiết lập trên điện thoại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再次查看欢迎界面，以及你可以在手机上完成的设置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再次查看歡迎畫面，以及可在手機上完成的設定。"
+          }
+        }
+      }
+    },
+    "settings.gettingStarted.replay" : {
+      "comment" : "Roku Settings → General → Getting Started: row that opens the TV welcome again, with what to finish setting up on a phone. Android TV Settings → General → Getting Started: same row, opening the Android TV welcome again. Apple TV: row in Settings → General → Getting Started that opens the TV welcome again, with what to finish on a phone.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عرض الترحيب مجددًا"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повторно показване на приветствието"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Torna a mostrar la benvinguda"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Znovu zobrazit uvítání"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis velkomsten igen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Begrüßung erneut anzeigen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Επανεμφάνιση καλωσορίσματος"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Welcome Again"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a mostrar la bienvenida"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Näita tervitust uuesti"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Näytä tervetulonäkymä uudelleen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoir le message de bienvenue"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הצגת מסך הפתיחה שוב"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "स्वागत स्क्रीन फिर से दिखाएँ"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ponovno prikaži dobrodošlicu"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Üdvözlőképernyő újbóli megjelenítése"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tampilkan sambutan lagi"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra di nuovo il benvenuto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウェルカム画面を再表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "환영 화면 다시 보기"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rodyti pasveikinimą dar kartą"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rādīt sveicienu vēlreiz"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tunjukkan skrin alu-aluan semula"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis velkomsten igjen"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welkomstscherm opnieuw tonen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokaż powitanie ponownie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar boas-vindas novamente"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar boas-vindas novamente"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afișați din nou mesajul de bun venit"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снова показать приветствие"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Znova zobraziť uvítanie"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Znova prikaži pozdravni zaslon"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visa välkomstskärmen igen"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงหน้าต้อนรับอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karşılamayı yeniden göster"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показати вітання знову"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị lại màn hình chào mừng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再次显示欢迎界面"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再次顯示歡迎畫面"
+          }
+        }
+      }
+    },
     "settings.heldChange.body" : {
       "comment" : "Footer under Try Again and Discard Held Change in Vega TV General settings. Automatic retries for the poster preference have run out and the setting remains saved locally.",
       "extractionState" : "manual",
@@ -870537,6 +872697,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "功能"
+          }
+        }
+      }
+    },
+    "settings.section.gettingStarted" : {
+      "comment" : "Roku Settings → General: section header above the row that shows the TV welcome again. Android TV Settings → General: same section header. Apple TV: section header in Settings → General.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بدء الاستخدام"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Първи стъпки"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primers passos"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Začínáme"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kom godt i gang"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erste Schritte"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Πρώτα βήματα"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Getting Started"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primeros pasos"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alustamine"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aloitus"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Premiers pas"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "צעדים ראשונים"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "शुरुआत"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prvi koraci"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Első lépések"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memulai"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per iniziare"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "はじめに"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시작하기"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Darbo pradžia"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Darba sākšana"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bermula"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kom i gang"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aan de slag"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pierwsze kroki"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primeiros passos"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primeiros passos"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primii pași"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Начало работы"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Začíname"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prvi koraki"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kom igång"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เริ่มต้นใช้งาน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başlarken"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Початок роботи"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bắt đầu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入门"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開始使用"
           }
         }
       }
@@ -1204646,7 +1207046,7 @@
       }
     },
     "upNext.close" : {
-      "comment" : "Apple iOS and tvOS: button on the player's Up Next screen that leaves the player and returns to the screen playback started from. The Keep Watching button beside it returns to the video.",
+      "comment" : "Button on the player's Up Next screen that leaves the player and returns to the screen playback started from: on Apple iOS and tvOS, and on the Android phone and Android TV Up Next panels. The Keep Watching button beside it returns to the video.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -1210886,19 +1213286,19 @@
       }
     },
     "upNext.playNow" : {
-      "comment" : "Primary pill button that starts the next episode immediately: on the Up Next panel (Roku, Android phone and TV), on the web player's Playing Next screen, and as the primary button on the Apple iOS and tvOS player's Up Next screen.",
+      "comment" : "Primary pill button that starts the next item immediately: the next episode, or in a shuffle the next random pick, which can be a film. The label names neither an episode nor a film, and it says that the button plays. On the Up Next panel (Roku, Android phone and TV), on the web player's Playing Next screen, and as the primary button on the Apple iOS and tvOS player's Up Next screen.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تشغيل الحلقة التالية"
+            "value" : "تشغيل التالي"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пускане: следващ епизод"
+            "value" : "Пускане на следващото"
           }
         },
         "ca" : {
@@ -1210910,25 +1213310,25 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Přehrát další díl"
+            "value" : "Přehrát další"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afspil næste afsnit"
+            "value" : "Afspil næste"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nächste Folge abspielen"
+            "value" : "Nächstes abspielen"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Επόμενο επεισόδιο"
+            "value" : "Αναπαραγωγή επόμενου"
           }
         },
         "en" : {
@@ -1210946,91 +1213346,91 @@
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esita järgmine osa"
+            "value" : "Esita järgmine"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toista seuraavat jaksot"
+            "value" : "Toista seuraava"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lire l’épisode suivant"
+            "value" : "Lire la suite"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "הפעלת הפרק הבא"
+            "value" : "הפעלת הפריט הבא"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अगला एपिसोड चलाएँ"
+            "value" : "अगला टाइटल चलाएँ"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pokreni sljedeću epizodu"
+            "value" : "Reproduciraj sljedeće"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Következő epizód"
+            "value" : "Következő lejátszása"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Putar episode berikutnya"
+            "value" : "Putar berikutnya"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Avvia Prossimi episodi"
+            "value" : "Riproduci il prossimo"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "次のエピソードを再生"
+            "value" : "次を再生"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다음 에피소드 재생"
+            "value" : "다음 항목 재생"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leisti kitą epizodą"
+            "value" : "Leisti kitą"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Atskaņot nākamo epizodi"
+            "value" : "Atskaņot nākamo"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Main episod seterusnya"
+            "value" : "Main seterusnya"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Spill av neste episode"
+            "value" : "Spill av neste"
           }
         },
         "nl" : {
@@ -1211042,73 +1213442,73 @@
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odtwórz następne odcinki"
+            "value" : "Odtwórz następną pozycję"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ver próximo episódio"
+            "value" : "Reproduzir o próximo"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ver próximo episódio"
+            "value" : "Reproduzir o seguinte"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Redați episodul următor"
+            "value" : "Redați următorul titlu"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Следующая серия"
+            "value" : "Смотреть следующее"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prehrať ďalšiu epizódu"
+            "value" : "Prehrať ďalšie"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Glej naslednjo epizodo"
+            "value" : "Predvajaj naslednje"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Spela nästa avsnitt"
+            "value" : "Spela upp nästa"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เล่นตอนถัดไป"
+            "value" : "เล่นรายการถัดไป"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sıradaki bölümü oynat"
+            "value" : "Sıradakini oynat"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пуск: наступні епізоди"
+            "value" : "Відтворити наступне"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Phát tập tiếp theo"
+            "value" : "Phát mục tiếp theo"
           }
         },
         "zh-Hans" : {
