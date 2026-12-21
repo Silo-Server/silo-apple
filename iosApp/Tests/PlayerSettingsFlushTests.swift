@@ -1907,6 +1907,18 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(harness.settings.deviceChangedSettingCount, 0)
     }
 
+    func testDeinterlacingKeepsTheViewersChoiceAcrossLaunches() throws {
+        let harness = try PlayerSettingsHarness()
+        let initial = harness.settings.deinterlaceFieldRate
+        let choice: DeinterlaceFieldRatePreference = initial == .film ? .fullMotion : .film
+        harness.settings.setDeinterlaceFieldRate(choice)
+        let restored = PlayerSettings(defaults: harness.defaults)
+        XCTAssertEqual(restored.deinterlaceFieldRate, choice)
+        XCTAssertEqual(restored.deviceChangedSettingCount, 1)
+        restored.setDeinterlaceFieldRate(initial)
+        XCTAssertEqual(restored.deviceChangedSettingCount, 0)
+    }
+
     func testSubtitleAppearanceIsSentAsAnObjectWithItsCamelCaseKeys() async throws {
         let harness = try PlayerSettingsHarness()
         await harness.settings.refreshFromServer()

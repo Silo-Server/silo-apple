@@ -21,6 +21,9 @@ enum Route: Hashable {
     /// A movie box set: one TMDB collection's movies in one library. On
     /// iPhone and iPad it opens in the same bottom card as a title.
     case boxSet(id: String, libraryId: Int)
+    #if os(tvOS)
+    indirect case tvDetailPlayer(TVDetailPlayback)
+    #endif
     /// `prefersLastUsedVersion` is the Continue Watching resume intent: pick
     /// the server's last-used file before the profile-wide quality
     /// preference. Audio and subtitle memory ride on the server's
@@ -109,6 +112,9 @@ struct SectionCatalogTarget: Hashable {
     /// on screen when it appears and after a switch.
     var titleKey: String? = nil
     var titleArgs: [String: String]? = nil
+    /// The row's card shape, so the page's first-load placeholders match
+    /// the cards: square for a row of audiobooks.
+    var cardAspect: MediaCardAspect = .poster
 
     func displayTitle(in locale: Locale) -> String {
         AppLanguage.serverText(title, key: titleKey, args: titleArgs, language: AppLanguage.language(of: locale))
@@ -119,7 +125,8 @@ extension SectionCatalogTarget {
     init(_ section: ResolvedSection, scope: Scope, mediaScope: LibraryVideoScope? = nil) {
         self.init(
             scope: scope, sectionId: section.id, title: section.title, mediaScope: mediaScope,
-            titleKey: section.titleKey, titleArgs: section.titleArgs
+            titleKey: section.titleKey, titleArgs: section.titleArgs,
+            cardAspect: SectionRow.layout(for: section) == .square ? .square : .poster
         )
     }
 }

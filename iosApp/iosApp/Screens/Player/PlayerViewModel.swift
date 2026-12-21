@@ -755,6 +755,10 @@ class PlayerViewModel {
     #endif
     /// A sheet covers the player where its pills show (iPhone and iPad).
     private(set) var isPlayerCoveredBySheet = false
+    #if os(iOS)
+    /// A locked player still shows notices, but cannot take a quality decision.
+    var touchesLocked = false
+    #endif
     /// A buffering notice waiting for the notice slot: it shows once the
     /// player can show it and no other notice holds the slot.
     @ObservationIgnored private var pendingBufferingNotice: BufferingQualityController.Notice?
@@ -1795,7 +1799,7 @@ class PlayerViewModel {
     /// engine a transport: the replacement starts that way. The controls stay
     /// up through a same-item reload, and the stopped outgoing transport
     /// would drop the press.
-    private var freshLoadPlayIntent: Bool?
+    private(set) var freshLoadPlayIntent: Bool?
     /// A seek made while a same-item fresh load prepares, before it hands
     /// the engine a transport: the replacement seeks there once it is
     /// committed, instead of the outgoing transport that is about to go. A
@@ -2231,6 +2235,9 @@ class PlayerViewModel {
     private func watchSourceStall(epoch: AetherPlaybackController.LoadEpoch) {
         sourceStallWatch?.cancel()
         sourceStallWatch = Task { @MainActor [weak self] in
+            #if os(tvOS)
+            var timer = PlaybackSourceStallTimer()
+            #endif
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self, !Task.isCancelled, !self.isDisposed,
@@ -2238,12 +2245,37 @@ class PlayerViewModel {
                       case .stalled = self.aetherPhase else { return }
                 self.sampleStalledBuffer()
                 let loading = self.currentPhaseIsLoading()
+                #if os(tvOS)
+                // The HD can stay on its last decoded frame indefinitely
+                // without an end or a failure. Reopen the same route through
+                // the existing bounded reconnect cycle once the clock stops.
+                if AppleDecodeCapabilities.isAppleTVHD,
+                   timer.expired(
+                       waitingToPlay: loading && self.canRecoverStalledDirectPlay,
+                       lastMovement: self.playheadSample?.movedAt,
+                       now: .now
+                   ), self.beginReconnect(position: self.sourcePlayhead, resume: true) {
+                    TVFrameHitchMonitor.mark("stalled source reconnect")
+                    return
+                }
+                #endif
                 guard loading != self.isLoading else { continue }
                 self.isLoading = loading
                 self.syncIntroSkipPrompt()
             }
         }
     }
+
+    #if os(tvOS)
+    private var canRecoverStalledDirectPlay: Bool {
+        isPlaying && aetherPlaybackController.shouldPlayWhenReady
+            && currentTransportHasShownFrame && !isWatchPartyPlayback
+            && activePreparedProtocolV3?.plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP
+            && engineBufferMatchesPlayhead && !isHoldSeeking
+            && freshLoadTask == nil && protocolV3ReplanTask == nil
+            && PlaybackReconnectPolicy.isBeforeNaturalEnd(position: sourcePlayhead, duration: duration)
+    }
+    #endif
 
     private func handleAetherEvent(_ scopedEvent: AetherPlaybackController.ScopedEvent) {
         if case .transportIntentChanged = scopedEvent.event { syncDirectBackgroundMedia() }
@@ -2289,6 +2321,14 @@ class PlayerViewModel {
             syncIntroSkipPrompt()
             onSiloControlStateChange?()
         case .phase(let phase):
+            #if os(tvOS)
+            switch phase {
+            case .stalled: TVFrameHitchMonitor.mark("source stalled")
+            case .rebuffering: TVFrameHitchMonitor.mark("rebuffering")
+            case .playing: TVFrameHitchMonitor.mark("playing")
+            default: break
+            }
+            #endif
             sourceWatch.observe(phase)
             aetherPhase = phase
             sampleStalledBuffer()
@@ -2370,6 +2410,9 @@ class PlayerViewModel {
         case .subtitleLoading(let loading):
             isLoadingSubtitles = loading
         case .firstFrame:
+            #if os(tvOS)
+            TVFrameHitchMonitor.mark("first frame")
+            #endif
             handleAetherStartupMilestone(epoch: scopedEvent.epoch)
         case .inventoryChanged:
             adoptAetherInventory()
@@ -2442,6 +2485,9 @@ class PlayerViewModel {
         if !force, now.timeIntervalSince(playbackStatsRevisedAt) < 0.9 { return }
         playbackStatsRevisedAt = now
         playbackStatsRevision &+= 1
+        #if os(tvOS)
+        if isPlaying { TVFrameHitchMonitor.videoSample(playbackStats, position: currentTime) }
+        #endif
     }
 
     /// Shows empty stats until the next refresh.
@@ -3936,8 +3982,7 @@ class PlayerViewModel {
                    PlaybackReconnectPolicy.isUnanswered(error),
                    self.beginReconnect(
                        position: position,
-                       resume: self.viewerTransportCommand.count == viewerCommandCountAtRequest
-                           ? playIntentAtRequest : self.viewerTransportCommand.play
+                       resume: self.playIntent(since: viewerCommandCountAtRequest, fallback: playIntentAtRequest)
                    ) {
                     return
                 }
@@ -5136,6 +5181,9 @@ class PlayerViewModel {
         // until the plan is adopted (`armStartDeadline`). A download has no
         // server to replan against. Each address gets its own budget.
         let boundsOpening = Self.boundsOpening(prepared)
+        // A timed out local probe can fall back before it ever creates a
+        // transport. Count commands from the same point for both addresses.
+        let commandCountAtOpen = viewerTransportCommandCount
         let localBudget = boundsOpening ? beginOpeningBudget() : nil
         do {
             defer { if let localBudget { endOpeningBudget(localBudget) } }
@@ -5143,7 +5191,8 @@ class PlayerViewModel {
                 prepared: prepared, streamRequest: streamRequest,
                 expectedStreamLoadGeneration: expectedStreamLoadGeneration,
                 resumeSourcePosition: resumeSourcePosition, reselectsPlanSubtitle: reselectsPlanSubtitle,
-                shouldPlayWhenReady: shouldPlayWhenReady, takesLocalRoute: true, openingBudget: localBudget)
+                shouldPlayWhenReady: shouldPlayWhenReady, commandCountAtOpen: commandCountAtOpen,
+                takesLocalRoute: true, openingBudget: localBudget)
         } catch {
             // The saved address gets a budget of its own before the plan
             // counts as failed.
@@ -5160,8 +5209,8 @@ class PlayerViewModel {
                 prepared: prepared, streamRequest: streamRequest,
                 expectedStreamLoadGeneration: expectedStreamLoadGeneration,
                 resumeSourcePosition: resumeSourcePosition, reselectsPlanSubtitle: reselectsPlanSubtitle,
-                shouldPlayWhenReady: abandonedLoadPlayIntent ?? shouldPlayWhenReady, takesLocalRoute: false,
-                openingBudget: savedAddressBudget)
+                shouldPlayWhenReady: abandonedLoadPlayIntent ?? shouldPlayWhenReady, commandCountAtOpen: commandCountAtOpen,
+                takesLocalRoute: false, openingBudget: savedAddressBudget)
         }
     }
 
@@ -5274,6 +5323,7 @@ class PlayerViewModel {
         resumeSourcePosition: Double?,
         reselectsPlanSubtitle: Bool,
         shouldPlayWhenReady: Bool,
+        commandCountAtOpen: UInt64,
         takesLocalRoute: Bool,
         openingBudget: PlaybackOpeningBudget?
     ) async throws {
@@ -5546,9 +5596,18 @@ class PlayerViewModel {
         if streamRequest.isGateway {
             gatewayAuthorizationGeneration = DirectConnections.shared.authorizationGeneration
         }
+        #if os(tvOS)
+        // Probing the original file can suspend before the new transport
+        // exists. A Play or Pause during that wait supersedes the initial
+        // intent. A Watch Party still waits for the room to release it.
+        let playOnLoad = isWatchPartyPlayback ? shouldPlayWhenReady
+            : playIntent(since: commandCountAtOpen, fallback: shouldPlayWhenReady)
+        #else
+        let playOnLoad = shouldPlayWhenReady
+        #endif
         let loadEpoch = aetherPlaybackController.beginLoad(
             spec,
-            shouldPlayWhenReady: shouldPlayWhenReady
+            shouldPlayWhenReady: playOnLoad
         )
         mountedPlannedDynamicRange = (
             prepared.protocolV3?.plan.source.dynamicRange,
@@ -6789,6 +6848,8 @@ class PlayerViewModel {
     private func beginFreshLoad(
         request: LoadRequest,
         progressPosition: Double?,
+        detailRead: WatchDetailRead? = nil,
+        initialPlayIntent: Bool? = nil,
         finalizeCurrentSession: Bool = false,
         resumePositionOverride: Double? = nil,
         allowNearEndResume: Bool = false,
@@ -6817,7 +6878,7 @@ class PlayerViewModel {
         PosterImageCache.trimDecodedMemory()
         #endif
         isNextUpTransitioning = origin == .autoplay && showNextUpScreen
-        freshLoadPlayIntent = nil
+        freshLoadPlayIntent = initialPlayIntent
         freshLoadHeldSeek = nil
         // A reconnect or renewal of a Keep Watching remount that has not
         // played yet continues that remount: same choices, same retry.
@@ -6950,26 +7011,13 @@ class PlayerViewModel {
             // Capture the active auth owner, account/server scope, and cache
             // invalidation token so a login replacement or scope switch away
             // and back discards the prefetched detail.
-            let prefetchFence = WatchDetailPrefetchFence(
-                serverId: ServerRegistry.shared.activeServer?.id,
-                accountId: AuthService.shared.accountID,
-                owner: TokenStore.shared.ownerSnapshot,
-                cacheToken: ResponseCache.shared.writeToken,
-                cacheKey: CacheKey.itemWatchDetail(request.contentId, libraryId: request.libraryId)
-            )
-            let watchDetailPrefetch: Task<WatchDetail, Error>? =
-                request.offlineDownloadId == nil && previousContentId != request.contentId
-                ? Task {
-                    try await SiloAPI.shared.watchDetail(
-                        contentId: request.contentId,
-                        libraryId: request.libraryId
-                    )
-                }
+            let watchRead = request.offlineDownloadId == nil && previousContentId != request.contentId
+                ? detailRead ?? WatchDetailRead(contentId: request.contentId, libraryId: request.libraryId)
                 : nil
             var uncommittedPrepared: PreparedPlayback?
             var adoptedBufferingPlan = false
             defer {
-                watchDetailPrefetch?.cancel()
+                watchRead?.task.cancel()
                 self.settleViewerQualityChange(qualityChange, adopted: false)
                 if self.freshLoadGeneration == currentFreshLoadGeneration {
                     // A reconnect handoff this load began but never installed.
@@ -7091,6 +7139,14 @@ class PlayerViewModel {
                     try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
                     self.streamOwner = startOwner
                     let startServerId = startOwner?.account.serverId
+                    #if os(tvOS)
+                    // A detail start has already chosen a file and a position
+                    // from this read. Never apply them to another profile.
+                    if let detailRead, !detailRead.hasCurrentOwner {
+                        self.stopAndClose()
+                        return
+                    }
+                    #endif
                     probeEstimateKbps = BandwidthProbeScheduler.shared.freshEstimateKbps(
                         forServer: startServerId,
                         overLocalRoute: !self.isRegularOnlyParty && startServerId != nil
@@ -7102,6 +7158,9 @@ class PlayerViewModel {
                     if origin.isCommittedPlay, !self.isRegularOnlyParty {
                         DirectConnections.shared.notePlayCommitted()
                     }
+                    #if os(tvOS)
+                    TVFrameHitchMonitor.mark("plan requested")
+                    #endif
                     prepared = try await self.runStartSession(
                         request: request,
                         resumePosition: resumePositionOverride,
@@ -7109,8 +7168,7 @@ class PlayerViewModel {
                         probeEstimateKbps: probeEstimateKbps,
                         // A Restore this start displaced: its clear rides here.
                         learnedLimit: self.takeOwedBufferingLearnedLimitClear(),
-                        watchDetailPrefetch: watchDetailPrefetch,
-                        watchDetailPrefetchFence: prefetchFence,
+                        watchRead: watchRead,
                         timeout: origin == .userInitiated || origin == .resumeAfterEnd
                             ? nil : Self.autoplayStartSessionTimeout
                     )
@@ -7118,6 +7176,9 @@ class PlayerViewModel {
                 // The bridge may already have staged a session when the
                 // cancelled start returns. Retain it for the rollback below.
                 if prepared.protocolV3 != nil {
+                    #if os(tvOS)
+                    TVFrameHitchMonitor.mark("plan received")
+                    #endif
                     uncommittedPrepared = prepared
                 }
                 try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
@@ -7325,6 +7386,41 @@ class PlayerViewModel {
         syncBufferingQualitySignals()
     }
 
+    /// A single read owned by one playback start. A response is usable only
+    /// for the same item, library and login, before any cache invalidation.
+    private struct WatchDetailRead {
+        let task: Task<WatchDetail, Error>
+        let serverId: String?
+        let accountId: String?
+        let owner: CredentialOwnerSnapshot
+        let cacheToken: UInt64
+        let cacheKey: String
+
+        @MainActor
+        init(contentId: String, libraryId: Int?) {
+            serverId = ServerRegistry.shared.activeServer?.id
+            accountId = AuthService.shared.accountID
+            owner = TokenStore.shared.ownerSnapshot
+            cacheToken = ResponseCache.shared.writeToken
+            cacheKey = CacheKey.itemWatchDetail(contentId, libraryId: libraryId)
+            task = Task { try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId) }
+        }
+
+        @MainActor
+        var hasCurrentOwner: Bool {
+            ServerRegistry.shared.activeServer?.id == serverId
+                && AuthService.shared.accountID == accountId
+                && TokenStore.shared.ownerSnapshot == owner
+        }
+
+        @MainActor
+        func isCurrent(contentId: String, libraryId: Int?) -> Bool {
+            hasCurrentOwner
+                && cacheKey == CacheKey.itemWatchDetail(contentId, libraryId: libraryId)
+                && !ResponseCache.shared.wasInvalidated(cacheKey, after: cacheToken)
+        }
+    }
+
     /// Race `sessionBridge.startSession` against an optional timeout. A nil
     /// `timeout` runs unbounded (matches the historical behavior). A non-nil
     /// timeout cancels the in-flight start when it elapses; URLSession's
@@ -7332,22 +7428,13 @@ class PlayerViewModel {
     /// `BeginFreshLoadError.startSessionTimeout` for the caller's catch block.
     /// If the surrounding `freshLoadTask` itself is cancelled (e.g. user
     /// navigated away), we propagate the cancellation unchanged.
-    private struct WatchDetailPrefetchFence: Equatable, Sendable {
-        let serverId: String?
-        let accountId: String?
-        let owner: CredentialOwnerSnapshot
-        let cacheToken: UInt64
-        let cacheKey: String
-    }
-
     private func runStartSession(
         request: LoadRequest,
         resumePosition: Double?,
         allowNearEndResume: Bool,
         probeEstimateKbps: Int?,
         learnedLimit: String?,
-        watchDetailPrefetch: Task<WatchDetail, Error>? = nil,
-        watchDetailPrefetchFence: WatchDetailPrefetchFence? = nil,
+        watchRead: WatchDetailRead? = nil,
         timeout: TimeInterval?
     ) async throws -> PreparedPlayback {
         let initialSubtitlePreferences = settings.subtitleMatchesSystemAppearance && !hasExplicitSubtitleChoice
@@ -7371,22 +7458,15 @@ class PlayerViewModel {
         let preparation = watchPartyAdapter?.preparation
         let startSession = { [sessionBridge] () async throws -> PreparedPlayback in
             let prefetchedDetail: WatchDetail?
-            if let watchDetailPrefetch {
+            if let watchRead {
                 let candidate = try? await withTaskCancellationHandler {
-                    try await watchDetailPrefetch.value
+                    try await watchRead.task.value
                 } onCancel: {
-                    watchDetailPrefetch.cancel()
-                }
-                let fenceMatches: Bool = await MainActor.run {
-                    guard let fence = watchDetailPrefetchFence else { return true }
-                    return ServerRegistry.shared.activeServer?.id == fence.serverId
-                        && AuthService.shared.accountID == fence.accountId
-                        && TokenStore.shared.ownerSnapshot == fence.owner
-                        && !ResponseCache.shared.wasInvalidated(fence.cacheKey, after: fence.cacheToken)
+                    watchRead.task.cancel()
                 }
                 if let candidate,
-                   fenceMatches,
-                   candidate.contentId == request.contentId {
+                   candidate.contentId == request.contentId,
+                   watchRead.isCurrent(contentId: request.contentId, libraryId: request.libraryId) {
                     prefetchedDetail = candidate
                 } else {
                     prefetchedDetail = nil
@@ -7394,6 +7474,7 @@ class PlayerViewModel {
             } else {
                 prefetchedDetail = nil
             }
+            try Task.checkCancellation()
             return try await sessionBridge.startSession(
                 contentId: request.contentId,
                 libraryId: request.libraryId,
@@ -8045,6 +8126,70 @@ class PlayerViewModel {
         return activePlaybackSessionId != nil
     }
 
+    #if os(tvOS)
+    /// A detail press needs fresh progress to choose a multipart file. Use
+    /// the same /watch response for that decision and the session, while
+    /// the player shows loading feedback and refreshes its settings.
+    func loadAndPlay(from play: TVDetailPlayback) {
+        guard !isDisposed, !isWatchPartyPlayback, play.libraryId == initialLibraryId else { return }
+        TVFrameHitchMonitor.mark("player ready")
+        freshLoadTask?.cancel()
+        freshLoadPlayIntent = nil
+        freshLoadTask = Task { @MainActor [weak self] in
+            let read: WatchDetailRead?
+            let state: DetailResumeState
+            if !play.startFromBeginning, ConnectionMonitor.shared.isServerReachable {
+                let pending = WatchDetailRead(contentId: play.contentId, libraryId: play.libraryId)
+                let answer = await DetailResumeState.load {
+                    let detail = try await pending.task.value
+                    guard detail.contentId == play.contentId else { throw CancellationError() }
+                    return detail.userData
+                }
+                if case .refreshed = answer, pending.isCurrent(contentId: play.contentId, libraryId: play.libraryId) {
+                    read = pending
+                    state = answer
+                } else {
+                    pending.task.cancel()
+                    read = nil
+                    state = .unavailable
+                }
+            } else {
+                read = nil
+                state = .unavailable
+            }
+            guard let self, !self.isDisposed, !Task.isCancelled else {
+                read?.task.cancel()
+                return
+            }
+            self.freshLoadTask = nil
+            // The player is already visible and accepts commands during the
+            // watch read. Starting a new transport would cancel a pending Stop.
+            guard !self.isClosingForRemoteStop else { return }
+            guard play.isCurrentOwner else {
+                read?.task.cancel()
+                self.stopAndClose()
+                return
+            }
+            TVFrameHitchMonitor.mark("watch completed")
+            let start = play.start(using: state)
+            let request = LoadRequest(
+                libraryId: play.libraryId,
+                contentId: play.contentId,
+                preferredFileId: start.fileId,
+                preferredAudioTrackIndex: start.audioTrackIndex,
+                preferredSubtitleTrackIndex: start.subtitleTrackIndex,
+                preferredSidecarSubtitleTrackId: nil,
+                startFromBeginning: play.startFromBeginning,
+                pinsVersion: play.pinnedFileId != nil && start.fileId != nil
+            )
+            self.beginFreshLoad(
+                request: request, progressPosition: nil, detailRead: read,
+                initialPlayIntent: self.freshLoadPlayIntent, resumePositionOverride: start.resumePosition
+            )
+        }
+    }
+    #endif
+
     func loadAndPlay(
         contentId: String,
         preferredFileId: Int? = nil,
@@ -8168,18 +8313,27 @@ class PlayerViewModel {
         )
     }
 
+    private var playingForToggle: Bool {
+        // A replan can leave the outgoing engine paused under a recorded
+        // Play. Toggle the intent that the replacement will pick up.
+        if seekReplanTask != nil || protocolV3ReplanTask != nil { return viewerWantsToPlay }
+        #if os(tvOS)
+        // Before the first frame, isPlaying can still be false even though
+        // the pending load will play. One press should pause that start.
+        if !isWatchPartyPlayback, isAwaitingFirstFrame {
+            if activeAetherLoadEpoch != nil { return viewerWantsToPlay }
+            if freshLoadTask != nil { return freshLoadPlayIntent ?? true }
+        }
+        #endif
+        return isPlaying
+    }
+
     func togglePlayPause() {
         stillWatchingGuard.recordViewerAction()
         // Nothing can play until the reconnect hands over a new transport.
         guard !isReconnecting else { return }
         if watchPartyAdapter?.request(isPlaying ? .pause : .play) == true { return }
-        // While a replan replaces the transport, the outgoing engine's state
-        // can disagree with the viewer's: it sits paused under a recorded Play
-        // (a resuming scrub's reanchor), and `isPlaying` lags a Pause until the
-        // engine reports it. The press toggles the viewer's intent, so a Pause
-        // keeps the replacement paused instead of starting the old stream.
-        let replacingTransport = seekReplanTask != nil || protocolV3ReplanTask != nil
-        let playing = replacingTransport ? viewerWantsToPlay : isPlaying
+        let playing = playingForToggle
         noteViewerTransportCommand(play: !playing)
         if holdPlayIntentForFreshLoad(!playing) {
             scheduleHideControls()
@@ -8241,15 +8395,25 @@ class PlayerViewModel {
     }
     #endif
 
+    private func noteViewerTransportCommand(play: Bool) {
+        viewerTransportCommand = (viewerTransportCommand.count &+ 1, play)
+        #if os(tvOS)
+        if isAwaitingFirstFrame {
+            TVFrameHitchMonitor.mark(play ? "startup play" : "startup pause")
+        }
+        #endif
+    }
+
+    /// Use the last command that arrived while opening or replacing a stream.
+    func playIntent(since commandCount: UInt64, fallback: Bool) -> Bool {
+        viewerTransportCommand.count == commandCount ? fallback : viewerTransportCommand.play
+    }
+
     /// While a fresh load prepares and no transport is listening yet, keeps
     /// a Play or Pause (on-screen, timeline Select and its exit, Now Playing,
     /// SiloControl) for the replacement, and shows it, since no engine event
     /// will. False once the load has handed the engine a transport,
     /// which then takes the command itself.
-    private func noteViewerTransportCommand(play: Bool) {
-        viewerTransportCommand = (viewerTransportCommand.count &+ 1, play)
-    }
-
     private func holdPlayIntentForFreshLoad(_ play: Bool) -> Bool {
         guard freshLoadTask != nil, activeAetherLoadEpoch == nil else { return false }
         freshLoadPlayIntent = play
@@ -13449,6 +13613,8 @@ extension PlayerViewModel {
         // The Mac player draws the intro pill, but neither segment skip nor
         // Next Up.
         let competingPill = showIntroSkip
+        #elseif os(iOS)
+        let competingPill = touchesLocked || showIntroSkip || showSegmentSkip || showNextUpScreen
         #else
         let competingPill = showIntroSkip || showSegmentSkip || showNextUpScreen
         #endif

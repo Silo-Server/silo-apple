@@ -317,9 +317,9 @@ struct AudioFullPlayerView: View {
             content(player: player)
         }
         #if os(tvOS)
-        .onExitCommand {
-            minimize()
-        }
+        // tvOS has no mini player, so a book left playing behind the app
+        // would have nothing on screen to show or stop it. Back ends it.
+        .onExitCommand(perform: stopAndDismiss)
         #endif
         .sheet(isPresented: $showChapters) {
             AudioChaptersSheet(player: player)
@@ -348,6 +348,15 @@ struct AudioFullPlayerView: View {
         if !runtime.isEmpty { return runtime }
         return PlayerTimeFormatter.formatHMS(seconds, locale: locale)
     }
+
+    #if os(tvOS)
+    /// Leaves at once and saves the position behind the dismissal. Closing
+    /// through the store also cancels a start that is still loading.
+    private func stopAndDismiss() {
+        minimize()
+        Task { await audioStore.close() }
+    }
+    #endif
 
     private func stop(player: AudioPlayerViewModel) {
         Task {

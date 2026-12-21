@@ -9,6 +9,26 @@ import XCTest
 final class PlaybackReconnectTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_000_000)
 
+    #if os(tvOS)
+    func testSourceReconnectRequiresContinuousWaitingWithoutPlayheadProgress() {
+        let start = ContinuousClock.now
+        var timer = PlaybackSourceStallTimer()
+        func expired(_ seconds: Int, movedAt: Int, playing: Bool = true) -> Bool {
+            timer.expired(
+                waitingToPlay: playing,
+                lastMovement: start.advanced(by: .seconds(movedAt)),
+                now: start.advanced(by: .seconds(seconds))
+            )
+        }
+        XCTAssertFalse(expired(0, movedAt: 0))
+        XCTAssertFalse(expired(30, movedAt: 29))
+        XCTAssertFalse(expired(40, movedAt: 29, playing: false))
+        XCTAssertFalse(expired(90, movedAt: 29))
+        XCTAssertFalse(expired(104, movedAt: 29))
+        XCTAssertTrue(expired(105, movedAt: 29))
+    }
+    #endif
+
     // MARK: - Operation
 
     func testLostConnectionReplansWithTrackChangeNotFailureRecovery() {

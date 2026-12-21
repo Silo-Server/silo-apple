@@ -119,12 +119,16 @@ private struct TVCardCaptionFocusModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content
-            .shadow(color: .white.opacity(isFocused ? 0.22 : 0), radius: 8)
-            .shadow(color: .white.opacity(isFocused ? 0.12 : 0), radius: 3)
-            .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
-            .offset(y: isFocused && !reduceMotion ? drop : 0)
-            .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
+        if AppleDecodeCapabilities.isAppleTVHD {
+            content
+        } else {
+            content
+                .shadow(color: .white.opacity(isFocused ? 0.22 : 0), radius: 8)
+                .shadow(color: .white.opacity(isFocused ? 0.12 : 0), radius: 3)
+                .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
+                .offset(y: isFocused && !reduceMotion ? drop : 0)
+                .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
+        }
     }
 }
 
@@ -138,13 +142,19 @@ private struct TVCardLiftModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content
-            .scaleEffect(scale)
-            .shadow(
-                color: .black.opacity(isFocused ? 0.45 : 0),
-                radius: isFocused ? 18 : 0,
-                y: isFocused ? 8 : 0
-            )
+        if AppleDecodeCapabilities.isAppleTVHD {
+            // Keep the focused border and bright title, without animating
+            // two large textures and their shadows on every remote press.
+            content.scaleEffect(isPressed && !reduceMotion ? 0.97 : 1)
+        } else {
+            content
+                .scaleEffect(scale)
+                .shadow(
+                    color: .black.opacity(isFocused ? 0.45 : 0),
+                    radius: isFocused ? 18 : 0,
+                    y: isFocused ? 8 : 0
+                )
+        }
     }
 
     private var scale: CGFloat {

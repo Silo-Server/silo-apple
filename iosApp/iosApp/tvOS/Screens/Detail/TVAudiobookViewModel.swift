@@ -221,8 +221,9 @@ struct TVAudiobookViewModel {
         case .playAgain:
             store.play(contentId: detail.contentId, restart: true, libraryId: libraryId)
         case .resume, .play:
-            // Resolve Resume against fresh progress. An explicit position
-            // is a chapter selection, including chapter one at zero.
+            // The player reads the saved position after any close still
+            // saving one, which this page's copy may predate. An explicit
+            // position is a chapter selection, including chapter one at zero.
             store.play(contentId: detail.contentId, restart: false, libraryId: libraryId)
         }
     }

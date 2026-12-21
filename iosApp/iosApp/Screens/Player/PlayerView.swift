@@ -49,12 +49,24 @@ struct PlayerView: View {
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
     /// Set while an iPhone Duo is half-folded with its fold across the screen.
     @State private var tabletopLayout: PlayerTabletopLayout?
+    @State private var spinnerPlacement: MobileSpinnerPlacement = .picture
+    // Touch lock removes the controls, but preserves these display choices.
+    @State private var showsRemainingTime = true
+    @State private var showsStats = false
+    @State private var mobileBottomInset: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
     #endif
     #if os(tvOS)
     /// The buffering prompt's buttons mirror in RTL; remote presses don't.
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var detailPlayback: TVDetailPlayback?
+
+    init(detailPlayback: TVDetailPlayback) {
+        self.init(contentId: detailPlayback.contentId, libraryId: detailPlayback.libraryId)
+        self.detailPlayback = detailPlayback
+    }
+
     private let controlReceiver = TVControlReceiver.shared
     @State private var remoteIdentityNotice: RemotePlaybackIdentityManager.ActiveIdentity?
     @State private var isTimelinePreviewVisible = false
@@ -232,16 +244,13 @@ struct PlayerView: View {
                             .ignoresSafeArea()
                         }
 
-                        // A buffering pill can show while a load is starting and
-                        // nothing above is mounted. Give it a sink of its own
-                        // that answers Select, moves between the prompt's
-                        // buttons on Left and Right, and leaves every other
-                        // press inert, as during any start; Menu reaches
-                        // `onExitCommand` through it.
-                        if capturesSelectForBufferingPillWhileLoading {
+                        // Keep a focus target under the player's Play/Pause
+                        // and Menu handlers until the controls can take over.
+                        // Only a visible buffering prompt takes arrows or Select.
+                        if viewModel.isStartingPlayback && !viewModel.isHUDPresented {
                             TVPressCaptureView(
                                 onArrowTap: { _ = moveBufferingSelectTarget($0) },
-                                onSelect: { selectBufferingTarget() }
+                                onSelect: { if showsBufferingPill { selectBufferingTarget() } }
                             )
                             .ignoresSafeArea()
                         }
@@ -287,6 +296,14 @@ struct PlayerView: View {
                         // controls. tvOS gets this via Menu in `onExitCommand`.
                         if viewModel.isStartingPlayback {
                             loadingCloseButton
+                        } else if viewModel.touchesLocked {
+                            // Remove the gesture recognizers as well as the buttons.
+                            // A glass overlay alone can still let a double tap seek.
+                            MobilePlayerTouchLock {
+                                viewModel.touchesLocked = false
+                                viewModel.revealControls()
+                            }
+                            .zIndex(2)
                         } else {
                             // Invisible gestures (tap-to-toggle, double-tap skip,
                             // hold-2×, edge swipes, pinch) live in a dedicated
@@ -302,12 +319,22 @@ struct PlayerView: View {
                             MobilePlayerControls(
                                 viewModel: viewModel,
                                 showsLoadingSpinner: showsLoadingSpinner,
-                                onDismiss: { dismissPlayer() }
+                                showsRemainingTime: $showsRemainingTime,
+                                showsStats: $showsStats,
+                                onDismiss: { dismissPlayer() },
+                                onLockTouches: {
+                                    viewModel.touchesLocked = true
+                                    viewModel.dismissControls()
+                                }
                             )
                         }
                         #endif
 
                         subtitleSyncIndicator
+                            #if os(iOS)
+                            .allowsHitTesting(!viewModel.touchesLocked)
+                            .accessibilityHidden(viewModel.touchesLocked)
+                            #endif
                     }
 
                     // Outside the playback-only branch, so an end that stopped
@@ -356,6 +383,8 @@ struct PlayerView: View {
                         .animation(.easeOut(duration: 0.2), value: viewModel.showBufferingPill)
                         .animation(.easeOut(duration: 0.2), value: viewModel.shouldShowMobilePlayerChrome)
                     }
+                    .allowsHitTesting(!viewModel.touchesLocked)
+                    .accessibilityHidden(viewModel.touchesLocked)
                     #endif
                     #if os(iOS)
                     // Above the notice, which starts at the same corner.
@@ -380,6 +409,13 @@ struct PlayerView: View {
         }
         .playerLoadingSpinnerVisibility(isActive: isLoadingSpinnerActive, isVisible: $showsLoadingSpinner)
         #if os(iOS)
+        .onPreferenceChange(MobileSpinnerPlacement.self) { spinnerPlacement = $0 }
+        .onPreferenceChange(MobilePlayerBottomInsetKey.self) { mobileBottomInset = $0 }
+        .onChange(of: viewModel.showNextUpScreen || viewModel.hasReachedEndOfFile
+            || viewModel.error != nil || viewModel.isStartingPlayback || partyCountdown != nil
+        ) { _, interrupted in
+            if interrupted { viewModel.touchesLocked = false }
+        }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
             orientationCoordinator.refreshInterfaceOrientation()
         }
@@ -407,7 +443,7 @@ struct PlayerView: View {
             PlayerTrackpadScrubRecognizer(
                 viewModel: viewModel,
                 isEnabled: !viewModel.isStartingPlayback && viewModel.error == nil
-                    && !viewModel.showNextUpScreen
+                    && !viewModel.showNextUpScreen && !viewModel.touchesLocked
             )
         )
         #endif
@@ -570,19 +606,7 @@ struct PlayerView: View {
             activeViewModel.playerPresentationDidAppear()
             bindPictureInPicture(to: activeViewModel)
             #endif
-            activeViewModel.loadAndPlay(
-                contentId: contentId,
-                preferredFileId: preferredFileId,
-                pinsVersion: pinsVersion,
-                preferredAudioTrackIndex: preferredAudioTrackIndex,
-                preferredSubtitleTrackIndex: preferredSubtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePositionOverride: resumePositionOverride,
-                prefersLastUsedVersion: prefersLastUsedVersion,
-                offlineDownloadId: offlineDownloadId,
-                artworkURLHint: NowPlayingController.preferredArtworkURL(poster: posterURLHint, backdrop: backdropURLHint),
-                shuffle: shuffle
-            )
+            startPlayback(on: activeViewModel)
             #if os(tvOS)
             TVControlReceiver.shared.registerPlayer(activeViewModel, contentId: contentId)
             withAnimation(.easeInOut(duration: 0.2)) {
@@ -642,6 +666,28 @@ struct PlayerView: View {
         .navigationBarHidden(true)
         #endif
         .preferredColorScheme(.dark)
+    }
+
+    private func startPlayback(on activeViewModel: PlayerViewModel) {
+        #if os(tvOS)
+        if let detailPlayback {
+            activeViewModel.loadAndPlay(from: detailPlayback)
+            return
+        }
+        #endif
+        activeViewModel.loadAndPlay(
+            contentId: contentId,
+            preferredFileId: preferredFileId,
+            pinsVersion: pinsVersion,
+            preferredAudioTrackIndex: preferredAudioTrackIndex,
+            preferredSubtitleTrackIndex: preferredSubtitleTrackIndex,
+            startFromBeginning: startFromBeginning,
+            resumePositionOverride: resumePositionOverride,
+            prefersLastUsedVersion: prefersLastUsedVersion,
+            offlineDownloadId: offlineDownloadId,
+            artworkURLHint: NowPlayingController.preferredArtworkURL(poster: posterURLHint, backdrop: backdropURLHint),
+            shuffle: shuffle
+        )
     }
 
     private var partyCountdown: WatchPartyUpNext? {
@@ -741,7 +787,11 @@ struct PlayerView: View {
         AetherPlayerSurface(engine: viewModel.aetherEngine)
             .background(Color.black)
             .overlay {
+                #if os(iOS)
+                PlayerSubtitleLayer(viewModel: viewModel, bottomObstruction: mobileBottomInset)
+                #else
                 PlayerSubtitleLayer(viewModel: viewModel)
+                #endif
             }
     }
 
@@ -817,23 +867,20 @@ struct PlayerView: View {
         return viewModel.isWaitingToPlay && !viewModel.showNextUpScreen
     }
 
-    #if os(iOS)
-    /// While the iPhone and iPad controls show, the spinner takes the
-    /// play/pause button's place instead.
-    private var loadingSpinnerSitsInControls: Bool {
-        !viewModel.isStartingPlayback && viewModel.showControls
-    }
-    #endif
-
     /// Centered on the picture: above the fold in the tabletop posture, and
     /// on tvOS below the player menu's panel while it is open.
     private var loadingSpinner: some View {
         ZStack {
             #if os(iOS)
-            if showsLoadingSpinner && !loadingSpinnerSitsInControls {
+            if showsLoadingSpinner && spinnerPlacement != .playButton {
                 GeometryReader { proxy in
+                    let height = pictureHeight(in: proxy)
+                    let aboveSheet = spinnerPlacement == .aboveSheet && tabletopLayout == nil
+                    let drawer = MobilePlayerInspectorLayout.drawerWidth + MobilePlayerInspectorLayout.drawerInset
                     PlayerLoadingSpinner()
-                        .frame(width: proxy.size.width, height: pictureHeight(in: proxy))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: aboveSheet ? height / 2 : height)
+                        .padding(.trailing, spinnerPlacement == .besideDrawer ? drawer : 0)
                 }
                 .ignoresSafeArea()
                 .transition(.opacity)
@@ -851,7 +898,7 @@ struct PlayerView: View {
         }
         #if os(iOS)
         // Moves with the controls' own fade.
-        .animation(.easeOut(duration: 0.18), value: loadingSpinnerSitsInControls)
+        .animation(.easeOut(duration: 0.18), value: spinnerPlacement)
         #else
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: viewModel.isHUDPresented)
         #endif
@@ -875,18 +922,12 @@ struct PlayerView: View {
     }
 
     #if os(tvOS)
-    /// A starting load mounts neither the press capture nor the controls, so
-    /// a buffering pill gets a Select-only sink of its own then.
-    private var capturesSelectForBufferingPillWhileLoading: Bool {
-        viewModel.isStartingPlayback && showsBufferingPill && !viewModel.isHUDPresented
-    }
-
     /// Root Select acts on the pill: a press capture is mounted and no seek
     /// session claims Select first.
     private var bufferingPillIsSelectTarget: Bool {
-        if capturesSelectForBufferingPillWhileLoading { return true }
-        return !viewModel.isStartingPlayback && !viewModel.isHUDPresented && !viewModel.showControls &&
-            !viewModel.isHoldSeeking
+        guard !viewModel.isHUDPresented else { return false }
+        if viewModel.isStartingPlayback { return showsBufferingPill }
+        return !viewModel.showControls && !viewModel.isHoldSeeking
     }
 
     /// One focus owner at a time (docs/tvos-focus.md), as for the intro pill.
@@ -1103,6 +1144,7 @@ private final class PlayerViewModelBox: ObservableObject {
 /// this layer rather than the player shell.
 private struct PlayerSubtitleLayer: View {
     let viewModel: PlayerViewModel
+    var bottomObstruction: CGFloat = 0
 
     var body: some View {
         AetherSubtitleOverlay(
@@ -1120,7 +1162,8 @@ private struct PlayerSubtitleLayer: View {
                 : [],
             appearance: viewModel.settings.effectiveSubtitleAppearance,
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
-            brightnessPercent: viewModel.activeSubtitleBrightness
+            brightnessPercent: viewModel.activeSubtitleBrightness,
+            bottomObstruction: bottomObstruction
         )
     }
 }

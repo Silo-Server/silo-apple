@@ -191,6 +191,10 @@ mockups is presentation-only — do not implement.
 | Sections flyout | 160 ms scale 0.97→1.0 + fade from the focused row; follows focus with the same 150 ms rest debounce |
 | Focus scale | cards 1.05, pills/tabs none (they invert instead), spring response 0.35 damping 0.85 |
 
+On Apple TV HD, cards show focus with an outline and a brighter caption.
+The title follows focus immediately. After 320 ms at rest, the marquee
+swaps the backdrop without a crossfade and uses a single sampled tint.
+
 ---
 
 ## 5. Components
@@ -430,7 +434,7 @@ display-only and never participates in focus.
   (Android default).
 - **Long-press on any card** keeps the existing context menu (watchlist,
   favorite, mark played).
-- The marquee debounce (150 ms rest, §4.2) keeps rapid horizontal scrubbing
+- The marquee debounce (§4.2) keeps rapid horizontal scrubbing
   through a row from thrashing backdrops; the card focus ring still moves at
   the standard 120 ms.
 

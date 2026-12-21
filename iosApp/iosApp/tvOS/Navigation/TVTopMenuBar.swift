@@ -52,17 +52,6 @@ struct TVTopMenuAnchorKey: PreferenceKey {
     }
 }
 
-/// True while the page shows a panel that owns focus, such as the library
-/// Sort panel. The shell disables the bar meanwhile, so a move past the
-/// panel's edge can't land on a tab behind it.
-struct TVPagePanelOpenKey: PreferenceKey {
-    static let defaultValue = false
-
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
-    }
-}
-
 /// True while the page's card focus is on a row below its first. Up from such
 /// a row should land on the row above; when it reaches the bar instead (a
 /// quick run of presses outran the rows loading above), the shell hands focus

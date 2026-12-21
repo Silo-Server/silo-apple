@@ -398,6 +398,48 @@ final class SubtitleAutoResolverTests: XCTestCase {
         XCTAssertEqual(englishPick([external, pgs], sourceContainer: "mp4"), .select(external))
     }
 
+    /// A commentary subtitle transcribes the commentary, not the film, so the
+    /// SDH track wins over it; it still wins as the only track in the language.
+    func testCommentaryTrackLosesToSDHInTheSameLanguage() {
+        let sdh = track(id: 4, lang: "eng", hearingImpaired: true, title: "SDH", codec: "hdmv_pgs_subtitle")
+        let commentary = track(id: 20, lang: "eng", title: "Commentary with the director", codec: "hdmv_pgs_subtitle")
+        let french = track(id: 24, lang: "fra", title: "Commentary", codec: "hdmv_pgs_subtitle")
+        XCTAssertEqual(englishPick([sdh, commentary, french]), .select(sdh))
+        XCTAssertEqual(englishPick([commentary, french]), .select(commentary))
+    }
+
+    /// The viewer picked the plain English track earlier; this episode has
+    /// only SDH and a commentary. The commentary shares more traits with the
+    /// plain pick, but transcribes something else.
+    func testSeriesWatchedWithTheFilmsSubtitlesNeverMovesToACommentary() {
+        let sdh = track(id: 4, lang: "eng", hearingImpaired: true, title: "SDH", codec: "hdmv_pgs_subtitle")
+        let commentary = track(id: 20, lang: "eng", title: "Commentary with the director", codec: "hdmv_pgs_subtitle")
+        func pick(_ label: String) -> SubtitleAutoSelection {
+            SubtitleAutoResolver.resolve(inputs(
+                preferredLanguage: "en", mode: .always, showForced: false,
+                tracks: [sdh, commentary], audioLanguage: "ja",
+                signature: SubtitleTrackSignature(
+                    source: "embedded", language: "eng", codec: "hdmv_pgs_subtitle", label: label
+                )
+            ))
+        }
+        XCTAssertEqual(pick("English"), .select(sdh))
+        XCTAssertEqual(pick("Director commentary"), .select(commentary))
+    }
+
+    /// A sidecar's title is often its file name, and the French "comment"
+    /// ("how") starts many titles. Only the real commentary loses.
+    func testFrenchWordCommentIsNotACommentary() {
+        let sidecar = track(id: 0, lang: "fra", title: "Comment tuer son boss.fr", codec: "srt", external: true)
+        let forced = track(id: 3, lang: "fra", forced: true, title: "Forced")
+        let commentary = track(id: 4, lang: "fra", title: "Commentaire du réalisateur")
+        let result = SubtitleAutoResolver.resolve(inputs(
+            preferredLanguage: "fr", mode: .always, showForced: false,
+            tracks: [sidecar, forced, commentary], audioLanguage: "ja"
+        ))
+        XCTAssertEqual(result, .select(sidecar))
+    }
+
     func testBurnInTrackStillWinsWhenItIsTheOnlyMatch() {
         let externalPGS = track(id: 0, lang: "eng", codec: "pgs", external: true)
         let french = track(id: 3, lang: "fra")
