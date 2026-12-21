@@ -4,6 +4,18 @@ import XCTest
 @testable import Silo
 
 final class AetherPlaybackStatsProjectionTests: XCTestCase {
+    #if os(tvOS)
+    @MainActor
+    func testNormalPlaybackDoesNotProjectStatsForTheHitchMonitor() throws {
+        try XCTSkipIf(CommandLine.arguments.contains("-perfHitchLog"))
+        func project() -> PlaybackStats {
+            XCTFail("A normal launch must leave playback statistics demand driven")
+            return .empty
+        }
+        TVFrameHitchMonitor.videoSample(project(), position: 0)
+    }
+    #endif
+
     func testProjectsPublicAetherStateAndRedactsSignedSourceURL() throws {
         let audio = TrackInfo(
             id: 2,

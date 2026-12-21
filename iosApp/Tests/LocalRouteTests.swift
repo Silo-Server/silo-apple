@@ -310,6 +310,22 @@ final class LocalRouteTests: XCTestCase {
     }
 
     #if canImport(AetherEngine)
+    #if os(tvOS)
+    @MainActor
+    func testSavedAddressRetryKeepsCommandsFromBothProbes() throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        let opening = player.viewerTransportCommandCount
+        XCTAssertTrue(player.playIntent(since: opening, fallback: true))
+        XCTAssertFalse(player.playIntent(since: opening, fallback: false))
+
+        try player.applySiloControlCommand(SiloControlCommand(name: .pause))
+        XCTAssertFalse(player.playIntent(since: opening, fallback: true), "Pause during the local probe")
+        try player.applySiloControlCommand(SiloControlCommand(name: .play))
+        XCTAssertTrue(player.playIntent(since: opening, fallback: false), "Play during the retry")
+    }
+    #endif
+
     func testRoutedMediaIsScopedToTheRouteButOwnedByTheSavedAddress() throws {
         let media = try XCTUnwrap(URL(string: localOrigin + "/api/v2/stream/session-one"))
         XCTAssertNoThrow(try PlaybackMediaAuthorization.make(

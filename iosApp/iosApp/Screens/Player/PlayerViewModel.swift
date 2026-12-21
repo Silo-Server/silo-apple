@@ -3826,8 +3826,7 @@ class PlayerViewModel {
                    PlaybackReconnectPolicy.isUnanswered(error),
                    self.beginReconnect(
                        position: position,
-                       resume: self.viewerTransportCommand.count == viewerCommandCountAtRequest
-                           ? playIntentAtRequest : self.viewerTransportCommand.play
+                       resume: self.playIntent(since: viewerCommandCountAtRequest, fallback: playIntentAtRequest)
                    ) {
                     return
                 }
@@ -5018,6 +5017,9 @@ class PlayerViewModel {
         // until the plan is adopted (`armStartDeadline`). A download has no
         // server to replan against. Each address gets its own budget.
         let boundsOpening = Self.boundsOpening(prepared)
+        // A timed out local probe can fall back before it ever creates a
+        // transport. Count commands from the same point for both addresses.
+        let commandCountAtOpen = viewerTransportCommandCount
         let localBudget = boundsOpening ? beginOpeningBudget() : nil
         do {
             defer { if let localBudget { endOpeningBudget(localBudget) } }
@@ -5025,7 +5027,8 @@ class PlayerViewModel {
                 prepared: prepared, streamRequest: streamRequest,
                 expectedStreamLoadGeneration: expectedStreamLoadGeneration,
                 resumeSourcePosition: resumeSourcePosition, reselectsPlanSubtitle: reselectsPlanSubtitle,
-                shouldPlayWhenReady: shouldPlayWhenReady, takesLocalRoute: true, openingBudget: localBudget)
+                shouldPlayWhenReady: shouldPlayWhenReady, commandCountAtOpen: commandCountAtOpen,
+                takesLocalRoute: true, openingBudget: localBudget)
         } catch {
             // The saved address gets a budget of its own before the plan
             // counts as failed.
@@ -5042,8 +5045,8 @@ class PlayerViewModel {
                 prepared: prepared, streamRequest: streamRequest,
                 expectedStreamLoadGeneration: expectedStreamLoadGeneration,
                 resumeSourcePosition: resumeSourcePosition, reselectsPlanSubtitle: reselectsPlanSubtitle,
-                shouldPlayWhenReady: abandonedLoadPlayIntent ?? shouldPlayWhenReady, takesLocalRoute: false,
-                openingBudget: savedAddressBudget)
+                shouldPlayWhenReady: abandonedLoadPlayIntent ?? shouldPlayWhenReady, commandCountAtOpen: commandCountAtOpen,
+                takesLocalRoute: false, openingBudget: savedAddressBudget)
         }
     }
 
@@ -5145,13 +5148,11 @@ class PlayerViewModel {
         resumeSourcePosition: Double?,
         reselectsPlanSubtitle: Bool,
         shouldPlayWhenReady: Bool,
+        commandCountAtOpen: UInt64,
         takesLocalRoute: Bool,
         openingBudget: PlaybackOpeningBudget?
     ) async throws {
         try requireCurrentStreamLoad(expectedStreamLoadGeneration)
-        #if os(tvOS)
-        let commandCountBeforeProbe = viewerTransportCommandCount
-        #endif
         streamLocalRoute = nil
         abandonedLoadPlayIntent = nil
         let preferredSubtitles = subtitleOrderingLanguage.map { [$0] } ?? []
@@ -5399,8 +5400,8 @@ class PlayerViewModel {
         // Probing the original file can suspend before the new transport
         // exists. A Play or Pause during that wait supersedes the initial
         // intent. A Watch Party still waits for the room to release it.
-        let playOnLoad = !isWatchPartyPlayback && viewerTransportCommandCount != commandCountBeforeProbe
-            ? viewerTransportCommand.play : shouldPlayWhenReady
+        let playOnLoad = isWatchPartyPlayback ? shouldPlayWhenReady
+            : playIntent(since: commandCountAtOpen, fallback: shouldPlayWhenReady)
         #else
         let playOnLoad = shouldPlayWhenReady
         #endif
@@ -8095,6 +8096,11 @@ class PlayerViewModel {
             TVFrameHitchMonitor.mark(play ? "startup play" : "startup pause")
         }
         #endif
+    }
+
+    /// Use the last command that arrived while opening or replacing a stream.
+    func playIntent(since commandCount: UInt64, fallback: Bool) -> Bool {
+        viewerTransportCommand.count == commandCount ? fallback : viewerTransportCommand.play
     }
 
     /// While a fresh load prepares and no transport is listening yet, keeps
