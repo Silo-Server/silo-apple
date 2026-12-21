@@ -361,6 +361,39 @@ final class SiloControlClient {
         return true
     }
 
+    /// The connected TV's ID if it plays `session`, for a move that starts
+    /// there. Moving its playback is engaging with the TV, so a silent session
+    /// does not let go of it once it falls idle.
+    func engage(playing session: String) -> String? {
+        guard hasActiveSession, state?.sessionId == session else { return nil }
+        sessionIsAutoResumed = false
+        return activeTarget?.id
+    }
+
+    /// Takes the remote along once playback this phone moved off the TV it
+    /// controls runs on `device`. Only the TV's own state can confirm the
+    /// match, so a wrong one goes back to where the remote was.
+    func follow(_ device: SiloRemoteDevice, from source: String) async {
+        guard device.isTV, let session = device.sessionId, activeTarget?.id == source else { return }
+        let found = await browser.target(within: .seconds(5)) {
+            SiloControlBrowser.match(device, in: $0.filter(\.targetsActiveServer), leaving: source)
+        }
+        // The viewer may have picked another TV or let go meanwhile.
+        guard let found, let previous = activeTarget, previous.id == source, !isReconnecting, !launchInFlight,
+              pendingLaunch == nil else { return }
+        if await connect(to: found, origin: .reconnect) {
+            let connection = connectionId
+            let deadline = ContinuousClock.now + .seconds(5)
+            while connectionId == connection, state?.sessionId != session, .now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard connectionId == connection, state?.sessionId != session else { return }
+        }
+        guard activeTarget?.id == found.id, !isReconnecting, pendingLaunch == nil else { return }
+        Self.logger.info("control: moved playback not found on the matched TV; going back")
+        await connect(to: previous, origin: .reconnect)
+    }
+
     /// Connects to the Roku a scanned pairing link names, first keeping its
     /// pairing key, or dropping the old one when the link says `plain`. The
     /// remote opens to show how it went.

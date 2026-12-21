@@ -79,13 +79,20 @@ final class SiloControlBrowser {
 
     /// The picker and resume probe share this browser until the app backgrounds.
     func playingTarget(id: String, transport: SiloControlTransport?, within timeout: Duration) async -> SiloControlTarget? {
+        await target(within: timeout) { found in
+            found.first {
+                $0.id == id && $0.isPlaying && $0.targetsActiveServer &&
+                $0.transport == (transport ?? .tls)
+            }
+        }
+    }
+
+    /// The first target `match` picks out of what is found within `timeout`.
+    func target(within timeout: Duration, match: ([SiloControlTarget]) -> SiloControlTarget?) async -> SiloControlTarget? {
         start()
         let deadline = ContinuousClock.now + timeout
         while !Task.isCancelled && selfHeal.isActive {
-            if let match = found.first(where: {
-                $0.id == id && $0.isPlaying && $0.targetsActiveServer &&
-                $0.transport == (transport ?? .tls)
-            }) { return match }
+            if let target = match(found) { return target }
             guard ContinuousClock.now < deadline else { break }
             await changes.nextChange(before: deadline)
         }
@@ -160,6 +167,18 @@ final class SiloControlBrowser {
         browsers = []
         foundByType = [:]
         found = []
+    }
+
+    /// The one TV that can be `device`, which just began to play. The server
+    /// and Bonjour share only a name and platform, and several Apple TVs may
+    /// all be named "Apple TV", so a second candidate means no answer.
+    nonisolated static func match(_ device: SiloRemoteDevice, in targets: [SiloControlTarget],
+                                  leaving source: String) -> SiloControlTarget? {
+        let candidates = targets.filter {
+            $0.id != source && $0.isPlaying && $0.name == device.name &&
+                $0.transport.isRoku == (device.platform == "roku")
+        }
+        return candidates.count == 1 ? candidates[0] : nil
     }
 
     /// Every type's TVs in one list by name, each device once.

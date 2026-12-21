@@ -1108,6 +1108,28 @@ final class SiloControlRokuTargetTests: XCTestCase {
         XCTAssertEqual(merged.last?.transport, .tls, "a device listed under both types keeps TLS")
     }
 
+    func testTheRemoteFollowsAMoveOnlyToTheOneTVThatCanBeItsDestination() {
+        func target(_ id: String, _ name: String = "Apple TV", playing: Bool = true,
+                    _ transport: SiloControlTransport = .tls) -> SiloControlTarget {
+            SiloControlTarget(id: id, name: name, endpoint: endpoint, serverId: "s", serverName: nil,
+                protocolVersion: 2, isPlaying: playing, transport: transport)
+        }
+        func moved(_ name: String = "Apple TV", platform: String = "tvos") -> SiloRemoteDevice {
+            SiloRemoteDevice(id: "opaque", name: name, platform: platform, sessionId: "new", contentId: "movie", fileId: "42",
+                             position: 0, paused: false, groupId: nil, leader: nil)
+        }
+        func match(_ device: SiloRemoteDevice, _ targets: SiloControlTarget...) -> String? {
+            SiloControlBrowser.match(device, in: targets, leaving: "source")?.id
+        }
+        // Three TVs share the name every Apple TV reports. Only one plays.
+        XCTAssertEqual(match(moved(), target("source"), target("b"), target("c", playing: false)), "b")
+        XCTAssertNil(match(moved(), target("source"), target("b"), target("c")), "either could be it")
+        XCTAssertNil(match(moved(), target("source"), target("c", playing: false)), "the destination is not listed yet")
+        XCTAssertNil(match(moved("Den"), target("b")))
+        XCTAssertNil(match(moved("Den", platform: "roku"), target("b", "Den")))
+        XCTAssertEqual(match(moved("Den", platform: "roku"), target("b", "Den"), target("r", "Den", .plain)), "r")
+    }
+
     func testReadsAPlainPairingLink() throws {
         let link = try XCTUnwrap(SiloControlPairingLink(url: URL(string:
             "silo://cast?v=2&host=192.168.1.20&port=52817&id=roku-1&name=Den%20Roku&server=c2VydmVy&security=plain&future=1")!))
