@@ -7239,10 +7239,9 @@ class PlayerViewModel {
                 } onCancel: {
                     watchRead.task.cancel()
                 }
-                let fenceMatches = await watchRead.isCurrent(contentId: request.contentId, libraryId: request.libraryId)
                 if let candidate,
-                   fenceMatches,
-                   candidate.contentId == request.contentId {
+                   candidate.contentId == request.contentId,
+                   watchRead.isCurrent(contentId: request.contentId, libraryId: request.libraryId) {
                     prefetchedDetail = candidate
                 } else {
                     prefetchedDetail = nil
