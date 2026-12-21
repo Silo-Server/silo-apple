@@ -1,5 +1,9 @@
 import Foundation
 import Nuke
+import Synchronization
+#if os(iOS) || os(tvOS) || os(visionOS)
+import os
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -66,6 +70,7 @@ enum PosterImageCache {
         var request = ImageRequest(artwork: url, priority: priority)
         request.thumbnail = displayThumbnail(pixelSize)
         ArtworkVariants.shared.record(request.imageID, pixelSize: pixelSize)
+        LargeDecodes.shared.record(request, pixelSize: pixelSize)
         return request
     }
 
@@ -208,13 +213,65 @@ enum PosterImageCache {
         installMemoryPressureObserverIfNeeded()
     }
 
-    /// Drop decoded images while preserving the disk cache. Playback is the
-    /// only surface where poster reuse is invisible but memory headroom is
-    /// tight, especially on 3 GB Apple TV hardware.
+    /// Drop every decoded image while preserving the disk cache: the
+    /// response to a memory warning.
     static func trimDecodedMemory() {
         // Queued warm-ups would refill the cache straight away.
         prefetcher.stopPrefetching()
         ImagePipeline.shared.cache.removeAll(caches: .memory)
+    }
+
+    /// Shrink the decoded-image cache as playback starts, keeping the most
+    /// recently used artwork: the detail page and Home row the player covers,
+    /// which it returns to. Memory warnings still clear everything.
+    static func trimDecodedMemoryForPlayback() {
+        prefetcher.stopPrefetching()
+        guard let memoryCache = ImagePipeline.shared.configuration.imageCache as? ImageCache else { return }
+        let cache = ImagePipeline.shared.cache
+        // Backdrops first: one weighs as much as a dozen posters. The newest
+        // are on the pages under the player, which hold their bitmaps anyway,
+        // so they stay cached (and most recently used) on top of the floor.
+        let backdrops = LargeDecodes.shared.drain()
+        for request in backdrops.older {
+            cache.removeCachedImage(for: request, caches: .memory)
+        }
+        var keptCost = 0
+        for request in backdrops.newest {
+            guard let image = cache.cachedImage(for: request, caches: .memory)?.image.cgImage else { continue }
+            keptCost += image.bytesPerRow * image.height
+        }
+        let floor = playbackFloor(
+            costLimit: memoryCache.costLimit,
+            countLimit: memoryCache.countLimit,
+            availableMemory: availableMemory()
+        )
+        memoryCache.trim(toCost: floor.cost + keptCost)
+        memoryCache.trim(toCount: floor.count + backdrops.newest.count)
+    }
+
+    /// What the decoded-image cache keeps through playback: a third of its
+    /// budget, and never more than an eighth of the memory the app may still
+    /// allocate (`availableMemory`, 0 when unknown).
+    static func playbackFloor(
+        costLimit: Int,
+        countLimit: Int,
+        availableMemory: Int
+    ) -> (cost: Int, count: Int) {
+        var cost = costLimit / 3
+        if availableMemory > 0 {
+            cost = min(cost, availableMemory / 8)
+        }
+        return (cost, countLimit / 3)
+    }
+
+    /// Bytes the app can allocate before its memory limit, which follows the
+    /// device and the system's state rather than physical RAM.
+    private static func availableMemory() -> Int {
+        #if os(iOS) || os(tvOS) || os(visionOS)
+        Int(os_proc_available_memory())
+        #else
+        0
+        #endif
     }
 
     /// Builds before the continuum → silo rename kept the disk cache under
@@ -395,7 +452,12 @@ enum PosterImageCache {
         let pointSize = TVBackdropArtworkLayout.artworkSize(
             forViewportWidth: TVBackdropArtworkLayout.viewportWidth
         )
-        return displayRequest(url: url, pointSize: pointSize, scale: displayScale, priority: priority)
+        return displayRequest(
+            url: url,
+            pointSize: pointSize,
+            scale: TVBackdropArtworkLayout.decodeScale(forDisplayScale: displayScale),
+            priority: priority
+        )
     }
 
     /// Fetch and decode one hero backdrop and sample its tint, concurrently.
@@ -413,6 +475,51 @@ enum PosterImageCache {
         _ = await (image, tint)
     }
     #endif
+}
+
+/// The most recent backdrop-sized decode requests, so playback can drop them
+/// from memory before trimming the rest to a floor. Bounded; a request that
+/// was never decoded or already evicted costs nothing to remove.
+final class LargeDecodes: Sendable {
+    static let shared = LargeDecodes()
+
+    /// About 1000 × 1000 px: every hero backdrop, at 1× (1290 × 794) and
+    /// 2× (2048 × 1260), and no poster card.
+    static let minimumPixelArea: CGFloat = 1_000_000
+    static let limit = 32
+    /// How many of the newest stay cached through playback: the hero of the
+    /// page the player opened from, and the Home hero beneath it.
+    static let keptCount = 2
+
+    private struct Key: Equatable {
+        let imageID: String?
+        let pixelSize: CGSize
+    }
+
+    private let entries = Mutex<[(key: Key, request: ImageRequest)]>([])
+
+    func record(_ request: ImageRequest, pixelSize: CGSize) {
+        guard pixelSize.width * pixelSize.height >= Self.minimumPixelArea else { return }
+        let key = Key(imageID: request.imageID, pixelSize: pixelSize)
+        entries.withLock { entries in
+            // A view body asks again on every render; the newest needs no move.
+            if entries.last?.key == key { return }
+            entries.removeAll { $0.key == key }
+            entries.append((key, request))
+            if entries.count > Self.limit { entries.removeFirst() }
+        }
+    }
+
+    /// The recorded requests split into the `keptCount` newest and the rest,
+    /// oldest first; forgets them all.
+    func drain() -> (older: [ImageRequest], newest: [ImageRequest]) {
+        let requests = entries.withLock { entries in
+            defer { entries.removeAll() }
+            return entries.map(\.request)
+        }
+        let split = max(requests.count - Self.keptCount, 0)
+        return (Array(requests[..<split]), Array(requests[split...]))
+    }
 }
 
 /// Which decode sizes have been requested for each artwork, so a view can

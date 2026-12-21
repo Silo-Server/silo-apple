@@ -19,6 +19,19 @@ enum TVBackdropArtworkLayout {
             height: viewportHeight * heightFraction
         )
     }
+
+    /// The largest display scale the artwork is decoded at. At 2× a 16:9
+    /// hero decoded to about 2820 × 1590 px (18 MB); at 1.6× it lands on the
+    /// 2048 px ladder step and decodes to 2240 × 1260 px (11 MB). The fade
+    /// mask leaves only the top-right corner at full strength, so the
+    /// difference is not visible from the couch, and a few hero backdrops no
+    /// longer push every poster out of the memory cache on 3 GB Apple TVs.
+    /// Apple TV HD (1×) is unaffected.
+    static let maxDecodeScale: CGFloat = 1.6
+
+    static func decodeScale(forDisplayScale displayScale: CGFloat) -> CGFloat {
+        min(displayScale, maxDecodeScale)
+    }
 }
 
 /// Shared corner falloff for the root marquee and movie/series details.
@@ -236,7 +249,8 @@ struct TVRootHeroBackdrop: View {
                         url: artworkURL,
                         thumbhash: artworkThumbhash,
                         targetSize: artworkSize,
-                        contentMode: .fill
+                        contentMode: .fill,
+                        maxDecodeScale: TVBackdropArtworkLayout.maxDecodeScale
                     )
                     .id(artworkURL)
                     .transition(artworkTransition)
