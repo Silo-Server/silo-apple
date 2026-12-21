@@ -60,12 +60,13 @@ enum SetupCodeError: Error, Equatable {
     case unavailable
 }
 
-/// A session opened with a setup code can't approve another device's
-/// sign-in or hand playback to a TV. The server answers 403
-/// `setup_code_session_not_allowed`; servers before that answer
-/// `permission_denied`, kept as the fallback. The sign-in answer doesn't
-/// say how a session was opened, so the refusal is the signal (C1,
-/// "Parity note for clients").
+/// A session opened with a setup code may approve a TV sign-in and a
+/// playback handoff for its own account (decided 21 Dec; silo-server#6525),
+/// so the first TV can be set up from that phone. A server from before that
+/// refuses both with 403 `setup_code_session_not_allowed` (or, older still,
+/// `permission_denied`). Only that answer brings the "approve from another
+/// device" explanation, so on current servers it never shows. The sign-in
+/// answer doesn't say how a session was opened, so the refusal is the signal.
 enum SetupCodeSession {
     static func refusedApproval(_ error: Error) -> Bool {
         guard case APIv2Error.problem(let problem) = error, problem.status == 403 else { return false }
