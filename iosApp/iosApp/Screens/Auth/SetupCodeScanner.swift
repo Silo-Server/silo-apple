@@ -10,6 +10,9 @@ enum SetupInput: Equatable {
     case typed(String)
     /// A scanned code that isn't a Silo setup code.
     case notSilo
+    /// A pasted setup link whose server isn't a valid address: refused, as a
+    /// scan that isn't a Silo code is.
+    case refusedLink
 
     /// A camera scan: a scan code, or a QR code holding just a server's
     /// origin (`https://media.example.com`). Anything else, including a link
@@ -24,8 +27,10 @@ enum SetupInput: Equatable {
         return .notSilo
     }
 
-    /// A paste: a scan code, or a whole `http(s)://` server address, is
-    /// that exact address. Any other text goes into the address field as if
+    /// A paste: a scan code, a setup link (`https://…/setup?server=…#code=…`),
+    /// or a whole `http(s)://` server address, is that exact address. A setup
+    /// link is used as a scanned code is: its server, and its code for
+    /// "Continue as …". Any other text goes into the address field as if
     /// typed, so the usual checks and errors apply.
     static func pasted(_ text: String) -> SetupInput {
         // A paste is one address; only its first line counts, without the
@@ -36,10 +41,23 @@ enum SetupInput: Equatable {
         if case .success(let code) = ScanCode.parse(firstLine) {
             return .server(address: code.serverAddress, appCode: code.appCode)
         }
+        if let url = URL(string: firstLine), isSetupLink(url) {
+            guard let link = SetupLink(url) else { return .refusedLink }
+            return .server(address: link.server, appCode: link.code)
+        }
         if let address = serverAddress(firstLine) {
             return .server(address: address, appCode: nil)
         }
         return firstLine.isEmpty ? .notSilo : .typed(firstLine)
+    }
+
+    /// Whether a URL is shaped like a setup link (a `/setup` page naming a
+    /// `server`), so a bad one is refused rather than read as an address.
+    private static func isSetupLink(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              components.path == "/setup" || components.path == "/setup/" else { return false }
+        return components.queryItems?.contains { $0.name == "server" } == true
     }
 
     /// An `http(s)` URL with a host, an optional port and an optional path

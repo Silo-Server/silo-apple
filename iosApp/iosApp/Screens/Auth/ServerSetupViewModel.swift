@@ -44,6 +44,11 @@ class ServerSetupViewModel {
     var isLoading: Bool = false
     /// A failure for the typed address; the address field shows it.
     private(set) var error: FormError?
+
+    /// Refuses something pasted before any connection, with this message.
+    func refuse(_ message: String) {
+        error = FormError(message)
+    }
     /// A failure connecting to a found server; shown beside the found list,
     /// not on the address field the person never used.
     private(set) var discoveryError: FormError?

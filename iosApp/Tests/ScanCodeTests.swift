@@ -79,6 +79,26 @@ final class ScanCodeTests: XCTestCase {
         XCTAssertEqual(SetupInput.pasted("https://media.example.com/?q=1"), .typed("https://media.example.com/?q=1"))
     }
 
+    /// A pasted setup link is used as a scanned code is: its server, and its
+    /// code for "Continue as …" (setup-signin-spec.md, Scan or paste).
+    func testPastedSetupLink() {
+        let code = "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o"
+        XCTAssertEqual(SetupInput.pasted("https://example.com/setup?server=https%3A%2F%2Fmedia.example.com%3A9106#code=\(code)"),
+                       .server(address: "https://media.example.com:9106", appCode: code))
+        // Without a code: connect, then normal sign-in.
+        XCTAssertEqual(SetupInput.pasted("  https://links.example.org/setup/?server=https://media.example.com\n"),
+                       .server(address: "https://media.example.com", appCode: nil))
+        // A setup link whose server isn't a valid origin is refused, never
+        // read as an address (which would connect to the link's own host).
+        XCTAssertEqual(SetupInput.pasted("https://example.com/setup?server=ftp%3A%2F%2Fmedia.example.com"), .refusedLink)
+        XCTAssertEqual(SetupInput.pasted("https://example.com/setup?server=https%3A%2F%2Fmedia.example.com%2Fsilo"), .refusedLink)
+        XCTAssertEqual(SetupInput.pasted("https://example.com/setup?server=https%3A%2F%2Fmedia.example.com#code=short"), .refusedLink)
+        XCTAssertEqual(SetupInput.pasted("https://example.com/setup?server=https%3A%2F%2Fmedia.example.com&extra=1"), .refusedLink)
+        // No `server`: not a setup link, so an address with a path prefix, as before.
+        XCTAssertEqual(SetupInput.pasted("https://example.com/setup"),
+                       .server(address: "https://example.com/setup", appCode: nil))
+    }
+
     func testServerAddressSpellings() {
         XCTAssertTrue(ScanCode.isServerAddress("http://192.168.1.20:8090"))
         XCTAssertTrue(ScanCode.isServerAddress("https://[2001:db8::1]:8443"))

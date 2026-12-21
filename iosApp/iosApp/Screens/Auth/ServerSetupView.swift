@@ -288,6 +288,8 @@ struct ServerSetupView: View {
             connect()
         case .notSilo:
             return
+        case .refusedLink:
+            viewModel.refuse(AppLanguage.string(.setupScanNotSilo))
         }
     }
 
