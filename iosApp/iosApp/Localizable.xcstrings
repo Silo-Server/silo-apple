@@ -1015735,44 +1015735,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "أنت مسجّل الدخول بالفعل باسم %1$@"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Вече сте влезли като %1$@"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Ja has iniciat la sessió com a %1$@"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Už jste přihlášeni jako %1$@"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Du er allerede logget ind som %1$@"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Du bist bereits als %1$@ angemeldet"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Έχετε ήδη συνδεθεί ως %1$@"
           }
         },
         "en" : {
@@ -1015783,188 +1015783,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Ya iniciaste sesión como %1$@"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Olete juba sisse logitud kasutajana %1$@"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Olet jo kirjautunut sisään tilillä %1$@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Le compte %1$@ est déjà connecté"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "כבר התחברת בתור %1$@"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "आप पहले से %1$@ के रूप में साइन इन हैं"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Već ste prijavljeni kao %1$@"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Már be van jelentkezve: %1$@"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Anda sudah masuk sebagai %1$@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Hai già effettuato l’accesso come %1$@"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "すでに%1$@としてサインインしています"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "이미 %1$@ 계정으로 로그인되어 있어요"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Jau prisijungėte kaip %1$@"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Jūs jau pierakstījāties kā %1$@"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Anda sudah log masuk sebagai %1$@"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Du er allerede logget på som %1$@"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Je bent al ingelogd als %1$@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Zalogowano już jako %1$@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Você já entrou como %1$@"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Já tem sessão iniciada como %1$@"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "V-ați conectat deja cu contul %1$@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Вы уже вошли как %1$@"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Už ste sa prihlásili ako %1$@"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Že ste prijavljeni z računom %1$@"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Du är redan inloggad som %1$@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "คุณลงชื่อเข้าใช้เป็น %1$@ อยู่แล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Zaten %1$@ olarak oturum açtınız"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Ви вже ввійшли як %1$@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "Bạn đã đăng nhập với tên %1$@ rồi"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "你已登录为%1$@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "You’re already signed in as %1$@"
+            "state" : "translated",
+            "value" : "你已用 %1$@ 登入"
           }
         }
       }
