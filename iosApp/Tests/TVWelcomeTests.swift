@@ -64,6 +64,8 @@ private struct TVStubAPI: OnboardingV2API {
     func onboardingWriteTask(id: String, state: OnboardingTaskState, surface: String?) async throws -> OnboardingTask {
         try await client.onboardingWriteTask(id: id, state: state, surface: surface)
     }
-    func writeProfileSetting(key: String, value: String, profileId: String) async throws {}
+    func writeProfileSetting(key: String, value: SettingJSONValue, profileId: String) async throws {}
+    func refreshPlayerSettings() async {}
+    func adoptSubtitleLanguage(_ code: String?) async {}
 }
 #endif
