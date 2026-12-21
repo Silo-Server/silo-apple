@@ -41,6 +41,8 @@ struct SiloRemoteSnapshot: Decodable, Sendable {
         let action: String
         let status: String
         let reason: String?
+        /// Names of the devices that did not join. Others may have.
+        var skipped: [String]? = nil
     }
 
     let selfId: String

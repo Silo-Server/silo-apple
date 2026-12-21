@@ -387,6 +387,7 @@ struct ContentView: View {
         return appEventContent
             #if os(iOS)
             .onChange(of: scenePhase, initial: true) { _, phase in devices.sceneIsActive = phase == .active }
+            .onAppear { devices.control = siloControl }
             #endif
             .task(id: activity) {
                 guard activity.enabled, !Task.isCancelled else { return }
@@ -396,14 +397,7 @@ struct ContentView: View {
                     #endif
                 }
             }
-            .alert(Text(.remoteDevicesInvite), isPresented: Binding(
-                get: { devices.invite != nil }, set: { _ in }
-            ), presenting: devices.invite) { invitation in
-                Button(.remoteDevicesAccept) { devices.answer(invitation, accept: true) }
-                Button(.remoteDevicesDecline, role: .cancel) { devices.answer(invitation, accept: false) }
-            } message: { invitation in
-                if let name = invitation.sourceName { Text(verbatim: name) }
-            }
+            .modifier(SiloRemoteOverlayModifier(devices: devices))
     }
     #else
     private var remoteEventContent: some View { appEventContent }

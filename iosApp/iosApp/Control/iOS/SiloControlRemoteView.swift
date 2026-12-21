@@ -116,7 +116,6 @@ struct SiloControlRemoteView: View {
     @State private var spoilers = EpisodeSpoilerPreferences.shared
     @State private var isShowingPicker = false
     @State private var showingDevices = false
-    @State private var coverId = UUID()
     @State private var volumeButtons = RemoteHardwareVolumeInterceptor()
 
     private var displayedContentId: String? {
@@ -235,7 +234,6 @@ struct SiloControlRemoteView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
-            SiloRemoteDevices.shared.cover(coverId, isVisible: true)
             volumeButtons.onVolumeStep = { step in
                 controller.stepVolumeOptimistic(step)
             }
@@ -243,7 +241,6 @@ struct SiloControlRemoteView: View {
         }
         .onDisappear {
             volumeButtons.stop()
-            SiloRemoteDevices.shared.cover(coverId, isVisible: false)
         }
         .onChange(of: scenePhase) { updateVolumeInterception() }
         .onChange(of: hasActivePlayback) { updateVolumeInterception() }

@@ -474,6 +474,8 @@ class PlayerViewModel {
 
     @ObservationIgnored var sendGroupTransport: ((String, Double?) -> Bool)?
     @ObservationIgnored var pendingGroupPlayIntent: (() -> Bool?)?
+    /// The newest group seek this screen asked for and has not performed.
+    @ObservationIgnored var pendingGroupSeek: (() -> Double?)?
     @ObservationIgnored var notifyRemoteSeek: (() -> Void)?
     private var presentedRemoteSessionId: String?
     private var groupCorrectionRate = 1.0
@@ -484,6 +486,8 @@ class PlayerViewModel {
     /// viewer's saved speed for when this session leaves the group.
     func setRemoteGroupActive(_ active: Bool) {
         guard remoteGroupActive != active else { return }
+        // No group is left to run a requested seek.
+        if !active { releaseWatchPartyHeldSeek() }
         remoteGroupActive = active
         groupCorrectionRate = 1
         groupCatchup = SiloRemoteCatchup()
@@ -1446,14 +1450,18 @@ class PlayerViewModel {
     /// scrubber to the optimistic target forever.
     private var seekOriginTime: Double?
     private var seekTargetTime: Double?
-    /// This member's newest room seek request the room has not run yet; see
-    /// `WatchPartyHeldSeek`.
+    /// This member's newest room or Remote group seek request that has not
+    /// run here yet; see `WatchPartyHeldSeek`.
     private var watchPartyHeldSeek: WatchPartyHeldSeek?
     /// The position progress reports save. A held room seek request is on
     /// the timeline before the room runs it, and may never run; until it
     /// does, the engine has not moved, so the resume point stays there.
     var progressReportPosition: Double {
-        watchPartyHeldSeek == nil ? currentTime : watchPartyPlaybackSnapshot.sourceTime
+        guard let held = watchPartyHeldSeek else { return currentTime }
+        // Another group seek is landing under a newer request. The engine
+        // still reads its old position, which other screens must not follow.
+        if remoteGroupActive, seekReplanTask != nil || isPreparingProtocolV3Replacement { return held.origin }
+        return watchPartyPlaybackSnapshot.sourceTime
     }
     private var seekFilterTimeoutTask: Task<Void, Never>?
     /// The in-flight `commitSeek` await. Held so a new load can cancel a seek
@@ -8666,10 +8674,11 @@ class PlayerViewModel {
         // Something else ended the swipe's scrub, so this skip starts its own.
         if trackpadScrub.ownsScrub, !wasScrubbing { abandonTrackpadScrub() }
         #endif
-        let base = isScrubbing ? scrubPreviewTime : currentTime
+        let pending = isScrubbing ? scrubPreviewTime : pendingGroupSeek?()
+        let base = pending ?? currentTime
         let target = RelativeSeek.target(
             current: currentTime,
-            pending: isScrubbing ? scrubPreviewTime : nil,
+            pending: pending,
             delta: delta,
             duration: duration
         )
@@ -8751,6 +8760,15 @@ class PlayerViewModel {
             if requestedPaused == false { _ = sendGroupTransport?("play", nil) }
             isScrubbing = false
             scrubPreviewProvider.endInteraction()
+            // The screens run this together a moment later, or after an
+            // operation in progress. Show the target until then.
+            let origin = progressReportPosition
+            seekOriginTime = origin
+            seekTargetTime = clampedTarget
+            watchPartyHeldSeek = WatchPartyHeldSeek(target: clampedTarget, origin: origin)
+            currentTime = clampedTarget
+            scrubPreviewTime = clampedTarget
+            armSeekFilterTimeout(restoringRoomPosition: true)
             return true
         }
         if remoteGroupActive, source != Self.groupCorrection { groupCatchup.groupSeeks() }
@@ -8808,7 +8826,7 @@ class PlayerViewModel {
         // engine's new position are filtered as stale until the room's seek
         // to that request runs. That seek still filters ticks from where the
         // engine played, not from the target the timeline already shows.
-        var held = roomCommand ? watchPartyHeldSeek : nil
+        var held = roomCommand || remoteGroupActive ? watchPartyHeldSeek : nil
         let (shownTarget, origin) = WatchPartyHeldSeek.roomSeek(to: clampedTarget, held: &held, from: currentTime)
         watchPartyHeldSeek = held
         seekOriginTime = origin
@@ -8966,8 +8984,11 @@ class PlayerViewModel {
     }
 
     /// Test seam: the playback identity a marker reconcile is fenced on.
-    func bindMarkerReconciliationForTesting(sessionId: String, detail: WatchDetail, version: FileVersion) {
+    /// `presented` also counts its first frame as shown.
+    func bindMarkerReconciliationForTesting(sessionId: String, detail: WatchDetail, version: FileVersion,
+                                            presented: Bool = false) {
         activePlaybackSessionId = sessionId
+        if presented { presentedRemoteSessionId = sessionId }
         currentWatchDetail = detail
         currentSelectedVersion = version
     }
@@ -9359,12 +9380,16 @@ class PlayerViewModel {
         seekFilterTimeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: Self.seekFilterNanos)
             guard !Task.isCancelled, let self else { return }
+            if self.watchPartyHeldSeek != nil, self.pendingGroupSeek?() != nil {
+                self.armSeekFilterTimeout(restoringRoomPosition: restoringRoomPosition)
+                return
+            }
             self.seekOriginTime = nil
             self.seekTargetTime = nil
             self.watchPartyHeldSeek = nil
             self.seekFilterTimeoutTask = nil
             self.syncBufferingQualitySignals()
-            if restoringRoomPosition, self.isWatchPartyPlayback, !self.isScrubbing {
+            if restoringRoomPosition, self.isWatchPartyPlayback || self.remoteGroupActive, !self.isScrubbing {
                 self.currentTime = self.watchPartyPlaybackSnapshot.sourceTime
                 self.scrubPreviewTime = self.currentTime
             }
@@ -10998,6 +11023,11 @@ class PlayerViewModel {
             "[CMP-SEEK] remote seek requested seconds=\(seconds, privacy: .public) capped=\(cappedTarget, privacy: .public) duration=\(self.duration, privacy: .public)"
         )
         commitSeek(to: cappedTarget, source: "remoteCommand")
+    }
+
+    /// A Remote change that failed while its panel was closed.
+    func showRemoteFailure(_ message: String) {
+        showNotice(title: AppLanguage.string(.remoteDevicesTitle), message: message, tone: .warning, duration: 6)
     }
 
     private func showNotice(
@@ -13460,18 +13490,19 @@ extension PlayerViewModel {
         releaseWatchPartyHeldSeek()
     }
 
-    /// Ends a held seek request the room will not run and puts the timeline
-    /// back on the engine, as the seek filter's timeout would.
+    /// Ends a held seek request the room or group will not run and puts the
+    /// timeline back on the engine, as the seek filter's timeout would.
     func releaseWatchPartyHeldSeek() {
         guard watchPartyHeldSeek != nil else { return }
+        let position = progressReportPosition
         watchPartyHeldSeek = nil
         seekOriginTime = nil
         seekTargetTime = nil
         seekFilterTimeoutTask?.cancel()
         seekFilterTimeoutTask = nil
-        guard isWatchPartyPlayback, !isScrubbing else { return }
-        currentTime = watchPartyPlaybackSnapshot.sourceTime
-        scrubPreviewTime = currentTime
+        guard isWatchPartyPlayback || remoteGroupActive, !isScrubbing else { return }
+        currentTime = position
+        scrubPreviewTime = position
     }
 
     /// Hands the member's rate to Aether while it plays. Setting a rate on a

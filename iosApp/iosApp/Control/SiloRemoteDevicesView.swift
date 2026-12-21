@@ -19,13 +19,14 @@ struct SiloRemoteDevicesView: View {
     @State private var groupName = ""
     @State private var members = Set<String>()
     @State private var editing = false
-    @State private var showProgress = false
-    @State private var coverId = UUID()
+    @State private var panelId = UUID()
+    @State private var lastPlaying: SiloRemoteSnapshot?
 
     var body: some View {
         NavigationStack {
             List {
-                if let snapshot = devices.snapshot {
+                if let current = devices.snapshot {
+                    let snapshot = roster(current)
                     let active = source(in: snapshot)
                     if snapshot.sources.count > 1 || active == nil {
                         sources(snapshot, selected: active)
@@ -47,7 +48,8 @@ struct SiloRemoteDevicesView: View {
             #if os(tvOS)
             .frame(maxWidth: 1040)
             #endif
-            .allowsHitTesting(devices.pending == nil)
+            // Room to scroll the last row clear of the status.
+            .contentMargins(.bottom, 72, for: .scrollContent)
             .navigationTitle(Text(.remoteDevicesTitle))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -57,9 +59,15 @@ struct SiloRemoteDevicesView: View {
                 }
             }
             #endif
-            .safeAreaInset(edge: .top, spacing: 0) {
-                status
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: showProgress)
+            .overlay(alignment: .bottom) {
+                ZStack {
+                    if let status = devices.status {
+                        SiloRemoteStatusPill(status: status, dismiss: devices.dismissFailure)
+                            .padding(12)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: devices.status)
             }
         }
         .preferredColorScheme(.dark)
@@ -74,21 +82,22 @@ struct SiloRemoteDevicesView: View {
         } message: { proposed in
             Text(verbatim: proposed.targets.map(\.name).joined(separator: " · "))
         }
-        #if os(iOS)
-        .onAppear { devices.cover(coverId, isVisible: true) }
-        .onDisappear { devices.cover(coverId, isVisible: false) }
-        #endif
-        .task(id: devices.pending?.id) {
-            showProgress = false
-            guard devices.pending != nil else { return }
-            try? await Task.sleep(for: .milliseconds(180))
-            if !Task.isCancelled { showProgress = true }
-        }
+        .onAppear { devices.panel(panelId, isVisible: true) }
+        .onDisappear { devices.panel(panelId, isVisible: false) }
         .onChange(of: playingSelection, initial: true) { _, current in
             if let current { selection = current }
         }
+        .onChange(of: devices.snapshot?.revision, initial: true) {
+            if let current = devices.snapshot, source(in: current) != nil { lastPlaying = current }
+        }
         .onChange(of: devices.joining?.id) { _, id in if id != nil { dismiss() } }
         .onChange(of: devices.snapshot?.selfId) { _, id in if id == nil { dismiss() } }
+    }
+
+    /// During a move nothing plays between one screen closing and the next
+    /// opening. Keep the rows from before, so the panel does not empty.
+    private func roster(_ current: SiloRemoteSnapshot) -> SiloRemoteSnapshot {
+        devices.pending != nil && source(in: current) == nil ? lastPlaying ?? current : current
     }
 
     private var playingSelection: SiloRemoteSnapshot.Selection? {
@@ -101,27 +110,6 @@ struct SiloRemoteDevicesView: View {
     private func source(in snapshot: SiloRemoteSnapshot) -> SiloRemoteDevice? {
         guard let selected = snapshot.selectedDevice(selection, preferredSession: preferredSession) else { return nil }
         return snapshot.sources.first { $0.id == selected.id || ($0.groupId != nil && $0.groupId == selected.groupId) }
-    }
-
-    @ViewBuilder private var status: some View {
-        if let failure = devices.failure {
-            Label(failure, systemImage: "exclamationmark.circle")
-                .font(.callout)
-                .padding()
-                .frame(maxWidth: .infinity)
-                .background(.thinMaterial)
-        } else if showProgress, let request = devices.pending {
-            VStack(spacing: 10) {
-                if request.action == "move" || request.action == "add" {
-                    Text(request.action == "move" ? LocalizedStringResource.remoteDevicesMoving : .remoteDevicesJoining)
-                        .font(.callout.weight(.medium))
-                }
-                SiloControlShimmerProgressBar()
-            }
-            .padding()
-            .background(.thinMaterial)
-            .transition(.opacity)
-        }
     }
 
     private func sources(_ snapshot: SiloRemoteSnapshot, selected: SiloRemoteDevice?) -> some View {
@@ -145,12 +133,12 @@ struct SiloRemoteDevicesView: View {
                     label(source, snapshot)
                     Spacer()
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Text(verbatim: PlayerTimeFormatter.formatHMS(devices.position(source)))
+                        Text(verbatim: PlayerTimeFormatter.formatHMS(devices.requestedPosition(source)))
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
-                let paused = source.paused == true
+                let paused = devices.isPaused(source)
                 let intervals = SeekIntervalPreferences.shared.pair(for: .videoRemoteControl)
                 HStack(spacing: 32) {
                     skip(.backward, seconds: intervals.backward, source: source)
@@ -176,7 +164,7 @@ struct SiloRemoteDevicesView: View {
     private func skip(_ direction: SeekDirection, seconds: Int, source: SiloRemoteDevice) -> some View {
         Button {
             let delta = direction == .backward ? -seconds : seconds
-            devices.perform("seek", from: source, position: max(0, devices.position(source) + Double(delta)))
+            devices.perform("seek", from: source, position: max(0, devices.requestedPosition(source) + Double(delta)))
         } label: {
             Image(systemName: SeekIntervalLabel.symbolName(direction, seconds: seconds))
                 .font(.title2)
@@ -212,17 +200,24 @@ struct SiloRemoteDevicesView: View {
         .lineLimit(2)
     }
 
+    /// One change at a time. Disabling would throw focus elsewhere on Apple TV.
+    private func changesScreens(_ controls: some View) -> some View {
+        controls
+            .opacity(devices.pending == nil ? 1 : 0.5)
+            .allowsHitTesting(devices.pending == nil)
+    }
+
     @ViewBuilder private func targetRow<Actions: View>(_ device: SiloRemoteDevice, _ snapshot: SiloRemoteSnapshot,
                                                        @ViewBuilder actions: () -> Actions) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack {
                 label(device, snapshot).fixedSize(horizontal: true, vertical: false)
                 Spacer()
-                actions().fixedSize(horizontal: true, vertical: false)
+                changesScreens(actions()).fixedSize(horizontal: true, vertical: false)
             }
             VStack(alignment: .leading, spacing: 10) {
                 label(device, snapshot)
-                HStack { actions() }
+                HStack { changesScreens(actions()) }
             }
         }
         .buttonStyle(.bordered)
@@ -259,12 +254,12 @@ struct SiloRemoteDevicesView: View {
                 }
             }
             if !tvs.isEmpty {
-                Button { preview = TVPreview(source: source, targets: tvs) } label: {
+                changesScreens(Button { preview = TVPreview(source: source, targets: tvs) } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "tv.and.hifispeaker.fill")
                         Text(.remoteDevicesAll)
                     }
-                }
+                })
             }
         }
     }

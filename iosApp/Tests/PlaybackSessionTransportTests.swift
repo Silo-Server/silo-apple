@@ -410,6 +410,211 @@ final class PlaybackSessionTransportTests: XCTestCase {
     }
 
     #if os(iOS) || os(tvOS)
+    private static let remoteCapabilities = """
+    {"revision":"1","state":"available","allowed":true,"protocol_versions":[3],
+     "features":["remote_devices_v1","playback_move_v1","playback_group_v1"]}
+    """
+    private static let remoteSync = "/api/v2/playback/remote/sync"
+    private static let remoteOperations = "/api/v2/playback/remote/operations"
+    private static let remoteResponses = "/api/v2/playback/remote/responses"
+
+    @MainActor private func bindRemoteSession(to model: PlayerViewModel) throws {
+        let version = try HTTPClient.makeJSONDecoder().decode(FileVersion.self, from: Data(#"{"file_id":42}"#.utf8))
+        model.bindMarkerReconciliationForTesting(
+            sessionId: session, detail: WatchDetail(
+                contentId: "title", type: "movie", title: "Movie", year: nil, overview: nil,
+                versions: [version], subtitles: nil, intro: nil, credits: nil, userData: nil,
+                seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
+                effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+                effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
+            ), version: version, presented: true
+        )
+    }
+
+    private func remoteSnapshot(_ revision: Int, group: String? = nil, commands: String = "",
+                                operations: String = "") -> String {
+        let member = group.map { #","group_id":"\#($0)","leader":true"# } ?? ""
+        return """
+        {"self_id":"a","revision":\(revision),"server_ms":100,"groups":[],"commands":[\(commands)],
+         "operations":[\(operations)],"devices":[{"id":"a","name":"This device","platform":"ios"},
+         {"id":"tv","name":"Living Room","platform":"tvos","session_id":"\(session)","content_id":"title",
+          "file_id":"42","position":50,"paused":false\(member)}]}
+        """
+    }
+
+    /// Runs `devices` against the stub until its first snapshot arrives.
+    @MainActor private func startRemote(_ h: Harness, _ snapshot: String,
+                                        router: AppRouter? = nil) async throws -> SiloRemoteDevices {
+        let router = router ?? AppRouter()
+        router.authState = .authenticated
+        let devices = SiloRemoteDevices(client: h.api)
+        #if os(iOS)
+        devices.sceneIsActive = true
+        #endif
+        devices.screen = SiloRemoteScreen(isCovered: { _, _ in false }, uncover: { _ in })
+        h.stub.reply(path: "/api/v2/playback/capabilities", 200, Self.remoteCapabilities)
+        h.stub.reply(path: Self.remoteSync, 200, snapshot)
+        h.stub.reply(path: Self.remoteOperations, 200, snapshot)
+        h.stub.reply(path: Self.remoteResponses, 200, snapshot)
+        let run = Task { await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {}) }
+        addTeardownBlock {
+            run.cancel()
+            await run.value
+        }
+        try await waitUntil("first snapshot") { await MainActor.run { devices.snapshot != nil } }
+        return devices
+    }
+
+    private func remoteResults(_ h: Harness) throws -> [String] {
+        try h.stub.requests.filter { $0.path == Self.remoteResponses }.compactMap { try body($0)["result"] as? String }
+    }
+
+    @MainActor func testRepeatedGroupSeeksBuildOnTheNewestRequestAndLetGoWhenItFails() async throws {
+        let h = try await makeHarness()
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        model.duration = 1_000
+        func roster(_ revision: Int, group: String = #","group_id":"g","leader":true"#, commands: String = "",
+                    operations: String = "") -> String {
+            """
+            {"self_id":"a","revision":\(revision),"server_ms":100,"devices":[{"id":"a","name":"TV","platform":"tvos",
+             "session_id":"\(session)"\(group)}],"groups":[],"operations":[\(operations)],"commands":[\(commands)]}
+            """
+        }
+        let devices = try await startRemote(h, roster(1))
+        devices.attach(model, start: nil)
+
+        model.seekTo(seconds: 100)
+        let first = try XCTUnwrap(devices.transport?.request)
+        XCTAssertEqual(first.position, 100)
+        XCTAssertEqual(model.currentTime, 100, "the timeline shows the request at once")
+        XCTAssertEqual(model.progressReportPosition, 0, "the engine has not moved yet")
+        model.seekTo(seconds: 130)
+        _ = model.skipForward(10)
+        XCTAssertEqual(model.scrubPreviewTime, 140)
+        try await waitUntil("skip queued") { await MainActor.run { model.pendingGroupSeek?() == 140 } }
+
+        // The first seek runs under the newer request.
+        h.stub.reply(path: Self.remoteSync, 200, roster(2, commands: """
+        {"id":"run","action":"seek","operation_id":"\(first.id)","operation_action":"seek",
+         "session_id":"\(session)","position":100}
+        """))
+        try await waitUntil("seek acknowledged") { h.stub.requests.contains { $0.path == Self.remoteResponses } }
+        let receipt = try body(h.stub.requests.first { $0.path == Self.remoteResponses })
+        XCTAssertEqual(receipt["result"] as? String, "applied")
+        XCTAssertEqual(receipt["position"] as? Double, 100)
+        XCTAssertEqual(model.currentTime, 140, "the newest request stays on the timeline")
+        XCTAssertEqual(model.pendingGroupSeek?(), 140)
+
+        // At once, not when the seek filter times out five seconds later.
+        h.stub.reply(path: Self.remoteOperations, 409, #"{"status":409,"title":"Changed"}"#)
+        h.stub.reply(path: Self.remoteSync, 200, roster(3, operations: """
+        {"id":"\(first.id)","action":"seek","status":"completed"}
+        """))
+        try await waitUntil("refused seek released", timeout: .seconds(2)) { await MainActor.run { model.currentTime == 0 } }
+        XCTAssertNil(model.pendingGroupSeek?())
+
+        // Leaving the group cannot strand a request either.
+        h.stub.reply(path: Self.remoteOperations, 200, roster(3))
+        model.seekTo(seconds: 200)
+        XCTAssertEqual(model.currentTime, 200)
+        h.stub.reply(path: Self.remoteSync, 200, roster(4, group: ""))
+        try await waitUntil("left the group", timeout: .seconds(2)) { await MainActor.run { model.currentTime == 0 } }
+    }
+
+    @MainActor func testAddNamesTheScreensItSkippedOnceAndLetsControlsThrough() async throws {
+        let h = try await makeHarness()
+        let devices = try await startRemote(h, remoteSnapshot(1))
+        let tv = try XCTUnwrap(devices.snapshot?.sources.first)
+        devices.perform("add", from: tv, targets: ["b", "c"])
+        let add = try XCTUnwrap(devices.pending)
+        try await waitUntil("progress shown") { await MainActor.run { devices.rootStatus == .joining } }
+
+        // Pause and skips work while the invited screens decide.
+        devices.perform("pause", from: tv)
+        XCTAssertTrue(devices.isPaused(tv))
+        devices.perform("seek", from: tv, position: devices.requestedPosition(tv) + 30)
+        devices.perform("seek", from: tv, position: devices.requestedPosition(tv) + 30)
+        XCTAssertGreaterThanOrEqual(devices.requestedPosition(tv), 110)
+        try await waitUntil("pause sent") {
+            h.stub.requests.contains {
+                $0.path == Self.remoteOperations && (try? self.body($0)["action"] as? String) == "pause"
+            }
+        }
+        XCTAssertEqual(devices.pending?.id, add.id)
+
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, group: "g", operations: """
+        {"id":"other","action":"teleport","status":"completed","payload":{"x":[1]}},
+        {"id":"\(add.id)","action":"add","status":"completed","skipped":["Bedroom","Den"],"later":true}
+        """))
+        try await waitUntil("add finished") { await MainActor.run { devices.pending == nil } }
+        let failure = try XCTUnwrap(devices.failure)
+        XCTAssertTrue(failure.message.contains("Bedroom") && failure.message.contains("Den"), failure.message)
+        XCTAssertEqual(devices.rootStatus, .failed(failure))
+        let panel = UUID()
+        devices.panel(panel, isVisible: true)
+        XCTAssertNil(devices.status, "an old error must not greet the next visit")
+        devices.panel(panel, isVisible: false)
+        XCTAssertNil(devices.rootStatus)
+    }
+
+    @MainActor func testNextPressedAgainReplacesAnUnfinishedRestore() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter()
+        let devices = try await startRemote(h, remoteSnapshot(1), router: router)
+        devices.yielded = ("next", false)
+        func restore(_ id: String, attempt: String, episode: String) -> String {
+            """
+            {"id":"\(id)","action":"restore","operation_id":"next","operation_action":"next","content_id":"\(episode)",
+             "file_id":"7","playback_attempt_id":"\(attempt)","position":0}
+            """
+        }
+        let second = "44444444-4444-4444-8444-444444444444"
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, commands: restore("r1", attempt: session, episode: "e2")))
+        try await waitUntil("episode opens") { await MainActor.run { router.presentedPlayer?.contentId == "e2" } }
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(3, commands: restore("r2", attempt: second, episode: "e3")))
+        try await waitUntil("next episode replaces it") { await MainActor.run { router.presentedPlayer?.contentId == "e3" } }
+        XCTAssertEqual(router.presentedPlayer?.remoteStart?.attemptId, second)
+        XCTAssertEqual(try remoteResults(h), [])
+        // A viewer closing the player answers for the last one only.
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(4))
+        try await waitUntil("permission spent") { await MainActor.run { devices.yielded == nil } }
+        XCTAssertNil(router.presentedPlayer)
+    }
+
+    @MainActor func testAStartThatHangsFailsBeforeTheServerGivesUp() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter()
+        let command = """
+        {"id":"start","action":"restore","operation_id":"move","operation_action":"move","content_id":"title",
+         "file_id":"42","playback_attempt_id":"\(session)","position":0,"expires_at_ms":8100}
+        """
+        let devices = try await startRemote(h, remoteSnapshot(1), router: router)
+        devices.yielded = ("move", false)
+        // A page that opened once the player had closed gives way to it.
+        var covered = true
+        devices.screen = SiloRemoteScreen(isCovered: { _, _ in covered }, uncover: { _ in covered = false })
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, commands: command))
+        try await waitUntil("player opens") { await MainActor.run { router.presentedPlayer != nil } }
+        // The server waits 8 seconds for this start.
+        try await waitUntil("failure reported early", timeout: .seconds(5)) { ((try? self.remoteResults(h)) ?? []) == ["failed"] }
+        XCTAssertNil(router.presentedPlayer)
+    }
+
+    #if os(tvOS)
+    @MainActor func testATVDeclinesWhileAPageWouldHideThePlayer() async throws {
+        let h = try await makeHarness()
+        let devices = try await startRemote(h, remoteSnapshot(1))
+        devices.screen.isCovered = { _, _ in true }
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, commands: """
+        {"id":"offer","action":"offer","operation_id":"op","operation_action":"move","content_id":"title","file_id":"42"}
+        """))
+        try await waitUntil("offer answered") { h.stub.requests.contains { $0.path == Self.remoteResponses } }
+        XCTAssertEqual(try remoteResults(h).first, "declined")
+    }
+    #endif
+
     @MainActor func testGroupKeepsTheLastPlayIntentAndRestoresTheViewersSpeed() async throws {
         let h = try await makeHarness()
         let devices = SiloRemoteDevices(client: h.api)
@@ -419,16 +624,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         settings.setPlaybackSpeed(1.5)
         let model = PlayerViewModel(settings: settings)
         defer { model.cleanup() }
-        let version = try HTTPClient.makeJSONDecoder().decode(FileVersion.self, from: Data(#"{"file_id":42}"#.utf8))
-        model.bindMarkerReconciliationForTesting(
-            sessionId: session, detail: WatchDetail(
-                contentId: "title", type: "movie", title: "Movie", year: nil, overview: nil,
-                versions: [version], subtitles: nil, intro: nil, credits: nil, userData: nil,
-                seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
-                effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
-                effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
-            ), version: version
-        )
+        try bindRemoteSession(to: model)
         model.isPlaying = true
         devices.attach(model, start: nil)
         let sync = "/api/v2/playback/remote/sync"
@@ -436,10 +632,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         {"self_id":"a","revision":1,"server_ms":100,"devices":[{"id":"a","name":"TV","platform":"tvos",
          "session_id":"\(session)","group_id":"g","leader":true}],"groups":[],"operations":[],"commands":[]}
         """
-        h.stub.reply(path: "/api/v2/playback/capabilities", 200, """
-        {"revision":"1","state":"available","allowed":true,"protocol_versions":[3],
-         "features":["remote_devices_v1","playback_move_v1","playback_group_v1"]}
-        """)
+        h.stub.reply(path: "/api/v2/playback/capabilities", 200, Self.remoteCapabilities)
         h.stub.reply(path: sync, 200, roster)
         h.stub.reply(path: "/api/v2/playback/remote/operations", 200, roster)
         let run = Task { await devices.run(router: AppRouter(), audio: AudioPlaybackStore(), prepare: {}) }
@@ -454,7 +647,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(settings.playbackSpeed, 1.5)
 
         model.togglePlayPause()
-        let pause = try XCTUnwrap(devices.pending)
+        let pause = try XCTUnwrap(devices.transport?.request)
         XCTAssertEqual(pause.action, "pause")
         model.togglePlayPause()
         XCTAssertTrue(model.isPlaying)
@@ -462,8 +655,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
             .replacingOccurrences(of: "\"operations\":[]", with: """
             "operations":[{"id":"\(pause.id)","action":"pause","status":"completed"}]
             """))
-        try await waitUntil("second tap sent") { await MainActor.run { devices.pending?.id != pause.id } }
-        XCTAssertEqual(devices.pending?.action, "play")
+        try await waitUntil("second tap sent") { await MainActor.run { devices.transport?.request.id != pause.id } }
+        XCTAssertEqual(devices.transport?.request.action, "play")
         run.cancel()
         await run.value
         XCTAssertEqual(model.effectivePlaybackSpeed, 1.5)
@@ -502,10 +695,9 @@ final class PlaybackSessionTransportTests: XCTestCase {
         #if os(iOS)
         devices.sceneIsActive = true
         #endif
-        let caps = """
-        {"revision":"1","state":"available","allowed":true,"protocol_versions":[3],
-         "features":["remote_devices_v1","playback_move_v1","playback_group_v1"]}
-        """
+        // A sheet of the app's own is up; the accepted start has to close it.
+        var covered = false
+        devices.screen = SiloRemoteScreen(isCovered: { _, _ in covered }, uncover: { _ in covered = false })
         let offer = """
         {"self_id":"a","revision":1,"server_ms":100,"devices":[{"id":"a","name":"Bedroom","platform":"tvos"}],
          "groups":[],"operations":[],"commands":[{"id":"first","action":"offer","operation_id":"op",
@@ -516,7 +708,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
             .replacingOccurrences(of: "\"id\":\"first\",\"action\":\"offer\"",
                                  with: "\"id\":\"second\",\"action\":\"start\",\"playback_attempt_id\":\"\(session)\"")
         let responses = "/api/v2/playback/remote/responses"
-        h.stub.reply(path: "/api/v2/playback/capabilities", 200, caps)
+        h.stub.reply(path: "/api/v2/playback/capabilities", 200, Self.remoteCapabilities)
         h.stub.reply(path: "/api/v2/playback/remote/sync", 200, offer)
         h.stub.reply(path: responses, 200, start)
         let run = Task { await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {}) }
@@ -526,6 +718,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertNil(router.presentedPlayer)
         XCTAssertFalse(h.stub.requests.contains { $0.path == responses })
         devices.sceneIsActive = !backgroundBeforeConsent
+        covered = true
         devices.answer(try XCTUnwrap(devices.invite), accept: true)
         if backgroundBeforeConsent {
             try await waitUntil("phone replies to invitation") { h.stub.requests.contains { $0.path == responses } }
