@@ -90,18 +90,20 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         XCTAssertEqual(v3, Set(AppleDecodeCapabilities.audioCodecs))
     }
 
-    /// Apple TV HD sends the platform-attested entries. A Blu-ray MPEG-2
+    /// Apple TV HD keeps the same software limits as macOS. A Blu-ray MPEG-2
     /// remux (1080p23.976, about 36 Mbps of video) must fit its MPEG-2
     /// entry, or the server transcodes it (silo-apple#1124).
-    func testPlatformAttestedMPEG2AdmitsBluRayRemux() throws {
-        let entry = try XCTUnwrap(
-            ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .platformAttested)
-                .capabilities.videoDecode.first { $0.codec == "mpeg2video" }
-        )
-        XCTAssertGreaterThanOrEqual(entry.maxWidth, 1_920)
-        XCTAssertGreaterThanOrEqual(entry.maxHeight, 1_080)
-        XCTAssertGreaterThanOrEqual(entry.maxFrameRate, 24_000.0 / 1_001.0)
-        XCTAssertGreaterThanOrEqual(entry.maxBitrateKbps, 36_000)
+    func testBoundedMPEG2AdmitsBluRayRemux() throws {
+        for mode in [AppleDecodeCapabilities.StreamingVideoCapabilityMode.appleTVHD, .platformAttested] {
+            let entry = try XCTUnwrap(
+                ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: mode)
+                    .capabilities.videoDecode.first { $0.codec == "mpeg2video" }
+            )
+            XCTAssertGreaterThanOrEqual(entry.maxWidth, 1_920)
+            XCTAssertGreaterThanOrEqual(entry.maxHeight, 1_080)
+            XCTAssertGreaterThanOrEqual(entry.maxFrameRate, 24_000.0 / 1_001.0)
+            XCTAssertGreaterThanOrEqual(entry.maxBitrateKbps, 36_000)
+        }
     }
 
     func testBareAudioContainersReachTheFlatAndOriginalHTTPClaims() throws {
@@ -328,6 +330,49 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         XCTAssertFalse(caps.videoDecode.isEmpty)
     }
 
+    func testAppleTVHDDeclaresItsHardwareLevelForStreamPlanning() throws {
+        let mode = AppleDecodeCapabilities.streamingVideoCapabilityModeForDevice(
+            isTVOS: true, machineIdentifier: "AppleTV5,3"
+        )
+        let snapshot = ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: mode)
+        let caps = snapshot.capabilities
+        XCTAssertEqual(caps.videoEvidence, PlaybackProtocolV3.Evidence.declared)
+        XCTAssertEqual(caps.maxResolution, "1080p")
+        let h264 = try XCTUnwrap(caps.videoDecode.first { $0.hardware && $0.codec == "h264" })
+        XCTAssertEqual(h264.levels, [42])
+        XCTAssertEqual(h264.maxWidth, 1_920)
+        XCTAssertEqual(h264.maxHeight, 1_080)
+        XCTAssertEqual(h264.maxBitrateKbps, 25_000)
+        XCTAssertEqual(h264.bitDepths, [8])
+        XCTAssertFalse(caps.codecsVideo.contains("qtrle"))
+        let original = try XCTUnwrap(snapshot.context.deliveries[PlaybackProtocolV3.DeliveryClass.originalHTTP])
+        XCTAssertTrue(original.validatedClaims.contains(PlaybackProtocolV3.clientSelectedAudioTrackClaim))
+        XCTAssertFalse(original.validatedClaims.contains(PlaybackProtocolV3.clientManagedDynamicRangeClaim))
+    }
+
+    func testHDUsesSoftwareLimitsForInterlacedH264AndStillAcceptsProgressiveHLS() throws {
+        func track(_ json: String) throws -> VideoTrack {
+            let wire = try HTTPClient.makeJSONDecoder().decode(APIv2CatalogRead.VideoTrack.self, from: Data(json.utf8))
+            return try VideoTrack(catalog: wire)
+        }
+        let interlaced = try track(#"{"codec":"h264","height":1080,"interlaced":true}"#)
+        let hd = ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .appleTVHD, sourceVideo: interlaced)
+        let h264 = try XCTUnwrap(hd.capabilities.videoDecode.first { $0.codec == "h264" && $0.bitDepths.contains(8) })
+        XCTAssertFalse(h264.hardware)
+        XCTAssertEqual(h264.maxBitrateKbps, 10_000)
+        XCTAssertEqual(h264.maxFrameRate, 30)
+        let hls = try XCTUnwrap(hd.context.deliveries[PlaybackProtocolV3.DeliveryClass.hls])
+        XCTAssertTrue(hls.videoCodecs.contains("h264"))
+
+        for json in [#"{"codec":"h264","interlaced":false}"#, #"{"codec":"h264"}"#, #"{"codec":"mpeg2video","interlaced":true}"#] {
+            let snapshot = ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .appleTVHD, sourceVideo: try track(json))
+            XCTAssertTrue(snapshot.capabilities.videoDecode.contains { $0.codec == "h264" && $0.hardware })
+        }
+        let other = ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .aetherDeclared, sourceVideo: interlaced)
+        XCTAssertEqual(other.capabilities.videoDecode,
+                       ApplePlaybackV3Capabilities.snapshot(videoCapabilityMode: .aetherDeclared).capabilities.videoDecode)
+    }
+
     func testStreamingPolicyUsesAetherForPhysicalIOSAndAppleTV4K() {
         func mode(
             _ isTVOS: Bool,
@@ -338,7 +383,7 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
                 machineIdentifier: machineIdentifier
             )
         }
-        XCTAssertEqual(mode(true, "AppleTV5,3"), .platformAttested)
+        XCTAssertEqual(mode(true, "AppleTV5,3"), .appleTVHD)
         XCTAssertEqual(mode(true, "AppleTV6,2"), .aetherDeclared)
         XCTAssertEqual(mode(true, "AppleTV11,1"), .aetherDeclared)
         XCTAssertEqual(mode(true, "AppleTV14,1"), .aetherDeclared)

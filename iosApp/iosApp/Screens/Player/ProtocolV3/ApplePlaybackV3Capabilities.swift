@@ -172,15 +172,25 @@ enum ApplePlaybackV3Capabilities {
     }
 
     static func snapshot(
-        videoCapabilityMode requestedMode: AppleDecodeCapabilities.StreamingVideoCapabilityMode? = nil
+        videoCapabilityMode requestedMode: AppleDecodeCapabilities.StreamingVideoCapabilityMode? = nil,
+        sourceVideo: VideoTrack? = nil
     ) -> ApplePlaybackV3CapabilitySnapshot {
         let hdrAvailability = ApplePlaybackHDRAvailability.probe()
         let output = outputSnapshot(hdrAvailability: hdrAvailability)
         let videoCapabilityMode = requestedMode ?? AppleDecodeCapabilities.streamingVideoCapabilityMode
         let usesAetherDeclaration = videoCapabilityMode == .aetherDeclared
-        let videoDecode = usesAetherDeclaration
-            ? AppleDecodeCapabilities.playbackV3VideoDecode(AppleDecodeCapabilities.declaredOnlineVideo.decode)
-            : AppleDecodeCapabilities.playbackV3VideoDecodeAttestation()
+        let videoDecode: [PlaybackV3VideoDecodeCapability]
+        switch videoCapabilityMode {
+        case .aetherDeclared:
+            videoDecode = AppleDecodeCapabilities.playbackV3VideoDecode(AppleDecodeCapabilities.declaredOnlineVideo.decode)
+        case .appleTVHD:
+            let interlacedH264 = sourceVideo?.interlaced == true && sourceVideo?.codec?.lowercased() == "h264"
+            videoDecode = AppleDecodeCapabilities.playbackV3VideoDecode(
+                AppleDecodeCapabilities.appleTVHDVideoDecode(interlacedH264: interlacedH264)
+            )
+        case .platformAttested:
+            videoDecode = AppleDecodeCapabilities.playbackV3VideoDecodeAttestation()
+        }
         let videoCodecs = AppleDecodeCapabilities.streamingVideoCodecs(for: videoCapabilityMode)
         let hardwareVideoCodecs = AppleDecodeCapabilities.hardwareVideoCodecs
 
@@ -195,9 +205,11 @@ enum ApplePlaybackV3Capabilities {
         let hdr = output.hdrDetails?.claimsAnyHDR ?? false
 
         let capabilities = PlaybackV3CodecCapabilities(
-            videoEvidence: usesAetherDeclaration
-                ? PlaybackProtocolV3.Evidence.declared
-                : PlaybackProtocolV3.Evidence.platformAttested,
+            // V3 skips hardware levels on platform_attested entries. Report
+            // the HD's explicit limits with the declared tier that checks them.
+            videoEvidence: videoCapabilityMode == .platformAttested
+                ? PlaybackProtocolV3.Evidence.platformAttested
+                : PlaybackProtocolV3.Evidence.declared,
             // These are the exact codecs accepted by the pinned Aether build,
             // not codecs attested by an Apple audio-decoder probe.
             audioEvidence: PlaybackProtocolV3.Evidence.declared,
@@ -227,10 +239,14 @@ enum ApplePlaybackV3Capabilities {
             fontAttachments: true
         )
         let managesOriginalDynamicRange = usesAetherDeclaration || managesOriginalDynamicRangeOnMac
+        // The HD uses the same exact audio stream probe as Apple TV 4K.
+        // Keeping the original for a non-default audio track also lets
+        // Aether read embedded subtitles without waiting for extraction.
+        let selectsOriginalAudio = usesAetherDeclaration || videoCapabilityMode == .appleTVHD
         let originalHTTPClaims = commonClaims
             + ["client_subtitle_overlay"]
             + (managesOriginalDynamicRange ? [PlaybackProtocolV3.clientManagedDynamicRangeClaim] : [])
-            + (usesAetherDeclaration ? [PlaybackProtocolV3.clientSelectedAudioTrackClaim] : [])
+            + (selectsOriginalAudio ? [PlaybackProtocolV3.clientSelectedAudioTrackClaim] : [])
         let packagedSubtitles = PlaybackV3DeliverySubtitleCapabilities(
             embeddedText: true,
             sidecarText: true,

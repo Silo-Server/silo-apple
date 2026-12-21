@@ -1246,7 +1246,7 @@ actor PlaybackSessionBridge {
         watchPartyPreparation: WatchPartyPreparation?,
         fixedSource: Bool
     ) async throws -> StagedProtocolV3Start {
-        let snapshot = ApplePlaybackV3Capabilities.snapshot()
+        let snapshot = ApplePlaybackV3Capabilities.snapshot(sourceVideo: selectedVersion.videoTracks?.first)
         cmpLog("[CMP-OUTPUT] phase=start \(snapshot.outputDiagnosticsLogFields)")
         // Every request of this session runs for the owner captured here; the
         // body's profile must be the one the request declares.
@@ -1671,7 +1671,10 @@ actor PlaybackSessionBridge {
         }
 
         if classification == "output_route_changed" {
-            active.snapshot = outputRouteSnapshot ?? ApplePlaybackV3Capabilities.snapshot()
+            let source = watchDetail.versions.first { $0.fileId == active.plan.effectiveMediaFileId }
+            active.snapshot = outputRouteSnapshot ?? ApplePlaybackV3Capabilities.snapshot(
+                sourceVideo: source?.videoTracks?.first
+            )
             cmpLog("[CMP-OUTPUT] phase=route_change \(active.snapshot.outputDiagnosticsLogFields)")
         }
 

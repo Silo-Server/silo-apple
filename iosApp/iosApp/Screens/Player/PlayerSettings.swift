@@ -134,11 +134,14 @@ enum DeinterlacePreference: String, CaseIterable {
 /// bwdif is the wrong trade. Device-local for the same reason as
 /// ``DeinterlacePreference``.
 enum DeinterlaceFieldRatePreference: String, CaseIterable {
-    /// The engine's own default: one output frame per field (25i to 50p,
-    /// 29.97i to 59.94p).
+    /// One output frame per field (25i to 50p, 29.97i to 59.94p).
     case fullMotion = "field"
     /// One output frame per field pair (25i to 25p).
     case film = "frame"
+
+    /// Doubling the output rate starves the HD's video queue even for
+    /// 1080i at 4.8 Mbps. A saved choice takes precedence on every model.
+    static let deviceDefault: Self = AppleDecodeCapabilities.isAppleTVHD ? .film : .fullMotion
 
     var label: String {
         switch self {
@@ -571,13 +574,8 @@ final class PlayerSettings {
         didSet { cache(trueHDAtmosEnabled, for: Keys.trueHDAtmosEnabled) }
     }
 
-    /// Device-local: the hardware deinterlacer's output cadence.
-    ///
-    /// Never synced to the server, and deliberately not a contract key — see
-    /// ``DeinterlaceFieldRatePreference``. Default
-    /// ``DeinterlaceFieldRatePreference/fullMotion``, which is Aether's own
-    /// default.
-    private(set) var deinterlaceFieldRate: DeinterlaceFieldRatePreference = .fullMotion {
+    /// The hardware deinterlacer's output cadence on this device.
+    private(set) var deinterlaceFieldRate: DeinterlaceFieldRatePreference = .deviceDefault {
         didSet { cache(deinterlaceFieldRate.rawValue, for: Keys.deinterlaceFieldRate) }
     }
 
@@ -1655,7 +1653,7 @@ final class PlayerSettings {
             !backgroundPlaybackEnabled,
             bufferAhead != .automatic,
             deinterlaceMode != .automatic,
-            deinterlaceFieldRate != .fullMotion,
+            deinterlaceFieldRate != .deviceDefault,
             // A build without the object-audio components hides this setting.
             AetherObjectAudioPolicy.isAvailable && !trueHDAtmosEnabled,
             stillWatchingThreshold != Self.defaultStillWatchingThreshold,
@@ -2273,7 +2271,7 @@ final class PlayerSettings {
         bufferAhead = cachedChoice(Keys.bufferAhead, default: .automatic)
         migrateLegacySeekCacheToBufferAheadIfNeeded()
         deinterlaceMode = cachedChoice(Keys.deinterlaceMode, default: .automatic)
-        deinterlaceFieldRate = cachedChoice(Keys.deinterlaceFieldRate, default: .fullMotion)
+        deinterlaceFieldRate = cachedChoice(Keys.deinterlaceFieldRate, default: .deviceDefault)
         trueHDAtmosEnabled = Self.cachedBool(
             defaults,
             key: Keys.trueHDAtmosEnabled,

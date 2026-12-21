@@ -257,9 +257,17 @@ persistent-artifact constraints:
 - Aether probes the actual source and exact device during `load`, selects its
   native or software path, and a typed load failure enters Silo's bounded V3
   replan path;
-- Apple TV HD stays on the bounded `platform_attested` policy because it has
-  materially less software-decode headroom and Aether does not yet emit a
-  typed decoder-underperforming signal;
+- Apple TV HD sends `declared` with a bounded entry for every video codec.
+  The server checks H.264 level on this tier. The hardware entry allows
+  8 bit H.264 through level 4.2, 1920 × 1080, 60 fps and 25 Mbps.
+  [Apple's specification](https://support.apple.com/en-us/111928) gives the
+  level limit. An above-limit stream can open successfully and show
+  corruption after seeking with zero dropped frames. For interlaced H.264
+  the engine uses software decoding. The HD uses the 10 Mbps and 30 fps
+  software limits for that source. Its deinterlacer defaults to Film, one
+  output frame per field pair. A saved Full Motion choice takes precedence.
+  Progressive HLS output still uses VideoToolbox. The HD lets Aether select
+  the requested audio stream in an original file;
 - iPhone and iPad use the same declared policy as Apple TV 4K; macOS retains
   `platform_attested` until its rollout policy is changed explicitly. An Apple
   silicon Mac still sends `client_managed_dynamic_range_v1` while its HDR
@@ -336,8 +344,9 @@ size, frame rate, and bitrate bounds. Those bounds remain deliberately narrow:
 1080p30 at rounded 10/3/3/32 Mbps ceilings for H.264/AV1/VP9/VC-1. MPEG-2
 was first bounded to its 720x480 fixture and now claims 1080p at 31 fps and
 40 Mbps, the Blu-ray MPEG-2 video ceiling, so Apple TV HD direct plays
-Blu-ray MPEG-2 remuxes (silo-apple#1124); that bound has not been measured
-on Apple TV HD. They no longer constrain online Apple TV 4K
+Blu-ray MPEG-2 remuxes (silo-apple#1124). The HD played a 39.97 Mbps
+1080p24 file in software. The 31 fps limit still needs a device check.
+These bounds no longer constrain online Apple TV 4K
 `original_http`; there, the pinned engine manifest gets the source to Aether's
 own probe. Broader physical-hardware validation is still required before
 release, especially for sustained software decode where a load can succeed
@@ -355,6 +364,11 @@ Initial preferred audio/subtitle choices are supplied before load where Aether
 requires that for mux/init construction. Later local switches use Aether APIs;
 server-backed switches still request a V3 replan and a fresh Aether load when
 the server recipe changes.
+
+On Apple TV HD, selecting an embedded bitmap track on a packaged stream
+requests a new plan so the server can burn in the captions. An inventory URL
+alone does not guarantee that the player can display the bitmaps. On an
+original file, Aether can read the track directly.
 
 ### First subtitle build: normalized Aether cues
 
