@@ -578,14 +578,15 @@ final class BandwidthProbeScheduler {
         if constrained {
             check()
         } else {
-            Task { await scheduleComparisonIfDue() }
+            Task { await scheduleComparisonIfDue(checksNow: true) }
         }
     }
 
     /// Media held a test of both paths off, or cut it short, and has
     /// stopped: a check runs once the quiet period ends, which a look would
-    /// otherwise wait for only where the ordinary test is due.
-    private func scheduleComparisonIfDue() async {
+    /// otherwise wait for only where the ordinary test is due. With
+    /// `checksNow` it runs at once where that period is over.
+    private func scheduleComparisonIfDue(checksNow: Bool) async {
         guard let session, let target = lastTarget, comparisonIsAllowed, !routeIsLocal, isActive, target.automatic,
               await server.needsRouteComparison(target, network: network.key, waitsForPath: false),
               self.session == session, videoPlayers.allObjects.isEmpty, !isMediaActive() else { return }
@@ -593,7 +594,7 @@ final class BandwidthProbeScheduler {
         let remaining = quietEnds.timeIntervalSince(clock.now)
         if remaining > 0 {
             armRetestTimer(after: remaining)
-        } else {
+        } else if checksNow {
             check()
         }
     }
@@ -956,8 +957,12 @@ final class BandwidthProbeScheduler {
         await runTestIfDue(for: session, comparesRoutes: comparesNow)
         // Only once the ordinary test had its turn is a direct path that is
         // still coming up waited for.
-        guard !comparesNow, await comparisonIsDue(for: session, waitsForPath: true) else { return }
-        await runTestIfDue(for: session, comparesRoutes: true)
+        guard !comparesNow else { return }
+        if await comparisonIsDue(for: session, waitsForPath: true) {
+            await runTestIfDue(for: session, comparesRoutes: true)
+        } else {
+            await scheduleComparisonIfDue(checksNow: false)
+        }
     }
 
     private func runTestIfDue(for session: BandwidthProbeSession, comparesRoutes: Bool) async {

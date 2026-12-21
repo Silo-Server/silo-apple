@@ -345,6 +345,10 @@ final class DirectConnectionsCoordinator {
         }
     }
 
+    /// Whether an Automatic device takes the regular path because it measured
+    /// much faster on the network in use.
+    private var takesRegularPath: Bool { connectionPath == .automatic && regularIsMuchFaster() }
+
     /// The engine's advice for a request made now. With `waitsForPath`, on
     /// an Automatic device, advice that is regular only because the engine
     /// has no path yet is asked for again once the path is up
@@ -353,7 +357,7 @@ final class DirectConnectionsCoordinator {
     /// Where a speed test found the regular path much faster, an Automatic
     /// device takes that one, and waits for no other.
     private func advised(waitsForPath: Bool = false) async -> PlaybackTransportAdvice {
-        if connectionPath == .automatic, regularIsMuchFaster() { return named(.regular) }
+        if takesRegularPath { return named(.regular) }
         do {
             // On a Direct-only device this can wait for enrollment and a
             // path. Cancelling the caller's task ends the wait.
@@ -363,7 +367,8 @@ final class DirectConnectionsCoordinator {
                 advice = try await engine.mediaTransport()
             }
             if advice.stop { return .stop }
-            if advice.mediaTransport == .direct { return .transport(.direct) }
+            // The network can have changed during the wait.
+            if advice.mediaTransport == .direct, !takesRegularPath { return .transport(.direct) }
         } catch is CancellationError {
             // The caller checks for cancellation and sends nothing.
             return .unspecified

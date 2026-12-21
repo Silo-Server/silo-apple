@@ -2636,6 +2636,7 @@ final class DirectConnectionsStartTests: XCTestCase {
     private var nextTurn: AsyncStream<Void>.Continuation!
     private var appIsActive = true
     private var inBackground = false
+    private var regularIsMuchFaster = false
     private var coordinator: DirectConnectionsCoordinator!
 
     override func setUp() async throws {
@@ -2650,6 +2651,7 @@ final class DirectConnectionsStartTests: XCTestCase {
         (turns, nextTurn) = AsyncStream.makeStream(of: Void.self)
         appIsActive = true
         inBackground = false
+        regularIsMuchFaster = false
         make()
     }
 
@@ -2668,7 +2670,8 @@ final class DirectConnectionsStartTests: XCTestCase {
             startPathWait: Self.wait,
             engineRenewal: keepsWarm ? DirectEngineLifetime.renewal : nil,
             appIsActive: { [unowned self] in self.appIsActive },
-            appIsInBackground: { [unowned self] in self.inBackground })
+            appIsInBackground: { [unowned self] in self.inBackground },
+            regularIsMuchFaster: { [unowned self] in self.regularIsMuchFaster })
     }
 
     /// A poll for the path passes at once and moves the clock. A keep-warm
@@ -2721,6 +2724,20 @@ final class DirectConnectionsStartTests: XCTestCase {
         XCTAssertEqual(clock.now - began, .milliseconds(300), "it went out as soon as the path was up")
         XCTAssertEqual(asksAndWakes, ["transport", "intent play", "transport"],
                        "asked, woke the engine for the play, and asked again once the path was up")
+    }
+
+    /// The device can move, during the wait, to a network whose regular path
+    /// is much faster.
+    func testAStartThatWaitedTakesTheRegularPathWhereThatIsMuchFasterNow() async {
+        await lookForThePath()
+        onNap = { [unowned self] in
+            guard self.naps == 3 else { return }
+            self.regularIsMuchFaster = true
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(3))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
     }
 
     /// Enrollment is part of coming up: a device the server has not

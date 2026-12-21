@@ -914,6 +914,24 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.comparisons.count, 1)
     }
 
+    /// Playback the server limited is checked as it ends, inside the quiet
+    /// period. The comparison still runs after it.
+    func testAComparisonRunsAfterConstrainedPlayback() async {
+        server.needsComparison = true
+        server.stored.probe = probe(kbps: 300_000, ageDays: 1)
+        let player = NSObject()
+        server.duringDirect = { [unowned self] in self.scheduler.playbackStarting(by: player) }
+        await signIn()
+        server.duringDirect = nil
+        scheduler.noteConstrainedPlayback()
+        scheduler.playbackEnded(by: player)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.comparisons.count, 0, "the quiet period holds it")
+        await advance(seconds: BandwidthProbeScheduler.playbackQuietPeriod)
+        await advance(seconds: BandwidthProbeScheduler.startDelay)
+        XCTAssertEqual(server.comparisons.count, 1)
+    }
+
     /// The server holds tests after it learned a limit, which the result of
     /// one could lift.
     func testTheServersHoldOnTestsAppliesToAComparison() async {
