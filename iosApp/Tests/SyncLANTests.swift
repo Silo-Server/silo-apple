@@ -4,6 +4,41 @@ import XCTest
 @testable import Silo
 
 final class SyncLANTests: XCTestCase {
+    func testRelayRefusalSurvivesCodeRotationButDoesNotBlockAnotherOrigin() {
+        let now = ContinuousClock.now
+        var wait = SyncRelayOpenDelay()
+        let origin = "https://pair.example"
+        wait.refused(origin, limit: SyncRelayLimit(retryAfter: "7"), now: now)
+        wait.refused(origin, limit: SyncRelayLimit(retryAfter: "1"), now: now)
+        XCTAssertTrue(wait.waiting(origin, now: now.advanced(by: .milliseconds(6_999))))
+        XCTAssertFalse(wait.waiting("https://other.example", now: now))
+        XCTAssertFalse(wait.waiting(origin, now: now.advanced(by: .seconds(7))))
+        XCTAssertEqual(wait.remaining(origin, now: now), 7)
+        XCTAssertEqual(wait.remaining(origin, now: now.advanced(by: .milliseconds(5_500))), 2)
+        XCTAssertNil(wait.remaining(origin, now: now.advanced(by: .seconds(7))))
+        XCTAssertEqual(SyncRelayLimit(retryAfter: "1e6").seconds, 60)
+        XCTAssertEqual(SyncRelayLimit(retryAfter: nil).seconds, 60)
+        XCTAssertEqual(SyncRelayLimit(retryAfter: "0").seconds, 1)
+        XCTAssertEqual(SyncRelayLimit(retryAfter: "999999").seconds, 86_400)
+    }
+
+    func testRelayRefusalsExpireIndependently() {
+        let now = ContinuousClock.now
+        var wait = SyncRelayOpenDelay()
+        let originA = "https://a.pair.example"
+        let originB = "https://b.pair.example"
+
+        wait.refused(originA, limit: SyncRelayLimit(retryAfter: "60"), now: now)
+        wait.refused(originB, limit: SyncRelayLimit(retryAfter: "1"), now: now)
+        XCTAssertTrue(wait.waiting(originA, now: now))
+        XCTAssertTrue(wait.waiting(originB, now: now))
+        // After B expires, A's 60s refusal is still held.
+        XCTAssertFalse(wait.waiting(originB, now: now.advanced(by: .seconds(1))))
+        XCTAssertTrue(wait.waiting(originA, now: now.advanced(by: .seconds(1))))
+        XCTAssertTrue(wait.waiting(originA, now: now.advanced(by: .milliseconds(59_999))))
+        XCTAssertFalse(wait.waiting(originA, now: now.advanced(by: .seconds(60))))
+    }
+
     func testAddressSpellings() {
         for host in ["0x7f.0.0.1", "server.1", "127.1", "abc.0x", "192.168.00.1", "[fe80::2]",
                      "[fd00:0::4]", "[::ffff:7f00:1]", "[fc00::5%en0]", "phone.", "ſerver"] {
@@ -121,6 +156,64 @@ extension SyncLANTests {
             _ = try await closed.acceptSelection()
             XCTFail("Closed relay accepted selection")
         } catch SyncFailure.server(410) {}
+        XCTAssertEqual(reads, 1)
+    }
+
+    @MainActor func testThrottledRelayReadWaitsForRetryAfterAtSameCursor() async throws {
+        var cursors = [String]()
+        var response: SyncJSON = [:]
+        let receiver = try SyncRelay { _, headers in
+            cursors.append(headers["Pair-After"] ?? "")
+            if cursors.count == 1 { throw SyncRelayLimit(retryAfter: "1") }
+            return response
+        }
+        let nonce = try Data.syncRandom(16)
+        let frame = SyncFrame(key: receiver.key, salt: receiver.id, label: "s2r")
+        let fields: SyncJSON = ["v": 2, "type": "select", "route": "relay", "ack": 0, "nonce": nonce.syncEncoded, "version": 2]
+        response = ["frames": [["position": 1, "frame": try frame.seal(fields, number: 1).syncEncoded] as SyncJSON]]
+        let started = ContinuousClock.now
+        let selected = try await receiver.acceptSelection()
+        XCTAssertEqual(selected, nonce)
+        XCTAssertEqual(cursors, ["0", "0"])
+        XCTAssertGreaterThanOrEqual(started.duration(to: .now), .milliseconds(950))
+    }
+
+    @MainActor func testThrottledReadAfterSelectionEndsWhenTheRelaysExpiryComesFirst() async throws {
+        var reads = 0
+        let id = try Data.syncRandom(16).syncEncoded
+        let key = try Data.syncRandom().syncEncoded
+        let sender = try SyncRelay(scanned: SyncRelay.prefix + id + "." + key + ".") { _, _ in
+            reads += 1
+            // The relay says five seconds remain, then throttles for a minute.
+            if reads == 1 { return ["frames": [SyncJSON](), "expires_in": 5] }
+            throw SyncRelayLimit(retryAfter: "60")
+        }
+        let started = ContinuousClock.now
+        do {
+            _ = try await sender.next()
+            XCTFail("A wait past the relay's expiry cannot read")
+        } catch SyncFailure.pairExpired {}
+        XCTAssertEqual(reads, 2)
+        XCTAssertLessThan(started.duration(to: .now), .seconds(2))
+    }
+
+    func testOnlyAConditionalGETAcceptsNotModified() {
+        XCTAssertTrue(SyncTransport.acceptsNotModified(method: "GET", headers: ["If-None-Match": "\"7\""]))
+        XCTAssertFalse(SyncTransport.acceptsNotModified(method: "GET", headers: [:]))
+        XCTAssertFalse(SyncTransport.acceptsNotModified(method: "PUT", headers: ["If-None-Match": "\"7\""]))
+        XCTAssertFalse(SyncTransport.acceptsNotModified(method: "POST", headers: [:]))
+    }
+
+    @MainActor func testThrottledRelayReadEndsWhenTheSessionCannotOutlastTheWait() async throws {
+        var reads = 0
+        let receiver = try SyncRelay { _, _ in
+            reads += 1
+            throw SyncRelayLimit(retryAfter: "500")
+        }
+        do {
+            _ = try await receiver.acceptSelection()
+            XCTFail("A wait past the session's lifetime cannot select")
+        } catch SyncFailure.pairExpired {}
         XCTAssertEqual(reads, 1)
     }
 

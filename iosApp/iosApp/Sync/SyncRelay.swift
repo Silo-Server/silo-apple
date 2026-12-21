@@ -76,8 +76,33 @@ enum SyncPairIntent: String {
     case tv, device, page
 }
 
+/// The delay applies to new opens on each refused origin, including rotated QR codes.
+/// A local listener and existing sessions remain usable.
+struct SyncRelayOpenDelay {
+    private var deadlines = [String: ContinuousClock.Instant]()
+
+    func waiting(_ base: String, now: ContinuousClock.Instant = .now) -> Bool {
+        remaining(base, now: now) != nil
+    }
+
+    /// The whole seconds left before a new open on `base`, rounded up.
+    func remaining(_ base: String, now: ContinuousClock.Instant = .now) -> Int? {
+        guard let deadline = deadlines[base], deadline > now else { return nil }
+        let left = now.duration(to: deadline).components
+        return Int(left.seconds) + (left.attoseconds > 0 ? 1 : 0)
+    }
+
+    mutating func refused(_ base: String, limit: SyncRelayLimit, now: ContinuousClock.Instant = .now) {
+        deadlines = deadlines.filter { $0.value > now }
+        let deadline = now.advanced(by: .seconds(limit.seconds))
+        if let existing = deadlines[base], existing >= deadline { return }
+        deadlines[base] = deadline
+    }
+}
+
 @MainActor
 final class SyncRelay {
+    private static var openDelay = SyncRelayOpenDelay()
     nonisolated static let prefix = "https://siloserver.org/pair#v2."
     let id: Data
     let key: Data
@@ -94,6 +119,11 @@ final class SyncRelay {
     private var expireSelection: (() -> Void)?
     private var after = 0
     private var buffer = [SyncJSON]()
+    /// When the relay last said this session ends. Throttled reads never wait past it.
+    private var sessionEnd: ContinuousClock.Instant?
+    /// Before the relay reports an expiry, a session lasts at most seven minutes.
+    private var throttleLimit: ContinuousClock.Instant?
+    static let sessionLifetime: Duration = .seconds(420)
 
     private let receive: @MainActor (SyncTransport, [String: String]) async throws -> SyncJSON
 
@@ -122,6 +152,7 @@ final class SyncRelay {
     }
 
     private func expire(after seconds: Int) {
+        sessionEnd = .now.advanced(by: .seconds(min(300, seconds)))
         guard let expireSelection else { return }
         expiryTimer?.cancel()
         expiryTimer = Task {
@@ -135,8 +166,14 @@ final class SyncRelay {
     func start(directly: Bool = true) async throws -> String {
         let fields = ["receiver": token("r").syncHash.syncEncoded, "sender": token("s").syncHash.syncEncoded]
         let open = Task { [transport, id] in
-            let response = try await transport.request("POST", "/v1/open", headers: ["Pair-Session": id.syncEncoded], body: fields)
-            return try response.syncNumber("expires_in")
+            if let wait = Self.openDelay.remaining(transport.origin) { throw Self.refused(for: wait) }
+            do {
+                let response = try await transport.request("POST", "/v1/open", headers: ["Pair-Session": id.syncEncoded], body: fields)
+                return try response.syncNumber("expires_in")
+            } catch let limit as SyncRelayLimit {
+                Self.openDelay.refused(transport.origin, limit: limit)
+                throw Self.refused(for: Self.openDelay.remaining(transport.origin) ?? limit.seconds)
+            }
         }
         opening = open
         if directly { listener = try? SyncLANListener() }
@@ -148,6 +185,11 @@ final class SyncRelay {
         }
         try Task.checkCancellation()
         return Self.prefix + id.syncEncoded + "." + key.syncEncoded + "." + (endpoint ?? "")
+    }
+
+    /// Shows when the relay accepts another code, like other rate limits.
+    private static func refused(for seconds: Int) -> SyncFailure {
+        .rateLimited(until: Date(timeIntervalSinceNow: TimeInterval(seconds)))
     }
 
     static func selection(_ frame: Data, codec: SyncFrame, route: String) throws -> Data {
@@ -267,7 +309,17 @@ final class SyncRelay {
             if buffer.isEmpty {
                 var request = headers
                 request["Pair-After"] = String(after)
-                let response = try await receive(transport, request)
+                let response: SyncJSON
+                do { response = try await receive(transport, request) }
+                catch let limit as SyncRelayLimit {
+                    // A throttled poll keeps its position, before and after selection.
+                    let end = sessionEnd ?? throttleLimit ?? .now.advanced(by: Self.sessionLifetime)
+                    if sessionEnd == nil { throttleLimit = end }
+                    let wake = ContinuousClock.now.advanced(by: .seconds(limit.seconds))
+                    guard wake < end else { throw SyncFailure.pairExpired }
+                    try await Task.sleep(until: wake, clock: .continuous)
+                    continue
+                }
                 if let remaining = try? response.syncNumber("expires_in") { expire(after: remaining) }
                 buffer = try response.syncObjects("frames")
                 if buffer.isEmpty { continue }
@@ -296,8 +348,13 @@ final class SyncRelay {
             let type = try object.syncString("type")
             let ack = try object.syncNumber("ack")
             guard seq == received + 1, try object.syncNumber("v") == 2, (acknowledged...sent).contains(ack),
-                  type != "done" || ack == sent,
-                  expected == nil || type == expected else { throw SyncFailure.malformed }
+                  type != "done" || ack == sent else { throw SyncFailure.malformed }
+            if !sender, expected == "listKey", type == "cancel", object["reason"] as? String == "declined" {
+                // Only the authenticated acknowledgement of our deviceInfo permits early close.
+                if direct == nil, sent == 2, ack == sent { try? await close() }
+                throw SyncFailure.cancelled
+            }
+            guard expected == nil || type == expected else { throw SyncFailure.malformed }
             received = seq
             acknowledged = ack
             return object
