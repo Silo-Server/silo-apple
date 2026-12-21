@@ -53,8 +53,13 @@
 // SILO_TV_ENTITLEMENTS                   = SiloTV.personal.entitlements
 // SILO_TOPSHELF_ENTITLEMENTS             = TopShelf/TopShelf.personal.entitlements
 // SILO_MAC_ENTITLEMENTS                  = SiloMac.personal.entitlements
-// SILO_CLIP_ENTITLEMENTS                 = AppClip/SiloClip.personal.entitlements
+// SILO_CLIP_ENTITLEMENTS                 = AppClip/SiloClip.local.entitlements
 // SILO_USER_INDEPENDENT_KEYCHAIN          = NO
+//
+// The App Clip's entitlements name its parent app, and Xcode's automatic
+// signing can't read a build setting there. Copy
+// AppClip/SiloClip.personal.entitlements to AppClip/SiloClip.local.entitlements
+// (gitignored) and replace `com.example.silo` with your SILO_IOS_BUNDLE_ID.
 //
 // Note: Top Shelf → host-app state handoff uses that App Group, so the
 // Apple TV Home Screen rows stay empty when you build under a Personal

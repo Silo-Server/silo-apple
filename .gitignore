@@ -29,6 +29,7 @@ fastlane/README.md
 
 # Local signing and secrets
 iosApp/Signing/Local.xcconfig
+iosApp/AppClip/SiloClip.local.entitlements
 .env
 .env.*
 !.env.example

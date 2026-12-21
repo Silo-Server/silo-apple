@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	A template for Personal Teams and forks. Xcode's automatic signing reads
+	this file without expanding custom build settings, so the parent app's ID
+	has to be written out. Copy it to AppClip/SiloClip.local.entitlements
+	(gitignored), replace com.example.silo with your SILO_IOS_BUNDLE_ID, and
+	point SILO_CLIP_ENTITLEMENTS at the copy (see Signing/Local.xcconfig.sample).
+-->
 <plist version="1.0">
 <dict>
 	<key>com.apple.developer.parent-application-identifiers</key>
 	<array>
-		<string>$(AppIdentifierPrefix)$(SILO_IOS_BUNDLE_ID)</string>
+		<string>$(AppIdentifierPrefix)com.example.silo</string>
 	</array>
 </dict>
 </plist>
