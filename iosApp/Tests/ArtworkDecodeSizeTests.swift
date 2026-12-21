@@ -73,6 +73,9 @@ final class ArtworkDecodeSizeTests: XCTestCase {
     /// (the pages under the player) while it trims the rest to the floor,
     /// including on a second playback start with no artwork drawn between.
     func testPlaybackTrimKeepsNewestBackdropsUnderPressure() throws {
+        // Create the static prefetcher on the app's pipeline first, so the
+        // trim below doesn't bind it to this test's pipeline for good.
+        PosterImageCache.trimDecodedMemory()
         let previous = ImagePipeline.shared
         // A 12.5 MB budget: a 4.2 MB floor, smaller than the two kept
         // backdrops (2.4 MB each) and than the posters (20 × 240 KB).
@@ -98,10 +101,14 @@ final class ArtworkDecodeSizeTests: XCTestCase {
         let hero = CGSize(width: 1228.8, height: 756)
         let card = CGSize(width: 176, height: 264)
         let backdrops = try (0..<3).map { try request("backdrop\($0)", hero) }
+        // The newest request, but never stored: a warm-up focus moved past.
+        _ = try request("cancelled", hero)
         let posters = try (0..<20).map { try request("poster\($0)", card) }
         let cache = ImagePipeline.shared.cache
-        for request in backdrops { cache[request] = ImageContainer(image: image(1000, 600)) }
+        // Posters first, so the cache's own oldest-first sweep would take
+        // them and spare the oldest backdrop if the trim didn't remove it.
         for request in posters { cache[request] = ImageContainer(image: image(200, 300)) }
+        for request in backdrops { cache[request] = ImageContainer(image: image(1000, 600)) }
 
         PosterImageCache.trimDecodedMemoryForPlayback()
 

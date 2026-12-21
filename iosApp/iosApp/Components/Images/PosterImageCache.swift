@@ -233,7 +233,7 @@ enum PosterImageCache {
         // set them aside while the rest is trimmed to the floor, then put
         // them back, since a read alone doesn't protect an entry from Nuke's
         // second-chance sweep.
-        let backdrops = LargeDecodes.shared.dropOlder()
+        let backdrops = LargeDecodes.shared.dropOlder { cache.containsCachedImage(for: $0, caches: .memory) }
         for request in backdrops.older {
             cache.removeCachedImage(for: request, caches: .memory)
         }
@@ -521,15 +521,27 @@ final class LargeDecodes: Sendable {
         }
     }
 
-    /// Forgets all but the `keptCount` newest recorded requests and returns
-    /// both groups, oldest first. The newest stay recorded, so a playback
-    /// start that follows another (autoplay, a retry) keeps them too.
-    func dropOlder() -> (older: [ImageRequest], newest: [ImageRequest]) {
+    /// Forgets all but the `keptCount` newest recorded requests that are
+    /// `isResident`, and returns both groups, oldest first. A request that
+    /// was cancelled or is still loading (a marquee warm-up focus moved past)
+    /// doesn't take the place of a hero on screen. The newest stay recorded,
+    /// so a playback start that follows another (autoplay, a retry) keeps
+    /// them too.
+    func dropOlder(
+        isResident: (ImageRequest) -> Bool
+    ) -> (older: [ImageRequest], newest: [ImageRequest]) {
         entries.withLock { entries in
-            let split = max(entries.count - Self.keptCount, 0)
-            let older = entries[..<split].map(\.request)
-            entries.removeFirst(split)
-            return (older, entries.map(\.request))
+            var newest: [(key: Key, request: ImageRequest)] = []
+            var older: [ImageRequest] = []
+            for entry in entries.reversed() {
+                if newest.count < Self.keptCount, isResident(entry.request) {
+                    newest.insert(entry, at: 0)
+                } else {
+                    older.insert(entry.request, at: 0)
+                }
+            }
+            entries = newest
+            return (older, newest.map(\.request))
         }
     }
 }
