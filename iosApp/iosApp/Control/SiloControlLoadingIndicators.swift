@@ -33,7 +33,7 @@ struct SiloControlShimmerProgressBar: View {
                         .frame(width: width * 0.45)
                         .frame(maxWidth: .infinity, alignment: .center)
                 } else {
-                    TimelineView(.animation) { context in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
                         let period = 1.45
                         let raw = context.date.timeIntervalSinceReferenceDate
                             .truncatingRemainder(dividingBy: period)
@@ -96,7 +96,7 @@ struct SiloControlLoadingRing: View {
                     )
                     .rotationEffect(.degrees(-90))
             } else {
-                TimelineView(.animation) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
                     let period = 1.05
                     let t = context.date.timeIntervalSinceReferenceDate
                     let angle = (t.truncatingRemainder(dividingBy: period) / period) * 360
@@ -125,45 +125,43 @@ struct SiloControlLoadingRing: View {
     }
 }
 
-/// Subtle expanding halo ring for the Apple TV remote transition emblem and
-/// iOS remote loading button.
-struct SiloControlPulseHalo: View {
-    var diameter: CGFloat
-    var color: Color = .siloPrimary
-
+/// The same mark bridges discovery, standby and the incoming player. Its
+/// highlight follows wall time so changing views cannot restart the sweep.
+struct SiloControlLoadingMark: View {
+    let size: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if reduceMotion {
-            Circle()
-                .stroke(color.opacity(0.28), lineWidth: 2)
-                .frame(width: diameter * 1.16, height: diameter * 1.16)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        } else {
-            TimelineView(.animation) { context in
-                let period = 1.9
-                let t = context.date.timeIntervalSinceReferenceDate
-                let p1 = (t.truncatingRemainder(dividingBy: period) / period)
-                let n1 = p1 < 0 ? p1 + 1 : p1
-                let n2 = (n1 + 0.5).truncatingRemainder(dividingBy: 1.0)
-
-                ZStack {
-                    haloRing(progress: n1)
-                    haloRing(progress: n2)
-                }
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { time in
+            let phase = reduceMotion ? 0.5 :
+                time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+            let intensity = 0.5 - 0.5 * cos(phase * 2 * .pi)
+            let mark = Image("SiloMark").resizable().scaledToFit().frame(height: size * 0.58)
+            ZStack {
+                Circle().fill(
+                    RadialGradient(colors: [Color.blue.opacity(0.44 + 0.2 * intensity), .indigo.opacity(0.13), .clear],
+                                   center: .center, startRadius: 0, endRadius: size * 0.92)
+                )
+                .frame(width: size * 2, height: size * 2)
+                Circle().fill(Color.white.opacity(0.065))
+                Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: max(1, size / 130))
+                mark
+                    .shadow(color: Color.blue.opacity(0.7), radius: size * 0.13)
+                    .overlay {
+                        if !reduceMotion {
+                            LinearGradient(colors: [.clear, Color.white.opacity(0.75), .clear],
+                                           startPoint: .top, endPoint: .bottom)
+                                .frame(height: size * 0.36)
+                                .offset(y: size * (0.5 - phase))
+                                .frame(height: size * 0.58)
+                                .mask(mark)
+                        }
+                    }
             }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            .frame(width: size, height: size)
         }
-    }
-
-    private func haloRing(progress: Double) -> some View {
-        let scale = 1.0 + progress * 0.42
-        let opacity = (1.0 - progress) * 0.36
-        return Circle()
-            .stroke(color.opacity(opacity), lineWidth: 2)
-            .frame(width: diameter, height: diameter)
-            .scaleEffect(scale)
+        .frame(width: size, height: size)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

@@ -204,6 +204,20 @@ final class SiloControlTests: XCTestCase {
 }
 
 extension SiloControlTests {
+    @MainActor func testSeekAndPauseDoNotFollowTheNextTitleOrReload() {
+        let clock = RemotePlaybackClock()
+        let start = Date(timeIntervalSince1970: 1000)
+        clock.ingest(.fixture(currentTime: 15, duration: 1800, sessionId: "first"), asOf: start)
+        for (content, session) in [("next", "second"), ("next", "reload")] {
+            clock.setOptimisticTime(900, asOf: start)
+            clock.setOptimisticPlaying(false, asOf: start)
+            let received = start.addingTimeInterval(0.07)
+            clock.ingest(.fixture(currentTime: 1, duration: 1800, contentId: content, sessionId: session), asOf: received)
+            XCTAssertEqual(clock.displayTime(asOf: received), 1)
+            XCTAssertTrue(clock.isPlaying(asOf: received))
+        }
+    }
+
     @MainActor func testClockInterpolatesWhilePlaying() {
         let clock = RemotePlaybackClock()
         let t0 = Date(timeIntervalSince1970: 1000)
@@ -287,9 +301,9 @@ extension SiloControlTests {
 
 private extension SiloControlPlaybackState {
     static func fixture(isPlaying: Bool = true, currentTime: Double = 0, duration: Double = 100,
-                        playbackSpeed: Double = 1.0) -> SiloControlPlaybackState {
+                        playbackSpeed: Double = 1.0, contentId: String = "c", sessionId: String? = nil) -> SiloControlPlaybackState {
         SiloControlPlaybackState(
-            contentId: "c", sessionId: nil, title: "T", subtitle: nil,
+            contentId: contentId, sessionId: sessionId, title: "T", subtitle: nil,
             isPlaying: isPlaying, isLoading: false, isBuffering: false,
             currentTime: currentTime, duration: duration,
             audioTracks: [], subtitleTracks: [],

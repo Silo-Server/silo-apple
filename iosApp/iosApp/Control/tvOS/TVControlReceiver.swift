@@ -45,6 +45,38 @@ final class TVControlReceiver {
         var pendingOfferTitle: String?
         var commandBudget = SiloControlReceiverPolicy.CommandBudget()
         var rateLimitNoticeAt: Date?
+        var receipts: [SiloControlCommandReceipt] = []
+        private var revision: Int64 = 0
+        private var writingProgress = false
+        private var pendingProgress: SiloControlPlaybackState?
+
+        /// Only the periodic playhead sample may be replaced. Every command,
+        /// first frame and title change still uses the transport's ordered FIFO.
+        func publish(_ snapshot: SiloControlPlaybackState, periodic: Bool = false) {
+            var state = snapshot
+            if !supports(SiloControlFeature.contextActions) { state.contextActions = nil }
+            if supports(SiloControlFeature.commandReceipt) {
+                revision += 1
+                state.revision = revision
+            }
+            guard periodic else {
+                pendingProgress = nil
+                session.enqueue(.state(state))
+                return
+            }
+            pendingProgress = state
+            guard !writingProgress else { return }
+            writingProgress = true
+            Task { [weak self] in
+                guard let self else { return }
+                defer { writingProgress = false }
+                while isAuthorized, let next = pendingProgress {
+                    pendingProgress = nil
+                    do { try await session.send(.state(next)) }
+                    catch { return }
+                }
+            }
+        }
 
         init(sequence: Int, session: SiloControlSession) {
             self.sequence = sequence
@@ -513,10 +545,6 @@ final class TVControlReceiver {
                 sendError(code: "unauthorized", message: "Connect with a matching Silo account first.", to: controller) // i18n-ignore: sent to the phone, English (D44)
                 return
             }
-            guard controller.commandBudget.allow() else {
-                noteRateLimited(controller)
-                return
-            }
             handleControl(command, from: controller)
         case .unsupportedControl(let name):
             // An older v2 controller sent a command this build retired (e.g.
@@ -538,7 +566,7 @@ final class TVControlReceiver {
             controller.session.enqueue(.pong)
         case .pong:
             controller.missedHeartbeats = 0
-        case .state, .error, .handoffChallenge, .handoffReady:
+        case .state, .error, .handoffChallenge, .handoffReady, .commandReceipt:
             break
         case .close:
             closeController(controller.id, reason: nil, sendClose: false)
@@ -1094,34 +1122,62 @@ final class TVControlReceiver {
     }
 
     private func handleControl(_ command: SiloControlCommand, from controller: Controller) {
-        // .stop goes through the receiver, so it also clears a title still loading (no player registered yet).
+        let receiptId = controller.supports(SiloControlFeature.commandReceipt) ? command.commandId : nil
+        if let receiptId, let prior = controller.receipts.first(where: { $0.commandId == receiptId }) {
+            controller.session.enqueue(.commandReceipt(prior))
+            return
+        }
+        func reply(_ failure: String? = nil, message: String = "") {
+            if let receiptId {
+                let result = SiloControlCommandReceipt(commandId: receiptId, accepted: failure == nil, code: failure)
+                if controller.receipts.count >= 64 { controller.receipts.removeFirst() }
+                controller.receipts.append(result)
+                controller.session.enqueue(.commandReceipt(result))
+            } else if let failure {
+                sendError(code: failure, message: message, to: controller)
+            }
+        }
+
+        guard controller.commandBudget.allow() else {
+            if receiptId != nil { reply("rate_limited") } else { noteRateLimited(controller) }
+            return
+        }
+        if let expected = command.sessionId, expected != playerViewModel?.currentRemoteSessionId {
+            reply("command_failed", message: "Playback changed.") // i18n-ignore: v2 LAN reply
+            return
+        }
+        if command.name == .contextAction && !controller.supports(SiloControlFeature.contextActions) {
+            reply("command_failed", message: "Update the remote.") // i18n-ignore: v2 LAN reply
+            return
+        }
         if command.name == .stop {
+            reply()
             stopRemotePlayback()
             return
         }
-
         guard let playerViewModel else {
-            sendError(code: "player_not_ready", message: "The TV player is not ready yet.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+            reply("player_not_ready", message: "The TV player is not ready yet.") // i18n-ignore: v2 LAN reply
             return
         }
 
-        if command.name == .playNext, let nextEpisode = playerViewModel.nextUpEpisode {
-            setRemoteTransition(
-                TVRemotePlaybackTransition(
-                    kind: .switching,
-                    title: nextEpisode.remoteTitle,
-                    controllerName: controller.deviceName,
-                    contentId: nextEpisode.contentId
-                ),
-                timeout: Self.transitionTimeout
-            )
-        }
-
+        let next = playerViewModel.nextUpEpisode
         do {
             try playerViewModel.applySiloControlCommand(command)
+            reply()
+            if command.name == .playNext, let next, playerViewModel.isStartingNextUp {
+                setRemoteTransition(
+                    TVRemotePlaybackTransition(
+                        kind: .switching,
+                        title: next.remoteTitle,
+                        controllerName: controller.deviceName,
+                        contentId: next.contentId
+                    ),
+                    timeout: Self.transitionTimeout
+                )
+            }
             broadcastState()
         } catch {
-            sendError(code: "command_failed", message: error.localizedDescription, to: controller)
+            reply("command_failed", message: error.localizedDescription)
         }
     }
 
@@ -1141,6 +1197,7 @@ final class TVControlReceiver {
     /// the temporary identity, or the other controllers.
     private func closeController(_ id: UUID, reason: String?, sendClose: Bool = true) {
         guard let controller = controllers.removeValue(forKey: id) else { return }
+        controller.isAuthorized = false
         controller.heartbeatTask?.cancel(); controller.heartbeatTask = nil
         controller.authWatchdogTask?.cancel(); controller.authWatchdogTask = nil
         if pendingHandoff?.controllerId == id {
@@ -1379,7 +1436,8 @@ final class TVControlReceiver {
         stateTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
-                self?.broadcastState()
+                guard !Task.isCancelled else { return }
+                self?.broadcastState(periodic: true)
             }
         }
     }
@@ -1400,20 +1458,27 @@ final class TVControlReceiver {
     }
 
     /// Built once per tick and shared by every authorized controller.
-    private func broadcastState() {
+    private func broadcastState(periodic: Bool = false) {
         guard controllers.values.contains(where: \.isAuthorized) else { return }
-        broadcast(.state(currentState()))
+        let snapshot = currentState()
+        for controller in controllers.values where controller.isAuthorized {
+            controller.publish(snapshot, periodic: periodic)
+        }
     }
 
     private func sendState(to controller: Controller) {
         guard controller.isAuthorized else { return }
-        controller.session.enqueue(.state(currentState()))
+        controller.publish(currentState())
     }
 
     /// Sends `message` to every authorized controller.
     private func broadcast(_ message: SiloControlMessage) {
         for controller in controllers.values where controller.isAuthorized {
-            controller.session.enqueue(message)
+            if case .state(let snapshot) = message {
+                controller.publish(snapshot)
+            } else {
+                controller.session.enqueue(message)
+            }
         }
     }
 

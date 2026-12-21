@@ -9,7 +9,8 @@ struct SiloControlTargetPickerView: View {
     /// picker sheet finishes dismissing while connect + handoff run in parallel.
     var onStartPlay: ((SiloControlTarget, SiloControlPlaybackRequest) -> Void)? = nil
 
-    @State private var browser = SiloControlBrowser()
+    @Environment(\.scenePhase) private var scenePhase
+    private var browser: SiloControlBrowser { controller.browser }
     @State private var searchTimedOut = false
     /// Read once: the picker lives for one search.
     @State private var rememberedRoku = SiloControlClient.rememberedRoku
@@ -36,12 +37,13 @@ struct SiloControlTargetPickerView: View {
                     Button(.commonDone) { dismiss() }
                 }
             }
-            .task {
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
                 browser.start()
+                searchTimedOut = false
                 try? await Task.sleep(for: .seconds(8))
-                searchTimedOut = true
+                if !Task.isCancelled { searchTimedOut = true }
             }
-            .onDisappear { browser.stop() }
         }
         .preferredColorScheme(.dark)
         .presentationDetents(displayedTargets.count > 3 ? [.medium, .large] : [.medium])
@@ -131,7 +133,9 @@ struct SiloControlTargetPickerView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(request != nil && target.protocolVersion < 2)
+            .disabled((request != nil && target.protocolVersion < 2)
+                      || (target.transport.isRoku && !target.targetsActiveServer)
+                      || (controller.isConnecting && controller.activeTarget?.id == target.id))
             .listRowBackground(Color.siloSurface)
         }
         .safeAreaInset(edge: .bottom) {
@@ -146,6 +150,7 @@ struct SiloControlTargetPickerView: View {
     }
 
     private func statusText(for target: SiloControlTarget) -> Text? {
+        if target.transport.isRoku && !target.targetsActiveServer { return Text(.castRemoteErrorDifferentServer) }
         if target.transport == .sealed, pairingKeys.key(for: target) == nil {
             return Text(.remotePickerScanPairing)
         }

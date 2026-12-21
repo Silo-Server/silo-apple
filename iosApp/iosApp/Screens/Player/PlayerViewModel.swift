@@ -471,6 +471,11 @@ class PlayerViewModel {
         lastLoadRequest?.contentId
     }
 
+    var currentRemoteSessionId: String? {
+        guard lastLoadRequest == nil || currentWatchDetail?.contentId == lastLoadRequest?.contentId else { return nil }
+        return activePlaybackSessionId
+    }
+
     var isPlaying = false
     var currentTime: Double = 0 {
         didSet {
@@ -821,6 +826,7 @@ class PlayerViewModel {
     private var cachedPlaybackStats: (revision: UInt64, stats: PlaybackStats)?
     @ObservationIgnored
     private var playbackStatsRevisedAt: Date = .distantPast
+    @ObservationIgnored private var remoteActionRoster = SiloControlActionRoster()
     var showNextUpScreen = false
     /// A Next Up load keeps its preview until the successor's own startup
     /// milestone. Repeated actions cannot reload it or expand an unready frame.
@@ -12169,6 +12175,35 @@ extension PlayerViewModel {
     }
 
     @MainActor
+    private func remoteActions() -> [SiloControlContextAction] {
+        var offers: [SiloControlActionRoster.Offer] = []
+        if showNextUpScreen, !isWatchPartyPlayback, !isStartingNextUp {
+            if let next = nextUpEpisode {
+                offers.append(.init(name: "play_next", occurrence: next.contentId, remainingSeconds: nextUpCountdownSeconds))
+            }
+            if nextUpOffersKeepWatching {
+                offers.append(.init(name: "keep_watching", occurrence: nextUpEpisode?.contentId ?? ""))
+            }
+        } else if !showNextUpScreen, canRequestSeek, let pill = skipPill, pill.kind == .skip {
+            let name: String
+            let range: TimeRange?
+            switch pill.segment {
+            case .intro: (name, range) = ("skip_intro", introRange)
+            case .recap: (name, range) = ("skip_recap", recapRange)
+            case .credits: (name, range) = ("skip_credits", creditsRange)
+            }
+            if let range {
+                let remaining = pill.deadline?.timeIntervalSinceNow ?? pill.remaining
+                if !pill.isTimed || remaining > 0 {
+                    offers.append(.init(name: name, occurrence: "\(range.start)-\(range.end)",
+                                        remainingSeconds: pill.isTimed ? Int(ceil(remaining)) : nil))
+                }
+            }
+        }
+        return remoteActionRoster.publish(offers, session: activePlaybackSessionId, content: lastLoadRequest?.contentId)
+    }
+
+    @MainActor
     func applySiloControlCommand(_ command: SiloControlCommand) throws {
         if isWatchPartyPlayback {
             switch command.name {
@@ -12263,7 +12298,21 @@ extension PlayerViewModel {
             }
             applyUserMuted(enabled)
         case .playNext:
+            guard !isStartingNextUp, nextUpEpisode != nil else { throw SiloControlPlayerError.missingValue }
             playNextEpisodeNow()
+        case .contextAction:
+            // Recompute eligibility at tap time. Another controller may have
+            // consumed the action or the viewer may have left its range.
+            _ = remoteActions()
+            guard let id = command.value else { throw SiloControlPlayerError.missingValue }
+            switch remoteActionRoster.take(id) {
+            case "skip_intro": activateIntroSkipPrompt()
+            case "skip_recap", "skip_credits": skipCurrentSegment()
+            case "play_next": playNextEpisodeNow()
+            case "keep_watching":
+                guard keepWatchingCurrentEpisode() else { throw SiloControlPlayerError.missingValue }
+            default: throw SiloControlPlayerError.missingValue
+            }
         }
     }
 
@@ -12292,7 +12341,7 @@ extension PlayerViewModel {
 
         return SiloControlPlaybackState(
             contentId: liveContentId,
-            sessionId: hasPreparedContent ? activePlaybackSessionId : nil,
+            sessionId: currentRemoteSessionId,
             title: titleText.isEmpty ? "Loading" : titleText, // i18n-ignore: Remote Control state sent to the phone (D44)
             subtitle: subtitleText.isEmpty ? nil : subtitleText,
             isPlaying: hasPreparedContent && !isAwaitingFirstFrame && isPlaying,
@@ -12317,9 +12366,10 @@ extension PlayerViewModel {
             supportsSubtitlePosition: backendCapabilities.supportsSubtitleStyling,
             volume: Double(userVolume),
             isMuted: userMuted,
-            hasNextEpisode: nextUpEpisode != nil,
+            hasNextEpisode: nextUpEpisode != nil && !isWatchPartyPlayback && !isStartingNextUp,
             nextEpisodeTitle: nextUpEpisode?.remoteTitle,
-            error: error.map { $0 == displayedError?.shown ? displayedError?.english ?? $0 : $0 }
+            error: error.map { $0 == displayedError?.shown ? displayedError?.english ?? $0 : $0 },
+            contextActions: remoteActions()
         )
     }
 

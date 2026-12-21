@@ -28,9 +28,15 @@ private struct PersistedControlTarget: Codable {
 @MainActor
 @Observable
 final class SiloControlClient {
+    let browser = SiloControlBrowser()
     private(set) var activeTarget: SiloControlTarget?
     private(set) var state: SiloControlPlaybackState? {
-        didSet { if state == nil { volumeReconciler.clear() } }
+        didSet {
+            if state == nil {
+                clock.reset()
+                volumeReconciler.clear()
+            }
+        }
     }
     private(set) var isConnecting = false
     /// Non-nil from the user's Play / Next tap until the TV begins presenting
@@ -65,6 +71,9 @@ final class SiloControlClient {
     @ObservationIgnored private var isNowPlayingAttached = false
 
     private var volumeReconciler = RemoteVolumeReconciler()
+    private var lastStateRevision: Int64?
+    private var latestCommands: [SiloControlCommand.Name: String] = [:]
+    private var confirmedVolume: (level: Double, muted: Bool)?
 
     private let nowPlaying = NowPlayingController()
     private var nowPlayingArtworkTask: Task<Void, Never>?
@@ -161,8 +170,6 @@ final class SiloControlClient {
     /// How long a launch waits for each of the TV's handoff replies. Identity
     /// probing on the TV can precede its challenge.
     private static let handoffReplyWait: Duration = .seconds(30)
-    /// How long the offer waits for its display title; silo-android waits as long.
-    private static let offerTitleWait: Duration = .milliseconds(300)
     private static let persistedTargetKey = "silocontrol.lastTarget"
     /// Reconnect reason for a dropped connection. Stays English: it is
     /// logged and compared; the remote shows `castRemoteErrorLostTv`.
@@ -254,7 +261,7 @@ final class SiloControlClient {
         }
         let target = pairingKeys.pinned(target)
         let targetsActiveServer = target.targetsActiveServer
-        guard targetsActiveServer || (allowCrossServer && target.protocolVersion >= 2) else {
+        guard targetsActiveServer || (allowCrossServer && !target.transport.isRoku && target.protocolVersion >= 2) else {
             errorMessage = AppLanguage.string(.castRemoteErrorDifferentServer)
             return false
         }
@@ -313,8 +320,11 @@ final class SiloControlClient {
         handshake = SiloControlHandshake()
         isHandshakeComplete = false
         let stream = await session.open()
+        guard self.connectionId == connectionId else {
+            await session.close()
+            return false
+        }
         startReadLoop(stream: stream, connectionId: connectionId)
-        startHeartbeat(connectionId: connectionId)
 
         let hello = makeHello()
         do {
@@ -332,16 +342,17 @@ final class SiloControlClient {
             await session.close()
             return false
         }
-        if self.connectionId == connectionId { isHandshakeComplete = true }
+        guard self.connectionId == connectionId, self.session != nil else { return false }
+        isHandshakeComplete = true
+        startHeartbeat(connectionId: connectionId)
         isConnecting = false
-        let connected = self.connectionId == connectionId && self.session != nil
-        if connected, targetsActiveServer {
+        if targetsActiveServer {
             persistLastTarget(target)
         }
-        if connected, let server = ServerRegistry.shared.activeServer {
+        if let server = ServerRegistry.shared.activeServer {
             prefetchOfferedEndpoints(for: server)
         }
-        return connected
+        return true
     }
 
     /// Connects to the Roku a scanned pairing link names, first keeping its
@@ -508,9 +519,8 @@ final class SiloControlClient {
                     try self.ensureActiveIdentity(serverId: activeServer.id, profileId: profileId)
                 })
                 : request
-            // Display name only; the shared store has it cached after launch.
-            await CurrentProfileStore.shared.refresh()
-            let profileName = CurrentProfileStore.shared.profile
+            // Display metadata must never delay a handoff.
+            let profileName = CurrentProfileStore.shared.freshProfile
                 .flatMap { $0.id == profileId ? $0.name : nil }
             let ready = try await prepareRemoteIdentity(
                 server: activeServer,
@@ -612,7 +622,7 @@ final class SiloControlClient {
         // when fresh; otherwise bounded so a slow read never stalls launching
         // on a same-server or already-handed-off TV.
         async let endpointsFetch = offeredEndpoints(for: server, fast: preferFastOffer)
-        async let titleFetch = Self.offerTitle(contentId: contentId)
+        let titleDetail: ItemDetail? = ResponseCache.shared.get(CacheKey.itemDetail(contentId))
         guard let version = try await handshake.negotiatedVersion(within: Self.helloWait), version >= 2 else {
             throw SiloControlHandoffError.updateRequired
         }
@@ -631,7 +641,8 @@ final class SiloControlClient {
         handshake.beginHandoff(requestId: requestId)
 
         let endpoints = await endpointsFetch
-        let title = await titleFetch
+        let title = pendingLaunch.flatMap { $0.contentId == contentId ? $0.title : nil }
+            ?? titleDetail.flatMap(SiloControlOfferTitle.make(for:))
         try ensureActiveIdentity(serverId: server.id, profileId: profileId)
         try await session.send(.handoffOffer(SiloControlHandoffOffer(
             requestId: requestId,
@@ -784,28 +795,6 @@ final class SiloControlClient {
         return endpoints.isEmpty ? nil : endpoints
     }
 
-    /// What the TV may show while the handoff runs. Display-only, so the
-    /// offer waits at most `offerTitleWait`; a slower lookup is cancelled and
-    /// not awaited (a task group would wait for it to finish).
-    private static func offerTitle(contentId: String) async -> String? {
-        if let cached: ItemDetail = ResponseCache.shared.get(CacheKey.itemDetail(contentId)) {
-            return SiloControlOfferTitle.make(for: cached)
-        }
-        let wait = offerTitleWait
-        return await withCheckedContinuation { continuation in
-            let first = FirstResult<String?>(continuation)
-            let lookup = Task {
-                first.resume((try? await SiloAPI.shared.itemDetail(contentId: contentId)).flatMap(SiloControlOfferTitle.make(for:)))
-            }
-            Task {
-                try? await Task.sleep(for: wait)
-                lookup.cancel()
-                first.resume(nil)
-            }
-        }
-    }
-
-    /// Resumes a continuation with whichever result arrives first.
     private final class FirstResult<Value: Sendable>: Sendable {
         private let continuation: OSAllocatedUnfairLock<CheckedContinuation<Value, Never>?>
 
@@ -951,6 +940,18 @@ final class SiloControlClient {
     }
 
     func send(_ command: SiloControlCommand) {
+        var command = command
+        if command.name == .contextAction && !handshake.tvSupports(SiloControlFeature.contextActions) { return }
+        if handshake.tvSupports(SiloControlFeature.commandReceipt) {
+            let id = UUID().uuidString
+            command.commandId = id
+            command.sessionId = state?.sessionId
+            if command.name == .play || command.name == .pause {
+                latestCommands[.play] = nil
+                latestCommands[.pause] = nil
+            }
+            latestCommands[command.name] = id
+        }
         if command.name == .stop {
             clearPendingLaunch()
         }
@@ -1069,6 +1070,7 @@ final class SiloControlClient {
     }
 
     func appDidEnterBackground() {
+        browser.stop()
         // A half-finished auto-resume probe can't complete while suspended;
         // let go quietly and let the next foreground re-probe.
         cancelAutoResumeProbe()
@@ -1135,20 +1137,9 @@ final class SiloControlClient {
                     self.autoResumeTask = nil
                 }
             }
-            let browser = SiloControlBrowser()
-            browser.start()
-            defer { browser.stop() }
-
-            var match: SiloControlTarget?
-            for _ in 0..<8 {    // scan up to ~4s for the persisted TV
-                try? await Task.sleep(for: .milliseconds(500))
-                guard let self, !Task.isCancelled, self.session == nil else { return }
-                if let found = browser.found.first(where: { $0.id == persisted.id && $0.isPlaying }) {
-                    match = found
-                    break
-                }
-            }
-            guard let self, let match else { return }
+            guard let browser = self?.browser,
+                  let match = await browser.playingTarget(id: persisted.id, transport: persisted.transport, within: .seconds(4)),
+                  let self, !Task.isCancelled, self.session == nil, self.autoResumeGeneration == generation else { return }
 
             Self.logger.info("control: auto-resume probe found playing TV")
             self.isAutoResuming = true
@@ -1209,7 +1200,32 @@ final class SiloControlClient {
             supportsPlaybackSpeed = !hello.supports(SiloControlFeature.noPlaybackSpeed)
         case .handoffChallenge, .handoffReady, .handoffCancel:
             handshake.receive(message)
-        case .state(let inbound):
+        case .commandReceipt(let receipt):
+            guard handshake.tvSupports(SiloControlFeature.commandReceipt),
+                  let name = latestCommands.first(where: { $0.value == receipt.commandId })?.key else { return }
+            latestCommands[name] = nil
+            guard !receipt.accepted else { return }
+            clock.reject(name)
+            if name == .setVolume, let confirmedVolume {
+                volumeReconciler.clear()
+                state?.volume = confirmedVolume.level
+            } else if name == .setMuted, let confirmedVolume {
+                state?.isMuted = confirmedVolume.muted
+            } else if name == .playNext {
+                clearPendingLaunch()
+            }
+            errorMessage = AppLanguage.string(.commonTryAgain)
+        case .state(var inbound):
+            if !handshake.tvSupports(SiloControlFeature.contextActions) { inbound.contextActions = nil }
+            if let revision = inbound.revision, handshake.tvSupports(SiloControlFeature.commandReceipt) {
+                if let lastStateRevision, revision <= lastStateRevision { return }
+                lastStateRevision = revision
+            }
+            confirmedVolume = (inbound.volume, inbound.isMuted)
+            if state?.contentId != inbound.contentId || state?.sessionId != inbound.sessionId {
+                volumeReconciler.clear()
+                latestCommands.removeAll()
+            }
             let state = reconcileOptimisticVolume(inbound)
             self.state = state
             clock.ingest(state)
@@ -1333,12 +1349,16 @@ final class SiloControlClient {
         reconnectTask?.cancel()
         reconnectTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            self.browser.start()
             for attempt in 1...Self.maxReconnectAttempts {
                 if attempt > 1 {
                     try? await Task.sleep(for: .seconds(Double(attempt - 1)))   // backoff 1,2,3,4s
                 }
                 if Task.isCancelled { return }
-                if await self.connect(to: target, origin: .reconnect), self.session != nil {
+                let current = self.browser.found.first {
+                    $0.id == target.id && $0.transport == target.transport && $0.targetsActiveServer
+                } ?? target
+                if await self.connect(to: current, origin: .reconnect), self.session != nil {
                     self.isReconnecting = false
                     self.reconnectTask = nil
                     return
@@ -1402,6 +1422,9 @@ final class SiloControlClient {
         readTask = nil
         connectionId = nil
         isHandshakeComplete = false
+        lastStateRevision = nil
+        confirmedVolume = nil
+        latestCommands.removeAll()
         heartbeatTask?.cancel(); heartbeatTask = nil
         missedHeartbeats = 0
         handshake.close()

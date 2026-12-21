@@ -72,7 +72,25 @@ struct SiloControlTarget: Identifiable, Equatable {
 @MainActor
 @Observable
 final class SiloControlBrowser {
-    private(set) var found: [SiloControlTarget] = []
+    private let changes = SiloControlChangeSignal()
+    private(set) var found: [SiloControlTarget] = [] {
+        didSet { changes.notify() }
+    }
+
+    /// The picker and resume probe share this browser until the app backgrounds.
+    func playingTarget(id: String, transport: SiloControlTransport?, within timeout: Duration) async -> SiloControlTarget? {
+        start()
+        let deadline = ContinuousClock.now + timeout
+        while !Task.isCancelled && selfHeal.isActive {
+            if let match = found.first(where: {
+                $0.id == id && $0.isPlaying && $0.targetsActiveServer &&
+                $0.transport == (transport ?? .tls)
+            }) { return match }
+            guard ContinuousClock.now < deadline else { break }
+            await changes.nextChange(before: deadline)
+        }
+        return nil
+    }
     private var browsers: [NWBrowser] = []
     private var foundByType: [String: [SiloControlTarget]] = [:]
     private nonisolated static let serviceTypes = [SiloControlProtocol.serviceType, SiloControlProtocol.rokuServiceType]

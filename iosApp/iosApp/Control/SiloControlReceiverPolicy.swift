@@ -302,3 +302,49 @@ final class SiloControlHandoffApprovalSignal {
         waiters.removeValue(forKey: id)?.resume()
     }
 }
+
+/// Each appearance of a player action gets one ID shared by all controllers.
+/// Scope changes (including a new occurrence in the same file) retire old IDs.
+struct SiloControlActionRoster {
+    struct Offer {
+        let name: String
+        let occurrence: String
+        var remainingSeconds: Int? = nil
+    }
+
+    private struct Entry {
+        let offer: Offer
+        let id: String
+        var consumed = false
+    }
+
+    private var entries: [Entry] = []
+    private var sessionId: String?
+    private var contentId: String?
+
+    mutating func publish(_ offers: [Offer], session: String?, content: String?) -> [SiloControlContextAction] {
+        if sessionId != session || contentId != content {
+            entries.removeAll()
+            sessionId = session
+            contentId = content
+        }
+        entries = offers.map { offer in
+            if let current = entries.first(where: {
+                $0.offer.name == offer.name && $0.offer.occurrence == offer.occurrence
+            }) {
+                return Entry(offer: offer, id: current.id, consumed: current.consumed)
+            }
+            return Entry(offer: offer, id: UUID().uuidString)
+        }
+        return entries.compactMap { entry in
+            guard !entry.consumed else { return nil }
+            return SiloControlContextAction(id: entry.id, name: entry.offer.name, remainingSeconds: entry.offer.remainingSeconds)
+        }
+    }
+
+    mutating func take(_ id: String) -> String? {
+        guard let index = entries.firstIndex(where: { $0.id == id && !$0.consumed }) else { return nil }
+        entries[index].consumed = true
+        return entries[index].offer.name
+    }
+}

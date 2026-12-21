@@ -31,7 +31,32 @@ final class RemotePlaybackClock {
     /// a genuine seek/loop on the TV and honored immediately.
     private static let maxBackwardSmoothing: Double = 1.5
 
+    func reset() {
+        state = nil
+        optimisticPlaying = nil
+        optimisticTime = nil
+        anchorTime = 0
+    }
+
+    func reject(_ command: SiloControlCommand.Name, asOf now: Date = Date()) {
+        switch command {
+        case .play, .pause, .playPause:
+            optimisticPlaying = nil
+        case .seek:
+            optimisticTime = nil
+        default:
+            return
+        }
+        if optimisticTime == nil {
+            anchorTime = state?.currentTime ?? 0
+            anchorDate = now
+        }
+    }
+
     func ingest(_ next: SiloControlPlaybackState, asOf now: Date = Date()) {
+        if state?.contentId != next.contentId || state?.sessionId != next.sessionId {
+            reset()
+        }
         let priorDisplay = displayTime(asOf: now)
         state = next
 
@@ -71,11 +96,11 @@ final class RemotePlaybackClock {
     }
 
     func setOptimisticPlaying(_ playing: Bool, asOf now: Date = Date()) {
-        optimisticPlaying = playing
-        optimisticPlayingDate = now
-        // Re-anchor so interpolation reflects the new direction immediately.
+        // Capture the old position before changing the direction of the clock.
         anchorTime = displayTime(asOf: now)
         anchorDate = now
+        optimisticPlaying = playing
+        optimisticPlayingDate = now
     }
 
     /// Pin the playhead after a local seek so the slider doesn't snap back to a
