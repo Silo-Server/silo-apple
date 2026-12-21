@@ -9,7 +9,7 @@
 // Forks use their own copy of the entitlements (Local.xcconfig.sample).
 
 SILO_IOS_BUNDLE_ID = org.siloserver.silo
-SILO_CLIP_BUNDLE_ID = $(SILO_IOS_BUNDLE_ID).Clip
+SILO_CLIP_BUNDLE_ID = $(SILO_IOS_BUNDLE_ID).clip
 SILO_CLIP_ENTITLEMENTS = AppClip/SiloClip.entitlements
 
 PRODUCT_BUNDLE_IDENTIFIER = $(SILO_CLIP_BUNDLE_ID)

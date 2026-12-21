@@ -36,7 +36,7 @@
 // SILO_NOTIFICATION_SERVICE_BUNDLE_ID = com.example.silo.NotificationService
 // SILO_DOWNLOADS_ACTIVITY_BUNDLE_ID   = com.example.silo.DownloadsActivity
 //
-// The App Clip's bundle ID follows SILO_IOS_BUNDLE_ID (`<it>.Clip`), so it
+// The App Clip's bundle ID follows SILO_IOS_BUNDLE_ID (`<it>.clip`), so it
 // needs no override of its own.
 //
 // (The Downloads Live Activity extension has no entitlements, so it needs

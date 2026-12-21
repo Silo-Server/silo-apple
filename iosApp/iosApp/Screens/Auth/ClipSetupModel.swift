@@ -35,7 +35,7 @@ final class ClipSetupModel {
     /// The link being handled; a newer link replaces it, and an older
     /// check that finishes later changes nothing.
     private var current: SetupLink?
-    private static let logger = Logger(subsystem: "org.siloserver.silo.Clip", category: "Setup")
+    private static let logger = Logger(subsystem: "org.siloserver.silo.clip", category: "Setup")
 
     /// With the fetch's 4 s limit, the check gives up after about 20 s:
     /// long enough for someone to answer the Local Network prompt.
