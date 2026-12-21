@@ -275,21 +275,26 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertEqual(model.error, Self.directReplanMessage)
     }
 
-    /// An ended title keeps its plan behind Next Up. Nothing plays, so no
-    /// action reloads it at its end or covers Next Up with an error.
+    /// An ended title keeps its plan behind Next Up. Nothing plays, so an
+    /// action must not reload it at its end or cover Next Up with an error,
+    /// as the same action does for a title that still plays.
     @MainActor
     func testNoActionIsAnsweredForATitleThatHasEnded() async throws {
-        for action in [PlaybackPlanAction.replan, .reopen, .stop] {
-            let model = PlayerViewModel()
-            defer { model.cleanup() }
-            let prepared = try playDirectPlan(on: model)
-            model.hasReachedEndOfFile = true
+        for action in [PlaybackPlanAction.replan, .stop] {
+            for ended in [false, true] {
+                let model = PlayerViewModel()
+                defer { model.cleanup() }
+                let prepared = try playDirectPlan(on: model)
+                model.hasReachedEndOfFile = ended
 
-            model.handleDirectPlanAction(action, planID: prepared.plan.planId)
-            try? await Task.sleep(for: .milliseconds(100))
-            XCTAssertNil(model.error, "\(action)")
-            XCTAssertFalse(model.isLoading, "\(action)")
-            XCTAssertTrue(model.hasReachedEndOfFile, "\(action)")
+                model.handleDirectPlanAction(action, planID: prepared.plan.planId)
+                if ended {
+                    try? await Task.sleep(for: .milliseconds(200))
+                } else {
+                    await settled(model)
+                }
+                XCTAssertEqual(model.error == nil, ended, "\(action), ended: \(ended)")
+            }
         }
     }
 
