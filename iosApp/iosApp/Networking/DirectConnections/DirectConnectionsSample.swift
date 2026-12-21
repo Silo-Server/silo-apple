@@ -98,6 +98,15 @@ enum DirectConnectionsSample {
             task.cancel()
         }
 
+        /// The request carries the account's credentials, some in headers
+        /// URLSession would copy to another host. A redirect is not followed,
+        /// so its own status ends the read.
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
             // An error body is not speed.

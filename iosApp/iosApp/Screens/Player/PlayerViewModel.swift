@@ -11352,8 +11352,17 @@ class PlayerViewModel {
 
     /// Replans, reopens or stops the playing plan as the client asked.
     /// False when nothing started.
+    ///
+    /// A title that played to its end keeps its plan, with nothing left for
+    /// an answer to save: a reload would bring it back at its end, and a stop
+    /// would cover Next Up with an error. Keep Watching and the next title
+    /// are loads, which ask for their own transport.
     @discardableResult
     private func answerDirectPlanAction(_ action: PlaybackPlanAction) -> Bool {
+        guard !finishedAtEndOfFile else {
+            Self.logger.info("Direct plan action not answered: the title has ended")
+            return false
+        }
         switch action {
         case .replan:
             // The direct path no longer carries the plan. The request names

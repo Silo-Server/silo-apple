@@ -275,6 +275,24 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertEqual(model.error, Self.directReplanMessage)
     }
 
+    /// An ended title keeps its plan behind Next Up. Nothing plays, so no
+    /// action reloads it at its end or covers Next Up with an error.
+    @MainActor
+    func testNoActionIsAnsweredForATitleThatHasEnded() async throws {
+        for action in [PlaybackPlanAction.replan, .reopen, .stop] {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            let prepared = try playDirectPlan(on: model)
+            model.hasReachedEndOfFile = true
+
+            model.handleDirectPlanAction(action, planID: prepared.plan.planId)
+            try? await Task.sleep(for: .milliseconds(100))
+            XCTAssertNil(model.error, "\(action)")
+            XCTAssertFalse(model.isLoading, "\(action)")
+            XCTAssertTrue(model.hasReachedEndOfFile, "\(action)")
+        }
+    }
+
     /// The client asks once. While another replan is in flight the request
     /// cannot start, and a replan that then keeps the same plan playing,
     /// as a lowering the server never answers does, would leave the player

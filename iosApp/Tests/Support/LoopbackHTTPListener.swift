@@ -20,14 +20,14 @@ final class LoopbackHTTPListener: @unchecked Sendable {
     private var lines: [String] = []
     private var startContinuation: CheckedContinuation<Int, Error>?
 
-    init(status: Int, body: Data = Data()) throws {
+    init(status: Int, body: Data = Data(), headers: [String: String] = [:]) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
         self.status = status
         self.body = body
         cut = nil
-        headers = [:]
+        self.headers = headers
     }
 
     /// Answers `200` and promises `declaredLength` bytes, sends `piece`

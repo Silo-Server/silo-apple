@@ -330,6 +330,28 @@ final class BandwidthProbeDownloadTests: XCTestCase {
         }
         await fulfillment(of: [completed], timeout: 2)
     }
+
+    /// The regular sample carries the account's credentials, so a redirect
+    /// must not take them to another host.
+    func testRegularSampleDoesNotFollowARedirect() async throws {
+        let media = Data(count: Int(DirectConnectionsSample.minimumBytes))
+        let elsewhere = try LoopbackHTTPListener(status: 200, body: media)
+        let elsewherePort = try await elsewhere.start()
+        defer { elsewhere.stop() }
+        let server = try LoopbackHTTPListener(
+            status: 302, headers: ["Location": "http://127.0.0.1:\(elsewherePort)/media"])
+        let serverPort = try await server.start()
+        defer { server.stop() }
+
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(serverPort)/media")))
+        request.setValue("synthetic", forHTTPHeaderField: "X-Profile-Token")
+        let sample = await DirectConnectionsSample.take(
+            request, maxBytes: DirectConnectionsSample.minimumBytes, maxMilliseconds: 5_000)
+
+        XCTAssertNil(sample)
+        XCTAssertEqual(server.requestLines().count, 1)
+        XCTAssertTrue(elsewhere.requestLines().isEmpty)
+    }
 }
 
 /// When the probe runs, what it keeps, and what stops it.
