@@ -1017175,44 +1017175,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "على %1$@"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "в сървъра %1$@"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "al servidor %1$@"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "na serveru %1$@"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "på %1$@"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "auf %1$@"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "στον διακομιστή %1$@"
           }
         },
         "en" : {
@@ -1017223,188 +1017223,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "en %1$@"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "serveris %1$@"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "palvelimella %1$@"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "sur %1$@"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "בשרת %1$@"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "%1$@ पर"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "na poslužitelju %1$@"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "Szerver: %1$@"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "di %1$@"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "su %1$@"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "%1$@上"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "%1$@ 서버에서"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "serveryje %1$@"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "serverī %1$@"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "di pelayan %1$@"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "på %1$@"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "op %1$@"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "na serwerze %1$@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "em %1$@"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "no servidor %1$@"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "pe serverul %1$@"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "на сервере %1$@"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "na serveri %1$@"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "na strežniku %1$@"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "på %1$@"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "ในเซิร์ฟเวอร์ %1$@"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "Sunucu: %1$@"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "на сервері %1$@"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "trên %1$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "位于%1$@"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "on %1$@"
+            "state" : "translated",
+            "value" : "在 %1$@ 上"
           }
         }
       }
