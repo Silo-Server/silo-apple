@@ -60,6 +60,7 @@ final class CardWatchStatusTests: XCTestCase {
         let stillHeight: CGFloat = 200
         let card = TVEpisodeCard(
             episode: episode,
+            spoilers: .off,
             baseCardWidth: cardWidth,
             onSelect: {},
             cardHeightRatio: stillHeight / cardWidth

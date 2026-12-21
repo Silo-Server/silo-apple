@@ -203,24 +203,26 @@ struct TVCircleMenuButton: View {
             .focused($isFocused)
             .accessibilityLabel(accessibilityLabel)
         }
-        // The popover itself is drawn by the page-level `tvActionPopoverHost()`
-        // so it escapes the hero clip and paints above the rest of the page.
-        // Only the request travels up; focus returns here via `isFocused`.
-        .anchorPreference(key: TVActionPopoverPreferenceKey.self, value: .bounds) { anchor in
-            guard isPresented else { return [] }
-            return [
-                TVActionPopoverRequest(
-                    id: presentationId,
-                    anchor: anchor,
-                    title: menuTitle ?? title ?? accessibilityLabel,
-                    items: items(),
-                    onSelect: { item in
-                        close()
-                        onSelect(item)
-                    },
-                    onClose: close
-                )
-            ]
+        // Reading bounds for every closed menu forces the host to resolve
+        // the hero's layout during page entry. Publish just the open menu's
+        // anchor from a background, keeping the focusable button mounted.
+        .background {
+            if isPresented {
+                Color.clear
+                    .anchorPreference(key: TVActionPopoverPreferenceKey.self, value: .bounds) { anchor in
+                        [TVActionPopoverRequest(
+                            id: presentationId,
+                            anchor: anchor,
+                            title: menuTitle ?? title ?? accessibilityLabel,
+                            items: items(),
+                            onSelect: { item in
+                                close()
+                                onSelect(item)
+                            },
+                            onClose: close
+                        )]
+                    }
+            }
         }
         .onDisappear {
             focusReturn?.cancel()
@@ -655,6 +657,7 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
         // pill or card the focus came from.
         .defaultFocus($focusedAction, entryAction, priority: .userInitiated)
         .onChange(of: focusedAction) { _, action in
+            if action == .play { TVFrameHitchMonitor.mark("play focused") }
             if let action { lastFocusedAction = action }
             if action != .rating { ratingEditor.focusLost() }
         }

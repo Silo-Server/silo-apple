@@ -349,33 +349,21 @@ class ItemDetailViewModel {
         // view falls back to its skeleton.
         hydrateFromCache(contentId: contentId)
 
-        #if os(tvOS)
-        // Home / library focus may already have warmed this Series hierarchy.
-        // Start its silent refresh now, alongside the catalog refresh, instead
-        // of waiting for that otherwise-redundant item request to finish first.
-        let cachedDetailForRelatedStructure = detail?.contentId == contentId
-            ? detail
-            : nil
-        async let cachedRelatedStructureLoad: Void = loadRelatedStructureIfKnown(
-            cachedDetailForRelatedStructure,
-            contentId: contentId,
-            preserveSeasonSelection: preserveSeasonSelection,
-            coalescesMetadataRequests: coalescesMetadataRequests,
-            fetchSeasons: fetchSeasons,
-            fetchEpisodes: fetchEpisodes
-        )
-        #endif
-
         // Claimed before the fetch, so "newer" means "started later" — a
         // trailer-found adopt that begins while this request is in flight
         // supersedes it even though it publishes first.
         let generation = beginDetailWrite()
 
-        #if !os(tvOS)
-        // Continue Watching already identifies the series and season. Start
-        // that structure alongside the catalog instead of serializing all
-        // three requests.
+        // Continue Watching identifies the series and season. Start the
+        // catalog, seasons and requested episode page together.
+        #if os(tvOS)
+        // Only a cold episode route needs this shortcut. A page already
+        // on screen can be returning from playback or refreshing a mutation.
+        let resumeSeason = detail == nil && seriesContentId == contentId
+            && coalescesMetadataRequests && !preserveSeasonSelection ? initialResumeSeasonNumber : nil
+        #else
         let resumeSeason = preserveSeasonSelection ? nil : initialResumeSeasonNumber
+        #endif
         async let resumeStructure = loadContinueWatchingStructure(
             contentId: contentId,
             seasonNumber: resumeSeason,
@@ -397,7 +385,6 @@ class ItemDetailViewModel {
             fetchSeasons: fetchSeasons,
             fetchEpisodes: fetchEpisodes
         )
-        #endif
 
         error = nil
 
@@ -460,21 +447,7 @@ class ItemDetailViewModel {
             refreshBoxSet(for: enriched)
             refreshItemCollections(for: enriched)
 
-            #if os(tvOS)
-            if cachedDetailForRelatedStructure != nil {
-                await cachedRelatedStructureLoad
-            } else {
-                await loadRelatedStructure(
-                    for: enriched,
-                    contentId: contentId,
-                    preserveSeasonSelection: preserveSeasonSelection,
-                    coalescesMetadataRequests: coalescesMetadataRequests,
-                    fetchSeasons: fetchSeasons,
-                    fetchEpisodes: fetchEpisodes
-                )
-            }
-            #else
-            if seededAsSeries, enriched.type != "series" {
+            if seededAsSeries || resumeSeason != nil, enriched.type != "series" {
                 // The card said series and the server says otherwise. Drop
                 // what the seed started; the structure loads left unawaited
                 // here are cancelled when this scope ends.
@@ -490,6 +463,7 @@ class ItemDetailViewModel {
                    initialResumeSeasonNumber == resumeSeason {
                     initialResumeSeasonNumber = nil
                 }
+                #if !os(tvOS)
                 if !Task.isCancelled, generation == detailGeneration,
                    let selectedSeason {
                     // Secondary seasons/favorites stay outside the resume
@@ -499,6 +473,7 @@ class ItemDetailViewModel {
                     )
                     await refreshEpisodePersonalListStates(for: episodes)
                 }
+                #endif
             } else {
                 await loadRelatedStructure(
                     for: enriched,
@@ -509,7 +484,6 @@ class ItemDetailViewModel {
                     fetchEpisodes: fetchEpisodes
                 )
             }
-            #endif
         } catch let err {
             guard !Task.isCancelled, loadGeneration == detailLoadGeneration else { return }
             // A card seed is not a loaded page: without the fetched detail
@@ -999,7 +973,6 @@ class ItemDetailViewModel {
 
     // MARK: - Seasons
 
-    #if !os(tvOS)
     /// Resume-only entry: one request wave, with no alternate page or scroll
     /// implementation. Cached content stays painted during revalidation, and
     /// an intervening season tap wins over this initial selection.
@@ -1065,7 +1038,7 @@ class ItemDetailViewModel {
 
         if target.seasonNumber != seasonNumber {
             // The requested season is missing; fall back to preferredInitialSeason.
-            await selectSeason(target, forceRefresh: true)
+            await selectSeason(target, forceRefresh: true, fetchEpisodes: fetchEpisodes)
             return seasonResponse != nil && !Task.isCancelled
                 && (expectedDetailGeneration == nil || expectedDetailGeneration == detailGeneration)
                 && selectedSeason?.seasonNumber == target.seasonNumber
@@ -1093,7 +1066,6 @@ class ItemDetailViewModel {
         if isLoadingEpisodes { isLoadingEpisodes = false }
         return seasonResponse != nil && response != nil
     }
-    #endif
 
     func loadSeasons(
         seriesId: String,

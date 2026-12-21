@@ -114,24 +114,26 @@ struct TVMovieDetailView: View {
                         if let cast = detail.cast, !cast.isEmpty {
                             castSection(cast: cast)
                         }
-                        trailersSection
-                        if let boxSet {
-                            TVBoxSetRow(
-                                boxSet: boxSet,
-                                currentContentId: detail.contentId,
-                                onFocusChange: centerOnFocus(ScrollSection.boxSet)
-                            )
-                            .tvDetailScrollAnchor(pageScroller, id: ScrollSection.boxSet)
+                        TVDetailSecondarySections(hasCast: detail.cast?.isEmpty == false) {
+                            trailersSection
+                            if let boxSet {
+                                TVBoxSetRow(
+                                    boxSet: boxSet,
+                                    currentContentId: detail.contentId,
+                                    onFocusChange: centerOnFocus(ScrollSection.boxSet)
+                                )
+                                .tvDetailScrollAnchor(pageScroller, id: ScrollSection.boxSet)
+                            }
+                            if let collections = ItemCollectionsRowContent(itemCollections) {
+                                TVItemCollectionsRow(
+                                    content: collections,
+                                    onFocusChange: centerOnFocus(ScrollSection.collections)
+                                )
+                                .tvDetailScrollAnchor(pageScroller, id: ScrollSection.collections)
+                            }
+                            similarSection
+                            detailsSection
                         }
-                        if let collections = ItemCollectionsRowContent(itemCollections) {
-                            TVItemCollectionsRow(
-                                content: collections,
-                                onFocusChange: centerOnFocus(ScrollSection.collections)
-                            )
-                            .tvDetailScrollAnchor(pageScroller, id: ScrollSection.collections)
-                        }
-                        similarSection
-                        detailsSection
                     }
                     .padding(.horizontal, TVDetailLayout.horizontalInset)
                     .padding(.bottom, TVDetailLayout.pageBottomPadding)

@@ -460,6 +460,7 @@ extension VideoTrack {
         self.codec = value.codec
         self.width = try value.width.map(catalogLegacyInt)
         self.height = try value.height.map(catalogLegacyInt)
+        self.interlaced = value.interlaced
         self.frameRate = value.frameRate
         self.bitrate = try value.bitrate.map(catalogLegacyInt)
         self.profile = value.profile

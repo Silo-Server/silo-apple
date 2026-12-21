@@ -80,7 +80,7 @@ struct SectionRow: View {
     /// Down at the row boundary — forwarded to `MediaRow` for the section pager.
     var onMoveDown: (() -> Void)? = nil
     /// Live tvOS ownership gate for context-menu focus restoration.
-    var focusRestorationOwner: Binding<Bool>? = nil
+    var focusRestorationOwner: TVRowRestoration? = nil
     /// Reports watched changes for rows without an owning model's handler.
     @State private var watchedFeedback = MediaActionFeedback()
 

@@ -1029,6 +1029,14 @@ final class AppRouter {
         #endif
 
         recordPush(route)
+        #if os(tvOS)
+        // On the HD, the player can already be loading while the detail
+        // transition still blocks Play/Pause. Hand it focus immediately.
+        if case .tvDetailPlayer = route, AppleDecodeCapabilities.isAppleTVHD {
+            withoutStackCrossfade { path.append(route) }
+            return
+        }
+        #endif
         path.append(route)
     }
 

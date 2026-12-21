@@ -682,14 +682,20 @@ struct TVMarqueeEnrichment: Equatable {
 /// Focused-card → marquee state shared by the tvOS Home and library
 /// Browse landings. Rows report card focus immediately; the marquee text
 /// and cached metadata follow on the same frame, while the backdrop swaps
-/// only after focus has rested 150 ms (§4.2), so scrubbing across a row
-/// never flashes intermediate backdrops. While focus is in chrome the last
+/// after focus rests (320 ms on Apple TV HD, 150 ms elsewhere).
+/// While focus is in chrome the last
 /// previewed item is retained — rows never report focus loss, only focus
 /// gain.
 @Observable
 @MainActor
 final class TVFocusMarqueeModel {
     let libraryId: Int?
+
+    /// Let the HD finish the visible scroll before fetching the next hero.
+    /// Text and cached metadata still follow the remote immediately.
+    static let artworkRestMilliseconds = AppleDecodeCapabilities.isAppleTVHD
+        ? SiloTheme.Skyline.marqueeBackdropHoldCapMilliseconds
+        : SiloTheme.Skyline.marqueeRestDebounceMilliseconds
 
     init(libraryId: Int? = nil) {
         self.libraryId = libraryId
@@ -770,7 +776,7 @@ final class TVFocusMarqueeModel {
     private var pendingNeighborBackdropURLs: [String] = []
     /// The content whose backdrop may be shown. `nil` while a previewed
     /// selection has not rested yet, so enrichment landing early cannot
-    /// swap the backdrop ahead of the 150 ms gate.
+    /// swap the backdrop before focus rests.
     private var backdropContentID: String?
     /// False while the feed is offscreen; every entry point is a no-op then.
     private var isActive = true
@@ -836,11 +842,8 @@ final class TVFocusMarqueeModel {
     }
 
     /// Keep foreground information responsive while rapid focus movement
-    /// leaves the existing backdrop still. Only a rested selection (150 ms,
-    /// §4.2) replaces the large composited image and starts its palette
-    /// work — the same gate Android uses, so a roll across a row never
-    /// flashes intermediate backdrops while a single click still lands the
-    /// new art well under half a second.
+    /// leaves the existing backdrop still. A rested selection replaces
+    /// the large composited image and starts sampling its palette.
     ///
     /// `neighborBackdropURLs` are the backdrops of the cards on either side
     /// of the candidate in its row. Once the candidate rests their bytes are
@@ -866,7 +869,7 @@ final class TVFocusMarqueeModel {
         }
         loadEnrichment(for: candidate, deferNetwork: true)
         backdropTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(SiloTheme.Skyline.marqueeRestDebounceMilliseconds))
+            try? await Task.sleep(for: .milliseconds(Self.artworkRestMilliseconds))
             guard !Task.isCancelled, let self,
                   self.isActive, let content = self.content,
                   content.id == candidate.id else { return }
@@ -950,6 +953,9 @@ final class TVFocusMarqueeModel {
     /// Hold backdrop swaps while `deferred` is true; the latest pending swap
     /// applies as soon as the hold is released.
     func setBackdropDeferred(_ deferred: Bool) {
+        // On the HD both axes use the same rest timer. A row change must
+        // not bypass it and start a decode and hierarchy fetch mid-scroll.
+        guard !AppleDecodeCapabilities.isAppleTVHD else { return }
         guard isBackdropDeferred != deferred else { return }
         isBackdropDeferred = deferred
         if deferred {
@@ -1031,7 +1037,7 @@ final class TVFocusMarqueeModel {
 
     private static func waitForEnrichmentRest(_ deferred: Bool) async -> Bool {
         if deferred {
-            try? await Task.sleep(for: .milliseconds(SiloTheme.Skyline.marqueeRestDebounceMilliseconds))
+            try? await Task.sleep(for: .milliseconds(artworkRestMilliseconds))
         }
         return !Task.isCancelled
     }
@@ -1666,6 +1672,10 @@ private struct TVMarqueeBlock: View {
               let logoUrl = content.logoUrl, !logoUrl.isEmpty,
               let url = URL(string: logoUrl) else {
             return
+        }
+        if AppleDecodeCapabilities.isAppleTVHD {
+            do { try await Task.sleep(for: .milliseconds(TVFocusMarqueeModel.artworkRestMilliseconds)) }
+            catch { return }
         }
         let request = PosterImageCache.titleLogoRequest(for: url)
         if let image = try? await ImagePipeline.shared.image(for: request) {

@@ -329,9 +329,44 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
         XCTAssertEqual(result, 42)
     }
 
-#if os(iOS)
-    // loadContinueWatchingStructure is the iOS resume-only entry (#if os(iOS)
-    // in ItemDetailViewModel).
+    #if os(tvOS)
+    func testColdEpisodeRouteRequestsItsSeasonAndEpisodesBeforeTheCatalogAnswers() async throws {
+        let model = ItemDetailViewModel()
+        model.prepareInitialSeriesSeason(1, seriesId: seriesId)
+        let catalog = ResponseGate<ItemDetail>()
+        let seasonsGate = ResponseGate<SeasonsResponse>()
+        let seasonsStarted = expectation(description: "Season list started")
+        let pageStarted = expectation(description: "Requested episode page started")
+        let series = try JSONDecoder().decode(ItemDetail.self, from: Data(
+            "{\"contentId\":\"\(seriesId)\",\"type\":\"series\",\"title\":\"Test\"}".utf8
+        ))
+        defer {
+            model.cancelDetailLoading()
+            clearCache()
+            ResponseCache.shared.remove(CacheKey.itemDetail(seriesId))
+        }
+        let task = Task {
+            await model.loadDetail(contentId: seriesId, fetchDetail: { _ in await catalog.wait() },
+                fetchSeasons: { _ in
+                    seasonsStarted.fulfill()
+                    return await seasonsGate.wait()
+                }, fetchEpisodes: { _, number in
+                    pageStarted.fulfill()
+                    XCTAssertEqual(number, 1)
+                    return try self.episodes([1, 2])
+                })
+        }
+        await fulfillment(of: [seasonsStarted, pageStarted], timeout: 3)
+        await seasonsGate.finish(try seasons([1, 2]))
+        await catalog.finish(series)
+        await task.value
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 1)
+        XCTAssertEqual(model.seriesEpisodeWindow.episodes.map(\.episodeNumber), [1, 2])
+        XCTAssertNil(model.initialResumeSeasonNumber)
+    }
+    #endif
+
+#if os(iOS) || os(tvOS)
     func testOneRetryRecoversBothContinueWatchingHierarchyFailures() async throws {
         let model = ItemDetailViewModel()
         model.seasons = try seasons([1]).seasons

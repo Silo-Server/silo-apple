@@ -11,15 +11,15 @@ struct CardArtwork {
 /// paints its image on its first frame instead of its thumbhash.
 @MainActor
 enum ArtworkLookahead {
-    /// Cards warmed past the focused or newly shown card in a row: a little
-    /// more than one screen width.
+    /// On the dual-core HD, keep the speculative work to one visible row
+    /// of posters. Visible cards still request their own images at high priority.
     #if os(tvOS)
-    static let cardsAhead = 10
+    static let cardsAhead = AppleDecodeCapabilities.isAppleTVHD ? 7 : 10
+    static let rowsAhead = AppleDecodeCapabilities.isAppleTVHD ? 1 : 2
     #else
     static let cardsAhead = 6
-    #endif
-    /// Rows warmed below a row that comes into view, `cardsAhead` cards each.
     static let rowsAhead = 2
+    #endif
 
     /// Warms the cards after `index` in a row.
     static func warmCards<Item>(after index: Int, in items: [Item], artwork: (Item) -> CardArtwork?) {
