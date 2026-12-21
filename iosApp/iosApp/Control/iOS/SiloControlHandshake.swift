@@ -57,7 +57,7 @@ final class SiloControlHandshake {
     private var helloVersion: Int?
     /// `SiloControlFeature` names from the TV's hello.
     private var tvFeatures: Set<String> = []
-    private var handoffRequestId: String?
+    private(set) var handoffRequestId: String?
     private var challenge: SiloControlHandoffChallenge?
     private var ready: SiloControlHandoffReady?
     private var cancellation: SiloControlHandoffCancel?
@@ -103,6 +103,7 @@ final class SiloControlHandshake {
         challenge = nil
         ready = nil
         cancellation = nil
+        changes.notify()
     }
 
     /// Fails every current and future wait with `.connectionClosed`.
@@ -150,8 +151,10 @@ final class SiloControlHandshake {
     }
 
     private func throwIfCancelled(_ requestId: String) throws {
+        guard handoffRequestId == requestId else { throw CancellationError() }
         guard let cancellation, cancellation.requestId == requestId else { return }
-        let message = cancellation.message ?? AppLanguage.string(.castRemoteErrorSetupCancelled)
+        let provided = cancellation.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let message = provided.isEmpty ? AppLanguage.string(.castRemoteErrorSetupCancelled) : provided
         if cancellation.reason == SiloControlHandoffCancelReason.replaceConfirmationRequired {
             throw SiloControlHandoffError.replaceConfirmationRequired(cancellation.nowPlaying, message: message)
         }

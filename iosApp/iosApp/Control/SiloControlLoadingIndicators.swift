@@ -80,8 +80,7 @@ struct SiloControlShimmerProgressBar: View {
     }
 }
 
-/// Smooth luminous rotating arc ring sized for both the iOS remote's circular
-/// transport button and the Apple TV's standby / switching emblem.
+/// Replaces the transport symbol only during a stall in an existing title.
 struct SiloControlLoadingRing: View {
     var diameter: CGFloat
     var lineWidth: CGFloat
@@ -133,43 +132,25 @@ struct SiloControlLoadingRing: View {
     }
 }
 
-/// The same mark bridges discovery, standby and the incoming player. Its
-/// highlight follows wall time so changing views cannot restart the sweep.
+/// The mark stays still while the progress bar carries the motion.
 struct SiloControlLoadingMark: View {
     let size: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: remoteAnimationInterval, paused: reduceMotion)) { time in
-            let phase = reduceMotion ? 0.5 :
-                time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-            let intensity = 0.5 - 0.5 * cos(phase * 2 * .pi)
-            let mark = Image("SiloMark").resizable().scaledToFit().frame(height: size * 0.58)
-            ZStack {
-                Circle().fill(
-                    RadialGradient(colors: [Color.siloPrimary.opacity(0.44 + 0.2 * intensity), .indigo.opacity(0.13), .clear],
-                                   center: .center, startRadius: 0, endRadius: size * 0.92)
-                )
-                .frame(width: size * 2, height: size * 2)
-                Circle().fill(Color.white.opacity(0.065))
-                Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: max(1, size / 130))
-                mark
-                    .shadow(color: Color.siloPrimary.opacity(0.7), radius: size * 0.13)
-                    .overlay {
-                        if !reduceMotion {
-                            LinearGradient(colors: [.clear, Color.white.opacity(0.75), .clear],
-                                           startPoint: .top, endPoint: .bottom)
-                                .frame(height: size * 0.36)
-                                .offset(y: size * (0.5 - phase))
-                                .frame(height: size * 0.58)
-                                .mask(mark)
-                        }
-                    }
+        Circle()
+            .fill(Color.white.opacity(0.065))
+            .overlay { Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: max(1, size / 130)) }
+            .background {
+                RadialGradient(colors: [Color.siloPrimary.opacity(0.24), Color.indigo.opacity(0.11), .clear],
+                               center: .center, startRadius: 0, endRadius: size * 0.92)
+                    .frame(width: size * 2, height: size * 2)
+            }
+            .overlay {
+                Image("SiloMark").resizable().scaledToFit().frame(height: size * 0.58)
+                    .shadow(color: Color.siloPrimary.opacity(0.48), radius: size * 0.13)
             }
             .frame(width: size, height: size)
-        }
-        .frame(width: size, height: size)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

@@ -217,26 +217,13 @@ struct SiloControlArtworkBackground: View {
         .ignoresSafeArea()
     }
 
-    @ViewBuilder
     private var ambientGlow: some View {
-        if reduceMotion {
-            RadialGradient(
-                colors: [Color.siloPrimary.opacity(0.16), .clear],
-                center: .top,
-                startRadius: 20,
-                endRadius: 420
-            )
-        } else {
-            TimelineView(.animation) { context in
-                let pulse = 0.5 + 0.5 * sin(context.date.timeIntervalSinceReferenceDate * 2.2)
-                RadialGradient(
-                    colors: [Color.siloPrimary.opacity(0.12 + 0.12 * pulse), .clear],
-                    center: .top,
-                    startRadius: 20,
-                    endRadius: 420
-                )
-            }
-        }
+        RadialGradient(
+            colors: [Color.siloPrimary.opacity(0.16), .clear],
+            center: .top,
+            startRadius: 20,
+            endRadius: 420
+        )
     }
 }
 #endif

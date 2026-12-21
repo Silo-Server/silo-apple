@@ -109,7 +109,7 @@ struct TVControlStandbyView: View {
                 .foregroundStyle(Color.siloSecondaryText)
                 .multilineTextAlignment(.center)
 
-            SiloControlShimmerProgressBar(height: 5, tint: .blue)
+            SiloControlShimmerProgressBar(height: 5)
                 .frame(width: 420)
                 .padding(.top, 8)
         }
@@ -195,7 +195,7 @@ struct TVRemotePlaybackTransitionOverlay: View {
                         .multilineTextAlignment(.center)
                 }
 
-                SiloControlShimmerProgressBar(height: 5, tint: .blue)
+                SiloControlShimmerProgressBar(height: 5)
                     .frame(width: 440)
                     .padding(.top, 4)
             }
@@ -213,7 +213,7 @@ private struct TVRemoteTransitionStatusPill: View {
     var body: some View {
         HStack(spacing: 10) {
             Circle()
-                .fill(Color.blue)
+                .fill(Color.siloPrimary)
                 .frame(width: 10, height: 10)
             Text(isSwitching ? LocalizedStringResource.playerHudQualitySwitching : .downloadsActiveRowStarting)
                 .font(.callout.weight(.semibold))

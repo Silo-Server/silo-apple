@@ -231,6 +231,7 @@ struct SiloControlRemoteView: View {
         .onDisappear { volumeButtons.stop() }
         .onChange(of: scenePhase) { updateVolumeInterception() }
         .onChange(of: hasActivePlayback) { updateVolumeInterception() }
+        .onChange(of: controller.pendingLaunch?.id) { updateVolumeInterception() }
         .onChange(of: controller.volumeIsMuteOnly) { updateVolumeInterception() }
         .task(id: displayedContentId) {
             await artwork.resolve(contentId: displayedContentId)
@@ -249,7 +250,7 @@ struct SiloControlRemoteView: View {
     /// buttons to the phone, and without playback a press reaches nothing. A
     /// TV that can only mute has no level for the buttons to step.
     private func updateVolumeInterception() {
-        if scenePhase == .active, hasActivePlayback, !controller.volumeIsMuteOnly {
+        if scenePhase == .active, hasActivePlayback, controller.pendingLaunch == nil, !controller.volumeIsMuteOnly {
             volumeButtons.start()
         } else {
             volumeButtons.stop()
@@ -677,7 +678,6 @@ struct RemoteNowPlayingContent: View {
                 Image(systemName: "appletvremote.gen4")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.siloPrimary)
-                    .modifier(RemoteSymbolPulseModifier(isActive: !reduceMotion))
                 transitionStatusLabel
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.siloOnSurface)
@@ -746,7 +746,7 @@ struct RemoteNowPlayingContent: View {
         ZStack {
             if isTransitioning {
                 VStack(spacing: 12) {
-                    SiloControlShimmerProgressBar(height: 5, tint: .blue)
+                    SiloControlShimmerProgressBar(height: 5)
                     HStack {
                         Text(verbatim: "--:--")
                         Spacer()
@@ -861,7 +861,7 @@ struct RemoteNowPlayingContent: View {
                     Circle()
                         .fill(Color.siloOnSurface)
                         .frame(width: 64, height: 64)
-                    if isLoadingOrBuffering {
+                    if isLoadingOrBuffering && !isTransitioning {
                         SiloControlLoadingRing(
                             diameter: 28,
                             lineWidth: 3.2,
@@ -870,7 +870,7 @@ struct RemoteNowPlayingContent: View {
                         )
                         .transition(.opacity)
                     } else {
-                        Image(systemName: clock.isPlaying() ? "pause.fill" : "play.fill")
+                        Image(systemName: !isTransitioning && clock.isPlaying() ? "pause.fill" : "play.fill")
                             .font(.system(size: 28, weight: .medium))
                             .foregroundStyle(Color.siloBackground)
                             .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
@@ -880,6 +880,7 @@ struct RemoteNowPlayingContent: View {
                 .frame(width: 74, height: 74)
             }
             .buttonStyle(RemoteCenterTransportButtonStyle())
+            .opacity(isTransitioning ? 0.42 : 1)
             .disabled(isTransitioning)
             .accessibilityLabel(
                 isLoadingOrBuffering
@@ -1250,21 +1251,7 @@ private struct RemoteChipLabel: View {
     }
 }
 
-private struct RemoteSymbolPulseModifier: ViewModifier {
-    let isActive: Bool
-
-    func body(content: Content) -> some View {
-        if isActive {
-            content.symbolEffect(.pulse.wholeSymbol, options: .repeating)
-        } else {
-            content
-        }
-    }
-}
-
-/// Keeps the center Play/Pause/Loading button crisp instead of letting
-/// `.plain` + `.disabled` wash the white circle out to gray while loading,
-/// and gives live presses a subtle tactile scale.
+/// Keep the center button still while the disabled Play glyph is visible.
 private struct RemoteCenterTransportButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

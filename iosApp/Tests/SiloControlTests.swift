@@ -449,6 +449,34 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         }
     }
 
+    @MainActor func testEndedHandoffRejectsALateReadyWithoutWaitingForTimeout() async {
+        let handshake = SiloControlHandshake()
+        handshake.beginHandoff(requestId: "old")
+        handshake.endHandoff()
+        handshake.receive(.handoffReady(SiloControlHandoffReady(
+            requestId: "old", serverId: "s", profileId: "p", sessionExpiresAt: "later", reused: true
+        )))
+        do {
+            _ = try await handshake.ready(for: "old", within: .zero)
+            XCTFail("a stopped offer cannot become ready")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
+    @MainActor func testEmptyRefusalUsesLocalizedCancellation() async {
+        let handshake = SiloControlHandshake()
+        handshake.beginHandoff(requestId: "offer")
+        handshake.receive(.handoffCancel(.init(requestId: "offer", reason: "declined", message: "  ")))
+        do {
+            _ = try await handshake.firstReply(to: "offer", within: .zero)
+            XCTFail("expected a cancellation")
+        } catch {
+            XCTAssertEqual(error as? SiloControlHandoffError,
+                           .cancelled(AppLanguage.string(.castRemoteErrorSetupCancelled)))
+        }
+    }
+
     @MainActor func testOtherRefusalsStayPlainCancellations() async {
         let handshake = SiloControlHandshake()
         handshake.beginHandoff(requestId: "r1")

@@ -465,6 +465,7 @@ class PlayerViewModel {
     /// immediately instead of waiting for the 500ms tick.
     @ObservationIgnored
     var onSiloControlStateChange: (() -> Void)?
+    @ObservationIgnored var onRemoteShuffleResult: ((String?) -> Void)?
 
     /// The content ID the player is currently loading or playing.
     var currentRemoteContentId: String? {
@@ -4803,11 +4804,14 @@ class PlayerViewModel {
             }
             guard let self, !Task.isCancelled, !self.isDisposed,
                   self.shuffleState?.id == shuffleId else { return }
+            let notify = self.onRemoteShuffleResult
+            self.onRemoteShuffleResult = nil
             self.isAdvancingShuffle = false
             switch result {
             case .success(let advanced):
                 self.shuffleState?.apply(advanced)
                 self.loadShufflePick(advanced.current.contentId)
+                notify?(advanced.current.contentId)
             case .failure(let error):
                 // Stop the countdown from retrying on its own; Play Now
                 // stays available.
@@ -4817,6 +4821,7 @@ class PlayerViewModel {
                     ? nil
                     : AppLanguage.string(.upNextShuffleContinueFailed)
                 self.publishShuffleNextUp()
+                notify?(nil)
             }
         }
     }
@@ -4907,6 +4912,9 @@ class PlayerViewModel {
         shuffleRefreshTask = nil
         isAdvancingShuffle = false
         isPickingAnotherShufflePick = false
+        let notify = onRemoteShuffleResult
+        onRemoteShuffleResult = nil
+        notify?(nil)
     }
 
     /// During a shuffle, the part of a multi-part item that plays after the

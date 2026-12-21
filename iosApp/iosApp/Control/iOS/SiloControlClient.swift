@@ -475,6 +475,7 @@ final class SiloControlClient {
         // while one is already in flight must neither send a duplicate `.launch`
         // nor clear the active launch's state.
         guard !launchInFlight else { return }
+        if let pendingLaunchId, pendingLaunch?.id != pendingLaunchId { return }
         guard let activeServer = ServerRegistry.shared.activeServer,
               let profileId = ServerRegistry.shared.activeProfileId,
               !profileId.isEmpty else {
@@ -526,10 +527,12 @@ final class SiloControlClient {
                     try self.ensureActiveIdentity(serverId: activeServer.id, profileId: profileId)
                 })
                 : request
+            guard self.connectionId == connectionId, pendingLaunch?.id == launchId else { return }
             // Display metadata must never delay a handoff.
             let profileName = CurrentProfileStore.shared.freshProfile
                 .flatMap { $0.id == profileId ? $0.name : nil }
             let ready = try await prepareRemoteIdentity(
+                launchId: launchId,
                 server: activeServer,
                 profileId: profileId,
                 profileName: profileName,
@@ -538,6 +541,8 @@ final class SiloControlClient {
                 session: session,
                 handshake: handshake
             )
+            guard self.connectionId == connectionId, pendingLaunch?.id == launchId else { return }
+            try ensureActiveIdentity(serverId: activeServer.id, profileId: profileId)
             guard ServerRegistry.serverIdsMatch(ready.serverId, activeServer.id),
                   ready.profileId == profileId else {
                 throw SiloControlHandoffError.invalidResponse
@@ -545,10 +550,9 @@ final class SiloControlClient {
             adoptEffectiveTarget(server: activeServer)
             // Mark `.starting` before sending so an immediate state reply from
             // the TV on LAN is reconciled against the sent launch.
-            if pendingLaunch?.id == launchId {
-                pendingLaunch?.phase = .starting
-            }
+            pendingLaunch?.phase = .starting
             try await session.send(.launch(SiloControlLaunchRequest(serverId: activeServer.id, playback: playback)))
+            guard self.connectionId == connectionId else { return }
             isConnecting = false
             if let currentPending = pendingLaunch, currentPending.id == launchId {
                 armPendingLaunchTimeout(for: currentPending)
@@ -556,7 +560,7 @@ final class SiloControlClient {
         } catch SiloControlHandoffError.replaceConfirmationRequired(let nowPlaying, let message) {
             // Nothing changed on the TV; the session stays up while the user
             // decides.
-            guard self.connectionId == connectionId else { return }
+            guard self.connectionId == connectionId, pendingLaunch?.id == launchId else { return }
             isConnecting = false
             clearPendingLaunch(matching: launchId)
             pendingReplace = SiloControlPendingReplace(
@@ -568,11 +572,13 @@ final class SiloControlClient {
             // A TV that keeps several controllers keeps this one too when it
             // turns a handoff down, e.g. because another device's play
             // superseded it. Report it; the session stays.
-            guard self.connectionId == connectionId else { return }
+            guard self.connectionId == connectionId, pendingLaunch?.id == launchId else { return }
             isConnecting = false
             clearPendingLaunch(matching: launchId)
             errorMessage = message
+            errorUntil = .now + .seconds(3)
         } catch {
+            guard self.connectionId == connectionId, pendingLaunch?.id == launchId else { return }
             clearPendingLaunch(matching: launchId)
             fail(error.localizedDescription, connectionId: connectionId)
         }
@@ -613,6 +619,7 @@ final class SiloControlClient {
     }
 
     private func prepareRemoteIdentity(
+        launchId: UUID,
         server: ServerEntry,
         profileId: String,
         profileName: String?,
@@ -621,6 +628,11 @@ final class SiloControlClient {
         session: SiloControlSession,
         handshake: SiloControlHandshake
     ) async throws -> SiloControlHandoffReady {
+        func requirePendingLaunch() throws {
+            guard self.handshake === handshake, pendingLaunch?.id == launchId else { throw CancellationError() }
+            try ensureActiveIdentity(serverId: server.id, profileId: profileId)
+        }
+
         let tvId = activeTarget?.id
         let resumeToken = tvId.flatMap { resumeTokens.token(tvId: $0, serverId: server.id, profileId: profileId) }
         let preferFastOffer = activeTarget?.targetsActiveServer == true || resumeToken != nil
@@ -645,12 +657,14 @@ final class SiloControlClient {
         let api = SiloAPI.shared.apiV2Client
 
         let requestId = UUID().uuidString
+        try requirePendingLaunch()
         handshake.beginHandoff(requestId: requestId)
+        defer { handshake.endHandoff() }
 
         let endpoints = await endpointsFetch
         let title = titleDetail.flatMap(SiloControlOfferTitle.make(for:))
             ?? pendingLaunch.flatMap { $0.contentId == contentId ? $0.title : nil }
-        try ensureActiveIdentity(serverId: server.id, profileId: profileId)
+        try requirePendingLaunch()
         try await session.send(.handoffOffer(SiloControlHandoffOffer(
             requestId: requestId,
             serverId: server.id,
@@ -675,15 +689,14 @@ final class SiloControlClient {
         let challenge: SiloControlHandoffChallenge
         switch try await handshake.firstReply(to: requestId, within: Self.handoffReplyWait) {
         case .ready(let ready):
-            try ensureActiveIdentity(serverId: server.id, profileId: profileId)
-            handshake.endHandoff()
+            try requirePendingLaunch()
             remember(ready)
             return ready
         case .challenge(let issued):
             challenge = issued
         }
         do {
-            try ensureActiveIdentity(serverId: server.id, profileId: profileId)
+            try requirePendingLaunch()
 
             let lookup = try await api.deviceLookup(code: challenge.userCode, identity: identity,
                 expectedAccount: auth.account, expectedAuth: auth)
@@ -691,10 +704,11 @@ final class SiloControlClient {
                 throw SiloControlHandoffError.invalidResponse
             }
 
-            try ensureActiveIdentity(serverId: server.id, profileId: profileId)
+            try requirePendingLaunch()
             try await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: true, identity: identity,
                 expectedAccount: auth.account, expectedAuth: auth)
 
+            try requirePendingLaunch()
             // Tell the TV immediately over LAN so it polls for tokens right
             // away instead of sleeping through a `pending` poll interval.
             if handshake.tvSupports(SiloControlFeature.handoffApproved) {
@@ -705,8 +719,7 @@ final class SiloControlClient {
             guard await TokenStore.shared.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
                 throw SiloControlHandoffError.identityChanged
             }
-            try ensureActiveIdentity(serverId: server.id, profileId: profileId)
-            handshake.endHandoff()
+            try requirePendingLaunch()
             remember(ready)
             return ready
         } catch {
@@ -714,7 +727,6 @@ final class SiloControlClient {
             // changed) leaves the request to expire on the server.
             try? await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: false, identity: identity,
                 expectedAccount: auth.account, expectedAuth: auth)
-            handshake.endHandoff()
             throw error
         }
     }
@@ -961,7 +973,18 @@ final class SiloControlClient {
             commands.tag(&command, session: state?.sessionId)
         }
         if command.name == .stop {
+            let preparing = pendingLaunch.map { $0.phase != .starting } == true
             clearPendingLaunch()
+            if let requestId = handshake.handoffRequestId {
+                handshake.endHandoff()
+                session?.enqueue(.handoffCancel(.init(requestId: requestId, reason: "cancelled", message: nil)))
+            }
+            if preparing {
+                isConnecting = false
+                // A cancelled connection with no mounted title has no
+                // playback session a Stop can safely address.
+                guard hasRemotePlayback else { return }
+            }
         }
         // Any outbound command counts as user engagement — the session is no
         // longer a passive auto-resume attachment after this.

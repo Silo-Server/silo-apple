@@ -1168,15 +1168,23 @@ final class TVControlReceiver {
             reply()
             if command.name == .playNext || command.name == .contextAction,
                let next, playerViewModel.isStartingNextUp {
-                setRemoteTransition(
-                    TVRemotePlaybackTransition(
-                        kind: .switching,
-                        title: next.remoteTitle,
-                        controllerName: controller.deviceName,
-                        contentId: next.contentId
-                    ),
-                    timeout: Self.transitionTimeout
+                let transition = TVRemotePlaybackTransition(
+                    kind: .switching, title: next.remoteTitle, controllerId: controller.id,
+                    controllerName: controller.deviceName, contentId: next.contentId
                 )
+                setRemoteTransition(transition, timeout: Self.transitionTimeout)
+                if playerViewModel.isAdvancingShuffle {
+                    playerViewModel.onRemoteShuffleResult = { [weak self, weak controller] actual in
+                        guard let self, remoteTransition?.id == transition.id else { return }
+                        if actual != next.contentId { clearRemoteTransition() }
+                        if actual == nil, let controller {
+                            sendError(code: "command_failed",
+                                      message: AppLanguage.inEnglish { AppLanguage.string(.upNextShuffleContinueFailed) },
+                                      to: controller)
+                        }
+                        broadcastState()
+                    }
+                }
             }
             broadcastState()
         } catch {
