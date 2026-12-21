@@ -175,10 +175,12 @@ struct TVSeriesDetailView: View {
                         if let cast = detail.cast, !cast.isEmpty {
                             castSection(cast: cast)
                         }
-                        collectionsSection
-                        trailersSection
-                        similarSection
-                        detailsSection
+                        TVDetailSecondarySections(hasCast: detail.cast?.isEmpty == false) {
+                            collectionsSection
+                            trailersSection
+                            similarSection
+                            detailsSection
+                        }
                     }
                     .padding(.horizontal, TVDetailLayout.horizontalInset)
                     .padding(.bottom, TVDetailLayout.pageBottomPadding)

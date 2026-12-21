@@ -77,7 +77,9 @@ struct TVPlaybackActionSelectors: View {
     /// can open the popover to inspect a single version's details instead of
     /// having focus skip over the button.
     private var isVersionDisabled: Bool { currentVersion == nil || scopedVersions.isEmpty }
-    private var isAudioDisabled: Bool { currentVersion == nil || audioOptions.isEmpty }
+    // A single track is inspectable on TV. Format the track labels and
+    // channel layouts only when the viewer opens Audio.
+    private var isAudioDisabled: Bool { !DetailPlaybackFormatting.shouldShowAudioValue(version: currentVersion) }
     private var isSubtitleDisabled: Bool { currentVersion == nil }
 
     /// Includes Edition while it is unmounted, so the row never returns

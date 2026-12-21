@@ -104,25 +104,30 @@ final class EpisodeSpoilerPreferences {
     private var partial: EpisodeSpoilerSettings?
     var settings: EpisodeSpoilerSettings {
         guard let identity = requestIdentity() else { return .off }
+        return settings(for: identity)
+    }
+
+    private func settings(for identity: HTTPRequestIdentity) -> EpisodeSpoilerSettings {
         let key = Self.cacheKey(for: identity)
-        if defaults.bool(forKey: key + ".unsupported"), defaults.data(forKey: key) != nil {
+        let unsupported = defaults.bool(forKey: key + ".unsupported")
+        if unsupported, defaults.data(forKey: key) != nil {
             return EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
         }
         if loadedCacheKey == key, let partial { return partial }
-        if let values = currentValues() { return values }
-        if defaults.bool(forKey: Self.cacheKey(for: identity) + ".unsupported") { return .off }
+        if let values = currentValues(for: identity) { return values }
+        if unsupported { return .off }
         return EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
     }
 
     var gapCardSettings: EpisodeSpoilerSettings {
-        guard requestIdentity() != nil else {
+        guard let identity = requestIdentity() else {
             return EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
         }
-        return settings
+        return settings(for: identity)
     }
 
     var awaitingAnswer: Bool {
-        guard let identity = requestIdentity(), currentValues() == nil || partial != nil else { return false }
+        guard let identity = requestIdentity(), currentValues(for: identity) == nil || partial != nil else { return false }
         let key = Self.cacheKey(for: identity)
         return !defaults.bool(forKey: key + ".unsupported") || defaults.data(forKey: key) != nil
     }
@@ -177,14 +182,14 @@ final class EpisodeSpoilerPreferences {
     /// `values` belongs to the identity it was loaded for. After a profile or
     /// server switch, and until a refresh adopts the new identity, use that
     /// identity's cached answer, never the previous profile's.
-    private func currentValues() -> EpisodeSpoilerSettings? {
+    private func currentValues(for identity: HTTPRequestIdentity) -> EpisodeSpoilerSettings? {
         // Read `values` on every path so a view that renders before a refresh
         // adopts the new identity still observes the store and redraws when
         // the server's answer arrives.
         let loaded = values
-        let key = requestIdentity().map(adoptedCacheKey(for:))
+        let key = adoptedCacheKey(for: identity)
         guard key != loadedCacheKey else { return loaded }
-        return key.flatMap(cachedValues(for:))
+        return cachedValues(for: key)
     }
 
     // MARK: Refresh
