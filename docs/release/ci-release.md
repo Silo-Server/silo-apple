@@ -92,6 +92,6 @@ bundle-namespace change), regenerate locally and push to the certs repo:
 
     bundle exec fastlane ios sync_signing
 
-That covers iOS, tvOS, and macOS. macOS also needs a Mac Installer Distribution
+That covers iOS (the app, its App Clip `org.siloserver.silo.clip` and both extensions), tvOS, and macOS. macOS also needs a Mac Installer Distribution
 certificate to sign the `.pkg` uploaded to TestFlight; `sync_signing` creates it
 alongside the Mac App Store profile. Then re-run the release. If CI fails with a missing-profile error, this is the fix.

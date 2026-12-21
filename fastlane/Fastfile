@@ -708,8 +708,8 @@ platform :ios do
     api_key = setup_api_key
 
     # One read-write match per platform (iOS, tvOS, then macOS), covering every
-    # target testflight_release signs: iOS has the app plus the notification
-    # service and downloads Live Activity extensions; tvOS has the app plus Top
+    # target testflight_release signs: iOS has the app, its App Clip, and the
+    # notification service and downloads Live Activity extensions; tvOS has the app plus Top
     # Shelf; macOS has the app and the installer certificate for its .pkg.
     TESTFLIGHT_PLATFORMS.each_value do |config|
       match(
