@@ -78338,7 +78338,7 @@
       }
     },
     "common.back" : {
-      "comment" : "Back button that returns to the previous screen or panel. Roku: for example in the Up Next panel and on screens that cannot load content. Android phone: screen reader label of the back chevron in a player menu panel, the ebook reader's back arrow, and back buttons in Remote Control and Downloads. Android TV: the Back button of the player's Up Next panel, the server address screen, and the secondary button of the audiobook player's error screen. Apple iOS and tvOS: button in the subtitle search sheet or panel after a search failed, returning to the language list. Web: back buttons in admin pages such as backup restore and AI providers.",
+      "comment" : "Back button that returns to the previous screen or panel. Roku: for example in the Up Next panel and on screens that cannot load content. Android phone: screen reader label of the back chevron in a player menu panel, the ebook reader's back arrow, and back buttons in Remote Control and Downloads. Android TV: the server address screen and the secondary button of the audiobook player's error screen. Apple iOS and tvOS: button in the subtitle search sheet or panel after a search failed, returning to the language list. Web: back buttons in admin pages such as backup restore and AI providers.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -957182,7 +957182,7 @@
       }
     },
     "setup.scan.button" : {
-      "comment" : "Apple (iPhone, iPad): button on the first server setup screen that opens the camera to scan the setup code a Silo web page shows on a computer (Settings → Your Devices or Open in Silo).",
+      "comment" : "Apple (iPhone, iPad): button on the first server setup screen that opens the camera to scan the setup code a Silo web page shows on a computer (Settings → Your Devices or Open in Silo). Android phone and tablet: same button on the first server setup screen.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -957272,7 +957272,7 @@
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skeniraj kôd za postavljanje"
+            "value" : "Skeniraj kod za postavljanje"
           }
         },
         "hu" : {
@@ -957362,7 +957362,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сканировать код настройки"
+            "value" : "Отсканировать код настройки"
           }
         },
         "sk" : {
@@ -957902,7 +957902,7 @@
       }
     },
     "setup.scan.notSilo" : {
-      "comment" : "Apple (iPhone, iPad): shown over the live camera view when the camera read a QR code that isn't a Silo setup code. The camera keeps scanning.",
+      "comment" : "Apple (iPhone, iPad): shown over the live camera view when the camera read a QR code that isn't a Silo setup code. The camera keeps scanning. Android phone and tablet: shown under the Scan setup code and Paste buttons after the scanner closed on a QR code that isn't a Silo setup code, server address or setup link.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -957920,7 +957920,7 @@
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aquest no és un codi de Silo. Escaneja el codi que es mostra a l’ordinador."
+            "value" : "Això no és un codi de Silo. Escaneja el codi que es mostra a l’ordinador."
           }
         },
         "cs" : {
@@ -957992,7 +957992,7 @@
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To nije Silo kôd. Skenirajte kôd na računalu."
+            "value" : "To nije Silo kod. Skenirajte kod na računalu."
           }
         },
         "hu" : {
@@ -958064,7 +958064,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este não é um código do Silo. Escaneie o código no seu computador."
+            "value" : "Esse não é um código do Silo. Escaneie o código no seu computador."
           }
         },
         "pt-PT" : {
@@ -958622,7 +958622,7 @@
       }
     },
     "setup.scan.unavailable" : {
-      "comment" : "Apple (iPhone, iPad): shown in the scan sheet when this device's camera can't scan codes.",
+      "comment" : "Apple (iPhone, iPad): shown in the scan sheet when this device's camera can't scan codes. Android phone and tablet: shown under the Scan setup code and Paste buttons when the scanner can't start, for example on a device without Google Play services.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -958658,7 +958658,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieses Gerät kann keine Codes scannen. Füge die Adresse stattdessen ein oder gib sie ein."
+            "value" : "Dieses Gerät kann keine Codes scannen. Füge stattdessen die Adresse ein oder gib sie ein."
           }
         },
         "el" : {
@@ -958862,7 +958862,7 @@
       }
     },
     "setup.scanOrPasteBody" : {
-      "comment" : "Apple (iPhone, iPad): helper line under \"Connect to your server\" on the first server setup screen, on devices that can scan. It points to the Scan setup code and Paste buttons just below. Devices without a camera show setup.body instead.",
+      "comment" : "Apple (iPhone, iPad): helper line under \"Connect to your server\" on the first server setup screen, on devices that can scan. It points to the Scan setup code and Paste buttons just below. Devices without a camera show setup.body instead. Android phone and tablet: same line on the first server setup screen, above the Scan setup code and Paste buttons.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -958952,7 +958952,7 @@
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skenirajte kôd na računalu ili zalijepite adresu."
+            "value" : "Skenirajte kod na računalu ili zalijepite adresu."
           }
         },
         "hu" : {
@@ -1181744,7 +1181744,7 @@
       }
     },
     "upNext.close" : {
-      "comment" : "Apple iOS and tvOS: button on the player's Up Next screen that leaves the player and returns to the screen playback started from. The Keep Watching button beside it returns to the video.",
+      "comment" : "Button on the player's Up Next screen that leaves the player and returns to the screen playback started from: on Apple iOS and tvOS, and on the Android phone and Android TV Up Next panels. The Keep Watching button beside it returns to the video.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -1187984,19 +1187984,19 @@
       }
     },
     "upNext.playNow" : {
-      "comment" : "Primary pill button that starts the next episode immediately: on the Up Next panel (Roku, Android phone and TV), on the web player's Playing Next screen, and as the primary button on the Apple iOS and tvOS player's Up Next screen.",
+      "comment" : "Primary pill button that starts the next item immediately: the next episode, or in a shuffle the next random pick, which can be a film. The label names neither an episode nor a film, and it says that the button plays. On the Up Next panel (Roku, Android phone and TV), on the web player's Playing Next screen, and as the primary button on the Apple iOS and tvOS player's Up Next screen.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تشغيل الحلقة التالية"
+            "value" : "تشغيل التالي"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пускане: следващ епизод"
+            "value" : "Пускане на следващото"
           }
         },
         "ca" : {
@@ -1188008,25 +1188008,25 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Přehrát další díl"
+            "value" : "Přehrát další"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afspil næste afsnit"
+            "value" : "Afspil næste"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nächste Folge abspielen"
+            "value" : "Nächstes abspielen"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Επόμενο επεισόδιο"
+            "value" : "Αναπαραγωγή επόμενου"
           }
         },
         "en" : {
@@ -1188044,91 +1188044,91 @@
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esita järgmine osa"
+            "value" : "Esita järgmine"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toista seuraavat jaksot"
+            "value" : "Toista seuraava"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lire l’épisode suivant"
+            "value" : "Lire la suite"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "הפעלת הפרק הבא"
+            "value" : "הפעלת הפריט הבא"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अगला एपिसोड चलाएँ"
+            "value" : "अगला टाइटल चलाएँ"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pokreni sljedeću epizodu"
+            "value" : "Reproduciraj sljedeće"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Következő epizód"
+            "value" : "Következő lejátszása"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Putar episode berikutnya"
+            "value" : "Putar berikutnya"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Avvia Prossimi episodi"
+            "value" : "Riproduci il prossimo"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "次のエピソードを再生"
+            "value" : "次を再生"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다음 에피소드 재생"
+            "value" : "다음 항목 재생"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leisti kitą epizodą"
+            "value" : "Leisti kitą"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Atskaņot nākamo epizodi"
+            "value" : "Atskaņot nākamo"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Main episod seterusnya"
+            "value" : "Main seterusnya"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Spill av neste episode"
+            "value" : "Spill av neste"
           }
         },
         "nl" : {
@@ -1188140,73 +1188140,73 @@
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odtwórz następne odcinki"
+            "value" : "Odtwórz następną pozycję"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ver próximo episódio"
+            "value" : "Reproduzir o próximo"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ver próximo episódio"
+            "value" : "Reproduzir o seguinte"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Redați episodul următor"
+            "value" : "Redați următorul titlu"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Следующая серия"
+            "value" : "Смотреть следующее"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prehrať ďalšiu epizódu"
+            "value" : "Prehrať ďalšie"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Glej naslednjo epizodo"
+            "value" : "Predvajaj naslednje"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Spela nästa avsnitt"
+            "value" : "Spela upp nästa"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เล่นตอนถัดไป"
+            "value" : "เล่นรายการถัดไป"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sıradaki bölümü oynat"
+            "value" : "Sıradakini oynat"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пуск: наступні епізоди"
+            "value" : "Відтворити наступне"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Phát tập tiếp theo"
+            "value" : "Phát mục tiếp theo"
           }
         },
         "zh-Hans" : {
