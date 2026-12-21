@@ -503,3 +503,58 @@ final class SiloControlMultiControllerTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 }
+
+extension SiloControlMultiControllerTests {
+    func testContextActionsSurviveTimerUpdatesButCannotBeReplayed() throws {
+        var roster = SiloControlActionRoster()
+        func publish(_ session: String, _ seconds: Int) -> [SiloControlContextAction] {
+            roster.publish([.init(name: "skip_intro", occurrence: "10-60", remainingSeconds: seconds)],
+                           session: session, content: "same-title")
+        }
+        let id = try XCTUnwrap(publish("a", 9).first?.id)
+        let tick = try XCTUnwrap(publish("a", 8).first)
+        XCTAssertEqual(tick.id, id)
+        XCTAssertEqual(tick.remainingSeconds, 8)
+        XCTAssertEqual(roster.take(id), "skip_intro")
+        XCTAssertNil(roster.take(id))
+        XCTAssertTrue(publish("a", 7).isEmpty)
+        let replacement = try XCTUnwrap(publish("b", 9).first?.id)
+        XCTAssertNotEqual(id, replacement)
+        _ = roster.publish([], session: "b", content: "same-title")
+        XCTAssertNotEqual(publish("b", 8).first?.id, replacement)
+        XCTAssertNil(roster.take(replacement))
+    }
+
+    func testLateStopCannotFollowTheNextPlayerAndReceiptReplaysFirstOutcome() {
+        var stop = SiloControlCommand.stop
+        XCTAssertTrue(stop.targets(session: "old"))
+        stop.sessionId = "old"
+        XCTAssertTrue(stop.targets(session: "old"))
+        XCTAssertFalse(stop.targets(session: nil))
+        XCTAssertFalse(stop.targets(session: "new"))
+        var receipts = SiloControlReceiptLog()
+        receipts.record(.init(commandId: "stop", accepted: true))
+        receipts.record(.init(commandId: "stop", accepted: false))
+        XCTAssertEqual(receipts["stop"]?.accepted, true)
+        for n in 0..<64 { receipts.record(.init(commandId: String(n), accepted: true)) }
+        XCTAssertNil(receipts["stop"])
+        XCTAssertEqual(receipts["63"]?.accepted, true)
+        receipts.resetIfChanged(session: "replacement")
+        XCTAssertNil(receipts["63"])
+    }
+
+    func testTaggedCommandAndReceiptKeepLANWireSpelling() throws {
+        let command = Data(#"{"v":2,"type":"control","control":{"name":"context_action","commandId":"tap","sessionId":"old","value":"offer"}}"#.utf8)
+        guard case let .control(payload) = try JSONDecoder().decode(SiloControlMessage.self, from: command) else {
+            return XCTFail("expected context action")
+        }
+        XCTAssertEqual(payload.sessionId, "old")
+        XCTAssertEqual(payload.name, .contextAction)
+        XCTAssertEqual(payload.value, "offer")
+        let receipt = SiloControlCommandReceipt(commandId: try XCTUnwrap(payload.commandId), accepted: false, code: "command_failed")
+        let data = try JSONEncoder().encode(SiloControlMessage.commandReceipt(receipt))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["type"] as? String, "command_receipt")
+        XCTAssertEqual((json["commandReceipt"] as? [String: Any])?["commandId"] as? String, "tap")
+    }
+}

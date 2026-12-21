@@ -271,6 +271,7 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
     /// The `contentId` on screen before this launch started, used to ignore
     /// stale ticks from the outgoing title while the switch is in flight.
     let replacingContentId: String?
+    var replacingSessionId: String?
     var phase: Phase
     /// True once the TV has emitted a loading state for the incoming title,
     /// distinguishing a same-title reload from stale pre-launch ticks.
@@ -479,6 +480,8 @@ enum SiloControlLaunchTransition {
                 updated.hasSeenTargetLoading = true
                 return updated
             }
+            if isSameItemReload, let outgoing = pending.replacingSessionId,
+               let incoming = state.sessionId, incoming != outgoing { return nil }
             if isSameItemReload && !updated.hasSeenTargetLoading {
                 // Ignore stale pre-launch ticks from the title being restarted
                 // until the TV acknowledges the reload with a loading frame.
@@ -543,6 +546,61 @@ struct SiloControlResumeTokens {
     mutating func store(_ token: String?, tvId: String, serverId: String, profileId: String) {
         guard let token, !token.isEmpty else { return }
         entries[tvId] = Entry(serverId: serverId, profileId: profileId, token: token)
+    }
+}
+
+/// Receipt ids belong to one connection. A late refusal can undo only the
+/// matching request, and a consumed pill stays gone through queued TV ticks.
+struct SiloControlCommandTracker {
+    private var latest: [SiloControlCommand.Name: String] = [:]
+    private var consumed = Set<String>()
+    private var lastAction: String?
+    private var revision: Int64?
+
+    mutating func accept(revision incoming: Int64?) -> Bool {
+        guard let incoming else { return true }
+        if let revision, incoming <= revision { return false }
+        revision = incoming
+        return true
+    }
+
+    mutating func consume(action: String) -> Bool {
+        guard consumed.insert(action).inserted else { return false }
+        lastAction = action
+        return true
+    }
+
+    mutating func releaseLastAction() {
+        if let lastAction { consumed.remove(lastAction) }
+        lastAction = nil
+    }
+
+    mutating func reconcile(_ actions: [SiloControlContextAction]?) -> [SiloControlContextAction]? {
+        consumed.formIntersection(actions?.map(\.id) ?? [])
+        return actions?.filter { !consumed.contains($0.id) }
+    }
+
+    mutating func resetPlayback() {
+        latest.removeAll()
+        consumed.removeAll()
+        lastAction = nil
+    }
+
+    mutating func tag(_ command: inout SiloControlCommand, session: String?) {
+        let id = UUID().uuidString
+        command.commandId = id
+        command.sessionId = session
+        if command.name == .play || command.name == .pause {
+            latest[.play] = nil
+            latest[.pause] = nil
+        }
+        latest[command.name] = id
+    }
+
+    mutating func take(_ id: String) -> SiloControlCommand.Name? {
+        guard let name = latest.first(where: { $0.value == id })?.key else { return nil }
+        latest[name] = nil
+        return name
     }
 }
 #endif

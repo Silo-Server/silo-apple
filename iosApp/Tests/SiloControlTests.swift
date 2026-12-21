@@ -470,6 +470,41 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
 
     // MARK: - Pending launch transition reconciliation
 
+    func testSameTitleRestartCanCompleteOnNewSessionBeforeLoadingTick() {
+        var launch = SiloControlPendingLaunch(contentId: "c", isSwitching: true,
+                                              replacingContentId: "c", phase: .starting)
+        launch.replacingSessionId = "outgoing"
+        XCTAssertNotNil(SiloControlLaunchTransition.reconcile(launch, with: .fixture(sessionId: "outgoing")))
+        XCTAssertNil(SiloControlLaunchTransition.reconcile(launch, with: .fixture(sessionId: "replacement")))
+    }
+
+    func testLateReceiptsAndOldRevisionsCannotUndoNewerInput() throws {
+        var tracker = SiloControlCommandTracker()
+        var play = SiloControlCommand.play
+        var pause = SiloControlCommand.pause
+        tracker.tag(&play, session: "first")
+        tracker.tag(&pause, session: "first")
+        XCTAssertNil(tracker.take(try XCTUnwrap(play.commandId)))
+        XCTAssertEqual(tracker.take(try XCTUnwrap(pause.commandId)), .pause)
+        XCTAssertNil(tracker.take(try XCTUnwrap(pause.commandId)))
+        XCTAssertTrue(tracker.accept(revision: 8))
+        XCTAssertFalse(tracker.accept(revision: 7))
+        tracker.resetPlayback()
+        XCTAssertFalse(tracker.accept(revision: 8))
+        XCTAssertTrue(tracker.accept(revision: 9))
+        XCTAssertTrue(tracker.accept(revision: nil))
+    }
+
+    func testConsumedPillStaysHiddenThroughQueuedCountdownTicks() {
+        var tracker = SiloControlCommandTracker()
+        XCTAssertTrue(tracker.consume(action: "skip"))
+        XCTAssertFalse(tracker.consume(action: "skip"))
+        let tick = [SiloControlContextAction(id: "skip", name: "skip_intro", remainingSeconds: 3)]
+        XCTAssertEqual(tracker.reconcile(tick), [])
+        let next = [SiloControlContextAction(id: "next", name: "play_next")]
+        XCTAssertEqual(tracker.reconcile(next), next)
+    }
+
     func testLaunchTransitionHoldsBeforeStartingAndIgnoresOutgoingTitleFrames() {
         let stateA = SiloControlPlaybackState(
             contentId: "item-a", sessionId: "s-a", title: "Movie A", subtitle: nil,

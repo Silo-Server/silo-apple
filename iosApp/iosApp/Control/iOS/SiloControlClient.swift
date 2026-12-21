@@ -71,8 +71,9 @@ final class SiloControlClient {
     @ObservationIgnored private var isNowPlayingAttached = false
 
     private var volumeReconciler = RemoteVolumeReconciler()
-    private var lastStateRevision: Int64?
-    private var latestCommands: [SiloControlCommand.Name: String] = [:]
+    private var commands = SiloControlCommandTracker()
+    private var errorUntil: ContinuousClock.Instant?
+    private var nextActionLaunchId: UUID?
     private var confirmedVolume: (level: Double, muted: Bool)?
 
     private let nowPlaying = NowPlayingController()
@@ -287,7 +288,13 @@ final class SiloControlClient {
             return true
         }
 
-        await closeCurrentSession()
+        let attempt = UUID()
+        let closing = tearDown(.session, goodbye: true)
+        connectionId = attempt
+        state = nil
+        activeTarget = nil
+        await closing?.value
+        guard connectionId == attempt, !Task.isCancelled else { return false }
 
         Self.logger.info("control: connecting origin=\(String(describing: origin), privacy: .public) transport=\(target.transport.rawValue, privacy: .public)")
         isConnecting = true
@@ -641,8 +648,8 @@ final class SiloControlClient {
         handshake.beginHandoff(requestId: requestId)
 
         let endpoints = await endpointsFetch
-        let title = pendingLaunch.flatMap { $0.contentId == contentId ? $0.title : nil }
-            ?? titleDetail.flatMap(SiloControlOfferTitle.make(for:))
+        let title = titleDetail.flatMap(SiloControlOfferTitle.make(for:))
+            ?? pendingLaunch.flatMap { $0.contentId == contentId ? $0.title : nil }
         try ensureActiveIdentity(serverId: server.id, profileId: profileId)
         try await session.send(.handoffOffer(SiloControlHandoffOffer(
             requestId: requestId,
@@ -830,6 +837,7 @@ final class SiloControlClient {
             replacingContentId: replacingContentId,
             phase: phase
         )
+        pending.replacingSessionId = state?.sessionId
         var needsAsyncMetadata = false
         if let contentId, !contentId.isEmpty {
             if let cached: ItemDetail = ResponseCache.shared.get(CacheKey.itemDetail(contentId)) {
@@ -890,6 +898,7 @@ final class SiloControlClient {
                 // If an older TV never emitted a loading tick for a same-item
                 // restart but is actively playing the item, settle cleanly.
                 if !current.hasSeenTargetLoading,
+                   current.replacingSessionId == nil,
                    self.state?.contentId == current.contentId,
                    self.state?.isLoading == false {
                     self.clearPendingLaunch()
@@ -941,16 +950,15 @@ final class SiloControlClient {
 
     func send(_ command: SiloControlCommand) {
         var command = command
-        if command.name == .contextAction && !handshake.tvSupports(SiloControlFeature.contextActions) { return }
+        if command.name == .contextAction {
+            guard handshake.tvSupports(SiloControlFeature.contextActions), let id = command.value,
+                  let action = state?.contextActions?.first(where: { $0.id == id }),
+                  commands.consume(action: id) else { return }
+            state?.contextActions?.removeAll { $0.id == id }
+            if action.name == "play_next" { prepareNextEpisode() }
+        }
         if handshake.tvSupports(SiloControlFeature.commandReceipt) {
-            let id = UUID().uuidString
-            command.commandId = id
-            command.sessionId = state?.sessionId
-            if command.name == .play || command.name == .pause {
-                latestCommands[.play] = nil
-                latestCommands[.pause] = nil
-            }
-            latestCommands[command.name] = id
+            commands.tag(&command, session: state?.sessionId)
         }
         if command.name == .stop {
             clearPendingLaunch()
@@ -975,8 +983,13 @@ final class SiloControlClient {
     }
 
     func playNext() {
+        prepareNextEpisode()
+        send(.playNext)
+    }
+
+    private func prepareNextEpisode() {
         if hasActiveSession {
-            beginPendingLaunch(
+            nextActionLaunchId = beginPendingLaunch(
                 contentId: nil,
                 title: state?.nextEpisodeTitle,
                 isSwitching: true,
@@ -987,13 +1000,13 @@ final class SiloControlClient {
                 armPendingLaunchTimeout(for: currentPending)
             }
         }
-        send(.playNext)
     }
 
     /// Shows the requested level immediately and holds it until the TV reports
     /// it — see ``RemoteVolumeReconciler`` for why absolute volume commands need
     /// that hold.
     func setVolume(_ v: Double) {
+        guard pendingLaunch == nil, state != nil else { return }
         let clamped = min(max(v, 0), 1)
         volumeReconciler.requested(clamped)
         if var s = state {
@@ -1004,6 +1017,7 @@ final class SiloControlClient {
     }
 
     func setMuted(_ m: Bool) {
+        guard pendingLaunch == nil, state != nil else { return }
         // A held level describes an unmuted volume; an explicit mute supersedes it.
         volumeReconciler.clear()
         if var s = state {
@@ -1202,8 +1216,7 @@ final class SiloControlClient {
             handshake.receive(message)
         case .commandReceipt(let receipt):
             guard handshake.tvSupports(SiloControlFeature.commandReceipt),
-                  let name = latestCommands.first(where: { $0.value == receipt.commandId })?.key else { return }
-            latestCommands[name] = nil
+                  let name = commands.take(receipt.commandId) else { return }
             guard !receipt.accepted else { return }
             clock.reject(name)
             if name == .setVolume, let confirmedVolume {
@@ -1211,21 +1224,23 @@ final class SiloControlClient {
                 state?.volume = confirmedVolume.level
             } else if name == .setMuted, let confirmedVolume {
                 state?.isMuted = confirmedVolume.muted
-            } else if name == .playNext {
-                clearPendingLaunch()
+            } else if name == .playNext || name == .contextAction {
+                if let nextActionLaunchId { clearPendingLaunch(matching: nextActionLaunchId) }
+                if name == .contextAction { commands.releaseLastAction() }
             }
             errorMessage = AppLanguage.string(.commonTryAgain)
+            errorUntil = .now + .seconds(3)
         case .state(var inbound):
             if !handshake.tvSupports(SiloControlFeature.contextActions) { inbound.contextActions = nil }
-            if let revision = inbound.revision, handshake.tvSupports(SiloControlFeature.commandReceipt) {
-                if let lastStateRevision, revision <= lastStateRevision { return }
-                lastStateRevision = revision
+            if handshake.tvSupports(SiloControlFeature.commandReceipt), !commands.accept(revision: inbound.revision) {
+                return
             }
             confirmedVolume = (inbound.volume, inbound.isMuted)
             if state?.contentId != inbound.contentId || state?.sessionId != inbound.sessionId {
                 volumeReconciler.clear()
-                latestCommands.removeAll()
+                commands.resetPlayback()
             }
+            inbound.contextActions = commands.reconcile(inbound.contextActions)
             let state = reconcileOptimisticVolume(inbound)
             self.state = state
             clock.ingest(state)
@@ -1239,7 +1254,7 @@ final class SiloControlClient {
                 }
             }
             isConnecting = false
-            errorMessage = nil
+            if errorUntil.map({ $0 <= .now }) ?? true { errorMessage = nil }
             let isIdle = (state.contentId ?? "").isEmpty
             if sessionIsAutoResumed, isIdle, !isShowingRemoteControl {
                 // The user never engaged with this silently-resumed session.
@@ -1258,6 +1273,7 @@ final class SiloControlClient {
             }
             clearPendingLaunch()
             errorMessage = error.message
+            errorUntil = .now + .seconds(3)
             isConnecting = false
         case .close(let reason):
             // The TV ended the session deliberately. An older TV only does
@@ -1404,7 +1420,7 @@ final class SiloControlClient {
     /// The one path that lets go of a connection: it stops the reader and
     /// heartbeat, fails any handshake wait on the connection at once, and
     /// closes the socket. `beginReconnect`, `fail`, `clearSession` and
-    /// `closeCurrentSession` all start here and differ only in the client
+    /// `connect` all start here and differ only in the client
     /// state they reset on top.
     ///
     /// With `goodbye`, the TV gets `.close` before the reader is cancelled:
@@ -1422,9 +1438,12 @@ final class SiloControlClient {
         readTask = nil
         connectionId = nil
         isHandshakeComplete = false
-        lastStateRevision = nil
+        commands = SiloControlCommandTracker()
+        errorUntil = nil
+        nextActionLaunchId = nil
         confirmedVolume = nil
-        latestCommands.removeAll()
+        volumeReconciler.clear()
+        clock.reset()
         heartbeatTask?.cancel(); heartbeatTask = nil
         missedHeartbeats = 0
         handshake.close()
@@ -1481,15 +1500,6 @@ final class SiloControlClient {
         pendingReplace = nil
         isConnecting = false
         isShowingRemoteControl = false
-    }
-
-    /// Ends the current session before `connect` opens the next one. The
-    /// target and its state clear only after the goodbye; reconnect and
-    /// auto-resume bookkeeping is `connect`'s to set.
-    private func closeCurrentSession() async {
-        await tearDown(.session, goodbye: true)?.value
-        state = nil
-        activeTarget = nil
     }
 
     private func beginBackgroundRemoteControlGracePeriod() {

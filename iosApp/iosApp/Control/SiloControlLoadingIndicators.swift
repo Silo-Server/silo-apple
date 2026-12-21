@@ -4,6 +4,14 @@ import SwiftUI
 /// across iPhone, iPad, and Apple TV. Every animation honors
 /// `accessibilityReduceMotion` by falling back to a calm static treatment.
 
+private var remoteAnimationInterval: TimeInterval? {
+    #if os(iOS)
+    ProcessInfo.processInfo.isLowPowerModeEnabled ? 1.0 / 30 : nil
+    #else
+    1.0 / 30
+    #endif
+}
+
 /// Sleek indeterminate sweeping progress bar used in place of an empty
 /// scrubber on iOS and below the title card on Apple TV while playback
 /// prepares or switches.
@@ -33,7 +41,7 @@ struct SiloControlShimmerProgressBar: View {
                         .frame(width: width * 0.45)
                         .frame(maxWidth: .infinity, alignment: .center)
                 } else {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                    TimelineView(.animation(minimumInterval: remoteAnimationInterval)) { context in
                         let period = 1.45
                         let raw = context.date.timeIntervalSinceReferenceDate
                             .truncatingRemainder(dividingBy: period)
@@ -96,7 +104,7 @@ struct SiloControlLoadingRing: View {
                     )
                     .rotationEffect(.degrees(-90))
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                TimelineView(.animation(minimumInterval: remoteAnimationInterval)) { context in
                     let period = 1.05
                     let t = context.date.timeIntervalSinceReferenceDate
                     let angle = (t.truncatingRemainder(dividingBy: period) / period) * 360
@@ -132,21 +140,21 @@ struct SiloControlLoadingMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { time in
+        TimelineView(.animation(minimumInterval: remoteAnimationInterval, paused: reduceMotion)) { time in
             let phase = reduceMotion ? 0.5 :
                 time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
             let intensity = 0.5 - 0.5 * cos(phase * 2 * .pi)
             let mark = Image("SiloMark").resizable().scaledToFit().frame(height: size * 0.58)
             ZStack {
                 Circle().fill(
-                    RadialGradient(colors: [Color.blue.opacity(0.44 + 0.2 * intensity), .indigo.opacity(0.13), .clear],
+                    RadialGradient(colors: [Color.siloPrimary.opacity(0.44 + 0.2 * intensity), .indigo.opacity(0.13), .clear],
                                    center: .center, startRadius: 0, endRadius: size * 0.92)
                 )
                 .frame(width: size * 2, height: size * 2)
                 Circle().fill(Color.white.opacity(0.065))
                 Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: max(1, size / 130))
                 mark
-                    .shadow(color: Color.blue.opacity(0.7), radius: size * 0.13)
+                    .shadow(color: Color.siloPrimary.opacity(0.7), radius: size * 0.13)
                     .overlay {
                         if !reduceMotion {
                             LinearGradient(colors: [.clear, Color.white.opacity(0.75), .clear],

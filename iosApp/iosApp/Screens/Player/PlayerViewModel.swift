@@ -827,7 +827,9 @@ class PlayerViewModel {
     @ObservationIgnored
     private var playbackStatsRevisedAt: Date = .distantPast
     @ObservationIgnored private var remoteActionRoster = SiloControlActionRoster()
-    var showNextUpScreen = false
+    var showNextUpScreen = false {
+        didSet { if oldValue != showNextUpScreen { remoteActionRoster = SiloControlActionRoster() } }
+    }
     /// A Next Up load keeps its preview until the successor's own startup
     /// milestone. Repeated actions cannot reload it or expand an unready frame.
     private(set) var isNextUpTransitioning = false
@@ -12193,9 +12195,10 @@ extension PlayerViewModel {
             case .credits: (name, range) = ("skip_credits", creditsRange)
             }
             if let range {
+                let generation = skipPrompts.first { $0.segment == pill.segment }?.presentationGeneration ?? 0
                 let remaining = pill.deadline?.timeIntervalSinceNow ?? pill.remaining
                 if !pill.isTimed || remaining > 0 {
-                    offers.append(.init(name: name, occurrence: "\(range.start)-\(range.end)",
+                    offers.append(.init(name: name, occurrence: "\(range.start)-\(range.end)-\(generation)",
                                         remainingSeconds: pill.isTimed ? Int(ceil(remaining)) : nil))
                 }
             }
@@ -12305,7 +12308,7 @@ extension PlayerViewModel {
             // consumed the action or the viewer may have left its range.
             _ = remoteActions()
             guard let id = command.value else { throw SiloControlPlayerError.missingValue }
-            switch remoteActionRoster.take(id) {
+            switch remoteActionRoster.offeredName(id) {
             case "skip_intro": activateIntroSkipPrompt()
             case "skip_recap", "skip_credits": skipCurrentSegment()
             case "play_next": playNextEpisodeNow()
@@ -12313,6 +12316,7 @@ extension PlayerViewModel {
                 guard keepWatchingCurrentEpisode() else { throw SiloControlPlayerError.missingValue }
             default: throw SiloControlPlayerError.missingValue
             }
+            remoteActionRoster.take(id)
         }
     }
 

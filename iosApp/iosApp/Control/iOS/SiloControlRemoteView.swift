@@ -431,6 +431,8 @@ struct RemoteNowPlayingContent: View {
         .animation(transitionAnimation, value: isTransitioning)
         .animation(transitionAnimation, value: activeContentId)
         .onChange(of: activeContentId) { clearInputPreviews() }
+        .onChange(of: pendingLaunch?.id) { clearInputPreviews() }
+        .onChange(of: isTransitioning) { clearInputPreviews() }
         .onChange(of: state?.sessionId) { clearInputPreviews() }
         .onDisappear { clearInputPreviews() }
     }
@@ -454,10 +456,10 @@ struct RemoteNowPlayingContent: View {
         VStack(spacing: 0) {
             artwork(maxWidth: nil, maxHeight: 300, cornerRadius: 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) { contextualActions }
                 .padding(.vertical, 12)
             titleBlock(alignment: .center)
             playingOnPill.padding(.top, 10)
-            contextualActions
             scrubber.padding(.top, 24)
             transport.padding(.top, 20)
             volumeRow(fullWidth: false).padding(.top, 20)
@@ -493,6 +495,7 @@ struct RemoteNowPlayingContent: View {
                 cornerRadius: isCompactHeight ? 16 : 22
             )
             .frame(maxWidth: isNarrowLandscape ? artMaxWidth : .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) { contextualActions }
 
             ViewThatFits(in: .vertical) {
                 splitControlsConsole(compact: isCompactHeight)
@@ -515,7 +518,6 @@ struct RemoteNowPlayingContent: View {
             playingOnPill
             titleBlock(alignment: .leading)
                 .padding(.top, compact ? 6 : 10)
-            contextualActions
             scrubber
                 .padding(.top, compact ? 12 : 24)
             transport
@@ -552,7 +554,7 @@ struct RemoteNowPlayingContent: View {
                         .episodeSpoilerBlur(hidesPosterSpoiler)
                 } else {
                     if isTransitioning {
-                        LinearGradient(colors: [Color.indigo.opacity(0.18), Color.blue.opacity(0.18), Color.siloSurface],
+                        LinearGradient(colors: [Color.indigo.opacity(0.18), Color.siloPrimary.opacity(0.18), Color.siloSurface],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
                             .overlay {
                                 GeometryReader { geo in
@@ -570,9 +572,9 @@ struct RemoteNowPlayingContent: View {
                 }
             }
             .id(posterURL ?? activeContentId ?? "placeholder")
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: posterURL)
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+            .transition(.opacity)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: posterURL)
         .aspectRatio(aspectRatio, contentMode: .fit)
         .clipShape(shape)
         .overlay {
@@ -594,8 +596,9 @@ struct RemoteNowPlayingContent: View {
         }
     }
 
-    @ViewBuilder private var contextualActions: some View {
-        if !isTransitioning, let actions = state?.contextActions, !actions.isEmpty {
+    private var contextualActions: some View {
+        let actions = isTransitioning ? [] : state?.contextActions ?? []
+        return ZStack {
             HStack(spacing: 10) {
                 ForEach(actions) { action in
                     if let label = actionLabel(action) {
@@ -612,16 +615,17 @@ struct RemoteNowPlayingContent: View {
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
                             .frame(minHeight: 44)
-                            .background(Capsule().fill(Color.siloChromeRestingFill))
+                            .background(.regularMaterial, in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .transition(.opacity)
                     }
                 }
             }
             .foregroundStyle(Color.siloOnSurface)
-            .padding(.top, 8)
-            .transition(.opacity)
+            .padding(.bottom, 6)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: actions.map(\.id))
     }
 
     private var displayTitleText: Text {
@@ -944,6 +948,7 @@ struct RemoteNowPlayingContent: View {
     /// Limit LAN writes while the thumb moves. The outstanding write also
     /// commits an interrupted gesture where SwiftUI omits the touch-up.
     private func previewVolume(_ value: Double) {
+        guard !isTransitioning else { return }
         volumePreview = value
         guard volumeCommit == nil else { return }
         volumeCommit = Task { @MainActor in

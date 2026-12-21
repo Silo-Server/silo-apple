@@ -45,7 +45,7 @@ final class TVControlReceiver {
         var pendingOfferTitle: String?
         var commandBudget = SiloControlReceiverPolicy.CommandBudget()
         var rateLimitNoticeAt: Date?
-        var receipts: [SiloControlCommandReceipt] = []
+        var receipts = SiloControlReceiptLog()
         private var revision: Int64 = 0
         private var writingProgress = false
         private var pendingProgress: SiloControlPlaybackState?
@@ -54,12 +54,13 @@ final class TVControlReceiver {
         /// first frame and title change still uses the transport's ordered FIFO.
         func publish(_ snapshot: SiloControlPlaybackState, periodic: Bool = false) {
             var state = snapshot
+            receipts.resetIfChanged(session: state.sessionId)
             if !supports(SiloControlFeature.contextActions) { state.contextActions = nil }
             if supports(SiloControlFeature.commandReceipt) {
                 revision += 1
                 state.revision = revision
             }
-            guard periodic else {
+            guard periodic, supports(SiloControlFeature.commandReceipt) else {
                 pendingProgress = nil
                 session.enqueue(.state(state))
                 return
@@ -1123,15 +1124,10 @@ final class TVControlReceiver {
 
     private func handleControl(_ command: SiloControlCommand, from controller: Controller) {
         let receiptId = controller.supports(SiloControlFeature.commandReceipt) ? command.commandId : nil
-        if let receiptId, let prior = controller.receipts.first(where: { $0.commandId == receiptId }) {
-            controller.session.enqueue(.commandReceipt(prior))
-            return
-        }
-        func reply(_ failure: String? = nil, message: String = "") {
+        func reply(_ failure: String? = nil, message: String = "", remember: Bool = true) {
             if let receiptId {
                 let result = SiloControlCommandReceipt(commandId: receiptId, accepted: failure == nil, code: failure)
-                if controller.receipts.count >= 64 { controller.receipts.removeFirst() }
-                controller.receipts.append(result)
+                if remember { controller.receipts.record(result) }
                 controller.session.enqueue(.commandReceipt(result))
             } else if let failure {
                 sendError(code: failure, message: message, to: controller)
@@ -1139,11 +1135,17 @@ final class TVControlReceiver {
         }
 
         guard controller.commandBudget.allow() else {
-            if receiptId != nil { reply("rate_limited") } else { noteRateLimited(controller) }
+            if receiptId != nil { reply("rate_limited", remember: false) } else { noteRateLimited(controller) }
             return
         }
-        if let expected = command.sessionId, expected != playerViewModel?.currentRemoteSessionId {
-            reply("command_failed", message: "Playback changed.") // i18n-ignore: v2 LAN reply
+        let currentSession = playerViewModel?.currentRemoteSessionId
+        controller.receipts.resetIfChanged(session: currentSession)
+        guard command.targets(session: currentSession) else {
+            reply("command_failed", message: "Playback changed.", remember: false) // i18n-ignore: v2 LAN reply
+            return
+        }
+        if let receiptId, let prior = controller.receipts[receiptId] {
+            controller.session.enqueue(.commandReceipt(prior))
             return
         }
         if command.name == .contextAction && !controller.supports(SiloControlFeature.contextActions) {
@@ -1164,7 +1166,8 @@ final class TVControlReceiver {
         do {
             try playerViewModel.applySiloControlCommand(command)
             reply()
-            if command.name == .playNext, let next, playerViewModel.isStartingNextUp {
+            if command.name == .playNext || command.name == .contextAction,
+               let next, playerViewModel.isStartingNextUp {
                 setRemoteTransition(
                     TVRemotePlaybackTransition(
                         kind: .switching,

@@ -342,9 +342,43 @@ struct SiloControlActionRoster {
         }
     }
 
+    func offeredName(_ id: String) -> String? {
+        entries.first { $0.id == id && !$0.consumed }?.offer.name
+    }
+
+    @discardableResult
     mutating func take(_ id: String) -> String? {
         guard let index = entries.firstIndex(where: { $0.id == id && !$0.consumed }) else { return nil }
         entries[index].consumed = true
         return entries[index].offer.name
+    }
+}
+
+/// Each connection replays the first outcome of a tagged command only
+/// while the same playback session is mounted.
+struct SiloControlReceiptLog {
+    private var recent: [SiloControlCommandReceipt] = []
+    private var session: String?
+
+    mutating func resetIfChanged(session: String?) {
+        guard session != self.session else { return }
+        self.session = session
+        recent.removeAll()
+    }
+
+    subscript(id: String) -> SiloControlCommandReceipt? {
+        recent.first { $0.commandId == id }
+    }
+
+    mutating func record(_ receipt: SiloControlCommandReceipt) {
+        guard self[receipt.commandId] == nil else { return }
+        if recent.count >= 64 { recent.removeFirst() }
+        recent.append(receipt)
+    }
+}
+
+extension SiloControlCommand {
+    func targets(session: String?) -> Bool {
+        sessionId == nil || sessionId == session
     }
 }
