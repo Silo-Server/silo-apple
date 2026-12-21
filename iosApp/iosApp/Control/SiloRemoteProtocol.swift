@@ -57,6 +57,18 @@ struct SiloRemoteSnapshot: Decodable, Sendable {
         devices.filter { $0.sessionId != nil && ($0.groupId == nil || $0.leader == true) }
     }
 
+    func selectedDevice(id: String?, preferredSession: String?) -> SiloRemoteDevice? {
+        // A title change can replace the session while the same screen
+        // loads. Follow another screen only when the choice is unambiguous.
+        if let id, let selected = devices.first(where: { $0.id == id }),
+           !selected.isIdle || selected.groupId != nil { return selected }
+        if id == nil, let preferredSession, let preferred = devices.first(where: { $0.sessionId == preferredSession }) {
+            return preferred
+        }
+        let active = sources
+        return active.count == 1 ? active.first : nil
+    }
+
     func participants(_ source: SiloRemoteDevice) -> [SiloRemoteDevice] {
         devices.filter { $0.id == source.id || (source.groupId != nil && $0.groupId == source.groupId) }
     }

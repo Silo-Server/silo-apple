@@ -12230,6 +12230,7 @@ class PlayerViewModel {
 
 private enum SiloControlPlayerError: LocalizedError {
     case watchPartyControlUnavailable
+    case remoteGroupSpeedUnavailable
     case missingSeekPosition
     case missingTrackId
     case missingSpeed
@@ -12245,6 +12246,8 @@ private enum SiloControlPlayerError: LocalizedError {
         switch self {
         case .watchPartyControlUnavailable:
             return "This Watch Party does not allow this playback action."
+        case .remoteGroupSpeedUnavailable:
+            return "Playback speed is fixed while screens play together." // i18n-ignore: v2 LAN reply
         case .missingSeekPosition:
             return "Missing seek position."
         case .missingTrackId:
@@ -12377,6 +12380,7 @@ extension PlayerViewModel {
             guard let speed = command.speed, speed.isFinite, speed > 0 else {
                 throw SiloControlPlayerError.missingSpeed
             }
+            guard !remoteGroupActive else { throw SiloControlPlayerError.remoteGroupSpeedUnavailable }
             setPlaybackSpeed(speed)
         case .setQuality:
             guard let value = command.value else {

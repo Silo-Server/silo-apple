@@ -414,6 +414,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertFalse(model.isHoldFastForwarding)
         model.endHoldFastForward()
         model.setPlaybackSpeed(1.75)
+        XCTAssertThrowsError(try model.applySiloControlCommand(.setPlaybackSpeed(1.75)))
         XCTAssertEqual(settings.playbackSpeed, 1.5)
 
         model.togglePlayPause()
@@ -430,6 +431,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
         run.cancel()
         await run.value
         XCTAssertEqual(model.effectivePlaybackSpeed, 1.5)
+        try model.applySiloControlCommand(.setPlaybackSpeed(1.75))
+        XCTAssertEqual(model.effectivePlaybackSpeed, 1.75)
     }
 
     @MainActor func testGroupedScrubResumesOnlyWhenRequested() {

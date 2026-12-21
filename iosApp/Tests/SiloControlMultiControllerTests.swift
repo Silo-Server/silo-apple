@@ -573,6 +573,25 @@ extension SiloControlMultiControllerTests {
         XCTAssertEqual((json["commandReceipt"] as? [String: Any])?["commandId"] as? String, "tap")
     }
 
+    func testPanelFollowsTheSelectedDeviceOrTheOnlyRemainingSource() {
+        func device(_ id: String, _ session: String?, group: String? = nil, leader: Bool = false) -> SiloRemoteDevice {
+            SiloRemoteDevice(id: id, name: id, platform: "tvos", sessionId: session, contentId: nil,
+                             fileId: nil, position: nil, paused: nil, groupId: group, leader: leader)
+        }
+        func selection(_ devices: SiloRemoteDevice...) -> String? {
+            SiloRemoteSnapshot(selfId: "phone", revision: 2, serverMs: 1, devices: devices,
+                               groups: [], commands: [], operations: [])
+                .selectedDevice(id: "a", preferredSession: "old")?.id
+        }
+        let idle = device("a", nil)
+        let b = device("b", "moved")
+        XCTAssertEqual(selection(idle, b), "b")
+        XCTAssertEqual(selection(b), "b")
+        XCTAssertNil(selection(idle, b, device("c", "other")))
+        XCTAssertEqual(selection(device("a", "next"), b), "a")
+        XCTAssertEqual(selection(device("a", "member", group: "g"), device("b", "lead", group: "g", leader: true)), "a")
+    }
+
     func testMovePinsAttemptPositionAndTracksToOneFile() throws {
         let wire = """
         {"self_id":"phone","revision":2,"server_ms":123,"groups":[],"operations":[],

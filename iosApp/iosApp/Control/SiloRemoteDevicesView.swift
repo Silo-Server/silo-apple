@@ -84,23 +84,19 @@ struct SiloRemoteDevicesView: View {
             try? await Task.sleep(for: .milliseconds(180))
             if !Task.isCancelled { showProgress = true }
         }
-        .onChange(of: devices.snapshot?.devices, initial: true) { _, _ in
-            if selectedDeviceId == nil, let snapshot = devices.snapshot {
-                selectedDeviceId = initialDevice(in: snapshot)?.id
-            }
+        .onChange(of: selectedDevice?.id, initial: true) { _, id in
+            if let id { selectedDeviceId = id }
         }
         .onChange(of: devices.joining?.id) { _, id in if id != nil { dismiss() } }
         .onChange(of: devices.snapshot?.selfId) { _, id in if id == nil { dismiss() } }
     }
 
-    private func initialDevice(in snapshot: SiloRemoteSnapshot) -> SiloRemoteDevice? {
-        if let preferredSession { return snapshot.devices.first { $0.sessionId == preferredSession } }
-        return snapshot.sources.count == 1 ? snapshot.sources.first : nil
+    private var selectedDevice: SiloRemoteDevice? {
+        devices.snapshot?.selectedDevice(id: selectedDeviceId, preferredSession: preferredSession)
     }
 
     private func source(in snapshot: SiloRemoteSnapshot) -> SiloRemoteDevice? {
-        let deviceId = selectedDeviceId ?? initialDevice(in: snapshot)?.id
-        guard let selected = snapshot.devices.first(where: { $0.id == deviceId }) else { return nil }
+        guard let selected = selectedDevice else { return nil }
         return snapshot.sources.first { $0.id == selected.id || ($0.groupId != nil && $0.groupId == selected.groupId) }
     }
 
