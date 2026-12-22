@@ -68,23 +68,12 @@ final class SetupHandoffStoreTests: XCTestCase {
         XCTAssertNil(defaults.data(forKey: SetupHandoffStore.handoffKey))
     }
 
-    /// The server and its code come out once; the stored code is gone after.
-    func testFirstLaunchTakesTheServerAndItsCodeOnce() {
-        SetupHandoffStore.save(handoff(savedAt: Date()), defaults: defaults)
-        SetupHandoffStore.saveCode("code", server: "https://media.example.com", defaults: defaults)
-        let taken = SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults)
-        XCTAssertEqual(taken?.server, "https://media.example.com")
-        XCTAssertEqual(taken?.code, "code")
-        XCTAssertNil(defaults.data(forKey: SetupHandoffStore.codeKey))
-        XCTAssertNil(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults))
-    }
-
     /// An expired code doesn't come out; the server still does.
     func testFirstLaunchDropsAnExpiredCode() {
         let now = Date()
         SetupHandoffStore.save(handoff(savedAt: now), defaults: defaults)
         SetupHandoffStore.saveCode("code", server: "https://media.example.com", now: now, defaults: defaults)
-        let taken = SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, now: now.addingTimeInterval(11 * 60),
+        let taken = SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now.addingTimeInterval(11 * 60),
                                                          defaults: defaults)
         XCTAssertEqual(taken?.server, "https://media.example.com")
         XCTAssertNil(taken?.code)
@@ -94,7 +83,7 @@ final class SetupHandoffStoreTests: XCTestCase {
     func testALinkOpenedInTheAppWins() {
         SetupHandoffStore.save(handoff(savedAt: Date()), defaults: defaults)
         SetupHandoffStore.saveCode("code", server: "https://media.example.com", defaults: defaults)
-        XCTAssertNil(SetupHandoffStore.takeForFirstLaunch(hasPrefill: true, defaults: defaults))
+        XCTAssertNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: true, defaults: defaults))
         XCTAssertNil(defaults.data(forKey: SetupHandoffStore.handoffKey))
         XCTAssertNil(defaults.data(forKey: SetupHandoffStore.codeKey))
     }
@@ -167,7 +156,7 @@ final class SetupHandoffStoreTests: XCTestCase {
         let code = String(repeating: "A", count: 43)
         let link = try XCTUnwrap(SetupLink(URL(string: "https://silo.example/setup?server=https://media.example.com#code=\(code)")!))
         SetupHandoffStore.save(link, defaults: defaults)
-        let taken = try XCTUnwrap(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults))
+        let taken = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults))
         XCTAssertEqual(taken.server, "https://media.example.com")
         XCTAssertEqual(taken.code, code)
 
@@ -175,7 +164,7 @@ final class SetupHandoffStoreTests: XCTestCase {
         SetupHandoffStore.save(link, defaults: defaults)
         SetupHandoffStore.save(try XCTUnwrap(SetupLink(URL(string: "https://silo.example/setup?server=https://other.example.com")!)),
                                defaults: defaults)
-        let second = try XCTUnwrap(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults))
+        let second = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults))
         XCTAssertEqual(second.server, "https://other.example.com")
         XCTAssertNil(second.code)
     }
@@ -349,8 +338,8 @@ final class ClipSetupModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .ready(name: "Sam's Cinema", host: "media.example.com"))
     }
 
-    /// The app took the handoff while the check ran: a late result puts
-    /// nothing back.
+    /// The app finished with the link while the check ran: a late result
+    /// puts nothing back.
     func testALateResultDoesNotRestoreWhatTheAppTook() async {
         let responses = Responses()
         let (gate, open) = AsyncStream<Void>.makeStream()
@@ -358,7 +347,8 @@ final class ClipSetupModelTests: XCTestCase {
         let model = model(responses)
         let check = Task { await model.handle(url) }
         try? await Task.sleep(for: .milliseconds(100))
-        XCTAssertNotNil(SetupHandoffStore.takeForFirstLaunch(hasPrefill: false, defaults: defaults))
+        XCTAssertNotNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults))
+        SetupHandoffStore.drop(defaults: defaults)
         open.yield()
         open.finish()
         await check.value
