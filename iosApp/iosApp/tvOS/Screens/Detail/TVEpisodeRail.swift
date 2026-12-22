@@ -649,11 +649,12 @@ private extension View {
     func episodeHomeHoverEffect(
         enabled: Bool,
         isFocused: Bool,
+        cornerRadius: CGFloat,
         reduceMotion: Bool
     ) -> some View {
         if enabled {
             self
-                .tvCardLift(isFocused: isFocused)
+                .tvCardLift(isFocused: isFocused, cornerRadius: cornerRadius)
                 .animation(
                     reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0),
                     value: isFocused
@@ -997,6 +998,7 @@ private struct EpisodeCardLabel: View {
         .episodeHomeHoverEffect(
             enabled: usesAnchoredStyle,
             isFocused: isFocused,
+            cornerRadius: stillCornerRadius,
             reduceMotion: reduceMotion
         )
     }

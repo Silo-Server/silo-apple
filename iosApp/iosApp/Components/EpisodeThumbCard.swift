@@ -74,6 +74,7 @@ struct EpisodeThumbCard: View {
     private static let captionSpacing: CGFloat = 14
 
     @FocusState private var standaloneFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     #endif
 
@@ -389,7 +390,16 @@ struct EpisodeThumbCard: View {
         } else {
             let focused = focusedItemId.map { $0.wrappedValue == item.contentId } ?? standaloneFocused
             withMenu(button
-                .shadow(color: .black.opacity(focused ? 0.5 : 0.2), radius: focused ? 20 : 8, y: focused ? 10 : 4)
+                .background {
+                    ZStack {
+                        TVCardShadow(style: .thumbnail, cornerRadius: SiloTheme.stillCornerRadius)
+                            .opacity(focused ? 0 : 1)
+                        TVCardShadow(style: .focusedThumbnail, cornerRadius: SiloTheme.stillCornerRadius)
+                            .opacity(focused ? 1 : 0)
+                    }
+                    // The button style lifts the card inside this background.
+                    .scaleEffect(focused && !reduceMotion ? TVCardOutlineButtonStyle.scale : 1)
+                }
                 .animation(.easeOut(duration: SiloTheme.fastDuration), value: focused))
         }
     }

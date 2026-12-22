@@ -45,6 +45,10 @@ actionable item can be a real focus target.
   control draws its own focus appearance, and keep that appearance visually
   consistent with the platform (scale, lift, highlight).
 - Keep the focused subtree mounted and structurally stable while moving focus.
+- A row or grid that binds its cards to one `@FocusState` runs its body on
+  every move. Wrap each card in `TVFocusReuse`, as `MediaRow` and
+  `TVCatalogGrid` do, so only the cards losing and gaining focus are rebuilt.
+  Pass it everything else the card reads from the row.
 - Attach `onMoveCommand` only at intentional boundaries, and never as the only
   route across one. A Siri Remote touch-surface swipe that finds no native
   target does not fire it, so a boundary that depends on it ignores swipes. Do not intercept normal in-zone movement.

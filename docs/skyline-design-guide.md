@@ -314,7 +314,7 @@ and read what each item is without entering detail pages.
 | Poster (dense rows) | 208×312, r 12 | used on landing rows so two rows + marquee fit |
 | Continue-watching thumb | 372×209 (16:9), r 12 | progress bar inset 14/12, h 5, white on white @ 26%; meta block below: title 20 + right-aligned `S2 · E7 · 23m left` 17 tertiary |
 | Collection fan card | 430×234, r 16 | three 104×156 mini posters fanned (−8°, −1°, +7°) left cluster; right block: name 25/700, count 17 caps tertiary. Surface: vertical `#2E3036→#121316` @ ~90% + hairline |
-| Focus (all cards) | scale 1.05 + 2 px white border + drop shadow | existing grammar; no outline ring |
+| Focus (all cards) | scale 1.05 + 2 px white border + drop shadow (`TVCardShadow`, not `.shadow`) | existing grammar; no outline ring |
 
 ### 5.7 Rows / shelves
 

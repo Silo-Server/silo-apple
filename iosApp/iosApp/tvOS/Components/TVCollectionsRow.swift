@@ -37,6 +37,15 @@ struct TVCollectionsRow: View {
     /// A library page's Movies or Shows filter, kept by the collections it opens.
     @Environment(\.browseMediaScope) private var mediaScope
 
+    /// Changes whenever the parent rebuilds this row; see `TVFocusReuse`.
+    private let revision = UUID()
+
+    /// What a card reads from the row besides the focused card.
+    private struct CardInputs: Equatable {
+        let revision: UUID
+        let mediaScope: LibraryVideoScope?
+    }
+
     /// The focused card's `rowKey`.
     @FocusState private var focusedKey: String?
     /// Each focus token is applied once, on appear or on change, so a row
@@ -99,13 +108,19 @@ struct TVCollectionsRow: View {
             // count line, and centring would drop its poster below the others.
             LazyHStack(alignment: .top, spacing: 40) {
                 ForEach(cards, id: \.rowKey) { card in
-                    TVCollectionPosterCard(
-                        collection: card.libraryCollection,
-                        action: { router.navigate(to: card.route(mediaScope: mediaScope)) },
-                        cardWidth: posterWidth,
-                        focusBinding: $focusedKey,
-                        focusContentId: card.rowKey
-                    )
+                    TVFocusReuse(
+                        inputs: CardInputs(revision: revision, mediaScope: mediaScope),
+                        isFocused: focusedKey == card.rowKey
+                    ) {
+                        TVCollectionPosterCard(
+                            collection: card.libraryCollection,
+                            action: { router.navigate(to: card.route(mediaScope: mediaScope)) },
+                            cardWidth: posterWidth,
+                            focusBinding: $focusedKey,
+                            focusContentId: card.rowKey
+                        )
+                    }
+                    .equatable()
                 }
             }
             .padding(.vertical, cardVerticalPadding ?? 24)
