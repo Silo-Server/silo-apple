@@ -39,9 +39,9 @@ struct AsyncImageView: View {
     /// drawn where full resolution can't be seen (the tvOS hero backdrop).
     var maxDecodeScale: CGFloat? = nil
     /// Whether a smaller decode of the artwork already in memory stands in
-    /// while the full one loads. Off for the tvOS root hero: a card's decode
-    /// stretched to about three times its size looks pixelated, where the
-    /// ThumbHash is a smooth blur.
+    /// while the full one loads. Off for the tvOS root hero's first artwork:
+    /// a card's decode stretched to about three times its size looks
+    /// pixelated, where the ThumbHash is a smooth blur.
     var showsSmallerDecodeWhileLoading = true
 
     @Environment(\.displayScale) private var displayScale

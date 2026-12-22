@@ -126,8 +126,8 @@ final class ArtworkDecodeSizeTests: XCTestCase {
         XCTAssertNotNil(cache[backdrops[2]])
     }
 
-    /// The root hero asks for full-size decodes only, so a card's smaller
-    /// decode of the same backdrop is never stretched across it.
+    /// The root hero's first artwork asks for full-size decodes only, so a
+    /// card's smaller decode of it is never stretched across the hero.
     func testCachedVariantCanRefuseSmallerDecodes() throws {
         let previous = ImagePipeline.shared
         ImagePipeline.shared = ImagePipeline { $0.imageCache = ImageCache() }

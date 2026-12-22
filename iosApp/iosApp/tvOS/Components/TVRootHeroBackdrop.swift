@@ -159,10 +159,28 @@ struct TVRootHeroBackdrop: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The cache identity of the first artwork this page showed.
+    @State private var firstArtworkID: String?
+
     /// False until the first artwork has painted. The very first backdrop
     /// (cold entry, seeded before focus settles) should be there on frame
     /// one — only artwork→artwork swaps get the ambient crossfade.
-    @State private var hasDisplayedArtwork = false
+    private var hasDisplayedArtwork: Bool { firstArtworkID != nil }
+
+    /// A card's smaller decode may stand in for every artwork but the page's
+    /// first. A swap shows the next picture at once and its crossfade hides
+    /// the softness; the first has nothing to fade from and looks pixelated,
+    /// so it keeps the ThumbHash until the full decode is ready.
+    private func allowsSmallerDecode(for url: String) -> Bool {
+        guard let firstArtworkID else { return false }
+        return Self.artworkID(url) != firstArtworkID
+    }
+
+    /// The same for every signature of one artwork, so a refresh that
+    /// re-signs the first artwork's URL still counts as the first.
+    private static func artworkID(_ url: String) -> String {
+        URL(string: url).map(ArtworkCacheKey.imageID(for:)) ?? url
+    }
 
     /// Height of the full-width top scrim that keeps the menu bar legible over
     /// bright artwork.
@@ -208,7 +226,7 @@ struct TVRootHeroBackdrop: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .onChange(of: artworkURL, initial: true) { _, url in
-            if url?.isEmpty == false { hasDisplayedArtwork = true }
+            if firstArtworkID == nil, let url, !url.isEmpty { firstArtworkID = Self.artworkID(url) }
         }
     }
 
@@ -253,7 +271,7 @@ struct TVRootHeroBackdrop: View {
                         targetSize: artworkSize,
                         contentMode: .fill,
                         maxDecodeScale: TVBackdropArtworkLayout.maxDecodeScale,
-                        showsSmallerDecodeWhileLoading: false
+                        showsSmallerDecodeWhileLoading: allowsSmallerDecode(for: artworkURL)
                     )
                     .id(artworkURL)
                     .transition(artworkTransition)
