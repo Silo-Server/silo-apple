@@ -397,6 +397,10 @@ class ServerSetupViewModel {
                         connected = false
                         return
                     }
+                    // A server that still needs setting up can't take a
+                    // sign-in yet: the attempt ends here, so leaving that
+                    // screen doesn't bring setup back for it.
+                    if status.needsSetup { attempts.finish(attempt) }
                 }
                 // This view is also pushed onto the login stack (Change
                 // Server, then Add Server) while `authState` is already

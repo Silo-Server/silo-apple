@@ -217,6 +217,8 @@ final class SetupCodeSignInModel {
             guard let method else { return }
             let preview = try await api.previewSetupCode(code, redeem: method)
             guard self.attempt != nil else { return }
+            // The server may know the code ends sooner; it never lasts longer.
+            serverExpiry = preview.expiresIn.map { now().addingTimeInterval(TimeInterval(max($0, 0))) }
             // Same person as an account already signed in here: switch to it
             // once and leave the code unused (setup-signin-spec.md). After a
             // switch that didn't work, Continue is offered instead.
@@ -224,8 +226,6 @@ final class SetupCodeSignInModel {
                 state = .alreadySignedIn(name: preview.accountName, accountId: match.accountId, serverId: match.serverId)
                 return
             }
-            // The server may know the code ends sooner; it never lasts longer.
-            serverExpiry = preview.expiresIn.map { now().addingTimeInterval(TimeInterval(max($0, 0))) }
             // A new code focuses the screen on it again.
             showsOtherSignIn = false
             state = .offer(name: preview.accountName)
@@ -266,8 +266,15 @@ final class SetupCodeSignInModel {
     /// Returns whether it was confirmed.
     @discardableResult
     func switchFinished(opened: Bool) async -> Bool {
-        guard case .alreadySignedIn = state else { return false }
-        let confirmed = opened ? await sessionCheck() != nil : false
+        guard case .alreadySignedIn(let name, let accountId, let serverId) = state else { return false }
+        var confirmed = false
+        if opened, let session = await sessionCheck() {
+            // The account that opened must be the code's: its name (a saved
+            // account renamed since may match the old one), on the account
+            // and server the switch was for.
+            confirmed = session.username?.caseInsensitiveCompare(name) == .orderedSame
+                && session.localAccountId == accountId && session.serverId == serverId
+        }
         switchEnded(confirmed: confirmed)
         return confirmed
     }

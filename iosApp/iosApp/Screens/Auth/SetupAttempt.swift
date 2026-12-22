@@ -67,7 +67,6 @@ final class SetupAttempt {
         let id: String
         var stage: Stage
         var savedServer: String?
-        var triedSwitch = false
     }
 
     /// Memory only: after a relaunch, a saved attempt starts over at
@@ -91,7 +90,7 @@ final class SetupAttempt {
                        savedServer: progress?.savedServer ?? ServerRegistry.normalize(url: record.server),
                        code: record.code, codeExpires: record.codeExpires, verifiedServerID: record.serverID,
                        savedAt: record.savedAt, stage: progress?.stage ?? .waiting,
-                       triedSwitch: progress?.triedSwitch ?? false)
+                       triedSwitch: record.switchTried == true)
     }
 
     // MARK: Starting
@@ -133,8 +132,7 @@ final class SetupAttempt {
             return nil
         }
         guard let attempt = current else { return nil }
-        let tried = progress?.id == attempt.id ? progress?.triedSwitch ?? false : false
-        progress = Progress(id: attempt.id, stage: .connecting, triedSwitch: tried)
+        progress = Progress(id: attempt.id, stage: .connecting)
         return current
     }
 
@@ -154,8 +152,7 @@ final class SetupAttempt {
     /// `saved`. Says where the app goes next.
     func connected(id: String, saved: String, signedIn: Bool) -> Connected {
         guard let attempt = current, attempt.id == id else { return .stale }
-        progress = Progress(id: id, stage: .signIn, savedServer: ServerRegistry.normalize(url: saved),
-                            triedSwitch: progress?.id == id ? progress?.triedSwitch ?? false : false)
+        progress = Progress(id: id, stage: .signIn, savedServer: ServerRegistry.normalize(url: saved))
         readyForSignIn += 1
         guard signedIn else { return .signIn }
         guard attempt.usableCode(now: now()) != nil else {
@@ -177,9 +174,10 @@ final class SetupAttempt {
     /// Asks to switch to the code's account for attempt `id`. True once per
     /// attempt; after that, Continue is offered instead.
     func beginSwitch(id: String) -> Bool {
-        guard let progress, progress.id == id, current?.id == id, !progress.triedSwitch else { return false }
-        self.progress?.triedSwitch = true
-        self.progress?.stage = .switching
+        guard progress?.id == id, let attempt = current, attempt.id == id, !attempt.triedSwitch else { return false }
+        // Saved with the attempt, so a relaunch doesn't switch again.
+        SetupHandoffStore.markSwitchTried(linkID: id, defaults: defaults)
+        progress?.stage = .switching
         return true
     }
 
@@ -195,6 +193,9 @@ final class SetupAttempt {
         } else {
             progress?.stage = .signIn
             arrivals += 1
+            // A sign-in screen the switch passed to (#1524's expiry route)
+            // found nothing while it ran: it takes the attempt now.
+            readyForSignIn += 1
         }
     }
 

@@ -38,7 +38,6 @@ struct LoginView: View {
             // Before discovery can show the fields or start browser sign-in:
             // a code brought here is checked first.
             setupCode.claim(serverURL: server.serverURL)
-            viewModel.setupLinkID = setupCode.attemptID
         }
         .task {
             MarqueeScene.shared.focus = .account
@@ -78,7 +77,6 @@ struct LoginView: View {
             guard setupCode.attemptID == nil,
                   SetupAttempt.shared.forSignIn(server: server.serverURL) != nil else { return }
             setupCode.claim(serverURL: server.serverURL)
-            viewModel.setupLinkID = setupCode.attemptID
             Task {
                 let serverId = await AuthService.shared.verifiedIdentityOfActiveServer()
                 await setupCode.load(serverURL: server.serverURL, serverId: serverId)
@@ -118,7 +116,7 @@ struct LoginView: View {
                 await setupCode.scanned(code: code, server: address, currentServerURL: server.serverURL)
             }
         }) {
-            SetupCodeScannerSheet { scannedCode = $0 }
+            SetupCodeScannerSheet(requiresCode: true) { scannedCode = $0 }
         }
         #endif
     }

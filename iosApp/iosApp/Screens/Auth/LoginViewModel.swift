@@ -3,9 +3,6 @@ import Foundation
 @MainActor
 @Observable
 final class LoginViewModel {
-    /// The setup attempt that led to this sign-in, if any: signing in
-    /// finishes it, and only it.
-    var setupLinkID: String?
     var username: String = ""
     var password: String = ""
     var isLoading: Bool = false
@@ -51,6 +48,12 @@ final class LoginViewModel {
     }
 
     var signInOptions: SignInOptions? { discovery.options }
+
+    /// The setup attempt that leads to this sign-in when one starts (a link,
+    /// or a code scanned on this screen). Signing in another way finishes
+    /// it, and only it, so setup doesn't reopen for a code the person passed
+    /// over.
+    private var attemptLeadingHere: String? { attempts.forSignIn(server: serverURL())?.id }
 
     /// Whether the username and password form is offered: not while
     /// discovery is loading (an OIDC-only server must not flash it), and
@@ -152,10 +155,11 @@ final class LoginViewModel {
         error = nil
         networkSignInError = nil
         defer { isLoading = false }
+        let attempt = attemptLeadingHere
 
         do {
             try await calls.password(username, password)
-            attempts.finish(setupLinkID)
+            attempts.finish(attempt)
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
@@ -175,6 +179,7 @@ final class LoginViewModel {
     func signInWithNetworkIdentity(_ provider: APIv2AuthProvider, router: AppRouter) async -> Bool {
         guard !isBusy else { return false }
         let route = router.authState
+        let attempt = attemptLeadingHere
         providerInFlight = provider.id
         error = nil
         networkSignInError = nil
@@ -182,7 +187,7 @@ final class LoginViewModel {
         do {
             try await calls.network(provider)
             guard router.authState == route else { return true }
-            attempts.finish(setupLinkID)
+            attempts.finish(attempt)
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
@@ -204,6 +209,7 @@ final class LoginViewModel {
         let prompt = SelectAccountPrompt.shared
         let selectAccount = Self.asksToSelectAccount(options: signInOptions, choosingAccount: choosingAccount,
             afterSignOut: prompt.isRequested(serverId: serverId))
+        let attempt = attemptLeadingHere
         providerInFlight = provider.id
         error = nil
         networkSignInError = nil
@@ -211,7 +217,7 @@ final class LoginViewModel {
         do {
             try await calls.browser(provider, selectAccount)
             prompt.clear(serverId: serverId)
-            attempts.finish(setupLinkID)
+            attempts.finish(attempt)
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()

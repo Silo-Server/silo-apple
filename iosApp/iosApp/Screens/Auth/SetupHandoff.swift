@@ -105,6 +105,8 @@ struct SetupHandoff: Codable, Equatable, Sendable {
     var code: String? = nil
     /// When `code` stops working: one time, never restarted.
     var codeExpires: Date? = nil
+    /// "Same person, switch to their account" was tried for this link.
+    var switchTried: Bool? = nil
 
     /// The link's identity, also for a record saved before `linkID`.
     var id: String { linkID ?? "saved-\(savedAt.timeIntervalSinceReferenceDate)" }
@@ -173,8 +175,16 @@ enum SetupHandoffStore {
         var merged = handoff
         merged.code = existing.code
         merged.codeExpires = existing.codeExpires
+        merged.switchTried = existing.switchTried
         save(merged, defaults: defaults)
         return true
+    }
+
+    /// Notes on `linkID`'s record that its account switch was tried.
+    static func markSwitchTried(linkID: String, defaults: UserDefaults? = shared) {
+        guard let defaults, var record = stored(defaults), record.id == linkID else { return }
+        record.switchTried = true
+        save(record, defaults: defaults)
     }
 
     /// Removes the record, code included, only while it is still `linkID`'s:

@@ -105,6 +105,9 @@ import VisionKit
 /// Reads QR codes only, hands the first Silo code to `onScan`, and says so
 /// in place when a code isn't Silo's, leaving the camera running.
 struct SetupCodeScannerSheet: View {
+    /// Only a setup code will do (the sign-in screen): a QR code holding
+    /// just an address is refused in place, like one that isn't Silo's.
+    var requiresCode = false
     let onScan: (SetupInput) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -113,6 +116,16 @@ struct SetupCodeScannerSheet: View {
     @State private var startFailed = false
     @State private var cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
     @Environment(\.scenePhase) private var scenePhase
+
+    /// Whether a scan closes the sheet and goes on, rather than being
+    /// refused in place with the camera still running.
+    static func accepts(_ input: SetupInput, requiresCode: Bool) -> Bool {
+        switch input {
+        case .notSilo: return false
+        case .server(_, let code): return code != nil || !requiresCode
+        default: return true
+        }
+    }
 
     /// Whether this device can scan at all. Simulators can't.
     @MainActor static var isAvailable: Bool {
@@ -198,7 +211,7 @@ struct SetupCodeScannerSheet: View {
 
     private func handle(_ text: String) {
         let input = SetupInput.scanned(text)
-        if input == .notSilo {
+        if !Self.accepts(input, requiresCode: requiresCode) {
             notSilo = true
             return
         }
