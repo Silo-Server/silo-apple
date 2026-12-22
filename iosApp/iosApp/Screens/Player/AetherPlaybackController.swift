@@ -127,6 +127,17 @@ final class AetherPlaybackController {
     /// at the old position; it stays here until a later `.landed` under its
     /// id, or the next load.
     private(set) var unlandedSeekID: UInt64?
+    /// For ``syncReading`` and ``start(at:host:)``.
+    var itemClock = AetherItemClock()
+    var preparedStop: SyncStop?
+    var isStopPrepared = false
+    /// How long the engine's own renderer takes from Play to the first frame
+    /// that moves. It hardly varies.
+    var rendererStartDelay = 0.25
+    /// Where that renderer stands still, and since when.
+    var rendererStop: (time: Double, since: Double)?
+    /// The system stopped playback: headphones came off, or a call came in.
+    var onSystemPause: (() -> Void)?
     /// The headers Aether holds for the active direct-play source, and which
     /// resolver answer installed them, so answers land in the order asked.
     private(set) var appliedRequestHeaders: [String: String] = [:]
@@ -152,7 +163,7 @@ final class AetherPlaybackController {
     /// publications can be scoped to the new epoch. It is not safe to use that
     /// spec for receiver policy until the corresponding load has committed:
     /// the engine may still be exposing the outgoing AVPlayer in between.
-    private var hasCommittedActiveLoad = false
+    private(set) var hasCommittedActiveLoad = false
     private var generation: UInt64 = 0
     private var subscriptions: Set<AnyCancellable> = []
     private var didPublishFirstFrame = false
@@ -369,6 +380,8 @@ final class AetherPlaybackController {
         applyBackgroundPlaybackPreference()
         activeLoadEpoch = epoch
         unlandedSeekID = nil
+        itemClock = AetherItemClock()
+        preparedStop = nil
         hasCommittedActiveLoad = false
         activeSpec = spec
         appliedRequestHeaders = spec.options.httpHeaders
@@ -512,6 +525,7 @@ final class AetherPlaybackController {
     }
 
     func play() {
+        waitForBuffer()
         shouldPlayWhenReady = true
         isAudioSessionInterrupted = false
         // `beginLoad` installs spec/epoch before `engine.load` returns, and
@@ -562,6 +576,18 @@ final class AetherPlaybackController {
             self.transportRestoreTask = nil
         }
     }
+
+    /// A start that ``start(at:host:)`` times replaces any Play under way.
+    func beginSyncTransport() -> UInt64 {
+        shouldPlayWhenReady = true
+        isAudioSessionInterrupted = false
+        transportIntentGeneration &+= 1
+        transportRestoreTask?.cancel()
+        transportRestoreTask = nil
+        return transportIntentGeneration
+    }
+
+    func isCurrentTransport(_ intent: UInt64) -> Bool { intent == transportIntentGeneration }
 
     /// The session behind an active load is gone and only a reload can bring
     /// it back — the state a backgrounded app returns to once Aether has run
@@ -1086,6 +1112,7 @@ final class AetherPlaybackController {
         switch timeline.seekDisposition(forSourceTime: sourceSeconds) {
         case .local(let playerSeconds):
             let seekGeneration = generation
+            waitForBuffer()
             await engine.seek(to: playerSeconds)
             guard seekGeneration == generation else {
                 return .requiresReplan(sourceSeconds: max(0, sourceSeconds))
@@ -1129,6 +1156,8 @@ final class AetherPlaybackController {
         transportRestoreTask = nil
         activeLoadEpoch = nil
         unlandedSeekID = nil
+        itemClock = AetherItemClock()
+        preparedStop = nil
         hasCommittedActiveLoad = false
         activeSpec = nil
         configureExternalPlaybackPolicy()
@@ -1295,7 +1324,10 @@ final class AetherPlaybackController {
             .store(in: &subscriptions)
 
         engine.clock.$currentTime
-            .sink { [weak self] time in self?.publish(.playerTime(time)) }
+            .sink { [weak self] time in
+                self?.syncClockTicked(time)
+                self?.publish(.playerTime(time))
+            }
             .store(in: &subscriptions)
 
         engine.$duration
@@ -1456,7 +1488,13 @@ final class AetherPlaybackController {
 
         #if os(iOS) || os(tvOS)
         NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
-            .sink { [weak self] _ in self?.refreshExternalPlaybackState() }
+            .sink { [weak self] notification in
+                self?.refreshExternalPlaybackState()
+                let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+                // It does not arrive on the main thread.
+                Task { @MainActor in self?.onSystemPause?() }
+            }
             .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
             .sink { [weak self] notification in
@@ -1464,6 +1502,7 @@ final class AetherPlaybackController {
                 let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
                 if raw == AVAudioSession.InterruptionType.began.rawValue {
                     isAudioSessionInterrupted = true
+                    onSystemPause?()
                 } else if let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
                           AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
                     // The engine resumes; without that the viewer plays again.

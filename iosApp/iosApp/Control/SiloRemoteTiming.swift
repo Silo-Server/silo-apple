@@ -1,0 +1,285 @@
+import Foundation
+
+/// The server's clock against this device's, from requests that are answered
+/// right away.
+///
+/// The faster a trip, the less room for error. A screen that loads video has
+/// slow ones, so a fast trip from minutes ago can be worth more: device clocks
+/// move apart by milliseconds in that time.
+struct SiloRemoteClock {
+    private struct Sample {
+        let offset: Double
+        let trip: Double
+        let at: Double
+    }
+
+    /// What two clocks may drift apart in a second.
+    private static let skew = 0.00005
+    private static let lifetime = 600.0
+
+    private var samples: [Sample] = []
+
+    var isKnown: Bool { !samples.isEmpty }
+    private(set) var offset = 0.0
+
+    /// Nothing measured the clock for a while. A poll that waits does not.
+    func isStale(at now: Double) -> Bool { samples.map(\.at).max().map { now - $0 > 120 } ?? true }
+
+    /// - Parameter server: The server's clock while it answered.
+    mutating func record(sent: Double, server: Double, received: Double) {
+        let trip = max(0, received - sent)
+        guard trip.isFinite, trip <= 1 else { return }
+        let sample = Sample(offset: server - (sent + received) / 2, trip: trip, at: received)
+        func doubt(_ sample: Sample) -> Double { sample.trip / 2 + abs(received - sample.at) * Self.skew }
+        // Neither can be wrong by more than half its trip. If they disagree by
+        // more, this device's clock was set.
+        if let best = samples.min(by: { doubt($0) < doubt($1) }),
+           abs(sample.offset - best.offset) > doubt(sample) + doubt(best) + 0.05 {
+            samples.removeAll()
+        }
+        samples.removeAll { received - $0.at > Self.lifetime || $0.at > received + 1 }
+        samples.append(sample)
+        if samples.count > 40, let worst = samples.indices.max(by: { doubt(samples[$0]) < doubt(samples[$1]) }) {
+            samples.remove(at: worst)
+        }
+        let best = samples.sorted { doubt($0) < doubt($1) }.prefix(3)
+        offset = best.map(\.offset).reduce(0, +) / Double(best.count)
+    }
+}
+
+/// Where another screen plays, as a line: its position minus the server's
+/// clock, which stays the same for as long as it plays on.
+struct SiloRemoteLine: Equatable {
+    /// A report further off than this says that playback moved.
+    static let jump = 0.05
+    /// A leader that is still landing a seek, or stalling, is a little
+    /// further behind in every report. After a change they come faster than
+    /// this. Hearing nothing new does not count.
+    static let settling = 0.4
+
+    /// What the newest report says. Reports are dated, so none is better.
+    private(set) var offset: Double?
+    private var since = 0.0
+    private var latest = 0.0
+
+    /// - Returns: whether playback moved, so that the next report matters.
+    @discardableResult
+    mutating func add(_ offset: Double, at now: Double) -> Bool {
+        guard offset.isFinite else { return false }
+        let moved = abs(offset - (self.offset ?? .infinity)) > Self.jump
+        if moved { since = now }
+        latest = now
+        self.offset = offset
+        return moved
+    }
+
+    /// The leader plays on, so its line is worth a start.
+    var isSteady: Bool { offset != nil && latest >= since + Self.settling }
+
+    mutating func reset() { offset = nil }
+}
+
+/// Keeps a screen on the leader's line.
+///
+/// A screen starts a chosen frame at a chosen instant, so being in step is a
+/// matter of picking the pair. It parks a frame the leader has yet to reach
+/// and starts it as the leader gets there. Running late, it starts further
+/// along instead of seeking again, as long as that is loaded. A screen that
+/// has drifted stops for a fifth of a second and starts on the line.
+struct SiloRemoteFollowing {
+    struct Screen: Equatable {
+        var position: Double
+        var isRolling: Bool
+        /// Nothing is loading, so a start happens when it is told to.
+        var isReady: Bool
+        /// The positions it can start from without a seek.
+        var onHand: ClosedRange<Double>
+        /// How far ahead a start has to be asked for.
+        var lead = 0.2
+        /// It starts the frame it is parked on and no other, so it needs a
+        /// seek for every correction. The engine's own renderer does.
+        var isFixed = false
+    }
+
+    enum Step: Equatable {
+        case wait
+        /// Start `position` when the server's clock reads `when`.
+        case start(position: Double, when: Double)
+        /// Stop, and park at this position.
+        case park(Double)
+        case rate(Double)
+    }
+
+    /// How far apart screens may be, wider after every correction that missed.
+    static let tolerance: [Double] = [0.05, 0.1, 0.2, 0.4, 0.8]
+    /// A second after a start the reports are at their best, and nobody has
+    /// settled in yet. That is the moment for one finer correction.
+    static let freshTolerance = 0.015
+    /// A playing screen is ready to go on, so it stops for less.
+    static let rollingLead = 0.12
+    /// A start is asked for no sooner than this, on the newest reports.
+    static let notice = 0.35
+    /// Waiting longer than this for the leader is a seek in the wrong place.
+    static let longestHold = 8.0
+    /// What a screen may play before it stops. A player does not go back
+    /// without a seek, so one that is ahead holds a frame it has yet to show.
+    static let hop = 0.05
+    /// Beyond this a phone stops and starts like a TV. Below, it plays a
+    /// little faster or slower, which nobody hears.
+    static let rateBand = 0.4
+    static let rateStart = 0.02
+
+    private(set) var seekTime = 0.7
+    private var parkedAt: Double?
+    /// Parked behind the leader, with too little loaded to catch up. Since
+    /// when, and how much was missing.
+    private var short: (since: Double, by: Double)?
+    private var startsAt = -Double.infinity
+    private var nextFix = -Double.infinity
+    private var misses = 0
+    private var isFresh = false
+    private(set) var rate = 1.0
+
+    /// The screen is on the line, or getting there on its own.
+    private(set) var isSettled = false
+
+    /// The start it asked for has happened.
+    func hasStarted(at now: Double) -> Bool { startsAt > -.infinity && now >= startsAt + 0.05 }
+
+    /// How far ahead to park when the whole group seeks. The leader takes its
+    /// time to land as well, and has to be seen playing first.
+    static func groupMargin(isFixed: Bool) -> Double { isFixed ? 1.5 : 0.9 }
+
+    /// Where to park for a leader that plays on from `leader`.
+    func cue(leader: Double, lead: Double) -> Double { leader + seekTime + lead + 0.15 }
+
+    /// It just loaded, and shows the frame it is to start.
+    mutating func cued() {
+        parked(at: 0)
+        // That was no seek to learn from.
+        parkedAt = nil
+    }
+
+    /// A seek for the whole group, which this screen parks for.
+    mutating func parked(at now: Double) {
+        parkedAt = now
+        short = nil
+        startsAt = -.infinity
+        nextFix = -.infinity
+        misses = 0
+        isSettled = false
+        rate = 1
+    }
+
+    /// Someone else started this screen.
+    mutating func started(at when: Double) {
+        parkedAt = nil
+        startsAt = when
+        nextFix = when + 1
+        isFresh = true
+        misses = 0
+        isSettled = false
+        rate = 1
+    }
+
+    /// - Parameters:
+    ///   - now: The server's clock.
+    mutating func step(line leaderLine: SiloRemoteLine, screen: Screen, duration: Double, correctsByRate: Bool,
+                       at now: Double) -> Step {
+        guard let line = leaderLine.offset else { return .wait }
+        guard now >= startsAt + 0.35 else { return .wait }
+        guard screen.isReady else { return .wait }
+        let leader = now + line
+        // Near the end nothing is left to be in step for.
+        guard duration <= 0 || leader < duration - 2 else {
+            return screen.isRolling ? ease(to: 1) : starts(at: screen.position, when: now + screen.lead, corrects: false)
+        }
+        if let parkedAt {
+            seekTime = min(15, max(0.1, (seekTime + (now - parkedAt)) / 2, (now - parkedAt)))
+            self.parkedAt = nil
+        }
+        if !screen.isRolling { return leaderLine.isSteady ? start(from: screen, line: line, duration: duration, at: now) : .wait }
+
+        let drift = leader - screen.position
+        if now > startsAt + 5 { isFresh = false }
+        let tolerated = isFresh && !screen.isFixed ? Self.freshTolerance : Self.tolerance[min(misses, Self.tolerance.count - 1)]
+        if correctsByRate, abs(drift) <= Self.rateBand { return nudge(drift) }
+        if abs(drift) <= tolerated {
+            isSettled = !isFresh || now >= nextFix
+            // One that always lands late would otherwise stop again and again.
+            if now > nextFix, abs(drift) <= Self.tolerance[0] { misses = 0 }
+            return ease(to: 1)
+        }
+        guard now >= nextFix, leaderLine.isSteady else { return .wait }
+        isSettled = false
+        return start(from: screen, line: line, duration: duration, at: now)
+    }
+
+    private mutating func start(from screen: Screen, line: Double, duration: Double, at now: Double) -> Step {
+        let earliest = now + (screen.isRolling && screen.lead <= 0.2 ? Self.rollingLead : screen.lead)
+        if screen.isFixed, screen.isRolling {
+            misses += 1
+            return park(for: now + line, screen: screen, duration: duration, at: now)
+        }
+        // The parked frame, or the next one, once the leader reaches it.
+        let frame = screen.position + (screen.isRolling ? Self.hop : 0), meets = frame - line
+        if meets - now > Self.longestHold { return park(for: now + line, screen: screen, duration: duration, at: now) }
+        if !screen.isRolling, meets - now > Self.notice + screen.lead { return .wait }
+        if meets >= earliest { return starts(at: frame, when: meets, corrects: screen.isRolling) }
+        let position = earliest + line
+        guard screen.onHand.contains(position) else {
+            // Media loads faster than it plays, so what is missing soon
+            // arrives. A seek would throw away what is here.
+            let missing = position - screen.onHand.upperBound
+            if !screen.isRolling, !screen.isFixed, missing > 0 {
+                let short = short ?? (now, missing)
+                self.short = short
+                let waited = now - short.since
+                if waited < 0.6 || waited < 5 && missing < short.by * (1 - waited / 6) { return .wait }
+            }
+            return park(for: now + line, screen: screen, duration: duration, at: now)
+        }
+        return starts(at: position, when: earliest, corrects: screen.isRolling)
+    }
+
+    private mutating func starts(at position: Double, when: Double, corrects: Bool) -> Step {
+        startsAt = when
+        short = nil
+        // After a correction the waits grow: a screen a little apart beats one
+        // that keeps stopping.
+        nextFix = when + (corrects || misses > 0 ? min(60, 4 * pow(2, Double(misses))) : 1)
+        if corrects, !isFresh { misses += 1 }
+        isFresh = !corrects
+        rate = 1
+        return .start(position: position, when: when)
+    }
+
+    private mutating func park(for leader: Double, screen: Screen, duration: Double, at now: Double) -> Step {
+        parkedAt = now
+        short = nil
+        rate = 1
+        let target = cue(leader: leader, lead: screen.lead)
+        // Parking past the end would finish the title here first.
+        return .park(duration > 0 ? min(target, max(leader, duration - 1)) : target)
+    }
+
+    /// One steady rate until the drift is gone. Changing the rate costs a few
+    /// milliseconds each time, always backwards.
+    private mutating func nudge(_ drift: Double) -> Step {
+        if rate == 1 {
+            isSettled = abs(drift) <= Self.rateStart
+            if isSettled { misses = 0 }
+            guard !isSettled else { return .wait }
+            let change = min(0.04, max(0.005, abs(drift) / 6))
+            return ease(to: 1 + (drift > 0 ? change : -change))
+        }
+        let isDone = rate > 1 ? drift <= -0.005 : drift >= -0.012
+        return isDone ? ease(to: 1) : .wait
+    }
+
+    private mutating func ease(to rate: Double) -> Step {
+        guard self.rate != rate else { return .wait }
+        self.rate = rate
+        return .rate(rate)
+    }
+}
