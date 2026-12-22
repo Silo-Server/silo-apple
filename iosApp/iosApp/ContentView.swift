@@ -16,6 +16,7 @@ struct ContentView: View {
     }
     @State private var serverRegistry = ServerRegistry.shared
     @State private var configuration = SessionConfiguration.shared
+    @State private var recovery = RecoveryRefresh()
     #if os(iOS)
     /// The app's one audiobook player, shared with CarPlay.
     @State private var audioStore = AudioPlaybackStore.shared
@@ -490,10 +491,12 @@ struct ContentView: View {
             if !reachable { drainPendingDeepLinkIfReady() }
             #endif
             guard reachable else { return }
-            Task { await configuration.refresh(reason: "reconnect", force: true) }
-            #if !os(tvOS)
-            Task { await DownloadManager.shared.ensureCapability(force: true) }
-            #endif
+            recovery.serverIsBack {
+                Task { await configuration.refresh(reason: "reconnect", force: true) }
+                #if !os(tvOS)
+                Task { await DownloadManager.shared.ensureCapability(force: true) }
+                #endif
+            }
         }
         .task(id: serverRegistry.activeServerId) {
             // ServerRegistry publishes the destination ID while its identity
