@@ -100,6 +100,33 @@ struct SiloRemoteLine: Equatable {
     mutating func reset() { self = SiloRemoteLine() }
 }
 
+/// What a screen tells the others about where it is.
+///
+/// Followers take two different reports that agree for a leader that plays, and
+/// cannot see when each was read. A leader that still loads must not send two of
+/// them moments apart, so in that time it repeats the first.
+struct SiloRemoteSamples {
+    struct Sample: Equatable {
+        let position: Double
+        /// By the server's clock, in milliseconds.
+        let at: Int64
+        let isPlaying: Bool
+
+        fileprivate var line: Double { position - Double(at) / 1_000 }
+    }
+
+    private var last: Sample?
+
+    mutating func sent(_ sample: Sample) { last = sample }
+
+    mutating func next(_ sample: Sample) -> Sample {
+        if let last, last.isPlaying, sample.isPlaying, abs(sample.line - last.line) <= SiloRemoteLine.jump,
+           abs(sample.at - last.at) < Int64(SiloRemoteLine.apart * 1_000) { return last }
+        last = sample
+        return sample
+    }
+}
+
 /// Keeps a screen on the leader's line.
 ///
 /// A screen starts a chosen frame at a chosen instant, so being in step is a
@@ -309,15 +336,17 @@ struct SiloRemoteHold: Equatable {
     static let longest = 12.0
 
     private let since: Double
+    private let longest: Double
     private var renewed: Double
 
-    init(at now: Double) {
+    init(at now: Double, longest: Double = Self.longest) {
         since = now
         renewed = now
+        self.longest = longest
     }
 
     mutating func renew(at now: Double) { renewed = now }
 
     /// Playback has to go on.
-    func isOver(at now: Double) -> Bool { now - renewed > Self.lease || now - since > Self.longest }
+    func isOver(at now: Double) -> Bool { now - renewed > Self.lease || now - since > longest }
 }

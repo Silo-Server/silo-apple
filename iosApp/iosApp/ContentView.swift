@@ -386,7 +386,10 @@ struct ContentView: View {
         let activity = remoteActivity
         return appEventContent
             #if os(iOS)
-            .onChange(of: scenePhase, initial: true) { _, phase in devices.sceneIsActive = phase == .active }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                devices.sceneIsActive = phase == .active
+                if phase == .background { devices.enteredBackground() }
+            }
             .onAppear { devices.control = siloControl }
             #endif
             .task(id: activity) {

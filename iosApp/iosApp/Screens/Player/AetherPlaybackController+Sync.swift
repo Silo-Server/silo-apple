@@ -35,6 +35,50 @@ struct AetherTimedStarts {
     }
 }
 
+/// Where picture and sound go, as far as a start depends on it.
+struct AetherSyncOutput {
+    /// Another device shows the picture and keeps time by itself.
+    let showsPictureElsewhere: Bool
+    /// The kind of sound output, for the log. Never a device's name.
+    let name: String
+
+    /// AVPlayer starts a frame on time where it shows the picture itself. Its
+    /// clock says what is seen and heard, also with sound over HDMI, AirPlay
+    /// or Bluetooth that takes a while to get there. ``AetherTimedStarts``
+    /// finds the outputs where that does not hold.
+    var takesTimedStarts: Bool { !showsPictureElsewhere }
+
+    init(player: AVPlayer? = nil) {
+        showsPictureElsewhere = player?.isExternalPlaybackActive == true
+        name = "none"
+    }
+
+    #if os(iOS) || os(tvOS)
+    init(player: AVPlayer?, ports: [AVAudioSession.Port]) {
+        showsPictureElsewhere = player?.isExternalPlaybackActive == true
+        name = ports.first.map(Self.name) ?? "none"
+    }
+
+    private static func name(_ port: AVAudioSession.Port) -> String {
+        switch port {
+        case .HDMI: "hdmi"
+        case .builtInSpeaker, .builtInReceiver: "speaker"
+        case .airPlay: "airplay"
+        case .bluetoothA2DP, .bluetoothLE, .bluetoothHFP: "bluetooth"
+        case .headphones: "headphones"
+        case .usbAudio: "usb"
+        default: "other"
+        }
+    }
+
+    /// Whether playback stops once the sound can no longer go to `ports`. A
+    /// TV's HDMI output also goes and comes back as the display changes mode.
+    static func pauses(withoutPorts ports: [AVAudioSession.Port]) -> Bool {
+        ports.contains { [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .airPlay, .usbAudio].contains($0) }
+    }
+    #endif
+}
+
 /// Exact transport for screens that play together: where playback is this
 /// instant, and starting a given frame at a given instant.
 extension AetherPlaybackController {
@@ -97,10 +141,10 @@ extension AetherPlaybackController {
     }
 
     /// AVPlayer starts any loaded frame at a given moment. The engine's own
-    /// renderer only knows Play. So does AVPlayer over AirPlay, where another
-    /// device shows the picture.
+    /// renderer only knows Play. So does AVPlayer while another device shows
+    /// the picture.
     var syncStartsOnlyParkedFrame: Bool {
-        engine.currentAVPlayer == nil || isExternalPlaybackActive || !timedStarts.isTrusted
+        engine.currentAVPlayer == nil || !syncOutput.takesTimedStarts || !timedStarts.isTrusted
     }
 
     /// From Play to the first frame that moves.
@@ -147,7 +191,10 @@ extension AetherPlaybackController {
     /// stops first, for as long as the start is away.
     func start(at position: Double, host: Double) {
         // A call holds playback back. Play waits for its end.
-        guard let timeline = activeSpec?.timeline, let offset = itemClock.offset, !isInterrupted else { return play() }
+        guard hasCommittedActiveLoad, let timeline = activeSpec?.timeline, let offset = itemClock.offset, !isInterrupted else {
+            play()
+            return goOnAfterInterruption()
+        }
         let intent = beginSyncTransport()
         let isTimed = !syncStartsOnlyParkedFrame, player = engine.currentAVPlayer, delay = playDelay
         player?.automaticallyWaitsToMinimizeStalling = false
@@ -187,9 +234,10 @@ extension AetherPlaybackController {
             engine.play()
         }
         waitForBuffer()
-        let milliseconds = gap.map { String(Int(($0 * 1_000).rounded())) } ?? "none", airPlay = isExternalPlaybackActive
+        let milliseconds = gap.map { String(Int(($0 * 1_000).rounded())) } ?? "none", output = syncOutput
         Self.syncLog.notice("""
-        start path=\(path, privacy: .public) gap_ms=\(milliseconds, privacy: .public) airplay=\(airPlay, privacy: .public)
+        start path=\(path, privacy: .public) gap_ms=\(milliseconds, privacy: .public) \
+        airplay=\(output.showsPictureElsewhere, privacy: .public) output=\(output.name, privacy: .public)
         """)
     }
 

@@ -260,15 +260,19 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertTrue(h.stub.requests.isEmpty)
     }
 
-    func testPreparedMediaRefusesTheProfileThatReplacedItsOwner() async throws {
-        let h = try await makeHarness()
-        let original = authority(h)
+    private func preparedPlan() throws -> PreparedPlaybackV3 {
         let data = Data(try fixture("playback_start_opaque_ids").utf8)
         let raw = try XCTUnwrap(JSONMemberSlice.value(of: "playback_plan", inObject: data))
         let plan = try APIv2Client.playbackPlan(from: raw)
-        let regular = PreparedPlaybackV3(
+        return PreparedPlaybackV3(
             playbackAttemptId: "attempt", planAttemptId: "plan", planAttemptKey: plan.planAttemptKey,
             outputContextId: nil, serverFeatures: [PlaybackProtocolV3.headerAuthenticatedMediaFeature], plan: plan)
+    }
+
+    func testPreparedMediaRefusesTheProfileThatReplacedItsOwner() async throws {
+        let h = try await makeHarness()
+        let original = authority(h)
+        let regular = try preparedPlan(), plan = regular.plan
         var direct = regular
         direct.route = PlaybackPlanRoute(id: UUID(), planID: plan.planId, usesGateway: true,
                                          mediaTransport: .direct, requiresHTTP11: false)
@@ -755,16 +759,17 @@ final class PlaybackSessionTransportTests: XCTestCase {
     private static let remoteOperations = "/api/v2/playback/remote/operations"
     private static let remoteResponses = "/api/v2/playback/remote/responses"
 
-    @MainActor private func bindRemoteSession(to model: PlayerViewModel, presented: Bool = true) throws {
+    @MainActor private func bindRemoteSession(to model: PlayerViewModel, session: String? = nil, presented: Bool = true,
+                                              plan: PreparedPlaybackV3? = nil) throws {
         let version = try HTTPClient.makeJSONDecoder().decode(FileVersion.self, from: Data(#"{"file_id":42}"#.utf8))
         model.bindMarkerReconciliationForTesting(
-            sessionId: session, detail: WatchDetail(
+            sessionId: session ?? self.session, detail: WatchDetail(
                 contentId: "title", type: "movie", title: "Movie", year: nil, overview: nil,
                 versions: [version], subtitles: nil, intro: nil, credits: nil, userData: nil,
                 seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
                 effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
                 effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
-            ), version: version, presented: presented
+            ), version: version, presented: presented, plan: plan
         )
     }
 
@@ -1022,42 +1027,53 @@ final class PlaybackSessionTransportTests: XCTestCase {
 
     #if os(iOS) || os(tvOS)
     /// Getting in step hides a short stop. A stop by the system in that
-    /// moment is the viewer's, and playback must not go on by itself.
+    /// moment is real, and only a call ends by itself.
     @MainActor func testACallOrUnpluggedHeadphonesEndGettingInStep() async throws {
-        let events: [(Notification.Name, [String: UInt])] = [
+        let events: [(Notification.Name, [String: UInt], goesOn: Bool)] = [
             (AVAudioSession.interruptionNotification,
-             [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]),
+             [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue], true),
             (AVAudioSession.routeChangeNotification,
-             [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue]),
+             [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue], false),
         ]
-        for (name, info) in events {
+        for (name, info, goesOn) in events {
             let model = PlayerViewModel()
             addTeardownBlock { @MainActor in model.cleanup() }
             model.startRemote(at: 10, in: 0.3)
             XCTAssertTrue(model.isPlaying)
             NotificationCenter.default.post(name: name, object: nil, userInfo: info)
             try await waitUntil("stopped", timeout: .seconds(0.25)) { await MainActor.run { !model.isPlaying } }
-            XCTAssertFalse(model.aetherPlaybackController.shouldPlayWhenReady)
+            XCTAssertEqual(model.aetherPlaybackController.shouldPlayWhenReady, goesOn)
         }
     }
     #endif
 
     /// This screen "a" and the TV that leads its group, both playing.
     private func groupRoster(_ revision: Int, own: String = #","group_id":"g""#, lead: String = #","group_id":"g","leader":true"#,
-                             paused: Bool = false, file: String = "42", commands: String = "") -> String {
+                             paused: Bool = false, position: String = "50", file: String = "42", commands: String = "") -> String {
         """
         {"self_id":"a","revision":\(revision),"server_ms":100,"groups":[],"operations":[],"commands":[\(commands)],"devices":[
          {"id":"a","name":"This device","platform":"ios","session_id":"\(session)","content_id":"title","file_id":"42",
-          "position":50,"paused":false\(own)},
+          "position":\(position),"paused":false\(own)},
          {"id":"tv","name":"TV","platform":"tvos","session_id":"tv","content_id":"title","file_id":"\(file)",
-          "position":50,"paused":\(paused)\(lead)}]}
+          "position":\(position),"paused":\(paused)\(lead)}]}
         """
     }
 
-    private func groupCommand(_ action: String) -> String {
+    /// Answers with the server's clock running. A `position` of "LINE" plays on
+    /// from 2 seconds.
+    private func live(_ roster: String) -> APIv2TestStub.Reply {
+        let start = Date()
+        return .made {
+            let now = Date()
+            return .json(roster.replacingOccurrences(of: #""server_ms":100"#, with: #""server_ms":\#(Int(now.timeIntervalSince1970 * 1_000))"#)
+                .replacingOccurrences(of: "LINE", with: String(2 + now.timeIntervalSince(start))))
+        }
+    }
+
+    private func groupCommand(_ action: String, position: Double = 90) -> String {
         """
         {"id":"\(action)","action":"\(action)","operation_id":"\(action)","operation_action":"\(action)",
-         "session_id":"\(session)","position":90}
+         "session_id":"\(session)","position":\(position)}
         """
     }
 
@@ -1076,37 +1092,184 @@ final class PlaybackSessionTransportTests: XCTestCase {
         return (devices, model)
     }
 
-    /// A follower waits on a frame after a group seek. Whatever takes its
-    /// leader away, it must not stand there for good.
-    @MainActor func testAParkedScreenPlaysOnWithoutItsLeader() async throws {
-        let ends = ["the group ended": (own: "", lead: ""),
-                    "others follow this screen now": (own: #","group_id":"g","leader":true"#, lead: #","group_id":"g""#)]
-        for (reason, roster) in ends {
-            let h = try await makeHarness()
-            let (_, model) = try await followGroup(h)
-            XCTAssertTrue(model.isHeldForOthers)
-            try await Task.sleep(for: .seconds(1.5))
-            XCTAssertTrue(model.isHeldForOthers, "its leader is still on its way")
-            XCTAssertFalse(model.aetherPlaybackController.shouldPlayWhenReady)
-            h.stub.reply(path: Self.remoteSync, 200, groupRoster(4, own: roster.own, lead: roster.lead))
-            try await waitUntil(reason, timeout: .seconds(3)) { await MainActor.run { !model.isHeldForOthers } }
-            XCTAssertTrue(model.aetherPlaybackController.shouldPlayWhenReady, reason)
-            XCTAssertTrue(model.isPlaying, reason)
+    /// Plays a real file, so that the engine has its say as well.
+    @MainActor private func loadPicture(in model: PlayerViewModel) async throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "authored", withExtension: "mkv"))
+        let controller = model.aetherPlaybackController
+        let epoch = controller.beginLoad(try AetherLoadSpec(offlineURL: url, startPosition: 0, audioOnly: false, panelIsInHDRMode: false))
+        try await controller.finishLoad(epoch)
+        try bindRemoteSession(to: model, plan: preparedPlan())
+        model.duration = 8
+        controller.play()
+        try await waitUntil("picture plays", timeout: .seconds(10)) { await MainActor.run { model.isPlaying && model.remoteReading?.isRolling == true } }
+    }
+
+    private func interrupt(_ type: AVAudioSession.InterruptionType, object: Any? = AVAudioSession.sharedInstance()) {
+        var info: [String: Any] = [AVAudioSessionInterruptionTypeKey: type.rawValue]
+        if type == .ended { info[AVAudioSessionInterruptionOptionKey] = AVAudioSession.InterruptionOptions.shouldResume.rawValue }
+        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: object, userInfo: info)
+    }
+
+    /// A follower stands on a frame until its leader gets there. However that
+    /// ends, it must be where a screen that did not wait would be: playing,
+    /// unless someone meant it to pause.
+    @MainActor func testEveryWayOutOfAHold() async throws {
+        let h = try await makeHarness()
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let controller = model.aetherPlaybackController
+        var revision = 0
+        /// What the server says from now on.
+        func say(own: String = #","group_id":"g""#, lead: String = #","group_id":"g","leader":true"#, paused: Bool = false,
+                 command: String? = nil) {
+            revision += 1
+            let commands = command.map {
+                groupCommand($0, position: 2).replacingOccurrences(of: #""id":"\#($0)""#, with: #""id":"\#($0)\#(revision)""#)
+            }
+            // The leader is still loading the frame it goes to.
+            h.stub.reply(path: Self.remoteResponses, live(groupRoster(revision + 1, own: own, lead: lead, paused: paused, position: "2")))
+            h.stub.reply(path: Self.remoteSync, live(groupRoster(revision, own: own, lead: lead, paused: paused, position: "2",
+                                                                 commands: commands ?? "")))
+            revision += 1
+        }
+        let devices = try await startRemote(h, groupRoster(0))
+        devices.attach(model, start: nil)
+        let ways: [(name: String, plays: Bool, happens: () async throws -> Void)] = [
+            ("its start", true, { model.startRemote(at: model.remoteReading?.position ?? 0, in: 0.3) }),
+            ("the group's Pause", false, { say(command: "pause") }),
+            ("the group ends", true, { say(own: "", lead: "") }),
+            ("others follow this screen", true, { say(own: #","group_id":"g","leader":true"#, lead: #","group_id":"g""#) }),
+            ("the leader stops for a moment", true, {
+                say(paused: true)
+                try await Task.sleep(for: .milliseconds(500))
+                XCTAssertTrue(model.isHeldForOthers)
+                say()
+                try await Task.sleep(for: .seconds(1.2))
+                XCTAssertTrue(model.isHeldForOthers, "it is on its way again")
+                model.startRemote(at: model.remoteReading?.position ?? 0, in: 0.3)
+            }),
+            ("the leader takes a call", true, { say(paused: true) }),
+            ("an administrator's pause", false, { controller.pause() }),
+            ("the sleep timer", false, { model.sleepTimerDidExpire() }),
+            ("a call here", true, {
+                self.interrupt(.began)
+                try await waitUntil("quiet") { await MainActor.run { !model.isPlaying && !model.isHeldForOthers } }
+                try await Task.sleep(for: .seconds(1.2))
+                XCTAssertEqual(controller.engine.state, .paused, "not during the call")
+                self.interrupt(.ended)
+            }),
+            ("a pause during a call here", false, {
+                self.interrupt(.began)
+                controller.pause()
+                self.interrupt(.ended)
+            }),
+            ("another session", true, { try self.bindRemoteSession(to: model, session: UUID().uuidString) }),
+            ("the limit", true, {}),
+        ]
+        for way in ways {
+            say()
+            try bindRemoteSession(to: model, plan: preparedPlan())
+            model.longestHold = way.name == "the limit" ? 1.5 : SiloRemoteHold.longest
+            controller.play()
+            try await waitUntil("plays before \(way.name)") { await MainActor.run { model.isPlaying && controller.engine.state == .playing } }
+            say(command: "seek")
+            try await waitUntil("held before \(way.name)") { await MainActor.run { model.isHeldForOthers && controller.engine.state == .paused } }
+            say()
+            XCTAssertTrue(model.isPlaying, "standing still for others is no pause")
+            try await way.happens()
+            let isOver = { @MainActor () -> Bool in
+                !model.isHeldForOthers && model.isPlaying == way.plays && (controller.engine.state == .playing) == way.plays
+            }
+            try await waitUntil(way.name, timeout: .seconds(4)) { await isOver() }
+            // A hold that was not over would let go within a second.
+            try await Task.sleep(for: .seconds(way.plays ? 0.3 : 1.2))
+            XCTAssertTrue(isOver(), "\(way.name), a moment later")
+            XCTAssertEqual(controller.shouldPlayWhenReady, way.plays, way.name)
         }
     }
 
-    @MainActor func testAParkedScreenStaysPausedWithItsGroup() async throws {
-        // The group's Pause reaches it, or it only sees that its leader stopped.
-        for commands in [groupCommand("pause"), ""] {
-            let h = try await makeHarness()
-            let (_, model) = try await followGroup(h)
-            h.stub.reply(path: Self.remoteSync, 200, groupRoster(4, paused: true, commands: commands))
-            try await waitUntil("paused", timeout: .seconds(3)) { await MainActor.run { !model.isPlaying } }
-            XCTAssertFalse(model.isHeldForOthers)
-            try await Task.sleep(for: .seconds(1.2))
-            XCTAssertFalse(model.isPlaying)
-            XCTAssertFalse(model.aetherPlaybackController.shouldPlayWhenReady)
+    /// The leader took a call while this screen loaded. It joins on the frame
+    /// where the leader stands, and goes on with it.
+    @MainActor func testAScreenThatJoinsDuringItsLeadersCallGoesOnWithIt() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter(), model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        model.aetherPlaybackController.pause()
+        let devices = try await startRemote(h, groupRoster(0), router: router)
+        func say(_ revision: Int, paused: Bool, position: String, commands: String = "") {
+            h.stub.reply(path: Self.remoteSync, live(groupRoster(revision, paused: paused, position: position, commands: commands)))
+            h.stub.reply(path: Self.remoteResponses, live(groupRoster(revision + 1, paused: paused, position: position)))
         }
+        devices.yielded = ("next", false)
+        say(1, paused: true, position: "2.5", commands: restore(session))
+        try await waitUntil("opens") { await MainActor.run { router.presentedPlayer != nil } }
+        devices.attach(model, start: router.presentedPlayer?.remoteStart)
+        devices.playerChanged(model)
+        try await waitUntil("joined") { (try? self.remoteResults(h)) == ["started"] }
+        XCTAssertFalse(model.isPlaying)
+        XCTAssertEqual(try XCTUnwrap(model.remoteReading?.position), 2.5, accuracy: 0.2)
+        say(3, paused: false, position: "LINE")
+        try await waitUntil("goes on") { await MainActor.run { model.remoteReading?.isRolling == true } }
+        XCTAssertTrue(model.isPlaying)
+    }
+
+    /// Settings come from the server now and then, also while a phone plays a
+    /// little faster to catch up.
+    @MainActor func testNewSettingsDoNotEndANudge() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        func speed() -> Double {
+            let engine = model.aetherPlaybackController.engine
+            return engine.softwarePresentationTimebase.map(CMTimebaseGetRate) ?? Double(engine.currentAVPlayer?.rate ?? 0)
+        }
+        model.setRemoteGroupActive(true)
+        model.setRemoteRate(1.03)
+        try await waitUntil("faster") { await MainActor.run { abs(speed() - 1.03) < 0.001 } }
+        model.applySettingsToPlayer()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(speed(), 1.03, accuracy: 0.001)
+        model.setRemoteRate(1)
+        try await waitUntil("in step") { await MainActor.run { speed() == 1 } }
+    }
+
+    /// During a call no start may be timed. The group's Play counts once it is over.
+    @MainActor func testAScreenInACallJoinsInAfterIt() async throws {
+        let h = try await makeHarness()
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let controller = model.aetherPlaybackController
+        func say(_ revision: Int, _ command: String = "") {
+            h.stub.reply(path: Self.remoteSync, live(groupRoster(revision, paused: true, position: "5", commands: command)))
+            h.stub.reply(path: Self.remoteResponses, live(groupRoster(revision + 1, paused: true, position: "5")))
+        }
+        let devices = try await startRemote(h, groupRoster(0))
+        devices.attach(model, start: nil)
+        say(1)
+        try await waitUntil("following") { await MainActor.run { devices.snapshot?.revision == 1 } }
+        model.pauseRemote()
+        try await waitUntil("ready") { await MainActor.run { model.remoteScreen?.isReady == true } }
+        interrupt(.began)
+        XCTAssertEqual(model.remoteScreen?.isReady, false)
+        let at = Int(Date().timeIntervalSince1970 * 1_000) + 900
+        say(2, groupCommand("play", position: 5).replacingOccurrences(of: #""position""#, with: #""execute_at_ms":\#(at),"position""#))
+        try await waitUntil("Play answered") { h.stub.requests.contains { $0.path == Self.remoteResponses } }
+        let answer = try body(h.stub.requests.first { $0.path == Self.remoteResponses })
+        XCTAssertEqual(answer["result"] as? String, "applied")
+        XCTAssertLessThan(try XCTUnwrap(answer["position"] as? Double), 4, "it did not start with the others")
+        XCTAssertEqual(model.remoteScreen?.isReady, false)
+        interrupt(.ended)
+        try await waitUntil("plays after the call") { await MainActor.run { model.remoteReading?.isRolling == true } }
+        XCTAssertEqual(model.remoteScreen?.isReady, true)
+
+        // Not every interruption says that it ended. A picture that moves does.
+        interrupt(.began, object: nil)
+        XCTAssertTrue(model.isInterrupted)
+        try await waitUntil("over") { await MainActor.run { !model.isInterrupted } }
+        XCTAssertEqual(model.remoteScreen?.isReady, true)
     }
 
     @MainActor func testAScreenWithAnotherVersionSeeksWithoutWaitingForAnyone() async throws {
@@ -1122,6 +1285,72 @@ final class PlaybackSessionTransportTests: XCTestCase {
         model.aetherPlaybackController.holdForSync()
         XCTAssertFalse(model.aetherPlaybackController.isCurrentTransport(start))
         XCTAssertTrue(model.aetherPlaybackController.shouldPlayWhenReady)
+    }
+
+    /// Every real Apple TV plays over HDMI, and no simulator does.
+    @MainActor func testOnlyAPictureOnAnotherDeviceRulesOutTimedStarts() {
+        final class AirPlayVideo: AVPlayer { override var isExternalPlaybackActive: Bool { true } }
+        for (ports, name) in [([AVAudioSession.Port.HDMI], "hdmi"), ([.builtInSpeaker], "speaker"),
+                              ([.bluetoothA2DP], "bluetooth"), ([.airPlay], "airplay"), ([], "none")] {
+            let output = AetherSyncOutput(player: AVPlayer(), ports: ports)
+            XCTAssertTrue(output.takesTimedStarts, name)
+            XCTAssertEqual(output.name, name)
+        }
+        XCTAssertFalse(AetherSyncOutput(player: AirPlayVideo(), ports: [.airPlay]).takesTimedStarts)
+        XCTAssertTrue(AetherSyncOutput.pauses(withoutPorts: [.headphones]))
+        XCTAssertFalse(AetherSyncOutput.pauses(withoutPorts: [.HDMI]), "a TV that changes its display mode plays on")
+    }
+
+    /// The group's seek, or this screen's own correction, may have to wait for
+    /// a replan. Issued again it must not become a seek for every screen.
+    @MainActor func testASeekThatWaitedForAReplanStaysOnItsScreen() {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        model.setRemoteGroupActive(true)
+        var asked: [String] = []
+        func joinGroup() { model.sendGroupTransport = { action, _ in asked.append(action); return true } }
+        joinGroup()
+        model.parkRemote(at: 50)
+        model.commitQueuedSeek(to: 50, source: "test")
+        model.seekRemote(to: 60)
+        model.commitQueuedSeek(to: 60, source: "test")
+        XCTAssertEqual(asked, [])
+        // The viewer's own, from before the group could take it, still counts for all.
+        model.sendGroupTransport = nil
+        model.seekTo(seconds: 70)
+        joinGroup()
+        model.commitQueuedSeek(to: 70, source: "test")
+        XCTAssertEqual(asked.first, "seek")
+    }
+
+    /// One group seek is landing when the next is asked for. Until that runs,
+    /// a Stop hands over where the group is going, not where it came from.
+    @MainActor func testASecondGroupSeekReportsWhereTheFirstOneGoes() {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        model.duration = 1_000
+        model.setRemoteGroupActive(true)
+        model.seekRemote(to: 200)
+        model.sendGroupTransport = { _, _ in true }
+        model.seekTo(seconds: 300)
+        XCTAssertEqual(model.currentTime, 300)
+        XCTAssertEqual(model.progressReportPosition, 200)
+    }
+
+    /// Play and Pause change whether a seek under way has moved on since.
+    @MainActor func testAPendingSeekCountsOnlyTheTimeItsScreenPlays() async throws {
+        let h = try await makeHarness()
+        let devices = try await startRemote(h, remoteSnapshot(1).replacingOccurrences(of: #""paused":false"#, with: #""paused":true"#))
+        let tv = try XCTUnwrap(devices.snapshot?.devices.first { $0.id == "tv" })
+        devices.perform("seek", from: tv, position: 100)
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(devices.requestedPosition(tv), 100)
+        devices.perform("play", from: tv)
+        XCTAssertEqual(devices.requestedPosition(tv), 100, accuracy: 0.3, "it only starts now")
+        try await Task.sleep(for: .milliseconds(700))
+        devices.perform("pause", from: tv)
+        XCTAssertEqual(devices.requestedPosition(tv), 100.7, accuracy: 0.4, "it does not go back either")
+        XCTAssertGreaterThan(devices.requestedPosition(tv), 100.6)
     }
 
     func testTimedStartsAreGivenUpAfterTwoThatFailed() {
@@ -1312,6 +1541,130 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertNil(devices.failure, "nothing went wrong")
     }
 
+    /// Opens a restore of `devices` and mounts its player.
+    @MainActor private func openRestore(_ h: Harness, _ devices: SiloRemoteDevices, _ router: AppRouter, revision: Int,
+                                        attempt: String) async throws -> PlayerViewModel {
+        devices.yielded = ("next", false)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(revision, commands: restore(attempt)))
+        try await waitUntil("\(attempt) opens") { await MainActor.run { router.presentedPlayer?.remoteStart?.attemptId == attempt } }
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model, presented: false)
+        devices.attach(model, start: router.presentedPlayer?.remoteStart)
+        return model
+    }
+
+    private func restore(_ attempt: String) -> String {
+        """
+        {"id":"\(attempt)","action":"restore","operation_id":"next","operation_action":"next","content_id":"title",
+         "file_id":"42","playback_attempt_id":"\(attempt)","position":0}
+        """
+    }
+
+    /// Next pressed again and again closes players one after the other.
+    @MainActor func testAStartWaitsForEveryEarlierPlayerToGiveBackItsStream() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter()
+        let devices = try await startRemote(h, remoteSnapshot(1), router: router)
+        let stopped = StubURLProtocol.Gate()
+        devices.waitForRelease = { _ in await stopped.wait(); return true }
+        let first = try await openRestore(h, devices, router, revision: 2, attempt: UUID().uuidString)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(3))
+        try await waitUntil("closed") { await MainActor.run { router.presentedPlayer == nil && devices.joining == nil } }
+        devices.detach(first)
+        // The second goes away before its player opens, which has nothing to give back.
+        devices.yielded = ("next", false)
+        let second = UUID().uuidString, third = UUID().uuidString
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(4, commands: restore(second)))
+        try await waitUntil("second waits") { await MainActor.run { devices.joining?.id == second } }
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(5, commands: restore(third)))
+        try await waitUntil("third waits") { await MainActor.run { devices.joining?.id == third } }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(router.presentedPlayer, "the first still has its stream")
+        await stopped.open()
+        try await waitUntil("third opens") { await MainActor.run { router.presentedPlayer?.remoteStart?.attemptId == third } }
+    }
+
+    /// Nobody answered the stop. The server says whether the next start gets a
+    /// stream, and the source must not play before it is sure of its own.
+    @MainActor func testAStopWithoutAnAnswerNeitherBlocksTheNextStartNorIsForgotten() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter()
+        let devices = try await startRemote(h, remoteSnapshot(1), router: router)
+        let never = StubURLProtocol.Gate()
+        addTeardownBlock { await never.open() }
+        let first = try await openRestore(h, devices, router, revision: 2, attempt: UUID().uuidString)
+        devices.waitForRelease = { model in
+            if model === first { await never.wait() }
+            return true
+        }
+        devices.longestRelease = .milliseconds(500)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(3))
+        try await waitUntil("closed") { await MainActor.run { router.presentedPlayer == nil && devices.joining == nil } }
+        devices.detach(first)
+        let second = try await openRestore(h, devices, router, revision: 4, attempt: UUID().uuidString)
+        XCTAssertNil(devices.failure)
+        second.error = "no stream"
+        devices.playerChanged(second)
+        XCTAssertNil(router.presentedPlayer)
+        XCTAssertNotNil(devices.failure, "the viewer sees why it closed")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(try remoteResults(h), [])
+    }
+
+    #if os(iOS)
+    /// Added in its own picker and locked before it could start. Sound must not
+    /// come from a pocket, and the viewer hears why once they look again.
+    @MainActor func testALockedPhoneDoesNotStartAndSaysSoLater() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter(), devices = SiloRemoteDevices(client: h.api)
+        router.authState = .authenticated
+        devices.sceneIsActive = true
+        devices.screen = SiloRemoteScreen(isCovered: { _, _ in false }, uncover: { _ in })
+        h.stub.reply(path: "/api/v2/playback/capabilities", 200, Self.remoteCapabilities)
+        for path in [Self.remoteSync, Self.remoteOperations, Self.remoteResponses] { h.stub.reply(path: path, 200, remoteSnapshot(1)) }
+        func show() -> Task<Void, Never> { Task { await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {}) } }
+        var run = show()
+        addTeardownBlock { await devices.end() }
+        try await waitUntil("first snapshot") { await MainActor.run { devices.snapshot != nil } }
+        devices.toggle("a")
+        let add = try XCTUnwrap(devices.rooms.changes.first?.key)
+        func command(_ action: String) -> String {
+            """
+            {"id":"\(action)","action":"\(action)","operation_id":"\(add)","operation_action":"add","content_id":"title",
+             "file_id":"42","playback_attempt_id":"\(session)","position":0,"paused":true}
+            """
+        }
+        let pending = #"{"id":"\#(add)","action":"add","status":"pending"}"#
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, commands: command("offer"), operations: pending))
+        try await waitUntil("accepted") { (try? self.remoteResults(h)) == ["ready"] }
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(3, commands: command("start"), operations: pending))
+        try await waitUntil("player opens") { await MainActor.run { router.presentedPlayer != nil } }
+
+        devices.sceneIsActive = false
+        run.cancel()
+        devices.enteredBackground()
+        XCTAssertNil(router.presentedPlayer)
+        try await waitUntil("the others hear of it") { (try? self.remoteResults(h).last) == "failed" }
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(4, operations: """
+        {"id":"\(add)","action":"add","status":"failed","reason":"failed","skipped":["This device"]}
+        """))
+        try await waitUntil("rests") { await MainActor.run { devices.snapshot == nil } }
+
+        devices.sceneIsActive = true
+        run = show()
+        try await waitUntil("says why") { await MainActor.run { devices.failure?.message.contains("This device") == true } }
+        XCTAssertEqual(devices.rooms.problems, ["a": .didNotStart])
+        XCTAssertEqual(devices.roomsOn, ["tv"])
+        // The app switcher shows the app for a moment only.
+        run.cancel()
+        try await waitUntil("gone again") { await MainActor.run { devices.snapshot == nil && devices.failure == nil } }
+        run = show()
+        try await waitUntil("says it again") { await MainActor.run { devices.failure?.message.contains("This device") == true } }
+        run.cancel()
+    }
+    #endif
+
     @MainActor func testAStartThatHangsFailsBeforeTheServerGivesUp() async throws {
         let h = try await makeHarness()
         let router = AppRouter()
@@ -1329,6 +1682,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         // The server waits 8 seconds for this start.
         try await waitUntil("failure reported early", timeout: .seconds(5)) { (try? self.remoteResults(h))?.first == "failed" }
         XCTAssertNil(router.presentedPlayer)
+        XCTAssertNotNil(devices.failure, "here as well")
     }
 
     #if os(tvOS)

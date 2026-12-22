@@ -138,11 +138,18 @@ final class AetherPlaybackController {
     var timedStarts = AetherTimedStarts()
     /// Where that renderer stands still, and since when.
     var rendererStop: (time: Double, since: Double)?
-    /// The system stopped playback: headphones came off, or a call came in.
-    var onSystemPause: (() -> Void)?
+    /// Playback is no longer wanted. Every pause in the app goes through
+    /// ``pause()``, so a hold cannot outlast one.
+    var onPause: (() -> Void)?
+    /// The system took the sound away. Playback goes on after a call, but not
+    /// when headphones come off (`isOver`).
+    var onSoundLost: ((_ isOver: Bool) -> Void)?
     /// A call or Siri has the sound. Unlike ``isAudioSessionInterrupted``, a
     /// Play does not end this.
     var isInterrupted = false
+    /// The engine goes on after an interruption only if it played before. One
+    /// that stood still for others was meant to play as well.
+    private var goesOnAfterInterruption = false
     /// The headers Aether holds for the active direct-play source, and which
     /// resolver answer installed them, so answers land in the order asked.
     private(set) var appliedRequestHeaders: [String: String] = [:]
@@ -330,6 +337,9 @@ final class AetherPlaybackController {
     /// Whether the picture is on an AirPlay receiver rather than this
     /// display; read by the macOS display-sleep rule.
     private(set) var isExternalPlaybackActive = false
+    /// The same for a start in step with other screens. A TV on HDMI counts as
+    /// external above, although it shows its own picture.
+    private(set) var syncOutput = AetherSyncOutput()
     #if os(macOS)
     /// Holds the display and the system awake while video plays on this
     /// Mac. The native route's AVPlayer was observed playing an on-screen
@@ -531,6 +541,7 @@ final class AetherPlaybackController {
 
     func play() {
         waitForBuffer()
+        goesOnAfterInterruption = false
         shouldPlayWhenReady = true
         isAudioSessionInterrupted = false
         // `beginLoad` installs spec/epoch before `engine.load` returns, and
@@ -594,14 +605,18 @@ final class AetherPlaybackController {
 
     func isCurrentTransport(_ intent: UInt64) -> Bool { intent == transportIntentGeneration }
 
-    /// Stops the picture without giving up the intent to play. No earlier
-    /// start or Play may move it again.
+    /// Stops the picture of a screen that is meant to play. No earlier start
+    /// or Play may move it again.
     func holdForSync() {
+        shouldPlayWhenReady = true
         transportIntentGeneration &+= 1
         transportRestoreTask?.cancel()
         transportRestoreTask = nil
         engine.pause()
     }
+
+    /// Plays once the call or Siri that has the sound is over.
+    func goOnAfterInterruption() { goesOnAfterInterruption = isInterrupted }
 
     /// The session behind an active load is gone and only a reload can bring
     /// it back — the state a backgrounded app returns to once Aether has run
@@ -625,10 +640,12 @@ final class AetherPlaybackController {
 
     func pause() {
         shouldPlayWhenReady = false
+        goesOnAfterInterruption = false
         transportIntentGeneration &+= 1
         transportRestoreTask?.cancel()
         transportRestoreTask = nil
         engine.pause()
+        onPause?()
     }
 
     func setVolume(_ volume: Float) {
@@ -1505,9 +1522,12 @@ final class AetherPlaybackController {
             .sink { [weak self] notification in
                 self?.refreshExternalPlaybackState()
                 let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-                guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+                let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+                let gone = previous?.outputs.map(\.portType)
+                guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+                      gone.map(AetherSyncOutput.pauses(withoutPorts:)) ?? true else { return }
                 // It does not arrive on the main thread.
-                Task { @MainActor in self?.onSystemPause?() }
+                Task { @MainActor in self?.onSoundLost?(true) }
             }
             .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
@@ -1517,12 +1537,14 @@ final class AetherPlaybackController {
                 isInterrupted = raw == AVAudioSession.InterruptionType.began.rawValue
                 if isInterrupted {
                     isAudioSessionInterrupted = true
-                    onSystemPause?()
+                    onSoundLost?(false)
                 } else if let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
                           AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
                     // The engine resumes; without that the viewer plays again.
                     isAudioSessionInterrupted = false
+                    if goesOnAfterInterruption { play() }
                 }
+                if !isInterrupted { goesOnAfterInterruption = false }
                 guard requiresExplicitTransportResume else { return }
                 let wasInterrupted = isTransportInterrupted
                 audioInterrupted = raw == AVAudioSession.InterruptionType.began.rawValue
@@ -1710,10 +1732,18 @@ final class AetherPlaybackController {
     private func refreshExternalPlaybackState() {
         let player = engine.currentAVPlayer
         let playerIsActive = player?.isExternalPlaybackActive == true
+        #if os(iOS) || os(tvOS)
+        let ports = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        let isExternalOutputRoute = ports.contains(.airPlay) || ports.contains(.HDMI)
+        syncOutput = AetherSyncOutput(player: player, ports: ports)
+        #else
+        let isExternalOutputRoute = false
+        syncOutput = AetherSyncOutput(player: player)
+        #endif
         let isNativeVideoRoute = engine.videoRoute == .loopback
             || engine.videoRoute == .remoteBypass
         let routeIsActive = playerIsActive
-            || (isNativeVideoRoute && Self.isExternalOutputRoute)
+            || (isNativeVideoRoute && isExternalOutputRoute)
         let allowed = Self.externalPlaybackAllowed(
             activePolicy: externalPlaybackIsReceiverFetchable,
             preservedReplacementPolicy: replacementExternalPlaybackPolicy,
@@ -1737,16 +1767,6 @@ final class AetherPlaybackController {
         guard let activeLoadEpoch,
               epoch == nil || epoch == activeLoadEpoch else { return }
         onEvent?(ScopedEvent(epoch: activeLoadEpoch, event: event))
-    }
-
-    private static var isExternalOutputRoute: Bool {
-        #if os(iOS) || os(tvOS)
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains {
-            $0.portType == .airPlay || $0.portType == .HDMI
-        }
-        #else
-        false
-        #endif
     }
 }
 

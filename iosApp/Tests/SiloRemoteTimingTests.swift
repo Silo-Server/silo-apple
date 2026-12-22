@@ -276,6 +276,25 @@ final class SiloRemoteTimingTests: XCTestCase {
         XCTAssertTrue(line.isSteady)
     }
 
+    /// Followers see when a report arrives, not when it was read.
+    func testALoadingLeaderCannotLookLikeOneThatPlaysByReportingTwiceInARow() {
+        var samples = SiloRemoteSamples(), line = SiloRemoteLine()
+        func report(_ position: Double, at: Int64) -> Double {
+            let told = samples.next(.init(position: position, at: at, isPlaying: true))
+            return told.position - Double(told.at) / 1_000
+        }
+        // It stands on the frame it was sent to, and says so 8 ms apart.
+        line.add(report(700, at: 50_000), at: 50)
+        line.add(report(700, at: 50_008), at: 50.3)
+        XCTAssertFalse(line.isSteady)
+        // It got there and plays. That is news at once, and holds from the next report.
+        line.add(report(700, at: 50_900), at: 50.9)
+        line.add(report(700.15, at: 51_050), at: 51.05)
+        XCTAssertFalse(line.isSteady)
+        line.add(report(700.2503, at: 51_150), at: 51.15)
+        XCTAssertTrue(line.isSteady)
+    }
+
     func testATVIsCalledWhatItsOwnerCallsIt() {
         XCTAssertEqual(SiloRemoteRoomName.resolve(device: "Apple TV", stored: "Bedroom"), "Bedroom")
         XCTAssertEqual(SiloRemoteRoomName.resolve(device: "Apple TV", stored: nil), "Apple TV")

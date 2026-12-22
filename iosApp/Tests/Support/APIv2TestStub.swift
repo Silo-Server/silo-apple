@@ -15,6 +15,8 @@ final class APIv2TestStub: @unchecked Sendable {
     enum Reply: Sendable {
         case response(StubURLProtocol.Response)
         case failure(URLError)
+        /// Made as the request arrives, for an answer that tells the time.
+        case made(@Sendable () -> StubURLProtocol.Response)
 
         /// A JSON body; problem+json for error statuses, the way the server
         /// answers.
@@ -72,6 +74,7 @@ final class APIv2TestStub: @unchecked Sendable {
             switch reply {
             case .response(let response): return response
             case .failure(let error): throw error
+            case .made(let make): return make()
             }
         }
     }
@@ -89,6 +92,10 @@ final class APIv2TestStub: @unchecked Sendable {
 
     func reply(path: String, _ status: Int, _ body: String) {
         lock.withLock { routes[path] = .json(status, body) }
+    }
+
+    func reply(path: String, _ reply: Reply) {
+        lock.withLock { routes[path] = reply }
     }
 
     /// Ordered one-shot replies consumed before the path routes and fallback.
