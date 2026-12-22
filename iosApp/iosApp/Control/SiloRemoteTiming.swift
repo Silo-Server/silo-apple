@@ -196,6 +196,8 @@ struct SiloRemoteFollowing {
         /// How far a seek gets without loading. A player takes in only the next
         /// few seconds of what lies ready for it.
         var cachedTo = -Double.infinity
+        /// A seek there loads nothing. It has to go on from there, too.
+        func hasCached(_ target: Double) -> Bool { target >= position && target + 1 < cachedTo }
         /// How far ahead a start has to be asked for.
         var lead = 0.2
         /// It starts the frame it is parked on and no other, so it needs a
@@ -251,6 +253,8 @@ struct SiloRemoteFollowing {
     private var shortSince: Double?
     /// How often that ended in a seek.
     private var skips = 0
+    /// Seeks to what lay ready since it was last on the line.
+    private var jumps = 0
     private var startsAt = -Double.infinity
     private var nextFix = -Double.infinity
     private var misses = 0
@@ -269,8 +273,7 @@ struct SiloRemoteFollowing {
     /// Where to park for a leader that plays on from `leader`.
     func cue(leader: Double, screen: Screen) -> (position: Double, isCached: Bool) {
         let near = leader + seekTime + screen.lead + 0.15
-        // It has to go on from there, too.
-        if near + 1 < screen.cachedTo { return (near, true) }
+        if screen.hasCached(near) { return (near, true) }
         return (leader + loadTime + screen.lead + 0.15, false)
     }
 
@@ -287,6 +290,7 @@ struct SiloRemoteFollowing {
     mutating func changedLeader() {
         shortSince = nil
         skips = 0
+        jumps = 0
     }
 
     /// A seek for the whole group, which this screen parks for.
@@ -294,6 +298,7 @@ struct SiloRemoteFollowing {
         parked = (now, isCached)
         shortSince = nil
         skips = 0
+        jumps = 0
         startsAt = -.infinity
         nextFix = -.infinity
         misses = 0
@@ -365,20 +370,31 @@ struct SiloRemoteFollowing {
         let frame = screen.position + (screen.isRolling ? Self.hop : 0), meets = frame - line
         if meets - now > Self.longestHold { return park(for: now + line, screen: screen, duration: duration, at: now) }
         if !screen.isRolling, meets - now > Self.notice + screen.lead { return .wait }
-        if meets >= earliest { return starts(at: frame, when: meets, corrects: screen.isRolling) }
+        if meets >= earliest {
+            jumps = 0
+            return starts(at: frame, when: meets, corrects: screen.isRolling)
+        }
         let position = earliest + line
         guard screen.onHand.contains(position) else {
             let leader = now + line
-            // A seek to what lies ready throws nothing away.
-            guard !screen.isFixed, position > screen.onHand.upperBound, !cue(leader: leader, screen: screen).isCached else {
+            // A seek to what lies ready throws nothing away. The first one shows
+            // how long that takes. If the second is late as well, more of them
+            // would only keep the film from playing.
+            let jumpsAhead = hasPlayed && jumps < 2 && cue(leader: leader, screen: screen).isCached
+            guard !screen.isFixed, position > screen.onHand.upperBound, !jumpsAhead else {
+                if jumpsAhead { jumps += 1 }
                 return park(for: leader, screen: screen, duration: duration, at: now)
             }
             let missing = position - max(screen.onHand.upperBound, screen.cachedTo)
             return catchUp(screen, missing: missing, leader: leader, duration: duration, at: now)
         }
         shortSince = nil
+        jumps = 0
         return starts(at: position, when: earliest, corrects: screen.isRolling)
     }
+
+    /// Until it has, its viewer waits for that and not for the others.
+    private var hasPlayed: Bool { startsAt > -.infinity }
 
     /// Media loads faster than it plays, so what is missing arrives in time.
     /// That takes no longer while the screen plays what it has.
@@ -386,9 +402,7 @@ struct SiloRemoteFollowing {
         let since = shortSince ?? now
         shortSince = since
         let isTooFar = missing > Self.farBehind && skips == 0
-        // Until it has played at all, its viewer waits for that and not for
-        // the others. On a slow line every seek would end up late again.
-        let hasPlayed = startsAt > -.infinity
+        // On a slow line every seek would end up late again.
         if hasPlayed, isTooFar || now - since > Self.patience * pow(2, Double(skips)) {
             skips += 1
             return park(for: leader, screen: screen, duration: duration, at: now)

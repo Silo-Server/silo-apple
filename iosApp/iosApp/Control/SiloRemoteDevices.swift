@@ -691,6 +691,7 @@ final class SiloRemoteDevices {
         withdrawn = nil
         leader = nil
         line.reset()
+        keepLine()
         player?.setRemoteGroupActive(false)
         clock = SiloRemoteClock()
         for task in handlers.values { task.cancel() }
@@ -1410,12 +1411,18 @@ final class SiloRemoteDevices {
     /// together none reads far ahead: one with minutes in hand would keep the
     /// line from one that runs dry. For one that joins, it leaves even more.
     private func shareLine(_ result: SiloRemoteSnapshot) {
-        guard let own = result.local, own.sessionId != nil else { return companions = nil }
+        guard let own = result.local, own.sessionId != nil else { return keepLine() }
         let others = result.participants(own).count - 1
         let addsOne = own.id == source?.id && !rooms.joining.isEmpty
         // Not for the one that joins: it needs all it can get.
         if addsOne || others > companions ?? others { leavesLineUntil = .now + joiningTime }
         companions = others
+    }
+
+    /// It plays nothing. What it plays next may be the one that joins.
+    private func keepLine() {
+        companions = nil
+        leavesLineUntil = .now
     }
 
     /// In seconds. Nil reads on as usual.
@@ -1678,7 +1685,7 @@ final class SiloRemoteDevices {
                 if leader != nil, player.isPlaying, clock.isKnown {
                     // A little further along, to be waiting for the leader.
                     let target = position + SiloRemoteFollowing.groupMargin(isFixed: player.remoteScreen?.isFixed == true)
-                    following.parked(at: serverNow)
+                    following.parked(at: serverNow, isCached: player.remoteScreen?.hasCached(target) == true)
                     player.parkRemote(at: player.duration > 0 ? min(target, max(position, player.duration - 1)) : target)
                 } else {
                     player.seekRemote(to: position)

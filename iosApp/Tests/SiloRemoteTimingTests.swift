@@ -13,6 +13,8 @@ final class SiloRemoteTimingTests: XCTestCase {
         var startsAt: Double?
         var rate = 1.0
         var load = 0.5
+        /// The same where the film lies ready.
+        var seek = 0.4
         var lateness = 0.0
         var buffered = 30.0
         /// How far the film has arrived, and how much of it every second. A
@@ -76,7 +78,7 @@ final class SiloRemoteTimingTests: XCTestCase {
                 let isLoaded = player.edge.map { position < $0 } == true
                 player.position = position
                 player.offset = nil
-                player.readyAt = now + (isLoaded ? 0.4 : player.load)
+                player.readyAt = now + (isLoaded ? player.seek : player.load)
                 player.parks.append(position)
                 if player.edge != nil, !isLoaded { player.edge = position }
             case .rate(let rate):
@@ -180,6 +182,19 @@ final class SiloRemoteTimingTests: XCTestCase {
         XCTAssertEqual(player.starts.first, 100)
         XCTAssertEqual(player.parks.count, 1, "one short seek, and nothing loaded again")
         XCTAssertEqual(drift, 0, accuracy: 0.001)
+    }
+
+    /// Every seek is late, also to what lies ready. The film has to play all the
+    /// same, a little apart from the others.
+    func testAScreenWhoseSeeksAreAlwaysLateStillPlays() throws {
+        var player = Player(position: 100, load: 14, seek: 14, edge: 160, arriving: 1.85, holds: 3), following = SiloRemoteFollowing()
+        following.cued()
+        _ = follow(&player, &following, line: 110 - start, seconds: 34)
+        XCTAssertEqual(player.starts.first, 100)
+        XCTAssertEqual(player.parks.count, 2)
+        XCTAssertNotNil(player.offset, "it plays on")
+        _ = follow(&player, &following, line: 110 - start, seconds: 6, from: start + 34.04)
+        XCTAssertEqual(player.parks.count, 2, "its viewer gets to see some of the film")
     }
 
     /// Converted or on a slow line, a film can take longer to load than anyone
