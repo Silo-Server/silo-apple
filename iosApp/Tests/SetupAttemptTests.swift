@@ -201,7 +201,7 @@ final class SetupAttemptTests: XCTestCase {
         XCTAssertEqual(model.state, .alreadySignedIn(name: "Alex", accountId: "a", serverId: "registry-1"))
         XCTAssertFalse(owner.opensSetup(authState: .needsProfile, activeServer: server),
                        "the picker the switch passes through doesn't reopen setup")
-        model.switchEnded(confirmed: true)
+        model.switchEnded(confirmed: true, for: model.attemptID!)
         XCTAssertTrue(api.redeems.isEmpty)
         assertEndedForGood(owner)
     }
@@ -217,7 +217,7 @@ final class SetupAttemptTests: XCTestCase {
         let match: SetupCodeSignInModel.SavedAccountLookup = { _ in ("a", "registry-1") }
         let model = signIn(owner, api, savedAccount: match)
         await model.load(serverURL: server, serverId: "server-1")
-        model.switchEnded(confirmed: false)
+        model.switchEnded(confirmed: false, for: model.attemptID!)
         XCTAssertEqual(model.state, .offer(name: "Alex"))
         XCTAssertNotNil(owner.current?.usableCode(now: clock), "the code is still there")
         // The switch may have left the app on Change Account: setup reopens.
@@ -240,11 +240,11 @@ final class SetupAttemptTests: XCTestCase {
         let model = signIn(owner, API()) { _ in ("a", "registry-1") }
         await model.load(serverURL: server, serverId: "server-1")
         let newer = owner.start(.opened(server: server, code: otherCode, now: clock))
-        model.switchEnded(confirmed: false)
+        model.switchEnded(confirmed: false, for: model.attemptID!)
         XCTAssertEqual(owner.current?.id, newer)
         XCTAssertEqual(owner.current?.usableCode(now: clock), otherCode)
         XCTAssertEqual(owner.current?.stage, .waiting)
-        model.switchEnded(confirmed: true)
+        model.switchEnded(confirmed: true, for: model.attemptID!)
         XCTAssertEqual(owner.current?.id, newer, "nor does a late success")
     }
 
@@ -554,5 +554,151 @@ final class SetupAttemptTests: XCTestCase {
         let signedIn = await model.continueSignIn()
         XCTAssertTrue(signedIn)
         XCTAssertEqual(api.redeems, [otherCode], "the newer code, never the older")
+    }
+
+    // MARK: A late answer for an attempt the screen has left
+
+    /// Holds the preview or redeem of one code until released, then answers
+    /// with what the test set; answers others at once. Names by code.
+    private final class GatedAPI: SetupCodeSignInAPI, @unchecked Sendable {
+        var held: String?
+        var gate: AsyncStream<Void>?
+        var heldPreview: Result<APIv2SetupCodePreview, Error> = .success(APIv2SetupCodePreview(accountName: "Alex", expiresIn: 600))
+        var heldRedeem: Error?
+        var names: [String: String] = [:]
+        var redeems: [String] = []
+        var holdsRedeem = false
+        func setupCodeCapability() async throws -> APIv2SetupCodeCapability {
+            APIv2SetupCodeCapability(setupCodeSignIn: true, setupCodes: true, serverId: "server-1")
+        }
+        func previewSetupCode(_ code: String, redeem: SetupCodeRedeem) async throws -> APIv2SetupCodePreview {
+            if code == held, !holdsRedeem, let gate {
+                for await _ in gate { break }
+                return try heldPreview.get()
+            }
+            return APIv2SetupCodePreview(accountName: names[code] ?? "Someone", expiresIn: 600)
+        }
+        func redeemSetupCode(_ code: String, using method: SetupCodeRedeem) async throws {
+            if code == held, holdsRedeem, let gate {
+                for await _ in gate { break }
+                if let heldRedeem { throw heldRedeem }
+            }
+            redeems.append(code)
+        }
+    }
+
+    private enum Late { case success, refusal, networkError }
+
+    /// Attempt A's preview is held; B arrives on the same screen and is
+    /// offered; then A answers late. The screen stays on B, names only B,
+    /// and B's attempt isn't ended by A's answer.
+    func testALatePreviewForAnAttemptTheScreenLeftChangesNothing() async {
+        for late in [Late.success, .refusal, .networkError] {
+            let owner = owner()
+            let api = GatedAPI()
+            api.names = [otherCode: "Sam"]
+            api.held = code
+            let (gate, release) = AsyncStream<Void>.makeStream()
+            api.gate = gate
+            switch late {
+            case .success: api.heldPreview = .success(APIv2SetupCodePreview(accountName: "Alex", expiresIn: 600))
+            case .refusal: api.heldPreview = .failure(SetupCodeError.invalid)
+            case .networkError: api.heldPreview = .failure(URLError(.notConnectedToInternet))
+            }
+            _ = await linkToSignIn(owner)
+            let model = SetupCodeSignInModel(api: api, attempts: owner, savedAccount: { name in
+                name == "Alex" ? ("a", "registry-1") : nil
+            }, now: { [unowned self] in clock })
+            let first = Task { await model.load(serverURL: server, serverId: "server-1") }
+            while api.gate != nil, model.state != .checking { await Task.yield() }
+            try? await Task.sleep(for: .milliseconds(50))
+
+            let newer = await linkToSignIn(owner, code: otherCode)
+            model.claim(serverURL: server)
+            await model.load(serverURL: server, serverId: "server-1")
+            XCTAssertEqual(model.state, .offer(name: "Sam"), "\(late)")
+
+            release.yield()
+            release.finish()
+            await first.value
+            XCTAssertEqual(model.state, .offer(name: "Sam"), "the button names only B: \(late)")
+            XCTAssertEqual(model.attemptID, newer, "\(late)")
+            XCTAssertEqual(owner.current?.id, newer, "B's attempt isn't ended by A's answer: \(late)")
+            XCTAssertNotEqual(owner.current?.stage, .switching, "no switch to A's account: \(late)")
+            let signedIn = await model.continueSignIn()
+            XCTAssertTrue(signedIn, "\(late)")
+            XCTAssertEqual(api.redeems, [otherCode], "\(late)")
+        }
+    }
+
+    /// A's redeem is held; B arrives and is offered; then A's redeem answers.
+    /// A refusal or error doesn't end B or change its offer. A success is a
+    /// real session: A's attempt ends, B's stays for setup to open.
+    func testALateRedeemForAnAttemptTheScreenLeftLeavesTheNewerOne() async {
+        for late in [Late.success, .refusal, .networkError] {
+            let owner = owner()
+            let api = GatedAPI()
+            api.names = [code: "Alex", otherCode: "Sam"]
+            api.held = code
+            api.holdsRedeem = true
+            let (gate, release) = AsyncStream<Void>.makeStream()
+            api.gate = gate
+            switch late {
+            case .success: api.heldRedeem = nil
+            case .refusal: api.heldRedeem = SetupCodeError.invalid
+            case .networkError: api.heldRedeem = URLError(.notConnectedToInternet)
+            }
+            let older = await linkToSignIn(owner)
+            let model = SetupCodeSignInModel(api: api, attempts: owner, savedAccount: { _ in nil },
+                                             now: { [unowned self] in clock })
+            await model.load(serverURL: server, serverId: "server-1")
+            XCTAssertEqual(model.state, .offer(name: "Alex"))
+            let tap = Task { await model.continueSignIn() }
+            while !model.isSigningIn { await Task.yield() }
+
+            let newer = await linkToSignIn(owner, code: otherCode)
+            XCTAssertNotEqual(older, newer)
+            model.claim(serverURL: server)
+            await model.load(serverURL: server, serverId: "server-1")
+            XCTAssertEqual(model.state, .offer(name: "Sam"), "\(late)")
+
+            release.yield()
+            release.finish()
+            let signedIn = await tap.value
+            XCTAssertEqual(signedIn, late == .success, "\(late)")
+            XCTAssertEqual(model.state, .offer(name: "Sam"), "the button names only B: \(late)")
+            XCTAssertEqual(owner.current?.id, newer, "B stays: \(late)")
+        }
+    }
+
+    /// A switch for A that ends after the screen moved to B reports for A
+    /// only: B's offer and attempt are untouched.
+    func testALateSwitchResultForAnAttemptTheScreenLeftChangesNothing() async {
+        let owner = owner()
+        _ = await linkToSignIn(owner)
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let api = GatedAPI()
+        api.names = [code: "Alex", otherCode: "Sam"]
+        let model = SetupCodeSignInModel(api: api, attempts: owner, savedAccount: { name in
+            name == "Alex" ? ("a", "registry-1") : nil
+        }, sessionCheck: {
+            for await _ in gate { break }
+            return .init(username: "Alex", localAccountId: "a", serverId: "registry-1")
+        }, now: { [unowned self] in clock })
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .alreadySignedIn(name: "Alex", accountId: "a", serverId: "registry-1"))
+        let switching = Task { await model.switchFinished(opened: true) }
+        try? await Task.sleep(for: .milliseconds(50))
+
+        let newer = await linkToSignIn(owner, code: otherCode)
+        model.claim(serverURL: server)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .offer(name: "Sam"))
+
+        release.yield()
+        release.finish()
+        _ = await switching.value
+        XCTAssertEqual(model.state, .offer(name: "Sam"))
+        XCTAssertEqual(owner.current?.id, newer)
     }
 }
