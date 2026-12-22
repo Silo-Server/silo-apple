@@ -123,6 +123,9 @@ struct MediaRow: View {
 
     @FocusState private var focusedItemId: String?
     #if os(tvOS)
+    @Environment(\.displayScale) private var displayScale
+    private let cardInputs = TVFocusInputs()
+
     /// Each focus token is applied once. Tracked so the claim works on a
     /// freshly-mounted row too (the Skyline section pager swaps the row's
     /// identity per page, so the kick has to land on `onAppear`, not only
@@ -477,8 +480,17 @@ struct MediaRow: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: HorizontalMediaRailLayout.cardAlignment, spacing: cardSpacing) {
                 ForEach(items) { item in
+                    #if os(tvOS)
+                    TVFocusContent(
+                        inputs: cardInputs,
+                        context: locale,
+                        isFocused: focusedItemId == item.contentId
+                    ) {
+                        mediaCard(for: item)
+                    }
+                    .equatable()
+                    #else
                     mediaCard(for: item)
-                        #if !os(tvOS)
                         .onAppear {
                             if let index = items.firstIndex(where: { $0.id == item.id }) {
                                 warmCards(after: index)
@@ -491,11 +503,11 @@ struct MediaRow: View {
                         .onDisappear {
                             DetailPrewarmer.shared.withdraw(.rowCard(item, libraryId: browseLibraryId))
                         }
-                        #endif
+                    #endif
                 }
                 if let onExploreAll, !items.isEmpty {
                     SectionExploreAllCard(
-                        size: exploreAllCardSize,
+                        size: artworkSize,
                         rowTitle: title,
                         focusedItemId: rowFocusBinding,
                         action: onExploreAll
@@ -556,8 +568,7 @@ struct MediaRow: View {
                 restoreFocusAfterItemRemoval(from: oldIds, to: newIds)
             }
         }
-        // Reading the ID here rebuilds the entire strip on every horizontal
-        // move. Only the player's Next Up strip needs to observe focus loss.
+        // Only the player's Next Up strip needs to observe focus loss.
         .onChange(of: scrollsToFirstItemWhenFocusLeaves && focusedItemId != nil) { _, hasFocus in
             guard !hasFocus else { return }
             scrollToFirstItemIfUnfocused(proxy: rowProxy)
@@ -571,6 +582,14 @@ struct MediaRow: View {
         ArtworkLookahead.warmCards(after: index, in: items) { item in
             Self.cardArtwork(for: item, layout: layout, cardWidth: cardWidth, thumbnailCardWidth: thumbnailCardWidth)
         }
+        #if os(tvOS)
+        // Saved playback details can change these cards' badges.
+        guard !showsSavedPlaybackMetadata else { return }
+        TVCardBadges.shared.prepare(
+            items.dropFirst(index + 1).prefix(ArtworkLookahead.cardsAhead),
+            layout: layout, size: artworkSize, scale: displayScale, locale: locale
+        )
+        #endif
     }
 
     /// The artwork a card in a row of `layout` draws, and its size.
@@ -580,16 +599,11 @@ struct MediaRow: View {
         cardWidth: CGFloat?,
         thumbnailCardWidth: CGFloat? = nil
     ) -> CardArtwork? {
-        switch layout {
-        case .poster, .square:
-            guard let url = item.posterUrl else { return nil }
-            return CardArtwork(
-                url: url,
-                pointSize: MediaCard.artworkSize(cardWidthOverride: cardWidth, aspect: layout == .square ? .square : .poster)
-            )
-        case .thumbnail:
-            return CardArtwork(url: EpisodeThumbCard.imageURL(for: item), pointSize: EpisodeThumbCard.artworkSize(baseWidth: thumbnailCardWidth))
-        }
+        guard let url = layout == .thumbnail ? EpisodeThumbCard.imageURL(for: item) : item.posterUrl else { return nil }
+        return CardArtwork(
+            url: url,
+            pointSize: artworkSize(layout: layout, cardWidth: cardWidth, thumbnailCardWidth: thumbnailCardWidth)
+        )
     }
 
     @ViewBuilder
@@ -643,7 +657,11 @@ struct MediaRow: View {
     }
 
     /// The artwork size of the row's cards.
-    private var exploreAllCardSize: CGSize {
+    private var artworkSize: CGSize {
+        Self.artworkSize(layout: layout, cardWidth: cardWidth, thumbnailCardWidth: thumbnailCardWidth)
+    }
+
+    static func artworkSize(layout: MediaRowLayout, cardWidth: CGFloat?, thumbnailCardWidth: CGFloat? = nil) -> CGSize {
         switch layout {
         case .poster: MediaCard.artworkSize(cardWidthOverride: cardWidth, aspect: .poster)
         case .square: MediaCard.artworkSize(cardWidthOverride: cardWidth, aspect: .square)
@@ -843,8 +861,8 @@ struct TVRowRestorationObserver: ViewModifier {
     }
 }
 
-/// Observe focus outside the row's body so moving between cards does not
-/// reconstruct the LazyHStack, artwork requests, and context-menu closures.
+/// Reports the card that takes focus. The row's body still runs on every
+/// move; `TVFocusContent` keeps that from rebuilding its cards.
 struct TVRowFocusObserver: ViewModifier {
     let focusedItemId: FocusState<String?>.Binding
     let onItemFocus: (String) -> Void

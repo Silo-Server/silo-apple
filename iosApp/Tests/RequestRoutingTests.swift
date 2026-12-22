@@ -59,6 +59,31 @@ final class RequestRoutingTests: XCTestCase {
         )
     }
 
+    #if os(tvOS)
+    func testFocusResolvesTheSameTitleInTheRequestedRow() {
+        let item = TVRequestItem.result(result(availability: .missing))
+        let first = TVRequestRow(id: "discover", title: "Popular", items: [item])
+        let second = TVRequestRow(id: "discover|next", title: "Trending", items: [item])
+        let key = second.key(for: item)
+
+        XCTAssertNil(first.item(for: key))
+        XCTAssertEqual(second.item(for: key)?.id, item.id)
+        XCTAssertFalse(second.contains(key: first.key(for: item)))
+        XCTAssertFalse(TVRequestRow(id: second.id, title: second.title, items: []).contains(key: key))
+    }
+
+    func testFocusLookupUsesTheLatestStatusForAnUnchangedKey() {
+        let before = TVRequestItem.result(result(availability: .available, status: .downloading, state: .processing))
+        let after = result(availability: .available)
+        let row = TVRequestRow(id: "discover", title: "Popular", items: [.result(after)])
+
+        guard case .result(let updated)? = row.item(for: row.key(for: before)) else {
+            return XCTFail("The focused title should still resolve after its download completes")
+        }
+        XCTAssertEqual(updated, after)
+    }
+    #endif
+
     func testCardOpensTheLibraryOnlyWhenItReadsInLibrary() {
         XCTAssertEqual(Route.requestDestination(for: result(availability: .available)), libraryItem)
         // In the library, with a request for its missing seasons.
