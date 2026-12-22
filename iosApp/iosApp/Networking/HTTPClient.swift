@@ -337,9 +337,9 @@ actor HTTPClient {
 
     /// Read a public endpoint of the active server with no bearer or profile
     /// headers. A 401 never starts a refresh, so an expired or revoked session
-    /// cannot fail the read. Unlike ``getUnauthenticated(serverURL:path:quietStatuses:timeout:)``,
-    /// the outcome feeds `ConnectionMonitor`: the response comes from the
-    /// server every other request goes to.
+    /// cannot fail the read. It takes the same route as every other request to
+    /// that server. `ConnectionMonitor` probes with it and draws its own
+    /// conclusion, so the outcome is not reported there.
     func getUnauthenticatedFromActiveServer<T: Decodable>(_ path: String) async throws -> T {
         // Capture the dispatch revision before the URL, as ordinary requests
         // do, so a server switch in between rejects this read instead of
@@ -356,7 +356,6 @@ actor HTTPClient {
             quietStatuses: [],
             timeout: nil,
             dispatchRevision: dispatchRevision,
-            reportReachability: true,
             routesLocally: true
         )
     }
@@ -387,7 +386,6 @@ actor HTTPClient {
         quietStatuses: Set<Int>,
         timeout: TimeInterval?,
         dispatchRevision capturedRevision: UInt64? = nil,
-        reportReachability: Bool = false,
         routesLocally: Bool = false
     ) async throws -> T {
         let dispatchRevision = try capturedRevision ?? captureRequestDispatchRevision()
@@ -406,7 +404,7 @@ actor HTTPClient {
         let (data, response) = try await perform(
             request: request,
             dispatchRevision: dispatchRevision,
-            reportReachability: reportReachability,
+            reportReachability: false,
             routesLocally: routesLocally
         )
         try ensureSuccess(data, response, method: "GET", quietStatuses: quietStatuses)
@@ -1517,7 +1515,7 @@ actor HTTPClient {
             // learns "server down" passively. Cancellation says nothing about
             // reachability, so it is excluded.
             if reportReachability, localRouteFailure == nil {
-                await Self.noteServerUnreachable(for: transportError)
+                await Self.noteRequestFailed(transportError)
             }
             #if os(iOS) || os(tvOS)
             // Split on the same axis reachability does. A cancellation is
@@ -1525,6 +1523,10 @@ actor HTTPClient {
             // it is verbose; a real transport failure is the "it won't connect"
             // evidence this instrumentation exists for, so it is essential.
             let isCancellation = (transportError as? URLError)?.code == .cancelled
+            let errorCode = HTTPDiagnosticsErrorCode.classify(transport: transportError)
+            if !isCancellation {
+                Self.logger.error("No response (\(errorCode, privacy: .public)): \(diagnosticsMethod, privacy: .public) \(diagnosticsPath, privacy: .public)")
+            }
             DiagTrace.log(
                 isCancellation ? .verbose : .essential,
                 level: isCancellation ? .debug : .error,
@@ -1540,7 +1542,7 @@ actor HTTPClient {
                             ? HTTPDiagnosticsOutcome.cancelled
                             : HTTPDiagnosticsOutcome.transportError
                     ),
-                    "error_code": .string(HTTPDiagnosticsErrorCode.classify(transport: transportError)),
+                    "error_code": .string(errorCode),
                 ]
             )
             #endif
@@ -1800,7 +1802,7 @@ actor HTTPClient {
     #endif
 
     /// Runs after every response. Always hops to the main actor, like
-    /// `noteServerUnreachable`, so a failure queued there before this
+    /// `noteRequestFailed`, so a failure queued there before this
     /// success cannot be applied after it and mark a live server unreachable.
     private static func noteServerResponded() async {
         await MainActor.run {
@@ -1813,12 +1815,10 @@ actor HTTPClient {
     /// server answered and must not start the offline reprobe loop. Returns
     /// true when `error` is a non-cancelled transport error.
     @discardableResult
-    private static func noteServerUnreachable(for error: Error) async -> Bool {
+    private static func noteRequestFailed(_ error: Error) async -> Bool {
         guard let urlError = error as? URLError,
               urlError.code != .cancelled else { return false }
-        await MainActor.run {
-            ConnectionMonitor.shared.noteServerUnreachable()
-        }
+        await ConnectionMonitor.shared.noteRequestFailed()
         return true
     }
 
@@ -2144,7 +2144,7 @@ actor HTTPClient {
             return nil
         } catch {
             Self.logger.error("Scoped refresh threw: \(String(describing: error), privacy: .public)")
-            guard !Task.isCancelled, await noteServerUnreachable(for: error) else { return nil }
+            guard !Task.isCancelled, await noteRequestFailed(error) else { return nil }
             return .network(error)
         }
     }
@@ -2399,7 +2399,7 @@ actor HTTPClient {
             }
         } catch {
             Self.logger.error("Refresh threw: \(String(describing: error), privacy: .public)")
-            guard !Task.isCancelled, await noteServerUnreachable(for: error) else { return nil }
+            guard !Task.isCancelled, await noteRequestFailed(error) else { return nil }
             return .network(error)
         }
     }
@@ -2909,7 +2909,7 @@ enum HTTPDiagnosticsOutcome {
     static let transportError = "transport_error"
     /// URLSession cancellation. Says nothing about the server, and is
     /// deliberately not a `transport_error`, matching the reachability rule in
-    /// ``HTTPClient/noteServerUnreachable(for:)``.
+    /// ``HTTPClient/noteRequestFailed(_:)``.
     static let cancelled = "cancelled"
     /// Rejected because the active server/profile changed around the request.
     static let identityChanged = "identity_changed"

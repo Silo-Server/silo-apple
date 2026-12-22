@@ -1,6 +1,9 @@
 import Foundation
 import OSLog
 import Synchronization
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @Observable
 final class ProfileLaunchPreferences {
@@ -135,9 +138,10 @@ final class ProfileLaunchPreferences {
     /// Persist the start of a real background interval. Inactive transitions
     /// such as alerts and Control Center never call this path. An already-
     /// expired interval is kept intact so a later disconnect cannot reset the
-    /// lock clock forward.
+    /// lock clock forward. With `stillInUse`, playback or CarPlay keeps the
+    /// profile open for as long as this process lives.
     @discardableResult
-    func markBackgrounded(at date: Date = .now) -> Bool {
+    func markBackgrounded(at date: Date = .now, stillInUse: Bool = false) -> Bool {
         guard behavior != .automatic else {
             return clearBackgroundedAt()
         }
@@ -146,12 +150,40 @@ final class ProfileLaunchPreferences {
                 return .unchanged
             }
             state.backgroundedAt = date
+            state.isUsedWhileAway = stillInUse
             return .save
         }
     }
 
-    /// End the current away interval after a non-expired foreground return or
-    /// when background playback means the profile is still actively in use.
+    /// Playback or CarPlay uses the profile while nobody is back yet, so the
+    /// away interval stops running without losing its start. An expired
+    /// interval stays expired, and without one there is nothing to hold.
+    @discardableResult
+    func holdAwayInterval(at now: Date = .now) -> Bool {
+        save { state in
+            guard state.backgroundedAt != nil,
+                  !state.isUsedWhileAway,
+                  !state.requiresSelectionAfterBackground(at: now) else { return .unchanged }
+            state.isUsedWhileAway = true
+            return .save
+        }
+    }
+
+    /// Whether Silo has a window on screen, also under Control Center or a
+    /// system prompt. A push, a background refresh or CarPlay can start it
+    /// without one.
+    @MainActor
+    static var isAppOnScreen: Bool {
+        #if canImport(UIKit)
+        UIApplication.shared.connectedScenes.contains {
+            $0 is UIWindowScene && [.foregroundActive, .foregroundInactive].contains($0.activationState)
+        }
+        #else
+        true
+        #endif
+    }
+
+    /// End the current away interval once someone is back before it expired.
     @discardableResult
     func clearBackgroundedAt() -> Bool {
         save { state in

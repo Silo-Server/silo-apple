@@ -269,16 +269,10 @@ final class AudioPlaybackStore {
         wasPlayingForAwayTracking = playing
         guard AuthService.shared.profileId != nil else { return }
         if playing {
-            if !ProfileLaunchPreferences.shared.requiresSelectionAfterBackground() {
-                ProfileLaunchPreferences.shared.clearBackgroundedAt()
-            }
-        } else if wasPlaying, !SessionBootstrap.shared.isCarPlayAuthenticated {
-            let phoneInUse = UIApplication.shared.connectedScenes.contains {
-                $0 is UIWindowScene && $0.activationState == .foregroundActive
-            }
-            if !phoneInUse {
-                ProfileLaunchPreferences.shared.markBackgrounded(at: .now)
-            }
+            ProfileLaunchPreferences.shared.holdAwayInterval()
+        } else if wasPlaying, !SessionBootstrap.shared.isCarPlayAuthenticated,
+                  !ProfileLaunchPreferences.isAppOnScreen {
+            ProfileLaunchPreferences.shared.markBackgrounded(at: .now)
         }
     }
     #endif
