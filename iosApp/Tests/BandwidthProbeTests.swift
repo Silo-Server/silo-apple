@@ -945,6 +945,28 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.directModes, [.quickCompare])
     }
 
+    /// A result the server refused is kept nowhere, so no start goes by it.
+    func testAComparisonTheServerRefusedIsNotKept() async {
+        server.needsComparison = true
+        server.reportResult = .refused
+        await signIn()
+        XCTAssertEqual(server.directModes, [.quickCompare])
+        XCTAssertEqual(server.comparisons.count, 0)
+    }
+
+    /// The setting is read again just before a test, whose data is spent
+    /// without the viewer asking.
+    func testAnAutomaticTestDoesNotRunOnceTheAdminTurnedThemOff() async {
+        server.needsComparison = true
+        server.duringNeedsComparison = { [unowned self] in
+            // The look has read the setting; only the test itself reads it again.
+            self.server.turnsAutomaticOffAfterReads = 1
+        }
+        await signIn()
+        XCTAssertEqual(server.modes, [])
+        XCTAssertEqual(server.directModes, [])
+    }
+
     func testNoAutomaticComparisonWhereTheAdminTurnedAutomaticTestsOff() async {
         server.automatic = false
         server.needsComparison = true
@@ -1725,6 +1747,10 @@ private final class FakeProbeServer: BandwidthProbeServer {
         targetCount += 1
         if targetFails { throw ReadFailed() }
         guard hasTarget else { return nil }
+        if let left = turnsAutomaticOffAfterReads {
+            if left == 0 { automatic = false }
+            turnsAutomaticOffAfterReads = left == 0 ? nil : left - 1
+        }
         return BandwidthProbeTarget(
             url: URL(string: "https://silo.example/api/v2/playback/bandwidth-probe")!,
             targetKbps: targetKbps,
@@ -1789,11 +1815,16 @@ private final class FakeProbeServer: BandwidthProbeServer {
     var needsComparison = false
     private(set) var comparisons: [(comparison: DirectRouteComparison, network: String)] = []
 
+    var duringNeedsComparison: (@MainActor () -> Void)?
+    /// Automatic tests go off once the settings were read this often again.
+    var turnsAutomaticOffAfterReads: Int?
     /// Otherwise it comes up only for a caller that waits.
     var directPathIsUp = true
 
     func needsRouteComparison(_ target: BandwidthProbeTarget, network: String, waitsForPath: Bool) async -> Bool {
-        needsComparison && (directPathIsUp || waitsForPath)
+        duringNeedsComparison?()
+        duringNeedsComparison = nil
+        return needsComparison && (directPathIsUp || waitsForPath)
     }
 
     func record(_ comparison: DirectRouteComparison, network: String, for target: BandwidthProbeTarget) async {

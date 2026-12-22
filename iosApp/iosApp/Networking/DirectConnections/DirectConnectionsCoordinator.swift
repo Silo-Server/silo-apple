@@ -560,8 +560,10 @@ final class DirectConnectionsCoordinator {
                     "automatic: the start waited \((self.now() - asked).wholeMilliseconds, privacy: .public) ms for the direct path")
                 return true
             }
+            // The device can move to a network whose regular path is much
+            // faster, where the start takes that one whatever comes up.
             guard Self.lacksOnlyThePath(current.adviceReason), !Self.rulesOutThePath(current.facts),
-                  !appIsInBackground() else { return false }
+                  !appIsInBackground(), !takesRegularPath else { return false }
             guard now() - asked < left else {
                 // Another network or profile during the wait gave the
                 // engine its time again. This start waits no longer than it

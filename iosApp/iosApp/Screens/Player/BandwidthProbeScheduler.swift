@@ -1082,6 +1082,8 @@ final class BandwidthProbeScheduler {
         if let refused = gate(automatic: !run.isTestSpeed) { return refused }
         guard target.serverId == session?.serverId else { return .interrupted }
         lastTarget = target
+        // The admin can have turned automatic tests off since the look.
+        guard run.isTestSpeed || target.automatic else { return .interrupted }
         // **Test speed** measures the direct path too where the account has
         // one, each path on half the bytes; an automatic test does when it
         // was started to compare them. Not over the Local route: the direct
@@ -1179,7 +1181,8 @@ final class BandwidthProbeScheduler {
         if comparesDirect, run.cancelledFor == nil, network.key == measuredOn.key, session == measuredFor,
            currentConnection == measuredOver {
             await measureDirect(
-                run, target: target, mode: mode, transport: measuredOn.transport, regularKbps: rate.kbps)
+                run, target: target, mode: mode, transport: measuredOn.transport,
+                regularKbps: report == .refused ? nil : rate.kbps)
             if run.comparesRoutes, run.cancelledFor == nil { lastComparison = clock.now }
         }
         return report == .stored ? .measured(measurement) : .notSaved(measurement)
@@ -1189,15 +1192,16 @@ final class BandwidthProbeScheduler {
     /// direct path (silo-direct contract v1, step 10). Its result goes to the
     /// server with its receipt, which files it under the direct connection,
     /// and to the Direct connections client. With the first leg's
-    /// `regularKbps` it makes the comparison that later starts go by. It
-    /// never changes the test's outcome, which is the regular path's.
+    /// `regularKbps` it makes the comparison that later starts go by, unless
+    /// the server refused either result (nil for the first). It never
+    /// changes the test's outcome, which is the regular path's.
     ///
     /// Settings shows what the last leg that ran found. A leg the server's
     /// rate limit refused did not run, and neither did one that was
     /// cancelled or could not be asked for: they leave ``directReading``
     /// and ``directSpeedUnavailable`` as they were.
     private func measureDirect(_ run: Run, target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode,
-                               transport: String, regularKbps: Int) async {
+                               transport: String, regularKbps: Int?) async {
         let measuredOn = network
         let measuredOver = currentConnection
         let measuredFor = session
@@ -1243,11 +1247,13 @@ final class BandwidthProbeScheduler {
                     path: .direct, rate: rate, startedAt: startedAt, manual: run.isTestSpeed,
                     networkProtocol: networkProtocol),
                 for: target)
-            await server.record(
-                DirectRouteComparison(
-                    regularKbps: regularKbps, directKbps: rate.kbps, directIsLowerBound: rate.lowerBound,
-                    measuredAt: measurement.measuredAt),
-                network: measuredOn.key, for: target)
+            if let regularKbps, report != .refused {
+                await server.record(
+                    DirectRouteComparison(
+                        regularKbps: regularKbps, directKbps: rate.kbps, directIsLowerBound: rate.lowerBound,
+                        measuredAt: measurement.measuredAt),
+                    network: measuredOn.key, for: target)
+            }
             // A result the server refused is not kept, as for the regular path.
             if report != .refused, session == measuredFor, currentConnection == measuredOver {
                 directReading = measurement.reading

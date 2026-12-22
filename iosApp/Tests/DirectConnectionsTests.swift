@@ -2742,6 +2742,16 @@ final class DirectConnectionsStartTests: XCTestCase {
         XCTAssertEqual(advice, .transport(.regular))
     }
 
+    /// It does not wait for a path there that it would not take.
+    func testAStartStopsWaitingWhereTheRegularPathIsMuchFasterNow() async {
+        await lookForThePath()
+        onNap = { [unowned self] in if self.naps == 3 { self.regularIsMuchFaster = true } }
+        let began = clock.now
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(clock.now - began, .milliseconds(300))
+    }
+
     /// Enrollment is part of coming up: a device the server has not
     /// enrolled yet is waited for too.
     func testAStartWaitsForADeviceThatIsStillEnrolling() async {
