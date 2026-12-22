@@ -1,48 +1,116 @@
 import Foundation
 
-/// A setup link from a Silo web page (contract C1 in silo-server):
+/// A setup link (setup-signin-spec.md, "Setup links"):
 ///
-///     https://<link host>/setup?server=<origin>#code=<one-time code>
+///     https://connect.siloserver.org/setup#v1.<address>.<code>
 ///
-/// `server` is the server's origin. The optional `code` is a ten-minute,
-/// single-use sign-in code; it rides in the fragment so the link host never
-/// logs it. Anything else in the link (user info, other query items, other
-/// fragment fields) is refused, so a crafted link can't smuggle in more.
+/// `<address>` is the server address in its one canonical spelling, as
+/// unpadded base64url of its UTF-8 text; `<code>` is the 43-character app
+/// code (32 bytes, unpadded base64url). The same encoding as the
+/// `siloserver.org/join#v1.` link. Both ride in the fragment, so the site
+/// never receives them. Only this exact host and path are read, and the
+/// decoding is strict: a value has one spelling or is refused.
 struct SetupLink: Equatable, Sendable {
-    /// The server origin, in the scan code's one spelling.
+    static let host = "connect.siloserver.org"
+    static let prefix = "https://connect.siloserver.org/setup#"
+    static let version = "v1"
+    /// The longest address a link may carry, as the link site reads it.
+    static let maxAddressBytes = 2048
+
+    /// The server address, canonical.
     let server: String
     /// The one-time sign-in code, 43 characters of unpadded base64url.
     let code: String?
 
     init?(_ url: URL) {
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme?.lowercased() == "https",
-              components.user == nil, components.password == nil,
-              components.path == "/setup" || components.path == "/setup/",
-              let items = components.queryItems, items.count == 1,
-              items[0].name == "server", let server = items[0].value,
-              ScanCode.isServerAddress(server),
-              // An origin: no path prefix.
-              URLComponents(string: server)?.path.isEmpty == true
-        else { return nil }
+        self.init(text: url.absoluteString)
+    }
 
-        var code: String?
-        if let fragment = components.fragment, !fragment.isEmpty {
-            let pair = fragment.split(separator: "=", maxSplits: 1).map(String.init)
-            guard pair.count == 2, pair[0] == "code", Self.isAppCode(pair[1]) else { return nil }
-            code = pair[1]
-        }
-        self.server = server
-        self.code = code
+    init?(text: String) {
+        guard text.hasPrefix(Self.prefix) else { return nil }
+        let parts = text.dropFirst(Self.prefix.count).split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == Self.version,
+              let addressBytes = Base64URL.decodeStrict(parts[1]),
+              addressBytes.count <= Self.maxAddressBytes,
+              let address = String(bytes: addressBytes, encoding: .utf8),
+              ScanCode.isServerAddress(address),
+              let codeBytes = Base64URL.decodeStrict(parts[2]), codeBytes.count == 32
+        else { return nil }
+        server = address
+        code = String(parts[2])
+    }
+
+    /// Text that is meant to be a setup link (the setup page on the link
+    /// site), so a malformed one is refused rather than read as an address.
+    static func isMeantAsSetupLink(_ text: String) -> Bool {
+        guard let components = URLComponents(string: text),
+              components.scheme?.lowercased() == "https",
+              components.host?.lowercased() == host else { return false }
+        return components.path == "/setup" || components.path == "/setup/"
+    }
+
+    /// The link for `server` and `code`, as the server writes it. For tests.
+    static func make(server: String, code: String) -> String {
+        prefix + version + "." + Base64URL.encode(Array(server.utf8)) + "." + code
     }
 
     /// 32 bytes of unpadded base64url, as the server issues app codes.
     static func isAppCode(_ value: String) -> Bool {
-        guard value.utf8.count == 43 else { return false }
-        let alphabet = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
-        // The last character carries 4 bits and 2 zero bits.
-        let lastAllowed = Set("AEIMQUYcgkosw048".utf8)
-        return value.utf8.dropLast().allSatisfy(alphabet.contains) && lastAllowed.contains(value.utf8.last!)
+        value.utf8.count == 43 && Base64URL.decodeStrict(Substring(value))?.count == 32
+    }
+}
+
+/// Unpadded base64url, decoded strictly as the server's `decodeB64` does:
+/// only the base64url alphabet (no padding, no line breaks), and unused
+/// trailing bits must be zero, so every value has one spelling.
+enum Base64URL {
+    private static let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
+    private static let values: [UInt8: UInt8] = Dictionary(uniqueKeysWithValues: alphabet.enumerated().map { ($1, UInt8($0)) })
+
+    static func decodeStrict(_ text: Substring) -> [UInt8]? {
+        let input = Array(text.utf8)
+        guard input.count % 4 != 1 else { return nil }
+        var sextets: [UInt8] = []
+        sextets.reserveCapacity(input.count)
+        for byte in input {
+            guard let value = values[byte] else { return nil }
+            sextets.append(value)
+        }
+        var out: [UInt8] = []
+        var index = 0
+        while index + 4 <= sextets.count {
+            let a = sextets[index], b = sextets[index + 1], c = sextets[index + 2], d = sextets[index + 3]
+            out += [a << 2 | b >> 4, (b & 0x0F) << 4 | c >> 2, (c & 0x03) << 6 | d]
+            index += 4
+        }
+        switch sextets.count - index {
+        case 2:
+            let a = sextets[index], b = sextets[index + 1]
+            guard b & 0x0F == 0 else { return nil }
+            out.append(a << 2 | b >> 4)
+        case 3:
+            let a = sextets[index], b = sextets[index + 1], c = sextets[index + 2]
+            guard c & 0x03 == 0 else { return nil }
+            out += [a << 2 | b >> 4, (b & 0x0F) << 4 | c >> 2]
+        default:
+            break
+        }
+        return out
+    }
+
+    static func encode(_ bytes: [UInt8]) -> String {
+        var out: [UInt8] = []
+        var index = 0
+        while index < bytes.count {
+            let chunk = Array(bytes[index..<min(index + 3, bytes.count)])
+            let b0 = chunk[0], b1 = chunk.count > 1 ? chunk[1] : 0, b2 = chunk.count > 2 ? chunk[2] : 0
+            out.append(alphabet[Int(b0 >> 2)])
+            out.append(alphabet[Int((b0 & 0x03) << 4 | b1 >> 4)])
+            if chunk.count > 1 { out.append(alphabet[Int((b1 & 0x0F) << 2 | b2 >> 6)]) }
+            if chunk.count > 2 { out.append(alphabet[Int(b2 & 0x3F)]) }
+            index += 3
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 }
 

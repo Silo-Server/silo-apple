@@ -83,18 +83,16 @@ final class ScanCodeTests: XCTestCase {
     /// code for "Continue as …" (setup-signin-spec.md, Scan or paste).
     func testPastedSetupLink() {
         let code = "2t5oNw5THx0tyCc3SnhX0kz2PYJup7MIdr0Mmx9ps0o"
-        XCTAssertEqual(SetupInput.pasted("https://example.com/setup?server=https%3A%2F%2Fmedia.example.com%3A9106#code=\(code)"),
+        let media = "aHR0cHM6Ly9tZWRpYS5leGFtcGxlLmNvbTo5MTA2" // https://media.example.com:9106
+        XCTAssertEqual(SetupInput.pasted("https://connect.siloserver.org/setup#v1.\(media).\(code)"),
                        .server(address: "https://media.example.com:9106", appCode: code))
-        // Without a code: connect, then normal sign-in.
-        XCTAssertEqual(SetupInput.pasted("  https://links.example.org/setup/?server=https://media.example.com\n"),
-                       .server(address: "https://media.example.com", appCode: nil))
-        // A setup link whose server isn't a valid origin is refused, never
-        // read as an address (which would connect to the link's own host).
-        XCTAssertEqual(SetupInput.pasted("https://example.com/setup?server=ftp%3A%2F%2Fmedia.example.com"), .refusedLink)
-        XCTAssertEqual(SetupInput.pasted("https://example.com/setup?server=https%3A%2F%2Fmedia.example.com%2Fsilo"), .refusedLink)
-        XCTAssertEqual(SetupInput.pasted("https://example.com/setup?server=https%3A%2F%2Fmedia.example.com#code=short"), .refusedLink)
-        XCTAssertEqual(SetupInput.pasted("https://example.com/setup?server=https%3A%2F%2Fmedia.example.com&extra=1"), .refusedLink)
-        // No `server`: not a setup link, so an address with a path prefix, as before.
+        // Meant as a setup link but malformed: refused, never read as an
+        // address (which would connect to the link site itself).
+        XCTAssertEqual(SetupInput.pasted("https://connect.siloserver.org/setup#v1.\(media).short"), .refusedLink)
+        XCTAssertEqual(SetupInput.pasted("https://connect.siloserver.org/setup"), .refusedLink)
+        XCTAssertEqual(SetupInput.pasted("https://connect.siloserver.org/setup?server=https%3A%2F%2Fmedia.example.com#code=\(code)"),
+                       .refusedLink, "the old form is gone")
+        // Another page is still an address with a path prefix, as before.
         XCTAssertEqual(SetupInput.pasted("https://example.com/setup"),
                        .server(address: "https://example.com/setup", appCode: nil))
     }

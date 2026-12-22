@@ -4,6 +4,15 @@
 <dict>
 	<key>aps-environment</key>
 	<string>$(APS_ENVIRONMENT)</string>
+	<key>com.apple.developer.associated-appclip-app-identifiers</key>
+	<array>
+		<string>$(AppIdentifierPrefix)org.siloserver.silo.clip</string>
+	</array>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:connect.siloserver.org</string>
+		<string>appclips:connect.siloserver.org</string>
+	</array>
 	<key>com.apple.developer.carplay-audio</key>
 	<true/>
 	<key>com.apple.security.application-groups</key>

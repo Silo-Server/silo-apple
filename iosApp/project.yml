@@ -581,7 +581,7 @@ schemes:
       config: Debug
       environmentVariables:
         - variable: _XCAppClipURL
-          value: "https://example.com/setup?server=https%3A%2F%2Fyour-server#code=PASTE_CODE"
+          value: "https://connect.siloserver.org/setup#v1.PASTE_ADDRESS.PASTE_CODE"
           isEnabled: false
     archive:
       config: Release

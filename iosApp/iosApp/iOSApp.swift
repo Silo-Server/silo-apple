@@ -99,6 +99,11 @@ struct SiloApp: App {
         WindowGroup {
             rootContent
                 .onOpenURL { url in
+                    #if os(iOS)
+                    // A setup link (https://connect.siloserver.org/setup#v1.…)
+                    // opened in the app wins, as the App Clip's handoff does.
+                    IncomingLinks.shared.handle(url, via: .openURL)
+                    #else
                     // The browser sign-in's app redirect is never a deep
                     // link: it goes to the flow in progress, or nowhere.
                     if NativeSignIn.isCallback(url) {
@@ -107,13 +112,18 @@ struct SiloApp: App {
                         #endif
                         return
                     }
-                    #if os(iOS)
-                    // A setup link (https://…/setup?server=…#code=…) opened in
-                    // the app: it wins, as the App Clip's handoff does.
-                    if SetupLinkRouting.receive(url) { return }
-                    #endif
                     SiloDeepLinkCoordinator.shared.receive(url)
+                    #endif
                 }
+                #if os(iOS)
+                // A Universal Link can arrive as a browsing activity instead,
+                // in a running app especially. Both routes go the same way,
+                // and a link that comes through both is taken once.
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    guard let url = activity.webpageURL else { return }
+                    IncomingLinks.shared.handle(url, via: .userActivity)
+                }
+                #endif
                 #if os(iOS)
                 .modifier(DuoTentOrientationModifier())
                 #endif
