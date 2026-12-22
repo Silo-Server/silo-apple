@@ -21,6 +21,16 @@ extension View {
     }
 
     #if os(iOS)
+    /// Keeps `inset` free for the keyboard at the bottom, and never asks for
+    /// more height than there is. The keyboard can take more than half of it,
+    /// as on an iPad on its side or a half-open iPhone Duo. A page that grew
+    /// to fit would change both heights the keyboard is measured from, and so
+    /// the inset again, without end.
+    func marqueeKeyboardRoom(_ inset: CGFloat) -> some View {
+        padding(.bottom, inset)
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+    }
+
     /// Shifts a centered column inside the safe area back onto the physical
     /// display's horizontal center when an asymmetric vertical bar / status
     /// column inset (Open iPhone Duo landscape) would otherwise push it off to
@@ -256,6 +266,7 @@ struct MarqueeStage<TopBar: View, Content: View>: View {
                     keyboardChanged(roomSize: $0)
                 }
             column
+                .marqueeKeyboardRoom(keyboardInset)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: {
                     keyboardChanged(fullSize: $0)
                 }
@@ -338,9 +349,6 @@ struct MarqueeStage<TopBar: View, Content: View>: View {
                 .marqueeDisplayCentered(maxContentWidth: maxWidth, horizontalPadding: 24)
                 #endif
             }
-            #if os(iOS)
-            .padding(.bottom, keyboardInset)
-            #endif
         }
     }
 
