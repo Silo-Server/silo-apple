@@ -1409,6 +1409,7 @@ struct ContentView: View {
         guard SetupLinkRouting.opensServerSetup(hasFreshHandoff: fresh != nil,
                                                 authState: router.authState,
                                                 signInIsForLink: forLink) else { return }
+        SetupLinkRouting.shared.noteReopen()
         router.resetToServerSetup()
     }
     #endif

@@ -146,6 +146,18 @@ class ServerSetupViewModel {
         }
     }
 
+    /// After a connect got through, the screen keeps "Connecting…" while it
+    /// leaves. If it is shown again instead, that state is stale: clear it.
+    /// Returns whether it was.
+    @discardableResult
+    func settleAfterConnectLeft() -> Bool {
+        guard isLoading, connectTask == nil else { return false }
+        isLoading = false
+        submitted = nil
+        connectingServerID = nil
+        return true
+    }
+
     /// Starts `attempt` now, or, while another connect runs, stops that one
     /// and starts `attempt` as soon as it has. The newest asked for wins.
     func replaceConnect(_ attempt: @escaping @MainActor () async -> Void) {

@@ -120,6 +120,21 @@ final class ServerSetupRoutingTests: XCTestCase {
         XCTAssertNil(viewModel.link)
     }
 
+    /// A connect that got through keeps "Connecting…" while the screen
+    /// leaves. If the app comes straight back to the same screen for the
+    /// link, that state is cleared instead of hanging there.
+    func testASetupScreenShownAgainAfterItsConnectSettles() async {
+        let viewModel = linkModel({ _ in APIv2SetupStatus(needsSetup: false) }, hasSession: false,
+                                  finished: Finished())
+        viewModel.begin { await viewModel.connect(scanned: "https://silo.example.com", router: AppRouter()) }
+        for _ in 0..<200 where !viewModel.isLoading { await Task.yield() }
+        for _ in 0..<100 { await Task.yield() }
+        XCTAssertTrue(viewModel.isLoading, "still showing the connect that got through")
+        XCTAssertTrue(viewModel.settleAfterConnectLeft())
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertFalse(viewModel.settleAfterConnectLeft(), "nothing to settle")
+    }
+
     /// A second link while setup is still connecting to the first wins: the
     /// first connect stops and the newest starts as soon as it has.
     func testANewerLinkReplacesAConnectStillRunning() async {

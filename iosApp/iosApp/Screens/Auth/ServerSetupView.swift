@@ -55,6 +55,14 @@ struct ServerSetupView: View {
         #if os(iOS)
         // A setup link opened while this screen already shows.
         .onChange(of: SetupLinkRouting.shared.arrivals) { _, _ in takeAppClipHandoff(hasPrefill: false) }
+        // The app left setup and came straight back for the link, and this
+        // screen stayed on from before: it is still showing the connect that
+        // got through. It settles and takes the link again; a new screen
+        // takes it in onAppear.
+        .onChange(of: SetupLinkRouting.shared.reopens) { _, _ in
+            guard viewModel.settleAfterConnectLeft() else { return }
+            takeAppClipHandoff(hasPrefill: false)
+        }
         #endif
         .onDisappear {
             discovery.stop()

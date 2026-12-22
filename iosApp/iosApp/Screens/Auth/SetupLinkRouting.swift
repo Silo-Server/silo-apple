@@ -15,6 +15,13 @@ final class SetupLinkRouting {
     /// routes to setup and a setup screen already showing takes it.
     private(set) var arrivals = 0
 
+    /// Bumped each time the app goes back to setup for a waiting link. A
+    /// setup screen SwiftUI kept on through a quick leave-and-return (a
+    /// launch's late session check landing during the connect) hears it.
+    private(set) var reopens = 0
+
+    func noteReopen() { reopens += 1 }
+
     /// Keeps a setup link opened in the app. Returns false for any other URL.
     @discardableResult
     func receive(_ url: URL) -> Bool {
