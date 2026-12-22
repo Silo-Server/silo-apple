@@ -132,11 +132,19 @@ final class SetupCodeSignInModel {
     /// Picks up the attempt that leads to sign-in on `serverURL` before
     /// anything else on the screen loads, so the fields and browser sign-in
     /// wait for its code's check.
+    ///
+    /// A newer attempt for this server replaces the one the screen had:
+    /// SwiftUI can keep the same sign-in screen through setup's quick round
+    /// trip for a second link, and that screen must offer the newer code.
     func claim(serverURL: String) {
-        guard attemptID == nil, let current = attempts.forSignIn(server: serverURL) else { return }
+        guard let current = attempts.forSignIn(server: serverURL), current.id != attemptID else { return }
         attemptID = current.id
         claimedCode = current.code != nil
-        if claimedCode { state = .checking }
+        retryNeedsCapability = nil
+        serverExpiry = nil
+        notice = nil
+        showsOtherSignIn = false
+        state = claimedCode ? .checking : .none
     }
 
     /// On the sign-in screen for `serverURL`, whose verified identity is
