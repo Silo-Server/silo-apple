@@ -191,6 +191,18 @@ final class PlaybackReconnectTests: XCTestCase {
         XCTAssertEqual(cycle.finishHandoff(), 400)
     }
 
+    func testTheLastPlayOrPauseDecidesWhetherTheNewTransportPlays() {
+        var cycle = PlaybackReconnectCycle()
+        _ = cycle.begin(position: 100, resume: true, freshBudget: false, now: start)
+        cycle.updateResume(false)
+        XCTAssertEqual(cycle.beginHandoff(requestedPosition: 100, now: start), false)
+        cycle.updateResume(true)
+        XCTAssertTrue(cycle.resume, "that transport still loads")
+        _ = cycle.finishHandoff()
+        cycle.updateResume(false)
+        XCTAssertTrue(cycle.resume, "the transport takes its own commands")
+    }
+
     func testHandoffWithoutASeekNeedsNoSeek() {
         var cycle = PlaybackReconnectCycle()
         _ = cycle.begin(position: 100, resume: true, freshBudget: false, now: start)

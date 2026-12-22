@@ -1270,6 +1270,64 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    /// A reconnect takes a while. Whoever pauses or plays meanwhile means the
+    /// stream that comes out of it, and the others hear of it at once.
+    @MainActor func testACommandDuringAReconnectDecidesWhetherItPlaysOn() async throws {
+        typealias Press = (PlayerViewModel) throws -> Void
+        // Now Playing and the phone's Remote share these.
+        let pause: Press = { try $0.applySiloControlCommand(.init(name: .pause)) }
+        let play: Press = { try $0.applySiloControlCommand(.init(name: .play)) }
+        // The button on screen says Play until there is a new stream.
+        let button: Press = { $0.togglePlayPause() }
+        let cases: [(name: String, wasPlaying: Bool, group: String?, presses: [Press], plays: Bool)] = [
+            ("nothing", true, nil, [], true),
+            ("the group's Pause", true, "pause", [], false),
+            ("the group's Play", false, "play", [], true),
+            ("Pause", true, nil, [pause], false),
+            ("Play", false, nil, [play], true),
+            ("Pause, then Play", true, nil, [pause, play], true),
+            ("the button", false, nil, [button], true),
+            ("the button twice", true, nil, [button, button], true),
+            ("getting in step", false, nil, [{ $0.parkRemote(at: 1) }, { $0.startRemote(at: 1, in: 0.1) }], false),
+            // The others would go to where this screen stopped.
+            ("Play in a paused group", false, "", [play, button], false),
+        ]
+        for (name, wasPlaying, command, presses, plays) in cases {
+            let h = try await makeHarness(), model = PlayerViewModel()
+            addTeardownBlock { @MainActor in
+                model.cleanup()
+                ConnectionMonitor.shared.noteServerResponded()
+            }
+            try await loadPicture(in: model)
+            func roster(_ revision: Int, paused: Bool, commands: String = "") -> String {
+                command == nil ? groupRoster(revision, own: "", lead: "", paused: paused, position: "2.5")
+                    : groupRoster(revision, paused: paused, position: "2.5", commands: commands)
+            }
+            let devices = try await startRemote(h, roster(0, paused: !wasPlaying))
+            devices.attach(model, start: nil)
+            // The server does not answer while this looks.
+            model.replanWillAsk = { try await Task.sleep(for: .seconds(60)) }
+            if !wasPlaying { model.aetherPlaybackController.pause() }
+            model.duration = 1_000
+            ConnectionMonitor.shared.noteServerUnreachable()
+            model.handleEndOfFile()
+            XCTAssertTrue(model.isReconnecting, name)
+            XCTAssertEqual(model.reconnectCycle.resume, wasPlaying, name)
+            if let command, !command.isEmpty {
+                h.stub.reply(path: Self.remoteResponses, live(roster(2, paused: !plays)))
+                h.stub.reply(path: Self.remoteSync, live(roster(1, paused: !plays, commands: groupCommand(command, position: 2.5))))
+                try await waitUntil(name) { (try? self.remoteResults(h)) == ["applied"] }
+            }
+            for press in presses { try press(model) }
+            XCTAssertTrue(model.isReconnecting, name)
+            XCTAssertEqual(model.reconnectCycle.resume, plays, name)
+            XCTAssertFalse(h.stub.requests.contains { $0.path == Self.remoteOperations }, name)
+            // Getting in step hides its stops, so that one says it plays.
+            guard model.reconnectCycle.resume == plays, name != "getting in step" else { continue }
+            try await waitUntil("told about \(name)") { (try? self.pauseReports(h).last) == !plays }
+        }
+    }
+
     /// The timeline compares the count to see whether anyone pressed something.
     @MainActor func testGettingInStepIsNoCommand() async throws {
         let h = try await makeHarness(), model = PlayerViewModel()

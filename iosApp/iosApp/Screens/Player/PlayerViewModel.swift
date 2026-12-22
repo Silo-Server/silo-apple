@@ -1566,7 +1566,7 @@ class PlayerViewModel {
     /// The running mid-stream reconnect (§6.2), its pending attempt timer,
     /// and the start request a new session uses when the old one is gone.
     @ObservationIgnored
-    private var reconnectCycle = PlaybackReconnectCycle()
+    private(set) var reconnectCycle = PlaybackReconnectCycle()
     /// Set once the server said the session was ended for good, so progress,
     /// replan and reconnect do not each start their own exit.
     private var serverEndedSessionHandled = false
@@ -3975,7 +3975,7 @@ class PlayerViewModel {
                 // and the new transport plays only if the viewer was playing.
                 // Seeks keep landing on the reconnect until that transport
                 // is installed.
-                let reconnectResume = self.adoptPlanEndingReconnect(requestedPosition: position)
+                let endsReconnect = self.adoptPlanEndingReconnect(requestedPosition: position)
 
                 let previousSessionId = self.activePlaybackSessionId
                 self.activePlaybackSessionId = prepared.session.sessionId
@@ -4081,7 +4081,7 @@ class PlayerViewModel {
                 try self.requireCurrentStreamLoad(currentStreamLoadGeneration)
                 self.resolvedServerUrl = streamRequest.serverUrl
                 let shouldPlayWhenReady = !self.isWatchPartyPlayback
-                    && (reconnectResume ?? self.aetherPlaybackController.shouldPlayWhenReady)
+                    && (endsReconnect ? self.reconnectCycle.resume : self.aetherPlaybackController.shouldPlayWhenReady)
                 try await self.loadAether(
                     prepared: prepared,
                     streamRequest: streamRequest,
@@ -6787,7 +6787,13 @@ class PlayerViewModel {
     /// Play from the viewer: Now Playing, SiloControl, or the end of a scrub.
     private func handleNowPlayingPlay() {
         stillWatchingGuard.recordViewerAction()
-        guard !isReconnecting else { return }
+        guard !isReconnecting else {
+            // The new transport takes it. In a group only the group's own Play
+            // counts: one from here would take the others to where this screen
+            // stopped.
+            if !remoteGroupActive { noteViewerTransportCommand(play: true) }
+            return
+        }
         if watchPartyAdapter?.request(.play) == true { return }
         if sendGroupTransport?("play", nil) == true { return }
         noteViewerTransportCommand(play: true)
@@ -7454,7 +7460,7 @@ class PlayerViewModel {
                 }
                 // A reconnect's new session ends the reconnect; it plays only
                 // if the viewer was playing when the connection dropped.
-                let reconnectResume = self.adoptPlanEndingReconnect(
+                let endsReconnect = self.adoptPlanEndingReconnect(
                     requestedPosition: resumePositionOverride
                 )
                 if let preparedOfflineContext {
@@ -7532,7 +7538,8 @@ class PlayerViewModel {
 
                 // Read again after every wait: Pause may come at any time.
                 @MainActor func playsWhenReady() -> Bool {
-                    !self.isWatchPartyPlayback && (self.freshLoadPlayIntent ?? reconnectResume ?? true)
+                    !self.isWatchPartyPlayback
+                        && (endsReconnect ? self.reconnectCycle.resume : self.freshLoadPlayIntent ?? true)
                 }
                 // A Remote start whose Direct plan cannot be opened. As a
                 // failed load, it is replanned onto the regular path, and
@@ -8337,18 +8344,19 @@ class PlayerViewModel {
     /// Ends a running reconnect because the server handed back a plan for a
     /// request made at `requestedPosition`, and starts the handoff to the new
     /// transport: until the caller installs it (`finishHandoff`), a seek
-    /// still moves the reconnect's position. Returns the play intent the new
-    /// transport takes, or nil when no reconnect was running.
-    private func adoptPlanEndingReconnect(requestedPosition: Double?) -> Bool? {
+    /// still moves the reconnect's position, and a Play or Pause still decides
+    /// whether that transport plays. Returns false when no reconnect was
+    /// running.
+    private func adoptPlanEndingReconnect(requestedPosition: Double?) -> Bool {
         guard let resume = reconnectCycle.beginHandoff(
             requestedPosition: requestedPosition,
             now: Date()
-        ) else { return nil }
+        ) else { return false }
         reconnectTimerTask?.cancel()
         reconnectTimerTask = nil
         connectionState = .connected
         Self.logger.info("Playback reconnected resume=\(resume, privacy: .public)")
-        return resume
+        return true
     }
 
     /// Stops a running reconnect without a plan: the viewer left, other
@@ -8619,9 +8627,10 @@ class PlayerViewModel {
     }
 
     func togglePlayPause() {
+        // Nothing can play until the reconnect hands over a new transport. The
+        // button says Play until then, so a press never means Pause.
+        guard !isReconnecting else { return handleNowPlayingPlay() }
         stillWatchingGuard.recordViewerAction()
-        // Nothing can play until the reconnect hands over a new transport.
-        guard !isReconnecting else { return }
         if watchPartyAdapter?.request(isPlaying ? .pause : .play) == true { return }
         let playing = pendingGroupPlayIntent?() ?? playingForToggle
         if sendGroupTransport?(playing ? "pause" : "play", nil) == true { return }
@@ -8689,6 +8698,7 @@ class PlayerViewModel {
     /// The group's Play and Pause count as well. Getting in step does not.
     func noteViewerTransportCommand(play: Bool) {
         viewerTransportCommand = (viewerTransportCommand.count &+ 1, play)
+        reconnectCycle.updateResume(play)
         #if os(tvOS)
         if isAwaitingFirstFrame {
             TVFrameHitchMonitor.mark(play ? "startup play" : "startup pause")
