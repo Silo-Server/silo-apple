@@ -8,6 +8,8 @@ enum SiloControlHandoffError: LocalizedError, Equatable {
     case cancelled(String)
     case identityChanged
     case invalidResponse
+    /// The TV needs a sign-in, and the viewer never picked it.
+    case notPicked
     /// The connection the handoff ran on closed, or the client moved to
     /// another one.
     case connectionClosed
@@ -27,6 +29,8 @@ enum SiloControlHandoffError: LocalizedError, Equatable {
             return AppLanguage.string(.remoteErrorIdentityChanged)
         case .invalidResponse:
             return AppLanguage.string(.remoteErrorProfileUnverified)
+        case .notPicked:
+            return AppLanguage.string(.remoteErrorChooseTvFirst)
         case .connectionClosed:
             return AppLanguage.string(.castRemoteErrorLostTv)
         case .replaceConfirmationRequired(_, let message):

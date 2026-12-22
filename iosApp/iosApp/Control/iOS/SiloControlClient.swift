@@ -833,8 +833,7 @@ final class SiloControlClient {
             remember(ready)
             return ready
         case .challenge(let issued):
-            // It needs a sign-in, and the viewer has to pick it for that.
-            guard !isFollowed else { throw SiloControlHandoffError.invalidResponse }
+            guard !isFollowed else { throw SiloControlHandoffError.notPicked }
             challenge = issued
         }
         do {

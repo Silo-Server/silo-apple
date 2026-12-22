@@ -149,7 +149,7 @@ final class SiloControlFollowTests: XCTestCase {
             XCTAssertNil(offer.title, way)
             XCTAssertEqual(signIns, [], way)
             XCTAssertFalse(other.received.contains(where: \.isApprovalOrLaunch), way)
-            XCTAssertEqual(client.errorMessage, SiloControlHandoffError.invalidResponse.errorDescription, way)
+            XCTAssertEqual(client.errorMessage, SiloControlHandoffError.notPicked.errorDescription, way)
             XCTAssertTrue(client.isShowingRemoteControl, "with its way to choose a TV: \(way)")
             client.disconnect()
         }
