@@ -63,7 +63,9 @@ struct ClipSetupView: View {
         .onChange(of: model.phase) { _, phase in
             switch phase {
             case .ready, .pending: showsAppOffer = true
-            default: break
+            // Another link is being checked, or none works: the offer was for
+            // the last one, so it goes until this one is ready.
+            case .checking, .invalid, .opening, .waiting: showsAppOffer = false
             }
             // VoiceOver hears the check finish, and a slow one go on.
             if let announcement = phase.announcement {
