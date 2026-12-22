@@ -132,6 +132,57 @@ final class RequestPlanTests: XCTestCase {
         XCTAssertEqual(draft.settings?.intent?.offer, "new")
     }
 
+    func testANewerOfferKeepsOnlyChoicesItAllowsAndNeverWidensThem() throws {
+        func title(_ token: String, versions: [String] = ["standard", "uhd"]) throws -> RequestOffer {
+            let entries = versions.map {
+                #"{"version":"\#($0)","offer":"\#(token)","requires_approval":false,"options":[{"key":"\#(token)-q","label":"Quality","default":"a","choices":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}"#
+            }
+            return try offer(#"{"offer":"\#(token)","options":[],"versions":[\#(entries.joined(separator: ","))]}"#)
+        }
+        let first = try title("one")
+        var movie = RequestPlanDraft(title: first, isSeries: false)
+        movie.chooseVersion("uhd")
+        movie.pick("b", for: "one-q")
+
+        let same = movie.carried(onto: RequestPlanDraft(title: first, isSeries: false), requestable: [])
+        XCTAssertEqual(same.settings?.options, ["one-q": "b"])
+        XCTAssertFalse(same.choicesChanged)
+
+        let renewed = movie.carried(onto: RequestPlanDraft(title: try title("two"), isSeries: false), requestable: [])
+        XCTAssertEqual(renewed.settings?.intent, RequestIntent(selection: "uhd", offer: "two"))
+        XCTAssertEqual(renewed.settings?.options, ["two-q": "a"])
+        XCTAssertTrue(renewed.choicesChanged, "its settings belonged to the old offer")
+
+        var gone = movie.carried(onto: RequestPlanDraft(title: try title("three", versions: ["standard"]), isSeries: false), requestable: [])
+        XCTAssertNil(gone.settings, "a lost version must not become an automatic request")
+        XCTAssertTrue(gone.choicesChanged)
+        gone = gone.carried(onto: RequestPlanDraft(title: try title("four", versions: ["standard"]), isSeries: false), requestable: [])
+        XCTAssertNil(gone.settings, "nor after another refresh")
+        XCTAssertTrue(gone.choicesChanged)
+        gone.chooseVersion("standard")
+        XCTAssertNotNil(gone.settings)
+        XCTAssertFalse(gone.choicesChanged)
+
+        var series = RequestPlanDraft(title: first, isSeries: true)
+        series.selectSeasons([2, 3])
+        series.install(first, for: [2, 3])
+        series.chooseVersion("uhd")
+        series.pick("b", for: "one-q")
+        var kept = series.carried(onto: RequestPlanDraft(title: first, isSeries: true), requestable: [2, 3])
+        XCTAssertEqual(kept.seasons, [2, 3])
+        XCTAssertNil(kept.settings, "the seasons need their own new offer")
+        kept.install(first, for: [2, 3])
+        XCTAssertEqual(kept.settings?.options, ["one-q": "b"])
+        XCTAssertFalse(kept.choicesChanged)
+
+        let fewer = series.carried(onto: RequestPlanDraft(title: first, isSeries: true), requestable: [3])
+        XCTAssertEqual(fewer.seasons, [3])
+        XCTAssertTrue(fewer.choicesChanged)
+        let none = series.carried(onto: RequestPlanDraft(title: first, isSeries: true), requestable: [4])
+        XCTAssertNil(none.settings, "named seasons must not become every season")
+        XCTAssertTrue(none.choicesChanged)
+    }
+
     func testAdministrativeClosureStaysDistinctFromAnOwnersCancellation() throws {
         let data = Data(#"""
         {"id":"a","media_type":"movie","tmdb_id":1,"title":"Test","status":"queued","outcome":"cancelled",

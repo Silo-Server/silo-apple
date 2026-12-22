@@ -117,8 +117,43 @@ final class RequestOptionsSheetTests: XCTestCase {
 
         stub.release()
         await submit.value
-        let renewed = try await wait { choice("uhd") != nil && !isChosen("uhd") }
-        XCTAssertTrue(renewed, "the new offer needs a new choice")
+        for _ in 0..<100 where model.isSubmitting { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(isChosen("uhd"), "the new offer still allows the refused choice")
+    }
+
+    /// The title is read again while the person is still choosing.
+    func testANewOfferKeepsTheChoicesItStillAllows() async throws {
+        HostedAccessibility.setAccessibilityRuntimeEnabled?(true)
+        defer { HostedAccessibility.setAccessibilityRuntimeEnabled?(false) }
+        let model = try await loadedModel(offering: Self.versions)
+        let window = show(model)
+        func node(_ label: String) -> NSObject? {
+            window.layoutIfNeeded()
+            return HostedAccessibility.labelledNodes(window).first { $0.label == label }?.node
+        }
+        let uhd = RequestVersionLabel.text("uhd")
+        let changed = AppLanguage.string(.errorPreconditionFailed)
+        func isChosen() -> Bool { node(uhd)?.accessibilityTraits.contains(.selected) == true }
+        let shown = try await wait { node(uhd) != nil }
+        XCTAssertTrue(shown)
+        _ = node(uhd)?.accessibilityActivate()
+        let chosen = try await wait { isChosen() }
+        XCTAssertTrue(chosen)
+
+        stub.reply(path: "/api/v2/requests/options/movie/949", 200,
+                   Self.versions.replacingOccurrences(of: #""offer":"4k""#, with: #""offer":"4k-new""#))
+        await model.load()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(isChosen())
+        XCTAssertNil(node(changed))
+
+        stub.reply(path: "/api/v2/requests/options/movie/949", 200, #"""
+        {"offer":"","options":[],"versions":[{"version":"standard","offer":"hd","options":[],"requires_approval":false}]}
+        """#)
+        await model.load()
+        let dropped = try await wait { node(uhd) == nil && node(changed) != nil }
+        XCTAssertTrue(dropped, "the sheet says that a choice is gone")
     }
 
     func testBackFromAnEditThatIsStillLoadingReturnsToTheChoices() async throws {

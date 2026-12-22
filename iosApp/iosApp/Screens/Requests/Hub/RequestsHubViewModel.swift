@@ -76,28 +76,41 @@ final class RequestsHubViewModel {
         isLoading = carousels.isEmpty && myRequests.isEmpty
         error = nil
         defer { if generation == listGeneration { isLoading = false } }
-        async let discover = api.requestsDiscover()
-        let mineStartedAt = ContinuousClock.now
-        async let mine = api.myRequests()
-        var succeeded = false
-        do {
-            let (layout, answer) = try await (discover, mine)
-            guard generation == listGeneration else { return false }
-            // The cache too: a removed record must not seed its title's page.
-            let requests = answer.filter { !removedRequestIds.contains($0.id) }
-            carousels = RequestCarouselMerge.carousels(from: layout)
-            myRequests = MyRequestsBucket.bucket(requests).flatMap(\.requests)
-            RequestDetailCache.shared.storeOwnRecords(requests, startedAt: mineStartedAt)
-            RequestDetailCache.shared.prefetch(myRequests, api: api)
-            succeeded = true
-        } catch {
-            // Keep any prior content on a transient failure; only surface
-            // the error when there's nothing to show instead.
-            if generation == listGeneration, carousels.isEmpty, myRequests.isEmpty {
-                self.error = ErrorState(error)
-            }
+        // Each shows as soon as it arrives: a long list of requests must not
+        // delay discovery.
+        async let discover: Void = loadDiscover(generation: generation)
+        async let mine: Void = loadMyRequests(generation: generation)
+        var failure: Error?
+        do { try await discover } catch { failure = error }
+        do { try await mine } catch { failure = failure ?? error }
+        guard generation == listGeneration else { return false }
+        // Keep any prior content on a transient failure; only surface
+        // the error when there's nothing to show instead.
+        if let failure, carousels.isEmpty, myRequests.isEmpty { error = ErrorState(failure) }
+        return failure == nil
+    }
+
+    private func loadDiscover(generation: Int) async throws {
+        let startedAt = ContinuousClock.now
+        var rows = RequestCarouselMerge.carousels(from: try await api.requestsDiscover())
+        guard generation == listGeneration else { return }
+        for index in rows.indices {
+            RequestsEventBus.shared.reconcile(&rows[index].results, readStartedAt: startedAt)
         }
-        return succeeded
+        carousels = rows
+        if !rows.isEmpty { isLoading = false }
+    }
+
+    private func loadMyRequests(generation: Int) async throws {
+        let startedAt = ContinuousClock.now
+        let answer = try await api.myRequests()
+        guard generation == listGeneration else { return }
+        // The cache too: a removed record must not seed its title's page.
+        let requests = answer.filter { !removedRequestIds.contains($0.id) }
+        myRequests = MyRequestsBucket.bucket(requests).flatMap(\.requests)
+        if !myRequests.isEmpty { isLoading = false }
+        RequestDetailCache.shared.storeOwnRecords(requests, startedAt: startedAt)
+        RequestDetailCache.shared.prefetch(myRequests, api: api)
     }
 
     /// Debounced TMDB search, mirroring `SearchViewModel`'s 300ms feel.
@@ -123,10 +136,13 @@ final class RequestsHubViewModel {
         // Cancellation paths must still clear the spinner: a replacement
         // search re-raises `isSearching` after its own 300ms debounce, so a
         // cancelled task's `false` can never stomp a successor's `true`.
+        let startedAt = ContinuousClock.now
         do {
             let page = try await api.requestsSearch(query: trimmed)
             guard !Task.isCancelled else { return }
-            searchResults = page.results.filter { $0.mediaType != .unknown }
+            var cards = page.results.filter { $0.mediaType != .unknown }
+            RequestsEventBus.shared.reconcile(&cards, readStartedAt: startedAt)
+            searchResults = cards
             searchTotal = max(page.totalResults, searchResults.count)
             hasSearched = true
         } catch {

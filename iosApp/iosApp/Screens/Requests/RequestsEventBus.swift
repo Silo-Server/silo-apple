@@ -44,6 +44,14 @@ final class RequestsEventBus {
     /// Titles whose requests changed, until a read made after the change
     /// answers. A failed one withholds the state once.
     @ObservationIgnored private var unsettledTitles: [RequestDetailCache.Key: TitleChange] = [:]
+    /// What each title's cards were told last. A list whose read began before
+    /// `at` does not show it yet.
+    private struct CardChange {
+        let at: ContinuousClock.Instant
+        let apply: (inout [RequestMediaResult]) -> Void
+    }
+
+    @ObservationIgnored private var cardChanges: [RequestDetailCache.Key: [CardChange]] = [:]
     /// The most recent request the user removed. Kept apart from
     /// `lastUpdate`: the record no longer exists, so lists drop it.
     private(set) var lastRemoval: MediaRequest?
@@ -51,7 +59,12 @@ final class RequestsEventBus {
     /// Pass `coversTitle: false` when only one of a title's requests changed.
     func publish(_ request: MediaRequest, coversTitle: Bool = true) {
         RequestDetailCache.shared.storeOwnRecord(request, coversTitle: coversTitle)
-        lastUpdate = RequestRecordUpdate(record: request, coversTitle: coversTitle)
+        let update = RequestRecordUpdate(record: request, coversTitle: coversTitle)
+        if coversTitle {
+            cardChanges[.init(mediaType: request.mediaType, tmdbId: request.tmdbId)] =
+                [CardChange(at: .now) { $0.applyRequestUpdate(update) }]
+        }
+        lastUpdate = update
         recordChanges.send((request, false))
     }
 
@@ -108,13 +121,16 @@ final class RequestsEventBus {
                 mediaType: key.mediaType, tmdbId: key.tmdbId, request: request, startedAt: readStartedAt), fromRead: true)
         } else if !change.isWithheld {
             unsettledTitles[key]?.isWithheld = true
-            withholdTitleState(key, readStartedAt: readStartedAt)
+            withholdTitleState(key, changedAt: change.at, readStartedAt: readStartedAt)
         }
     }
 
     /// A failed read after a change leaves the title's state unknown. Lookups
     /// that started after it can still answer.
-    private func withholdTitleState(_ key: RequestDetailCache.Key, readStartedAt: ContinuousClock.Instant) {
+    private func withholdTitleState(
+        _ key: RequestDetailCache.Key, changedAt: ContinuousClock.Instant, readStartedAt: ContinuousClock.Instant
+    ) {
+        cardChanges[key] = [CardChange(at: changedAt) { $0.withholdTitleState(key) }]
         titleLookups = titleLookups.filter { $0.value != key || $0.key.startedAt > readStartedAt }
         // Observers that have not seen this state yet must not restore it.
         if let last = lastTitleState, last.mediaType == key.mediaType, last.tmdbId == key.tmdbId { lastTitleState = nil }
@@ -134,9 +150,23 @@ final class RequestsEventBus {
         if let change = unsettledTitles[key], update.startedAt >= change.at, update.request != nil, !update.followingOnly {
             unsettledTitles[key] = nil
         }
+        let change = CardChange(at: fromRead ? update.startedAt : update.receivedAt) { $0.applyTitleState(update) }
+        if update.request != nil, !update.followingOnly {
+            cardChanges[key] = [change]
+        } else {
+            cardChanges[key, default: []].append(change)
+        }
         RequestDetailCache.shared.applyTitleState(update)
         lastTitleState = update
         titleChanges.send(update)
+    }
+
+    /// Brings a list up to date with what its titles' cards were told after
+    /// its read began. Every list of cards passes here before it shows.
+    func reconcile(_ cards: inout [RequestMediaResult], readStartedAt: ContinuousClock.Instant) {
+        for key in Set(cards.map { RequestDetailCache.Key(mediaType: $0.mediaType, tmdbId: $0.tmdbId) }) {
+            for change in cardChanges[key] ?? [] where change.at > readStartedAt { change.apply(&cards) }
+        }
     }
 
     /// Reads a title's state after one of its requests changed and tells every
@@ -148,7 +178,7 @@ final class RequestsEventBus {
         let lookup = beginTitleLookup(key)
         defer { finishTitleLookup(lookup) }
         let fresh = try? await api.requestsDetail(mediaType: key.mediaType, tmdbId: key.tmdbId)
-        guard api.ownerSnapshot == owner, isTitleLookupCurrent(lookup) else { return }
+        guard !Task.isCancelled, api.ownerSnapshot == owner, isTitleLookupCurrent(lookup) else { return }
         settleTitle(key, with: fresh?.request, readStartedAt: lookup.startedAt)
     }
 
@@ -157,6 +187,7 @@ final class RequestsEventBus {
     func reset() {
         titleLookups.removeAll()
         unsettledTitles.removeAll()
+        cardChanges.removeAll()
         lastUpdate = nil
         lastTitleState = nil
         lastRemoval = nil

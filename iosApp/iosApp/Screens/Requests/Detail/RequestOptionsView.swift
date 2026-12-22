@@ -40,8 +40,13 @@ struct RequestOptionsView: View {
                         if let message = model.unconfirmedSubmissionMessage {
                             Text(message).foregroundStyle(.orange)
                         }
-                    } else if let message = model.actionErrorMessage {
-                        Text(message).foregroundStyle(.orange)
+                    } else {
+                        if draft?.choicesChanged == true {
+                            Text(.errorPreconditionFailed).foregroundStyle(.orange)
+                        }
+                        if let message = model.actionErrorMessage {
+                            Text(message).foregroundStyle(.orange)
+                        }
                     }
                     if editing == nil { existingRequests }
                     if let draft {
@@ -82,17 +87,20 @@ struct RequestOptionsView: View {
             // A new offer waits until the draft being sent has its answer.
             let source = RequestEditorKey.Source(revision: model.offerRevision, editing: editing)
             guard !model.isSubmitting, installed != source else { return }
+            let isRefresh = installed?.editing == editing && installed != nil
             if let editing {
-                installed = nil
-                draft = nil
+                if !isRefresh {
+                    installed = nil
+                    draft = nil
+                }
                 await load(scope: [], editing: editing)
                 if Task.isCancelled { return }
             } else {
-                reset()
+                reset(keeping: isRefresh ? draft : nil)
             }
             installed = source
         }
-        .task(id: draft?.seasons) {
+        .task(id: SeasonOfferKey(seasons: draft?.seasons, revision: installed?.revision)) {
             guard let scope = draft?.seasons, !scope.isEmpty else { return }
             await load(scope: scope, editing: nil)
         }
@@ -115,16 +123,28 @@ struct RequestOptionsView: View {
         let isSubmitting: Bool
     }
 
+    /// Named seasons need their own offer, again after the title's changed.
+    private struct SeasonOfferKey: Equatable {
+        let seasons: [Int]?
+        let revision: Int?
+    }
+
     /// tvOS keeps the controls enabled while a request is sent, so the draft
     /// itself refuses changes.
     private func edit(_ change: () -> Void) {
         if !model.isSubmitting { change() }
     }
 
-    private func reset() {
+    /// `previous` holds choices made against an offer this one replaces.
+    private func reset(keeping previous: RequestPlanDraft?) {
         failure = model.offerFailed ? AppLanguage.string(.requestsErrorNetwork) : nil
         loading = false
-        draft = model.initialDraft
+        draft = model.initialDraft.map { carrying(previous, onto: $0) }
+    }
+
+    private func carrying(_ previous: RequestPlanDraft?, onto new: RequestPlanDraft) -> RequestPlanDraft {
+        previous?.carried(
+            onto: new, requestable: Set((model.detail?.requestableSeasons ?? []).map(\.seasonNumber))) ?? new
     }
 
     private func load(scope: [Int], editing: String?) async {
@@ -135,12 +155,14 @@ struct RequestOptionsView: View {
             let source = model.usesOffers ? try await model.readOptions(seasons: scope, editing: editing) : .legacy
             try Task.checkCancellation()
             if editing != nil {
-                draft = RequestPlanDraft(title: source, isSeries: false)
+                draft = carrying(draft, onto: RequestPlanDraft(title: source, isSeries: false))
             } else {
                 draft?.install(source, for: scope)
             }
         } catch {
-            if !Task.isCancelled { failure = RequestErrorCopy.message(for: error) }
+            guard !Task.isCancelled else { return }
+            if editing != nil { draft = nil }
+            failure = RequestErrorCopy.message(for: error)
         }
     }
 
@@ -345,7 +367,7 @@ struct RequestOptionsView: View {
                 ForEach(field.choices, id: \.value) { item in
                     let title = localized(.init(field: field.label, value: item.label))
                     choice(title, selected: (draft?.picks[field.key] ?? field.default) == item.value) {
-                        draft?.picks[field.key] = item.value
+                        draft?.pick(item.value, for: field.key)
                     }
                 }
             }

@@ -255,6 +255,7 @@ final class RequestDetailCache {
             guard let detail = try? await api.requestsDetail(mediaType: key.mediaType, tmdbId: key.tmdbId),
                   !Task.isCancelled, session == generation, bus.isTitleLookupCurrent(lookup) else { continue }
             store(detail)
+            bus.settleTitle(key, with: detail.request, readStartedAt: lookup.startedAt)
             Self.warmArtwork([(detail.backdropPath, .backdrop)])
         }
         // `clear()` already dropped a cancelled task; a new one may run.

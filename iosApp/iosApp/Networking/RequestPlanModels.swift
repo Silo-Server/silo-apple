@@ -111,6 +111,9 @@ struct UnconfirmedSubmission: Identifiable {
     let version: String?
     /// Empty when the server picks the seasons.
     let seasons: Set<Int>
+    /// What the server would pick, nil when that is unknown. No record can
+    /// then be told to be the new one.
+    let automaticSeasons: Set<Int>?
     let choices: Set<SavedRequestOption>
     let profileId: String?
     /// The user's requests before this was sent; nil when no complete read
@@ -133,12 +136,12 @@ struct UnconfirmedSubmission: Identifiable {
                   record.status == .pending, record.outcome == .active else { return true }
             return choices.isSubset(of: record.options ?? [])
         }
-        guard let knownIds else { return false }
+        guard let knownIds, let expected = seasons.isEmpty ? automaticSeasons : seasons else { return false }
         return records.contains { record in
             !knownIds.contains(record.id)
                 && (record.requestedByProfileId == profileId || (!requiresProfile && !record.hasRequestingProfile))
                 && record.requestedVersion == version
-                && (seasons.isEmpty || Set(record.seasons ?? []) == seasons)
+                && Set(record.seasons ?? []) == expected
                 && choices.isSubset(of: record.options ?? [])
         }
     }
@@ -149,6 +152,9 @@ struct RequestSeason: Codable, Identifiable {
     let name: String?
     let availability: String
     let requested: Bool
+    var episodeCount: Int? = nil
+    /// `YYYY-MM-DD`; absent when no date is known.
+    var airDate: String? = nil
     var id: Int { seasonNumber }
 }
 
@@ -212,12 +218,18 @@ struct RequestOffer: Decodable {
 struct RequestPlanDraft {
     let title: RequestOffer
     let isSeries: Bool
-    let requireVersion: Bool
-    let requireSeason: Bool
+    private(set) var requireVersion: Bool
+    private(set) var requireSeason: Bool
     private(set) var version: String?
     private(set) var seasons: [Int] = []
     private var scoped: RequestOffer?
-    var picks: [String: String] = [:]
+    private(set) var picks: [String: String] = [:]
+    /// A newer offer no longer allows something that was chosen here.
+    private(set) var choicesChanged = false
+    private var isCarried = false
+    /// The choice went with an older offer and nothing replaced it yet.
+    private var lostVersion = false
+    private var lostSeasons = false
 
     init(title: RequestOffer, isSeries: Bool, requireVersion: Bool = false, requireSeason: Bool = false) {
         self.requireSeason = requireSeason
@@ -242,13 +254,66 @@ struct RequestPlanDraft {
         return current?.settings(version: version, picks: picks)
     }
 
+    /// The same choices against a newer offer. Only what it no longer allows
+    /// goes, and that needs a new choice instead of widening the request.
+    func carried(onto new: Self, requestable: Set<Int>) -> Self {
+        var next = new
+        next.isCarried = true
+        next.choicesChanged = choicesChanged
+        next.lostVersion = lostVersion
+        next.lostSeasons = lostSeasons
+        let offered = new.title.availableVersions.first { $0.version == version }
+        let allowed = new.title.upgrade == true ? Set(offered?.availableSeasons ?? []) : requestable
+        next.seasons = seasons.filter(allowed.contains)
+        if next.seasons != seasons {
+            next.choicesChanged = true
+            if next.seasons.isEmpty { next.lostSeasons = true }
+        }
+        // Outside an upgrade, the named seasons' own offer lists the versions.
+        if version == nil || offered != nil || (new.title.upgrade != true && !next.seasons.isEmpty) {
+            next.version = version
+        } else {
+            next.lostVersion = true
+            next.choicesChanged = true
+        }
+        if next.lostVersion { next.requireVersion = true }
+        if next.lostSeasons { next.requireSeason = true }
+        next.picks = picks
+        next.dropInvalidPicks()
+        return next
+    }
+
+    /// Keys and values belong to one offer's token, so a pick is valid only
+    /// while that offer stands. Without a current offer they wait for it.
+    private mutating func dropInvalidPicks() {
+        guard let current else { return }
+        let options = version == nil ? current.options
+            : current.availableVersions.first { $0.version == version }?.options ?? []
+        let valid = picks.filter { pick in
+            options.contains { $0.key == pick.key && $0.choices.contains { $0.value == pick.value } }
+        }
+        if valid.count < picks.count { choicesChanged = true }
+        picks = valid
+    }
+
+    mutating func pick(_ value: String, for key: String) {
+        picks[key] = value
+        choicesChanged = false
+    }
+
     mutating func chooseVersion(_ choice: String?) {
+        choicesChanged = false
+        isCarried = false
+        lostVersion = false
         version = choice
         picks = [:]
         if title.upgrade == true { selectSeasons([]) }
     }
 
     mutating func selectSeasons(_ selection: [Int]) {
+        choicesChanged = false
+        isCarried = false
+        lostSeasons = false
         seasons = selection.sorted()
         scoped = nil
         picks = [:]
@@ -257,6 +322,7 @@ struct RequestPlanDraft {
     mutating func install(_ offer: RequestOffer, for scope: [Int]) {
         guard scope == seasons else { return }
         scoped = offer
-        picks = [:]
+        if isCarried, let version, !offer.availableVersions.contains(where: { $0.version == version }) { choicesChanged = true }
+        dropInvalidPicks()
     }
 }

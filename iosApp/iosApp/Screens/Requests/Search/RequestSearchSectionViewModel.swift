@@ -67,6 +67,7 @@ final class RequestSearchSectionViewModel {
     }
 
     private func performSearch(_ input: RequestSearchInput) async {
+        let startedAt = ContinuousClock.now
         do {
             let page = try await api.requestsSearch(query: input.query)
             guard !Task.isCancelled, RequestsFeatureStore.shared.generation == input.generation,
@@ -74,9 +75,11 @@ final class RequestSearchSectionViewModel {
             settled = input
             // Only titles the library can't already answer — in-library
             // matches are what the catalog grid above is for.
-            results = Array(page.results.lazy
+            var cards = Array(page.results.lazy
                 .filter { $0.availability != .available && $0.mediaType != .unknown }
                 .prefix(maxResults))
+            RequestsEventBus.shared.reconcile(&cards, readStartedAt: startedAt)
+            results = cards
         } catch {
             guard !Task.isCancelled else { return }
             // A refusal triggers a status recheck. Replaying this same

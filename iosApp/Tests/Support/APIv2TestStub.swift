@@ -108,13 +108,17 @@ final class APIv2TestStub: @unchecked Sendable {
     }
 
     /// Parks the next request (to `path`, when given) until `release()`.
-    /// Other requests are answered normally.
-    func hold(path: String? = nil) {
+    /// Other requests are answered normally. The gate returned releases this
+    /// one alone, for a test that parks another before it.
+    @discardableResult
+    func hold(path: String? = nil) -> StubURLProtocol.Gate {
         lock.withLock {
             holdNext = true
             holdPath = path
             heldArrived = false
-            gate = StubURLProtocol.Gate()
+            let gate = StubURLProtocol.Gate()
+            self.gate = gate
+            return gate
         }
     }
 

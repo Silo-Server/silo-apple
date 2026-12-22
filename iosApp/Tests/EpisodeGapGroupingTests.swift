@@ -1303,6 +1303,37 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
+    /// The reply is lost and the title is read before the create lands: the
+    /// season shows it first, so the cards need one more title read.
+    func testALostSeasonRequestOnlyTheSeasonConfirmsReadsTheTitleOnceMore() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        addTeardownBlock { @MainActor in bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.create = { _ in
+            server.answers["season-1"] = Self.requested(1)
+            throw URLError(.networkConnectionLost)
+        }
+        var titleReads = 0
+        server.readTitle = {
+            titleReads += 1
+            guard titleReads > 1 else {
+                return RequestState(status: nil, state: nil, requestable: true, reason: nil, requestId: nil)
+            }
+            return server.followAnswer
+        }
+        let features = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true,
+                                  requestSelectionsSupported: true, missingSeasonsRequestable: true)
+        })
+        let store = requestsStore(server, features: features)
+        await load(store, "season-1")
+        await store.request(try gap("s1e2", in: store))
+        XCTAssertEqual(titleReads, 2)
+        XCTAssertEqual(bus.lastTitleState?.request?.requestId, "request-1")
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .requested)
+    }
+
     /// A Series page opened from a library reads the season's gaps and
     /// request state in that library, like its episodes.
     func testTheSeasonIsReadInThePagesLibrary() async {

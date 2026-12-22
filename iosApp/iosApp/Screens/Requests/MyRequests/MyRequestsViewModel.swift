@@ -28,6 +28,9 @@ final class MyRequestsViewModel {
     /// Bumped by every list read and by a removal, so only the newest read
     /// installs its answer: an older one could bring back a removed row.
     private var listGeneration = 0
+    /// The answer to this model's own last cancel: its echo on the bus is no
+    /// reason to read the list again.
+    private var ownAnswer: MediaRequest?
 
     private var hasLoaded = false
     /// In-flight bus-triggered reload; cancelled and replaced on the next
@@ -120,9 +123,12 @@ final class MyRequestsViewModel {
             let selection = request.hasRequestingProfile && features.selectionsSupported
             let updated = try await api.cancelRequest(id: request.id, selection: selection)
             guard api.ownerSnapshot == owner else { return }
+            ownAnswer = updated
+            buckets = MyRequestsBucket.bucket(buckets.flatMap(\.requests).map { $0.id == updated.id ? updated : $0 })
             RequestsEventBus.shared.publish(updated, coversTitle: false)
-            if refresh == nil { await load() }
+            // The other rows need not wait for the whole list.
             release(token)
+            if refresh == nil { await load() }
         } catch where RequestMutationFailure.isUncertain(error) {
             await hold(request, token: token, after: error, refresh: refresh, message: RequestErrorCopy.unconfirmedCancelMessage)
             if RequestMutationFailure.isOwnerChanged(error) { return }
@@ -240,7 +246,7 @@ final class MyRequestsViewModel {
     /// is mounted — the list is short, so a full refetch is the simplest
     /// correct response.
     func applyRequestUpdate(_ record: MediaRequest) {
-        guard actingId == nil else { return }
+        guard actingId == nil, record != ownAnswer else { return }
         reloadTask?.cancel()
         reloadTask = Task { await load() }
     }

@@ -251,6 +251,21 @@ struct RequestMediaDetail: Codable {
         guard mediaType == .series, request.requestable else { return [] }
         return (seasons ?? []).filter { !$0.requested && $0.availability != "available" }
     }
+
+    /// The seasons the server asks for when a create names none: every aired
+    /// one the library is missing part of. Empty means the whole title, nil
+    /// that this answer cannot tell.
+    var automaticSeasons: Set<Int>? {
+        guard mediaType == .series, let seasons else { return [] }
+        let today = Date.now.formatted(.iso8601.year().month().day())
+        var aired: [RequestSeason] = []
+        for season in seasons where season.seasonNumber > 0 {
+            guard let episodes = season.episodeCount else { return nil }
+            if episodes > 0, let date = season.airDate, !date.isEmpty, date <= today { aired.append(season) }
+        }
+        let wanted = aired.filter { $0.availability != "available" }
+        return wanted.isEmpty && !aired.isEmpty ? nil : Set(wanted.map(\.seasonNumber))
+    }
 }
 
 // MARK: - Request records

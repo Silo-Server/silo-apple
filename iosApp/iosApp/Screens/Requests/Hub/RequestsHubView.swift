@@ -97,11 +97,7 @@ private struct PhoneRequestsHubView: View {
                 viewModel.applyRequestUpdate(update)
             }
         }
-        .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
-            if let update {
-                viewModel.applyTitleState(update)
-            }
-        }
+        .onReceive(RequestsEventBus.shared.titleChanges) { viewModel.applyTitleState($0) }
         .onReceive(RequestsEventBus.shared.titleStateWithheld) { viewModel.withholdTitleState($0) }
         .onChange(of: RequestsEventBus.shared.lastRemoval) { _, removed in
             guard let removed else { return }

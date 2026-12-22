@@ -1217,6 +1217,12 @@ final class EpisodeGapsStore {
             await readRequestStates(first: gap.seasonId)
             isRefreshingAfterCreate = false
             await titleRead?.value
+            // Only the season showed that the create landed, and the title
+            // may have been read before it did.
+            if created == nil, titleRead != nil, !staleSeasons.contains(gap.seasonId),
+               seasonRequests[gap.seasonId]?.answer.state == .requested {
+                await refreshCards(forTitle: body.tmdbId, owner: offer.owner).value
+            }
         }
     }
 

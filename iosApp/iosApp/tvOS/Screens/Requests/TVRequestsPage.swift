@@ -73,10 +73,9 @@ struct TVRequestsPage: View {
         .onReceive(RequestsEventBus.shared.titleStateWithheld) { key in
             if mode == .hub { hub.withholdTitleState(key) }
         }
-        .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
+        .onReceive(RequestsEventBus.shared.titleChanges) { update in
             // Only discover cards carry a title's follow state.
-            guard let update, mode == .hub else { return }
-            hub.applyTitleState(update)
+            if mode == .hub { hub.applyTitleState(update) }
         }
         .overlay(alignment: .bottomLeading) {
             if let message = mine.actionErrorMessage ?? mine.notice {
