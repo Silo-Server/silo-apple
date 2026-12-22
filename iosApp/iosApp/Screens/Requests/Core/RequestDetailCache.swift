@@ -42,7 +42,7 @@ final class RequestDetailCache {
     // A deleted failure may share its title with a different, live request.
     private var removedAt: [String: ContinuousClock.Instant] = [:]
     private var latestMineStartedAt: ContinuousClock.Instant?
-    private static let unknownRequest = RequestState(
+    static let unknownRequest = RequestState(
         status: nil, state: nil, requestable: false, reason: nil, requestId: nil
     )
     /// Titles waiting to be warmed, shared by every list that asked.

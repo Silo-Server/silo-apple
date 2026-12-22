@@ -150,6 +150,11 @@ final class RequestsHubViewModel {
         updateCards { $0.applyTitleState(update) }
     }
 
+    /// Bus consumer: no read could show what the title's requests became.
+    func withholdTitleState(_ key: RequestDetailCache.Key) {
+        updateCards { $0.withholdTitleState(key) }
+    }
+
     /// Bus consumer: the user removed one of their requests. A read already
     /// running still lists it, so the row stays out of every answer.
     func applyRemoval(_ record: MediaRequest) {

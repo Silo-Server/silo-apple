@@ -73,4 +73,8 @@ final class RequestDiscoverRowViewModel {
     func applyTitleState(_ update: RequestTitleStateUpdate) {
         results.applyTitleState(update)
     }
+
+    func withholdTitleState(_ key: RequestDetailCache.Key) {
+        results.withholdTitleState(key)
+    }
 }

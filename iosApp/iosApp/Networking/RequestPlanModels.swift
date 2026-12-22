@@ -98,6 +98,50 @@ struct RequestSelection: Decodable, Identifiable {
     let requestedByViewer: Bool
     let following: Bool
     let canCancel: Bool
+    /// The provider results this selection requires, when it has any.
+    var resultLabels: [String]? = nil
+}
+
+/// A create or settings save sent without a usable answer.
+struct UnconfirmedSubmission: Identifiable {
+    let id = UUID()
+    /// The request whose settings were saved; nil for a create.
+    let editing: String?
+    /// Nil for the automatic plan.
+    let version: String?
+    /// Empty when the server picks the seasons.
+    let seasons: Set<Int>
+    let choices: Set<SavedRequestOption>
+    let profileId: String?
+    /// The user's requests before this was sent; nil when no complete read
+    /// showed them, in which case no record can be told to be the new one.
+    let knownIds: Set<String>?
+    /// Sending the same selection again is refused while this is set.
+    var isHeld = true
+
+    func coversSameSelection(as other: Self) -> Bool {
+        if editing != nil || other.editing != nil { return editing == other.editing }
+        return version == other.version
+            && (seasons.isEmpty || other.seasons.isEmpty || !seasons.isDisjoint(with: other.seasons))
+    }
+
+    /// Whether the title's records in a complete read of the user's requests
+    /// show how this ended.
+    func isSettled(by records: [MediaRequest], requiresProfile: Bool) -> Bool {
+        if let editing {
+            guard let record = records.first(where: { $0.id == editing }),
+                  record.status == .pending, record.outcome == .active else { return true }
+            return choices.isSubset(of: record.options ?? [])
+        }
+        guard let knownIds else { return false }
+        return records.contains { record in
+            !knownIds.contains(record.id)
+                && (record.requestedByProfileId == profileId || (!requiresProfile && !record.hasRequestingProfile))
+                && record.requestedVersion == version
+                && (seasons.isEmpty || Set(record.seasons ?? []) == seasons)
+                && choices.isSubset(of: record.options ?? [])
+        }
+    }
 }
 
 struct RequestSeason: Codable, Identifiable {
@@ -126,6 +170,8 @@ struct RequestOffer: Decodable {
 
     let offer: String
     let options: [RequestOption]
+    /// The provider results a saved request asked for.
+    var resultLabels: [String]? = nil
 
     static let legacy = RequestOffer(selections: nil, upgrade: nil, automaticUnavailable: nil, versions: nil,
         profiles: nil, requestedVersion: nil, includedVersions: nil, offer: "", options: [])

@@ -24,6 +24,9 @@ final class RequestsEventBus {
     /// A season confirmed a toggle without identifying its request. Deliver
     /// each refresh to mounted pages without coalescing different titles.
     let titleRefresh = PassthroughSubject<RequestDetailCache.Key, Never>()
+    /// One of a title's requests changed and no read could show the result.
+    /// Mounted cards drop the state they show.
+    let titleStateWithheld = PassthroughSubject<RequestDetailCache.Key, Never>()
     struct TitleLookup: Hashable {
         private let id = UUID()
         let isMutation: Bool
@@ -82,16 +85,32 @@ final class RequestsEventBus {
         titleRefresh.send(key)
     }
 
-    func publishTitleState(_ update: RequestTitleStateUpdate) {
+    /// A failed read after a change leaves the title's state unknown. Lookups
+    /// that started after it can still answer.
+    func withholdTitleState(_ key: RequestDetailCache.Key, readStartedAt: ContinuousClock.Instant) {
+        titleLookups = titleLookups.filter { $0.value != key || $0.key.startedAt > readStartedAt }
+        // Observers that have not seen this state yet must not restore it.
+        if let last = lastTitleState, last.mediaType == key.mediaType, last.tmdbId == key.tmdbId { lastTitleState = nil }
+        RequestDetailCache.shared.invalidateRequestState(key)
+        titleStateWithheld.send(key)
+        titleRefresh.send(key)
+    }
+
+    /// `fromRead` marks the answer of a detail read, which says nothing about
+    /// lookups that started after it. A write's receipt supersedes them all.
+    func publishTitleState(_ update: RequestTitleStateUpdate, fromRead: Bool = false) {
         let key = RequestDetailCache.Key(mediaType: update.mediaType, tmdbId: update.tmdbId)
-        titleLookups = titleLookups.filter { $0.value != key || (update.followingOnly && $0.key.isMutation) }
+        titleLookups = titleLookups.filter {
+            $0.value != key || (update.followingOnly && $0.key.isMutation)
+                || (fromRead && $0.key.startedAt > update.startedAt)
+        }
         RequestDetailCache.shared.applyTitleState(update)
         lastTitleState = update
         titleChanges.send(update)
     }
 
     /// Reads a title's state after one of its requests changed and tells every
-    /// card. A failed read leaves the state unknown. Nothing is sent or
+    /// card. A failed read withholds the state. Nothing is sent or
     /// published once another owner acts.
     func refreshTitleState(_ key: RequestDetailCache.Key, api: SiloAPI, owner: CredentialOwnerSnapshot) async {
         guard api.ownerSnapshot == owner else { return }
@@ -100,11 +119,11 @@ final class RequestsEventBus {
         let fresh = try? await api.requestsDetail(mediaType: key.mediaType, tmdbId: key.tmdbId)
         guard api.ownerSnapshot == owner, isTitleLookupCurrent(lookup) else { return }
         guard let fresh else {
-            requestTitleRefresh(key)
+            withholdTitleState(key, readStartedAt: lookup.startedAt)
             return
         }
         publishTitleState(RequestTitleStateUpdate(
-            mediaType: key.mediaType, tmdbId: key.tmdbId, request: fresh.request, startedAt: lookup.startedAt))
+            mediaType: key.mediaType, tmdbId: key.tmdbId, request: fresh.request, startedAt: lookup.startedAt), fromRead: true)
     }
 
     /// Sign-out / profile switch: don't leak one account's last mutation

@@ -28,13 +28,16 @@ struct RequestOptionsView: View {
             HStack {
                 Text(model.detail?.title ?? "").font(.title2.bold()).lineLimit(2)
                 Spacer()
-                Button(.commonDone) { dismiss() }
-                    .disabled(model.isSubmitting)
+                Button(.commonDone) { if !model.isSubmitting { dismiss() } }
+                    .modifier(SubmissionLock(isSubmitting: model.isSubmitting))
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: formSpacing) {
                     if model.staleOptions {
                         Text(.errorPreconditionFailed).foregroundStyle(.orange)
+                        if let message = model.unconfirmedSubmissionMessage {
+                            Text(message).foregroundStyle(.orange)
+                        }
                     } else if let message = model.actionErrorMessage {
                         Text(message).foregroundStyle(.orange)
                     }
@@ -51,10 +54,14 @@ struct RequestOptionsView: View {
                         Text(failure).foregroundStyle(.secondary)
                         Button(.commonRetry) { Task { await model.load() } }
                     }
+                    // Outside the editor, so a failed read still has a way back.
+                    if editing != nil {
+                        Button(.commonBack) { editing = nil }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
-                .disabled(model.isSubmitting)
+                .modifier(SubmissionLock(isSubmitting: model.isSubmitting))
             }
         }
         .padding()
@@ -120,7 +127,10 @@ struct RequestOptionsView: View {
             ForEach(model.offer?.selections ?? []) { selection in
                 VStack(alignment: .leading, spacing: 10) {
                     let display = RequestDisplayState(state: nil, status: selection.status, outcome: .active)
-                    Text(versionLabel(selection.version) + " · " + display.label).font(.headline)
+                    let version = RequestVersionLabel.text(selection.version, results: selection.resultLabels)
+                    let copy = [version, RequestSeasonSummary.text(for: selection.seasons, locale: locale)]
+                        .compactMap { $0 }.joined(separator: " · ")
+                    Text(version + " · " + display.label).font(.headline)
                     seasonSummary(selection.seasons)
                     if let own = model.titleRecords.first(where: { $0.id == selection.id }) {
                         recordDetails(own)
@@ -130,11 +140,13 @@ struct RequestOptionsView: View {
                             Button(.requestsActionCancel, role: .destructive) {
                                 Task { await model.changeSelection(selection) }
                             }
+                            .accessibilityLabel(AppLanguage.string(.requestsActionCancel) + " · " + copy)
                         }
                     } else {
-                        Button(selection.following ? .requestsActionStopNotify : .requestsActionNotify) {
-                            Task { await model.changeSelection(selection) }
-                        }
+                        let action: LocalizedStringResource =
+                            selection.following ? .requestsActionStopNotify : .requestsActionNotify
+                        Button(action) { Task { await model.changeSelection(selection) } }
+                            .accessibilityLabel(AppLanguage.string(action) + " · " + copy)
                     }
                 }
                 Divider()
@@ -143,7 +155,7 @@ struct RequestOptionsView: View {
         ForEach(model.titleRecords) { record in
             if !hasSelection(record) && (model.canEdit(record) || record.options?.isEmpty == false || record.targets?.isEmpty == false) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(versionLabel(record.requestedVersion, includes: record.includedVersions)
+                    Text(RequestVersionLabel.text(record.requestedVersion, includes: record.includedVersions, results: record.resultLabels)
                         + " · " + RequestProgress(record: record).shortLabel).font(.headline)
                     seasonSummary(record.seasons)
                     recordDetails(record)
@@ -160,7 +172,7 @@ struct RequestOptionsView: View {
     private func optionHeading(version: String?, destination: String?, field: String) -> String {
         RequestOption.heading(
             version: version,
-            displayVersion: version.map { versionLabel($0) },
+            displayVersion: version.map { RequestVersionLabel.text($0) },
             destination: destination.map { localized(.init(destination: $0)) },
             label: localized(.init(field: field))
         )
@@ -184,7 +196,7 @@ struct RequestOptionsView: View {
             Text(heading + " · " + localized(.init(field: field.label, value: field.valueLabel)))
         }
         ForEach(Array((record.targets ?? []).enumerated()), id: \.offset) { _, target in
-            Text(target.summary)
+            Text(target.summary(results: record.resultLabels))
         }
         if let reason = record.outcomeReason { Text(reason) }
         if model.canEdit(record) {
@@ -192,6 +204,7 @@ struct RequestOptionsView: View {
                 draft = nil
                 editing = record.id
             }
+            .accessibilityLabel(RequestRowCopy.action(.requestsPlanSettings, on: record))
         }
     }
 
@@ -203,7 +216,7 @@ struct RequestOptionsView: View {
 
     @ViewBuilder private func editor(_ plan: RequestPlanDraft) -> some View {
         if editing != nil {
-            Text(versionLabel(plan.title.requestedVersion, includes: plan.title.includedVersions)).font(.headline)
+            Text(RequestVersionLabel.text(plan.title.requestedVersion, includes: plan.title.includedVersions, results: plan.title.resultLabels)).font(.headline)
         } else {
             versionChoices(plan)
             if plan.isSeries { seasonChoices(plan) }
@@ -242,11 +255,9 @@ struct RequestOptionsView: View {
                 #else
                 .buttonStyle(.borderedProminent)
                 #endif
-                .disabled(loading || plan.settings == nil || model.isSubmissionUnconfirmed)
+                .disabled(loading || plan.settings == nil
+                    || model.isHeld(settings: plan.settings, seasons: plan.seasons, editing: editing))
             }
-        }
-        if editing != nil {
-            Button(.commonBack) { editing = nil }
         }
     }
 
@@ -255,10 +266,10 @@ struct RequestOptionsView: View {
         if let source, !source.availableVersions.isEmpty {
             Text(.detailVersion).font(.headline)
             if !source.requiresVersion && !plan.requireVersion {
-                choice(versionLabel(nil), selected: plan.version == nil) { draft?.chooseVersion(nil) }
+                choice(RequestVersionLabel.text(nil), selected: plan.version == nil) { draft?.chooseVersion(nil) }
             }
             ForEach(source.availableVersions, id: \.version) { entry in
-                choice(versionLabel(entry.version, includes: entry.includes), selected: plan.version == entry.version) {
+                choice(RequestVersionLabel.text(entry.version, includes: entry.includes), selected: plan.version == entry.version) {
                     if plan.title.upgrade == true {
                         loading = false
                         failure = nil
@@ -298,7 +309,7 @@ struct RequestOptionsView: View {
 
     @ViewBuilder private func fields(_ options: [RequestOption], profiles: [RequestCopyProfile]?) -> some View {
         ForEach((profiles ?? []).filter { !$0.editable }, id: \.version) { profile in
-            Label(versionLabel(profile.version) + " · " + (profile.label ?? AppLanguage.string(.requestsPlanDefaultProfile)),
+            Label(RequestVersionLabel.text(profile.version) + " · " + (profile.label ?? AppLanguage.string(.requestsPlanDefaultProfile)),
                   systemImage: "lock.fill")
         }
         ForEach(options) { field in
@@ -330,15 +341,19 @@ struct RequestOptionsView: View {
         #endif
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
+}
 
-    private func versionLabel(_ version: String?, includes: [String]? = nil) -> String {
-        let label: String
-        switch version {
-        case "standard": label = AppLanguage.string(.requestsPlanStandard)
-        case "uhd": label = AppLanguage.string(.requestsPlanUhd)
-        case "both": label = AppLanguage.string(.requestsPlanBoth)
-        default: label = AppLanguage.string(.requestsPlanAutomatic)
-        }
-        return ([label] + (includes ?? []).map { versionLabel($0) }).joined(separator: " + ")
+/// Blocks the sheet while a submission runs. On tvOS disabled controls leave
+/// the focus graph and nothing would hold focus, so they only dim there and
+/// the model ignores presses.
+private struct SubmissionLock: ViewModifier {
+    let isSubmitting: Bool
+
+    func body(content: Content) -> some View {
+        #if os(tvOS)
+        content.opacity(isSubmitting ? 0.5 : 1)
+        #else
+        content.disabled(isSubmitting)
+        #endif
     }
 }

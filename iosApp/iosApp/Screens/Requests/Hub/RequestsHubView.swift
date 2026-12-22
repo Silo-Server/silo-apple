@@ -102,6 +102,7 @@ private struct PhoneRequestsHubView: View {
                 viewModel.applyTitleState(update)
             }
         }
+        .onReceive(RequestsEventBus.shared.titleStateWithheld) { viewModel.withholdTitleState($0) }
         .onChange(of: RequestsEventBus.shared.lastRemoval) { _, removed in
             guard let removed else { return }
             viewModel.applyRemoval(removed)

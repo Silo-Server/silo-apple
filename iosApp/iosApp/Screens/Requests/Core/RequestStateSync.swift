@@ -58,6 +58,11 @@ extension Array where Element == RequestMediaResult {
         }
     }
 
+    /// The title's state can no longer be trusted: show none until a read.
+    mutating func withholdTitleState(_ key: RequestDetailCache.Key) {
+        patchRequest(RequestDetailCache.unknownRequest, mediaType: key.mediaType, tmdbId: key.tmdbId)
+    }
+
     private mutating func patchRequest(_ state: RequestState, mediaType: RequestMediaType, tmdbId: Int) {
         for index in indices where self[index].mediaType == mediaType && self[index].tmdbId == tmdbId {
             self[index].request = state

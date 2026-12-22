@@ -122,6 +122,22 @@ struct RequestProgress: Equatable {
     }
 }
 
+/// How a request's version reads. A provider's own result has no version of
+/// ours, so its display names stand in for one.
+enum RequestVersionLabel {
+    static func text(_ version: String?, includes: [String]? = nil, results: [String]? = nil) -> String {
+        if let results, !results.isEmpty { return results.joined(separator: " + ") }
+        let label: String
+        switch version {
+        case "standard": label = AppLanguage.string(.requestsPlanStandard)
+        case "uhd": label = AppLanguage.string(.requestsPlanUhd)
+        case "both": label = AppLanguage.string(.requestsPlanBoth)
+        default: label = AppLanguage.string(.requestsPlanAutomatic)
+        }
+        return ([label] + (includes ?? []).map { text($0) }).joined(separator: " + ")
+    }
+}
+
 enum RequestSeasonSummary {
     static func text(for seasons: [Int]?, locale: Locale) -> String? {
         guard let seasons, !seasons.isEmpty else { return nil }
@@ -141,9 +157,11 @@ extension RequestTarget {
         AppLanguage.string(.requestsTargetClosed)
     }
 
-    var summary: String {
+    var summary: String { summary(results: nil) }
+
+    func summary(results: [String]?) -> String {
         let name = [variant, quality].compactMap { $0 }.first { !$0.isEmpty }
-            ?? AppLanguage.string(.requestsPlanAutomatic)
+            ?? RequestVersionLabel.text(nil, results: results)
         if closed == true {
             return name + " · " + Self.closedLabel
         }

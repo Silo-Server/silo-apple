@@ -240,16 +240,16 @@ final class RequestsV2Tests: XCTestCase {
         await features.refresh()
         let model = RequestDetailViewModel(mediaType: .series, tmdbId: 8, api: api,
                                            cache: RequestDetailCache(), features: features)
-        stub.sequence([
+        stub.sequence(path: "/api/v2/requests/mine", [.json(200, #"{"items":[]}"#)])
+        stub.sequence(path: "/api/v2/requests/detail/series/8", [
             .json(200, #"""
             {"media_type":"series","tmdb_id":8,"title":"Test","availability":"available","library_content_id":"series-8",
              "request":{"requestable":true},"seasons":[
                {"season_number":1,"availability":"available","requested":false},
                {"season_number":2,"availability":"missing","requested":false}]}
             """#),
-            .json(200, #"{"offer":"","options":[]}"#),
-            .json(200, #"{"items":[]}"#),
         ])
+        stub.sequence(path: "/api/v2/requests/options/series/8", [.json(200, #"{"offer":"","options":[]}"#)])
         await model.load()
         XCTAssertEqual(model.primaryAction, .openInLibrary(contentId: "series-8"))
         XCTAssertTrue(model.canShowOptions)
@@ -268,15 +268,17 @@ final class RequestsV2Tests: XCTestCase {
         await features.refresh()
         let model = RequestDetailViewModel(mediaType: .series, tmdbId: 8, api: api,
                                            cache: RequestDetailCache(), features: features)
-        stub.sequence([
+        stub.sequence(path: "/api/v2/requests/mine", [.json(200, #"{"items":[]}"#)])
+        stub.sequence(path: "/api/v2/requests/detail/series/8", [
             .json(200, #"""
             {"media_type":"series","tmdb_id":8,"title":"Test","availability":"available","library_content_id":"series-8",
              "request":{"requestable":true},"seasons":[
                {"season_number":1,"availability":"available","requested":false},
                {"season_number":2,"availability":"missing","requested":false}]}
             """#),
+        ])
+        stub.sequence(path: "/api/v2/requests/options/series/8", [
             .json(409, Self.problem("conflict", 409, "Already available")),
-            .json(200, #"{"items":[]}"#),
             .json(200, #"{"offer":"upcoming","options":[]}"#),
         ])
         await model.load()
@@ -314,14 +316,12 @@ final class RequestsV2Tests: XCTestCase {
                 with: #""options":[{"label":"Library folder","value_label":"\#(folder)"}],"targets":[]"#)
             return #"{"items":[\#(saved)]}"#
         }
-        let offer = #"{"offer":"first","options":[]}"#
-        stub.sequence([
-            .json(200, Self.detail), .json(200, offer), .json(200, list(folder: "Folder 1")),
-            .failure(URLError(.networkConnectionLost)),
-            .json(200, Self.detail), .json(200, offer), .failure(URLError(.notConnectedToInternet)),
-            .json(200, Self.detail), .json(200, offer), .json(200, #"{"items":[]}"#),
-            .json(200, Self.detail), .json(200, offer), .json(200, list(folder: "Folder 1")),
-            .json(200, Self.detail), .json(200, offer), .json(200, list(folder: "Folder 2")),
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
+        stub.reply(path: "/api/v2/requests/options/movie/949", 200, #"{"offer":"first","options":[]}"#)
+        stub.sequence(path: "/api/v2/requests/request-one/options", [.failure(URLError(.networkConnectionLost))])
+        stub.sequence(path: "/api/v2/requests/mine", [
+            .json(200, list(folder: "Folder 1")), .failure(URLError(.notConnectedToInternet)),
+            .json(200, list(folder: "Folder 1")), .json(200, list(folder: "Folder 2")),
         ])
         await model.load()
         let pending = try XCTUnwrap(model.titleRecords.first)
@@ -334,8 +334,6 @@ final class RequestsV2Tests: XCTestCase {
         await model.submit(settings: settings, seasons: [], editing: pending.id)
         XCTAssertTrue(model.isSubmissionUnconfirmed)
         XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedSubmitMessage)
-        await model.load()
-        XCTAssertTrue(model.isSubmissionUnconfirmed)
         await model.load()
         XCTAssertTrue(model.isSubmissionUnconfirmed, "the request still has its old settings")
         XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedSubmitMessage)
@@ -366,7 +364,7 @@ final class RequestsV2Tests: XCTestCase {
 
     /// A title with two copies requested, and a card that shows the first.
     @MainActor
-    private func twoCopiesModel() async throws
+    private func twoCopiesModel(submissionHold: Duration = .seconds(60)) async throws
         -> (model: RequestDetailViewModel, mine: MyRequestsViewModel, card: [RequestMediaResult], tokens: TokenStore) {
         let defaults = SharedDefaults.shared
         let savedProfile = defaults.string(forKey: SharedStorage.profileIdKey)
@@ -389,7 +387,7 @@ final class RequestsV2Tests: XCTestCase {
         stub.reply(path: "/api/v2/requests/mine", 200,
                    #"{"items":[\#(Self.ownRecord("copy-hd")),\#(Self.ownRecord("copy-4k"))]}"#)
         let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
-                                           cache: RequestDetailCache(), features: features)
+                                           cache: RequestDetailCache(), features: features, submissionHold: submissionHold)
         await model.load()
         var card = [try HTTPClient.makeJSONDecoder().decode(RequestMediaResult.self, from: Data(Self.result.utf8))]
         card[0].request = try XCTUnwrap(model.detail?.request)
@@ -478,6 +476,223 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertNil(RequestsEventBus.shared.lastTitleState)
     }
 
+    private static let titleKey = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+
+    private static func folder(_ name: String) -> RequestSettings {
+        RequestSettings(optionsOffer: "o", options: ["folder": name], intent: nil,
+                        choices: [SavedRequestOption(version: nil, destination: nil, label: "Library folder", valueLabel: name)])
+    }
+
+    private static let uhd = RequestSettings(
+        optionsOffer: "4k", options: [:], intent: RequestIntent(selection: "uhd", offer: "4k"))
+
+    private var writes: [String] { stub.requests.filter { $0.method == "POST" }.map(\.path) }
+
+    /// Loses the answer to a settings save for the Standard copy.
+    @MainActor
+    private func loseSave(_ model: RequestDetailViewModel) async {
+        stub.sequence(path: "/api/v2/requests/copy-hd/options", [.failure(URLError(.networkConnectionLost))])
+        await model.submit(settings: Self.folder("Folder 2"), seasons: [], editing: "copy-hd")
+        XCTAssertTrue(model.isSubmissionUnconfirmed)
+    }
+
+    @MainActor
+    func testAnUnconfirmedSaveHoldsOnlyItsOwnCopy() async throws {
+        let (model, _, _, _) = try await twoCopiesModel()
+        await loseSave(model)
+        await model.submit(settings: Self.folder("Folder 2"), seasons: [], editing: "copy-hd")
+        XCTAssertEqual(writes, ["/api/v2/requests/copy-hd/options"], "the lost save is never resent by itself")
+
+        stub.reply(path: "/api/v2/requests", 201, Self.ownRecord("copy-new"))
+        await model.submit(settings: Self.uhd, seasons: [])
+        XCTAssertEqual(writes.last, "/api/v2/requests", "another copy can be requested")
+        stub.reply(path: "/api/v2/requests/selections/copy-4k/cancel", 200, Self.ownRecord("copy-4k", outcome: "cancelled"))
+        await model.changeSelection(try XCTUnwrap(model.offer?.selections?.last))
+        XCTAssertEqual(writes.last, "/api/v2/requests/selections/copy-4k/cancel")
+        XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedSubmitMessage, "the save is still in doubt")
+    }
+
+    @MainActor
+    func testASaveThatNeverLandedCanBeSentAgainAfterTheHold() async throws {
+        let (model, _, _, _) = try await twoCopiesModel(submissionHold: .milliseconds(50))
+        await loseSave(model)
+        try await Task.sleep(for: .milliseconds(300))
+        await model.load()
+        XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedSubmitMessage, "time alone settles nothing")
+        XCTAssertEqual(writes.count, 1)
+
+        stub.reply(path: "/api/v2/requests/copy-hd/options", 200, Self.ownRecord("copy-hd"))
+        await model.submit(settings: Self.folder("Folder 2"), seasons: [], editing: "copy-hd")
+        XCTAssertEqual(writes.count, 2)
+        XCTAssertNil(model.actionErrorMessage)
+    }
+
+    @MainActor
+    func testCancellingTheHeldCopySettlesItsSave() async throws {
+        let (model, _, _, _) = try await twoCopiesModel()
+        await loseSave(model)
+        stub.reply(path: "/api/v2/requests/mine", 200,
+                   #"{"items":[\#(Self.ownRecord("copy-hd", outcome: "cancelled")),\#(Self.ownRecord("copy-4k"))]}"#)
+        await model.changeSelection(try XCTUnwrap(model.offer?.selections?.first))
+        XCTAssertFalse(model.isSubmissionUnconfirmed)
+        XCTAssertNil(model.actionErrorMessage)
+    }
+
+    @MainActor
+    func testOnlyTheProfilesOwnNewMatchingRecordConfirmsACreate() async throws {
+        let (model, _, _, _) = try await twoCopiesModel()
+        func uhd(_ id: String) -> String {
+            Self.ownRecord(id).replacingOccurrences(of: #""targets":[]"#, with: #""requested_version":"uhd","targets":[]"#)
+        }
+        func list(_ records: String...) { stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[\#(records.joined(separator: ","))]}"#) }
+        list(uhd("known"))
+        await model.load()
+        stub.sequence(path: "/api/v2/requests", [.failure(URLError(.networkConnectionLost))])
+        await model.submit(settings: Self.uhd, seasons: [])
+        XCTAssertTrue(model.isSubmissionUnconfirmed, "it was there before")
+        list(uhd("known"), uhd("sibling").replacingOccurrences(of: "profile-one", with: "profile-two"))
+        await model.load()
+        XCTAssertTrue(model.isSubmissionUnconfirmed, "another profile's request")
+        list(uhd("known"), Self.ownRecord("other-version"))
+        await model.load()
+        XCTAssertTrue(model.isSubmissionUnconfirmed, "another version")
+        list(uhd("known"), uhd("new"))
+        await model.load()
+        XCTAssertFalse(model.isSubmissionUnconfirmed)
+    }
+
+    @MainActor
+    func testRequesting4KWhileStandardIsActiveTakesTheTitleStateFromTheServer() async throws {
+        let (model, _, cards, _) = try await twoCopiesModel()
+        var card = cards
+        let bus = RequestsEventBus.shared
+        let before = card[0].request
+        stub.reply(path: "/api/v2/requests", 201, Self.ownRecord("copy-new"))
+        await model.submit(settings: Self.uhd, seasons: [])
+        XCTAssertEqual(model.submittedCount, 1)
+        card.applyRequestUpdate(try XCTUnwrap(bus.lastUpdate))
+        XCTAssertEqual(card[0].request, before, "the new copy does not speak for the title")
+        XCTAssertEqual(bus.lastTitleState?.request?.requestId, "copy-hd")
+    }
+
+    /// Two copies are cancelled in turn, and the first cancel's title read is
+    /// still running when the second one's starts.
+    @MainActor
+    func testTheNewestReadAfterTwoCancelsWinsInEitherOrder() async throws {
+        let (_, _, _, tokens) = try await twoCopiesModel()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let owner = api.ownerSnapshot
+        let bus = RequestsEventBus.shared
+        let path = "/api/v2/requests/detail/movie/949"
+
+        // The older read answers last.
+        stub.sequence(path: path, [.json(200, Self.detail(showing: "copy-4k", status: "queued")), .json(200, Self.detail)])
+        stub.hold(path: path)
+        var older = Task { await bus.refreshTitleState(Self.titleKey, api: api, owner: owner) }
+        await stub.waitUntilHeld()
+        await bus.refreshTitleState(Self.titleKey, api: api, owner: owner)
+        stub.release()
+        await older.value
+        XCTAssertEqual(bus.lastTitleState?.request?.requestable, true)
+
+        // The older read answers, or fails, first.
+        for reply in [APIv2TestStub.Reply.json(200, Self.detail), .failure(URLError(.notConnectedToInternet))] {
+            stub.sequence(path: path, [reply])
+            stub.hold(path: path)
+            older = Task { await bus.refreshTitleState(Self.titleKey, api: api, owner: owner) }
+            await stub.waitUntilHeld()
+            let newer = bus.beginTitleLookup(Self.titleKey)
+            stub.release()
+            await older.value
+            XCTAssertTrue(bus.isTitleLookupCurrent(newer), "an older read must not cancel a newer one")
+            bus.finishTitleLookup(newer)
+        }
+    }
+
+    @MainActor
+    func testAFailedReadAfterACancelClearsMountedCards() async throws {
+        let (model, mine, _, tokens) = try await twoCopiesModel()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let bus = RequestsEventBus.shared
+        let shown = Self.result.replacingOccurrences(of: #""request":{"requestable":true}"#,
+            with: #""request":{"status":"pending","requestable":false,"reason":"already_requested","request_id":"copy-hd"}"#)
+        stub.reply(path: "/api/v2/requests/discover", 200, #"""
+        {"items":[{"key":"trending_movies","title":"Trending","page":1,"total_pages":1,"total_results":1,"results":[\#(shown)]}]}
+        """#)
+        let hub = RequestsHubViewModel(api: api)
+        let loaded = await hub.load()
+        XCTAssertTrue(loaded)
+        func state() -> RequestState? { hub.carousels.first?.results.first?.request }
+        XCTAssertEqual(state()?.requestId, "copy-hd")
+        // What the mounted hub does with the bus.
+        let mounted = bus.titleStateWithheld.sink { hub.withholdTitleState($0) }
+        defer { mounted.cancel() }
+
+        // Lists warm the detail cache with the same read, so every one fails.
+        stub.sequence(path: "/api/v2/requests/detail/movie/949",
+                      Array(repeating: .failure(URLError(.notConnectedToInternet)), count: 8))
+        await mine.cancel(try XCTUnwrap(model.titleRecords.first { $0.id == "copy-hd" }))
+        hub.applyRequestUpdate(try XCTUnwrap(bus.lastUpdate))
+        XCTAssertNil(bus.lastTitleState)
+        XCTAssertNil(state()?.requestId)
+        XCTAssertNil(state()?.status)
+        XCTAssertEqual(state()?.requestable, false, "unknown is not the same as free to request")
+    }
+
+    @MainActor
+    func testTheUsersOwnStatusDoesNotWaitForRequestOptions() async throws {
+        let (loaded, _, _, tokens) = try await twoCopiesModel()
+        XCTAssertNotNil(loaded.record)
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let features = RequestsFeatureStore(api: api)
+        stub.sequence(path: "/api/v2/requests/status", [.json(200, #"""
+        {"requests_enabled":true,"state":"available","allowed":true,"request_selections_supported":true}
+        """#)])
+        await features.refresh()
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
+                                           cache: RequestDetailCache(), features: features)
+        stub.hold(path: "/api/v2/requests/options/movie/949")
+        let load = Task { await model.load() }
+        await stub.waitUntilHeld()
+        for _ in 0..<100 where model.record == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.titleRecords.count, 2)
+        XCTAssertNil(model.offer)
+        stub.release()
+        await load.value
+        XCTAssertEqual(model.offer?.selections?.count, 2)
+    }
+
+    @MainActor
+    func testOlderServersLetAnyProfileOfTheAccountCancel() async throws {
+        let (_, selections, _, _) = try await twoCopiesModel()
+        var record = try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(Self.record.utf8))
+        record.requestedByProfileId = "profile-two"
+        XCTAssertFalse(selections.canCancel(record))
+        let older = try await myRequestsModel()
+        XCTAssertTrue(older.canCancel(record))
+    }
+
+    @MainActor
+    func testRowsNameTheVersionAndSeasonsOfTheirRequest() throws {
+        func record(_ fields: String) throws -> MediaRequest {
+            try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(
+                Self.record.replacingOccurrences(of: #""targets":[]"#, with: fields + #","targets":[]"#).utf8))
+        }
+        func meta(_ record: MediaRequest) -> String { RequestRowCopy.meta(record, progress: RequestProgress(record: record)) }
+        let standard = try record(#""requested_version":"standard","seasons":[2]"#)
+        let uhd = try record(#""requested_version":"uhd","seasons":[2]"#)
+        XCTAssertNotEqual(meta(standard), meta(uhd))
+        XCTAssertTrue(meta(uhd).hasSuffix("4K · Season 2"), meta(uhd))
+        XCTAssertTrue(RequestMediaCard(record: uhd, onTap: {}).accessibilityTitle.contains("4K · Season 2"))
+        let result = try record(#""result_labels":["Dub","Original"]"#)
+        XCTAssertTrue(meta(result).hasSuffix("Dub + Original"), meta(result))
+        #if os(tvOS)
+        let row = TVRequestRow(id: "mine", title: "Mine", items: [.record(standard), .record(uhd)])
+        XCTAssertNotEqual(TVRequestsPage.marqueeContent(row.items[0], row: row).metaParts,
+                          TVRequestsPage.marqueeContent(row.items[1], row: row).metaParts)
+        #endif
+    }
+
     @MainActor
     func testOneTapUsesDefaultsOnceAndExpiredChoicesRequireConfirmation() async throws {
         let tokens = try await tokens()
@@ -488,10 +703,11 @@ final class RequestsV2Tests: XCTestCase {
         let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
             cache: RequestDetailCache(), features: features)
         let original = #"{"offer":"first","options":[{"key":"folder","label":"Location","default":"home","choices":[{"value":"home","label":"Home"}]}]}"#
-        stub.sequence([
-            .json(200, Self.detail), .json(200, original), .json(200, #"{"items":[]}"#),
-            .json(422, Self.problem("validation_failed", 422, "Expired")),
-            .json(200, Self.detail), .json(200, #"{"offer":"new","options":[]}"#), .json(200, #"{"items":[]}"#),
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        stub.reply(path: "/api/v2/requests", 422, Self.problem("validation_failed", 422, "Expired"))
+        stub.sequence(path: "/api/v2/requests/options/movie/949", [
+            .json(200, original), .json(200, #"{"offer":"new","options":[]}"#),
         ])
         await model.load()
         await model.submitRequest()
@@ -824,9 +1040,14 @@ final class RequestsV2Tests: XCTestCase {
         await model.submitRequest()
         XCTAssertEqual(stub.requests.filter { $0.method == "POST" }.count, 1, "held create is never resent")
 
-        // The server's detail now shows the request that did go through.
-        stub.reply(200, Self.detail.replacingOccurrences(of: #""request":{"requestable":true}"#,
+        // The server's detail shows a request, but only the user's own list
+        // can say that it is this one.
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail.replacingOccurrences(of: #""request":{"requestable":true}"#,
             with: #""request":{"requestable":false,"status":"pending","reason":"already_requested","request_id":"request-one"}"#))
+        await model.load()
+        XCTAssertEqual(model.primaryAction, .status(.pending))
+        XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedSubmitMessage)
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[\#(Self.record)]}"#)
         await model.load()
         XCTAssertEqual(model.primaryAction, .status(.pending))
         XCTAssertNil(model.actionErrorMessage)

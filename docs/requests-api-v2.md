@@ -23,11 +23,15 @@ Every read requires status 200.
 
 ## Versions, settings and seasons
 
-With `request_options_supported`, `request_versions_supported` or `request_selections_supported`, the selected title loads `GET /api/v2/requests/options/{media_type}/{tmdb_id}`. Only selection support extends this read to existing work and library titles. The title's main movie action uses valid automatic defaults. Version choices use their own token for both `intent.offer` and `options_offer`. Upgrades and offers marked `automatic_unavailable` require an explicit choice. Profile summaries and saved settings are display labels. Only fields in `options` supply keys and values.
+With `request_options_supported`, `request_versions_supported` or `request_selections_supported`, the selected title loads `GET /api/v2/requests/options/{media_type}/{tmdb_id}`. Only selection support extends this read to existing work and library titles. The title's main movie action uses valid automatic defaults. Version choices use their own token for both `intent.offer` and `options_offer`. Upgrades and offers marked `automatic_unavailable` require an explicit choice. Profile summaries and saved settings are display labels. Only fields in `options` supply keys and values. The title's options and the user's own requests load at the same time, so a slow plugin cannot delay the user's status.
+
+`result_labels` on a selection, an own request or a pending edit names the provider results it asked for. Those names replace the version label wherever it shows, because `automatic` cannot describe them. The apps do not offer `result_offers` yet. My Requests rows, their action menus and the sheet's action buttons name the version and seasons, also for VoiceOver. Rows on servers without selection support name them only when the record does.
 
 When `season_requests_supported` is present, series requests can name seasons. Upgrade previews supply eligible seasons per version. A named set replaces the preview with an offer for the same comma-separated `seasons` sent in the create body. Changing the scope discards its settings. Validation failures refresh the choices and need a new confirmation.
 
-The initiating profile can read and replace settings on unsent pending work with `GET` and `POST /api/v2/requests/{id}/options`. The update requires 200 and never replays automatically. Selection follow and unfollow use `PUT` and `DELETE /api/v2/requests/selections/{id}/follow` and require 204. The selection's own flags decide who can follow or cancel. Selection cancellation uses `POST /api/v2/requests/selections/{id}/cancel`, requires 200 and never replays. Its record describes one request, so cards take the title's state from a detail read made after the change. If that read fails, the title's cached state is withheld until a later read answers. In My Requests, a queued record must have `can_withdraw_prepared` to offer cancellation.
+The initiating profile can read and replace settings on unsent pending work with `GET` and `POST /api/v2/requests/{id}/options`. The update requires 200 and never replays automatically. Selection follow and unfollow use `PUT` and `DELETE /api/v2/requests/selections/{id}/follow` and require 204. The selection's own flags decide who can follow or cancel. Selection cancellation uses `POST /api/v2/requests/selections/{id}/cancel`, requires 200 and never replays. In My Requests, a queued record must have `can_withdraw_prepared` to offer cancellation. With selection support only the requesting profile can cancel. Older servers let any profile of the account do it.
+
+A record describes one request. After a cancel, a settings save, or a create for a title that already has a request, cards take the title's state from a detail read made after the change. If that read fails, mounted cards and the cache drop the old state until a later read answers. Overlapping reads are ordered by when they started: an older one never cancels or overwrites a newer one.
 
 ## Create and cancel
 
@@ -37,8 +41,15 @@ The initiating profile can read and replace settings on unsent pending work with
 |---|---|---|
 | Definite success | 201 create, 200 cancel with a readable record | Publish the record, then re-read the detail or list. |
 | Definite failure | Never sent (no connection, DNS or TLS failure), no selected profile, or any problem response | Show the error once. The user may try again. |
-| Uncertain | Connection lost or timed out after sending, an unexpected 2xx, an unreadable 2xx body | Never resend. Hold the action (the detail CTA shows "Not confirmed yet"; a held cancel hides its menu item) and re-read. A successful re-read releases the hold. A settings save stays held until `/requests/mine` shows the sent settings on that request. |
+| Uncertain | Connection lost or timed out after sending, an unexpected 2xx, an unreadable 2xx body | Never resend. Hold the action and re-read. A held cancel hides its menu item until a successful re-read. A create or settings save follows the rules below. |
 | Uncertain, owner changed | The account, credential owner or profile changed after the call captured its owner (`APIv2RequestsError.outcomeUnknownOwnerChanged`) | Never resend and hold as above, but skip the re-read: it would run under the new owner. The banner tells the user to check My Requests. |
+
+An unconfirmed create or settings save (`UnconfirmedSubmission`) holds only its own selection: the same request for a save, the same version with overlapping seasons for a create. Everything else on the title can still be requested, followed or cancelled. The hold lasts at most 60 seconds, then the user may send that selection again. The notice stays until the user does so or a complete `/requests/mine` read settles it:
+
+- A save is settled when its request shows the sent settings, or is no longer pending.
+- A create is settled by a record that a complete read before the submission did not list, made by the same profile, with the same version, seasons and settings. When the server picked the seasons, any seasons match. Servers without selection support may omit the profile.
+
+The detail CTA shows "Not confirmed yet" only while the automatic plan it would send is held.
 
 The transport raises the same identity error just before sending and after a response arrives, so the client cannot tell whether a mutation interrupted by an owner change reached the server. It treats every such case as uncertain. Reads keep the ordinary `HTTPError.authorityChanged`.
 

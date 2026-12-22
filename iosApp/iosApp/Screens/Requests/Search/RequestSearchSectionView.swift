@@ -39,6 +39,7 @@ struct RequestSearchSectionView: View {
                     viewModel.applyRequestUpdate(update)
                 }
             }
+            .onReceive(RequestsEventBus.shared.titleStateWithheld) { viewModel.withholdTitleState($0) }
             .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
                 if let update {
                     viewModel.applyTitleState(update)

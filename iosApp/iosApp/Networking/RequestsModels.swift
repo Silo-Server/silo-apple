@@ -297,6 +297,8 @@ struct MediaRequest: Codable, Identifiable, Hashable {
     var canWithdrawPrepared: Bool? = nil
     var requestedVersion: String? = nil
     var includedVersions: [String]? = nil
+    /// Display names of a provider's own results, which have no version.
+    var resultLabels: [String]? = nil
     var options: [SavedRequestOption]? = nil
     var seasons: [Int]? = nil
     var outcomeReason: String? = nil
@@ -307,8 +309,10 @@ struct MediaRequest: Codable, Identifiable, Hashable {
 
     var hasRequestingProfile: Bool { requestedByProfileId?.isEmpty == false }
 
-    func canWithdraw(profileId: String?) -> Bool {
-        guard outcome == .active, !hasRequestingProfile || requestedByProfileId == profileId else { return false }
+    /// Servers without selections let any profile of the account withdraw.
+    func canWithdraw(profileId: String?, selectionsSupported: Bool = true) -> Bool {
+        guard outcome == .active,
+              !selectionsSupported || !hasRequestingProfile || requestedByProfileId == profileId else { return false }
         switch status {
         case .pending: return true
         case .queued: return canWithdrawPrepared == true

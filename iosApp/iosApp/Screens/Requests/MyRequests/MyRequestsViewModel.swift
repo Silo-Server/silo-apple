@@ -86,7 +86,8 @@ final class MyRequestsViewModel {
     /// Whether the row may offer cancel: the request can still be withdrawn,
     /// and `canAct` holds.
     func canCancel(_ request: MediaRequest) -> Bool {
-        request.canWithdraw(profileId: AuthService.shared.profileId) && canAct(request)
+        request.canWithdraw(
+            profileId: AuthService.shared.profileId, selectionsSupported: features.selectionsSupported) && canAct(request)
     }
 
     /// Whether the row may offer remove: the server supports it, the request
@@ -120,10 +121,8 @@ final class MyRequestsViewModel {
             let updated = try await api.cancelRequest(id: request.id, selection: selection)
             guard api.ownerSnapshot == owner else { return }
             let bus = RequestsEventBus.shared
-            let isOneOfSeveral = features.selectionsSupported
-            bus.publish(updated, coversTitle: !isOneOfSeveral)
+            bus.publish(updated, coversTitle: false)
             if refresh == nil { await load() }
-            guard isOneOfSeveral else { return }
             release(token)
             await bus.refreshTitleState(
                 .init(mediaType: request.mediaType, tmdbId: request.tmdbId), api: api, owner: owner)

@@ -70,6 +70,9 @@ struct TVRequestsPage: View {
             guard let removed, mode == .hub else { return }
             hub.applyRemoval(removed)
         }
+        .onReceive(RequestsEventBus.shared.titleStateWithheld) { key in
+            if mode == .hub { hub.withholdTitleState(key) }
+        }
         .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
             // Only discover cards carry a title's follow state.
             guard let update, mode == .hub else { return }
@@ -322,14 +325,14 @@ struct TVRequestsPage: View {
                         Button(role: .destructive) {
                             Task { await mine.cancel(record, refresh: actionRefresh) }
                         } label: {
-                            Label(.requestsActionCancel, systemImage: "xmark.circle")
+                            Label(RequestRowCopy.action(.requestsActionCancel, on: record), systemImage: "xmark.circle")
                         }
                     }
                     if mine.canRemove(record) {
                         Button(role: .destructive) {
                             pendingRemoval = record
                         } label: {
-                            Label(.requestsRowRemoveRequest, systemImage: "trash")
+                            Label(RequestRowCopy.action(.requestsRowRemoveRequest, on: record), systemImage: "trash")
                         }
                     }
                 }
@@ -422,6 +425,7 @@ struct TVRequestsPage: View {
         switch item {
         case .record(let record):
             meta.append(AppLanguage.string(.requestsRequestedOn(record.createdAt.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.formattingLocale)))))
+            if let copy = RequestRowCopy.copy(record) { meta.append(copy) }
             let recordProgress = RequestProgress(record: record)
             progress = recordProgress
             statusText = RequestRowCopy.status(record, progress: recordProgress)
