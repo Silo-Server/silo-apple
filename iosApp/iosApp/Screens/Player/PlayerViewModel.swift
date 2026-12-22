@@ -476,6 +476,9 @@ class PlayerViewModel {
     @ObservationIgnored var onRemoteShuffleResult: ((String?) -> Void)?
 
     /// The content ID the player is currently loading or playing.
+    /// The film's average, in kbit/s.
+    var remoteBitrate: Double? { currentSelectedVersion?.bitrate.map(Double.init) }
+
     var currentRemoteContentId: String? {
         lastLoadRequest?.contentId
     }

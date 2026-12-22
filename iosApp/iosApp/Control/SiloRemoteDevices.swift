@@ -59,7 +59,6 @@ final class SiloRemoteDevices {
         /// The screens seen in the group it joins. The lead can pass from one
         /// to another while this one loads, and the first can leave.
         var screens: Set<String>
-        let loadedAt = ContinuousClock.now
         var readyAt: ContinuousClock.Instant?
         /// Since when only the leader is missing for a start.
         var waitsSince: ContinuousClock.Instant?
@@ -1330,9 +1329,12 @@ final class SiloRemoteDevices {
         guard player.remoteSessionReady, player.currentRemoteContentId == command.contentId else { return false }
         let now = ContinuousClock.now
         if cue?.readyAt == nil {
-            if let loadedAt = cue?.loadedAt { Self.learnStartTime(loadedAt.duration(to: now) / .seconds(1)) }
+            let aim = mountedStart?.aim, bitrate = player.remoteBitrate
+            if let aim, let frame = player.remoteReading?.position {
+                Self.learnSetupTime(aim.setup(until: frame, bitrate: bitrate, at: SiloRemoteClock.now))
+            }
             cue?.readyAt = now
-            following.cued()
+            following.cued(seekTime: aim?.loadTime(bitrate) ?? 0)
             player.holdRemote()
         }
         player.keepHold()
@@ -1371,17 +1373,17 @@ final class SiloRemoteDevices {
         return true
     }
 
-    private static let startTimeKey = "silo.remote.startTime"
+    private static let setupTimeKey = "silo.remote.setupTime"
 
-    /// How long this device takes from a start to its first frame.
-    static var startTime: Double {
-        let known = UserDefaults.standard.double(forKey: startTimeKey)
-        return known > 0 ? known : 2.5
+    /// How long this device takes from a start to its first frame, apart from
+    /// loading the film.
+    static var setupTime: Double {
+        let known = UserDefaults.standard.double(forKey: setupTimeKey)
+        return known > 0 ? known : 2
     }
 
-    private static func learnStartTime(_ took: Double) {
-        guard took > 0, took < 30 else { return }
-        UserDefaults.standard.set(startTime * 0.5 + took * 0.5, forKey: startTimeKey)
+    private static func learnSetupTime(_ took: Double) {
+        UserDefaults.standard.set(setupTime * 0.5 + min(5, max(0.5, took)) * 0.5, forKey: setupTimeKey)
     }
 
     /// A screen that joins others while they play loads ahead of them.
@@ -1533,11 +1535,10 @@ final class SiloRemoteDevices {
                 screens.contains($0.id) && $0.sessionId != nil && $0.contentId == command.contentId
             } == true
             let cue = othersPlay ? cue(for: command, serverMs: serverMs, screens: screens) : nil
-            // Far enough ahead to be waiting when they get there.
-            let position = cue.map { $0.line + serverNow + Self.startTime + 0.4 }
-            if cue != nil {
+            if let cue {
                 start.paused = true
-                start.joinsOthers = true
+                start.aim = SiloRemoteAim(line: cue.line + clock.offset, setup: Self.setupTime,
+                                          speed: BandwidthProbeScheduler.shared.freshEstimateKbps().map(Double.init))
             }
             accepted = nil
             yielded?.restoring = true
@@ -1562,7 +1563,7 @@ final class SiloRemoteDevices {
             _ = await releasing?.value
             guard joining?.id == command.id else { return nil }
             guard canReceive, ContinuousClock.now < deadline,
-                  let id = router?.presentRemoteStart(command, start: start, position: position ?? command.position) else {
+                  let id = router?.presentRemoteStart(command, start: start, position: command.position) else {
                 failLaunch(command, closing: nil)
                 report(AppLanguage.string(.remoteDevicesFailed))
                 return nil

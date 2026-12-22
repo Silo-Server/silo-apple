@@ -1868,12 +1868,16 @@ final class PlaybackSessionTransportTests: XCTestCase {
     }
 
     /// A room that joins needs something left to start. A move does not.
-    func testOnlyAJoiningScreenKeepsAwayFromTheEnd() {
+    func testOnlyAJoiningScreenKeepsAwayFromTheEnd() throws {
         var start = SiloRemoteStart(attemptId: "a", selection: UUID(), paused: true, subtitleIndex: nil)
-        XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, duration: 100), 98)
-        start.joinsOthers = true
-        XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, duration: 100), 95)
-        XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, duration: nil), 98)
+        func version(_ json: String) throws -> FileVersion { try HTTPClient.makeJSONDecoder().decode(FileVersion.self, from: Data(json.utf8)) }
+        let known = try version(#"{"file_id":42,"duration":100}"#), unknown = try version(#"{"file_id":42}"#)
+        XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, in: known), 98)
+        // They were at 90 a second ago, whatever the command said.
+        start.aim = SiloRemoteAim(line: 90, setup: 2, speed: nil)
+        XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, in: known, at: 1), 93 + SiloRemoteAim.margin)
+        XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, in: known, at: 8), 95)
+        XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, in: unknown, at: 8), 100 + SiloRemoteAim.margin)
     }
 
     /// A timed Play waits for its moment. Someone presses Pause just then.
@@ -2634,10 +2638,11 @@ final class PlaybackSessionTransportTests: XCTestCase {
             }
             scene.enter(.active)
             try await waitUntil("opens") { await MainActor.run { scene.router.presentedPlayer != nil } }
-            let player = try XCTUnwrap(scene.router.presentedPlayer), position = try XCTUnwrap(player.resumePosition)
-            XCTAssertEqual(player.remoteStart?.joinsOthers, stays)
+            let player = try XCTUnwrap(scene.router.presentedPlayer)
             XCTAssertEqual(player.remoteStart?.paused, stays, "nobody would start it")
-            if stays { XCTAssertGreaterThan(position, 3) } else { XCTAssertEqual(position, 2) }
+            XCTAssertEqual(player.remoteStart?.aim != nil, stays)
+            XCTAssertEqual(player.resumePosition, 2)
+            if let aim = player.remoteStart?.aim { XCTAssertGreaterThan(aim.position(bitrate: nil, at: SiloRemoteClock.now), 3) }
         }
     }
 

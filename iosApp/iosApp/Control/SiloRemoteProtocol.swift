@@ -7,8 +7,9 @@ struct SiloRemoteStart: Equatable, Sendable {
     let selection: UUID
     var paused: Bool
     let subtitleIndex: Int?
-    /// It loads ahead of the screens it joins and holds its first frame.
-    var joinsOthers = false
+    /// Set for a screen that joins others while they play. It loads ahead of
+    /// them and holds its first frame.
+    var aim: SiloRemoteAim?
 }
 
 struct SiloRemoteDevice: Decodable, Identifiable, Equatable, Sendable {

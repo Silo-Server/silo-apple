@@ -139,13 +139,50 @@ struct SiloRemoteSamples {
     }
 }
 
+/// Where a screen that joins others starts its film, so that they get there
+/// as its first frame shows. Too near, it shows its picture out of step until
+/// it has caught up. Too far, it stands on its first frame until they arrive.
+struct SiloRemoteAim: Equatable, Sendable {
+    /// How much of the film a player loads before its first frame, in seconds.
+    static let firstLoad = 6.0
+    /// Further ahead, a wrong guess costs more than being late.
+    static let furthest = 10.0
+    /// Its frame has to stand ready a moment before they get there.
+    static let margin = 0.4
+
+    /// Their position minus ``SiloRemoteClock/now``.
+    let line: Double
+    /// What this device takes for a start apart from the film itself.
+    let setup: Double
+    /// What the connection last carried, in kbit/s.
+    let speed: Double?
+
+    /// Where to start a film of `bitrate` kbit/s, asked for `now`.
+    func position(bitrate: Double?, at now: Double) -> Double { line + now + ahead(bitrate) }
+
+    /// What the setup really took, once `frame` shows.
+    func setup(until frame: Double, bitrate: Double?, at now: Double) -> Double {
+        line + now - frame + ahead(bitrate) - loadTime(bitrate)
+    }
+
+    private func ahead(_ bitrate: Double?) -> Double { min(Self.furthest, setup + loadTime(bitrate)) + Self.margin }
+
+    /// How long the film's first seconds take to arrive.
+    func loadTime(_ bitrate: Double?) -> Double {
+        guard let bitrate, let speed, bitrate > 0, speed > 0 else { return 0 }
+        return Self.firstLoad * bitrate / speed
+    }
+}
+
 /// Keeps a screen on the leader's line.
 ///
 /// A screen starts a chosen frame at a chosen instant, so being in step is a
 /// matter of picking the pair. It parks a frame the leader has yet to reach
 /// and starts it as the leader gets there. Running late, it starts further
-/// along instead of seeking again, as long as that is loaded. A screen that
-/// has drifted stops for a fifth of a second and starts on the line.
+/// along instead of seeking again, as long as that is loaded. If it is not,
+/// it shows what it has, out of step, and jumps ahead once enough arrived. A
+/// screen that has drifted stops for a fifth of a second and starts on the
+/// line.
 struct SiloRemoteFollowing {
     struct Screen: Equatable {
         var position: Double
@@ -183,6 +220,14 @@ struct SiloRemoteFollowing {
     static let notice = 0.35
     /// Waiting longer than this for the leader is a seek in the wrong place.
     static let longestHold = 8.0
+    /// More film than this does not arrive while anyone cares to wait.
+    static let farBehind = 20.0
+    /// What is missing often arrives this soon. A viewer who waits longer for
+    /// it should at least see the film move.
+    static let longestStandstill = 1.0
+    /// A seek throws away what is loaded, and only pays once the film arrives
+    /// no faster than it plays.
+    static let patience = 12.0
     /// What a screen may play before it stops. A player does not go back
     /// without a seek, so one that is ahead holds a frame it has yet to show.
     static let hop = 0.05
@@ -193,9 +238,10 @@ struct SiloRemoteFollowing {
 
     private(set) var seekTime = 0.7
     private var parkedAt: Double?
-    /// Parked behind the leader, with too little loaded to catch up. Since
-    /// when, and how much was missing.
-    private var short: (since: Double, by: Double)?
+    /// Since when it has too little loaded to catch up with the leader.
+    private var shortSince: Double?
+    /// How often that ended in a seek.
+    private var skips = 0
     private var startsAt = -Double.infinity
     private var nextFix = -Double.infinity
     private var misses = 0
@@ -215,7 +261,9 @@ struct SiloRemoteFollowing {
     func cue(leader: Double, lead: Double) -> Double { leader + seekTime + lead + 0.15 }
 
     /// It just loaded, and shows the frame it is to start.
-    mutating func cued() {
+    /// - Parameter seekTime: How long this film takes to load after a seek.
+    mutating func cued(seekTime: Double = 0) {
+        self.seekTime = max(self.seekTime, seekTime)
         parked(at: 0)
         // That was no seek to learn from.
         parkedAt = nil
@@ -224,7 +272,8 @@ struct SiloRemoteFollowing {
     /// A seek for the whole group, which this screen parks for.
     mutating func parked(at now: Double) {
         parkedAt = now
-        short = nil
+        shortSince = nil
+        skips = 0
         startsAt = -.infinity
         nextFix = -.infinity
         misses = 0
@@ -234,6 +283,7 @@ struct SiloRemoteFollowing {
     /// Someone else started this screen.
     mutating func started(at when: Double) {
         parkedAt = nil
+        shortSince = nil
         startsAt = when
         nextFix = when + 1
         isFresh = true
@@ -260,6 +310,7 @@ struct SiloRemoteFollowing {
         if !screen.isRolling { return leaderLine.isSteady ? start(from: screen, line: line, duration: duration, at: now) : .wait }
 
         let drift = leader - screen.position
+        if abs(drift) <= Self.rateBand { shortSince = nil }
         if now > startsAt + 5 { isFresh = false }
         let tolerated = isFresh && !screen.isFixed ? Self.freshTolerance : Self.tolerance[min(misses, Self.tolerance.count - 1)]
         if correctsByRate, abs(drift) <= Self.rateBand {
@@ -290,23 +341,35 @@ struct SiloRemoteFollowing {
         if meets >= earliest { return starts(at: frame, when: meets, corrects: screen.isRolling) }
         let position = earliest + line
         guard screen.onHand.contains(position) else {
-            // Media loads faster than it plays, so what is missing soon
-            // arrives. A seek would throw away what is here.
             let missing = position - screen.onHand.upperBound
-            if !screen.isRolling, !screen.isFixed, missing > 0 {
-                let short = short ?? (now, missing)
-                self.short = short
-                let waited = now - short.since
-                if waited < 0.6 || waited < 5 && missing < short.by * (1 - waited / 6) { return .wait }
+            guard !screen.isFixed, missing > 0 else {
+                return park(for: now + line, screen: screen, duration: duration, at: now)
             }
-            return park(for: now + line, screen: screen, duration: duration, at: now)
+            return catchUp(screen, missing: missing, leader: now + line, duration: duration, at: now)
         }
+        shortSince = nil
         return starts(at: position, when: earliest, corrects: screen.isRolling)
+    }
+
+    /// Media loads faster than it plays, so what is missing arrives in time.
+    /// That takes no longer while the screen plays what it has.
+    private mutating func catchUp(_ screen: Screen, missing: Double, leader: Double, duration: Double, at now: Double) -> Step {
+        let since = shortSince ?? now
+        shortSince = since
+        let isTooFar = missing > Self.farBehind && skips == 0
+        // Until it has played at all, its viewer waits for that and not for
+        // the others. On a slow line every seek would end up late again.
+        let hasPlayed = startsAt > -.infinity
+        if hasPlayed, isTooFar || now - since > Self.patience * pow(2, Double(skips)) {
+            skips += 1
+            return park(for: leader, screen: screen, duration: duration, at: now)
+        }
+        guard !screen.isRolling, now - since > Self.longestStandstill, screen.onHand.upperBound > screen.position else { return .wait }
+        return starts(at: screen.position, when: now + screen.lead, corrects: false)
     }
 
     private mutating func starts(at position: Double, when: Double, corrects: Bool) -> Step {
         startsAt = when
-        short = nil
         // After a correction the waits grow: a screen a little apart beats one
         // that keeps stopping.
         nextFix = when + (corrects || misses > 0 ? min(60, 4 * pow(2, Double(misses))) : 1)
@@ -317,7 +380,7 @@ struct SiloRemoteFollowing {
 
     private mutating func park(for leader: Double, screen: Screen, duration: Double, at now: Double) -> Step {
         parkedAt = now
-        short = nil
+        shortSince = nil
         let target = cue(leader: leader, lead: screen.lead)
         // Parking past the end would finish the title here first.
         return .park(duration > 0 ? min(target, max(leader, duration - 1)) : target)

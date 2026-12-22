@@ -15,6 +15,10 @@ final class SiloRemoteTimingTests: XCTestCase {
         var load = 0.5
         var lateness = 0.0
         var buffered = 30.0
+        /// How far the film has arrived, and how much of it every second. A
+        /// seek starts over.
+        var edge: Double?
+        var arriving = 0.0
         /// Can start no other frame than the one it is parked on.
         var isFixed = false
         var starts: [Double] = []
@@ -48,7 +52,7 @@ final class SiloRemoteTimingTests: XCTestCase {
             let position = player.at(now)
             var screen = SiloRemoteFollowing.Screen(
                 position: position, isRolling: player.offset != nil, isReady: now >= player.readyAt,
-                onHand: position - 1...position + player.buffered, rate: player.rate)
+                onHand: position - 1...max(position, player.edge ?? position + player.buffered), rate: player.rate)
             if player.isFixed {
                 screen.isFixed = true
                 screen.onHand = position - 0.002...position + 0.002
@@ -70,11 +74,13 @@ final class SiloRemoteTimingTests: XCTestCase {
                 player.offset = nil
                 player.readyAt = now + player.load
                 player.parks.append(position)
+                if player.edge != nil { player.edge = position }
             case .rate(let rate):
                 player.rate = rate
                 player.rates.append(rate)
             }
             now += 0.06
+            if let edge = player.edge, now >= player.readyAt { player.edge = edge + player.arriving * 0.06 }
             if let offset = player.offset { player.offset = offset + (player.rate - 1) * 0.06 }
         }
         return leader(now) - player.at(now)
@@ -89,6 +95,27 @@ final class SiloRemoteTimingTests: XCTestCase {
         XCTAssertEqual(drift, 0, accuracy: 0.001)
         XCTAssertEqual(player.starts.count, 1, "an early start needs a visible stop to put right")
         XCTAssertEqual(player.parks, [])
+    }
+
+    /// On a line of 120 Mbit/s, a film of 65 takes seconds to arrive that one
+    /// of 8 does not.
+    func testTheAimAllowsForTheFilmAndTheLine() {
+        let aim = SiloRemoteAim(line: 100, setup: 2, speed: 120_000)
+        let small = aim.position(bitrate: 8_000, at: 10), big = aim.position(bitrate: 65_000, at: 10)
+        XCTAssertEqual(big - small, SiloRemoteAim.firstLoad * 57 / 120, accuracy: 0.001)
+        XCTAssertEqual(aim.position(bitrate: nil, at: 10), 112 + SiloRemoteAim.margin, accuracy: 0.001)
+        // Nobody should look at a still picture for a minute.
+        let slow = SiloRemoteAim(line: 100, setup: 2, speed: 5_000)
+        XCTAssertEqual(slow.position(bitrate: 65_000, at: 10), 110 + SiloRemoteAim.furthest + SiloRemoteAim.margin, accuracy: 0.001)
+    }
+
+    /// What a device learns about itself has nothing to do with the film.
+    func testAStartTellsHowLongTheSetupTookWhateverTheFilm() {
+        for (bitrate, speed) in [(8_000.0, 120_000.0), (65_000, 120_000), (65_000, 5_000)] {
+            let aim = SiloRemoteAim(line: 100, setup: 2, speed: speed)
+            let frame = aim.position(bitrate: bitrate, at: 10), film = SiloRemoteAim.firstLoad * bitrate / speed
+            XCTAssertEqual(aim.setup(until: frame, bitrate: bitrate, at: 10 + 3 + film), 3, accuracy: 0.001)
+        }
     }
 
     /// Telling a leader that plays from one that loads takes two reports. A
@@ -126,17 +153,46 @@ final class SiloRemoteTimingTests: XCTestCase {
         XCTAssertEqual(player.parks, [])
     }
 
-    func testWithoutTheMediaItParksWhereItsLastSeekSaysItWillBeWaiting() {
-        var player = Player(position: 100, load: 4, buffered: 1), following = SiloRemoteFollowing()
+    /// Two screens share a line that carries the film not quite twice. The new
+    /// one is four seconds behind when its picture comes.
+    func testAScreenThatIsLateShowsWhatItHasAndJumpsAheadOnceTheRestIsThere() {
+        var player = Player(position: 100, edge: 101, arriving: 1.85), following = SiloRemoteFollowing()
         following.cued()
-        let drift = follow(&player, &following, line: 110 - start, seconds: 40)
+        let drift = follow(&player, &following, line: 104 - start, seconds: 8)
+        XCTAssertEqual(player.parks, [], "a seek throws away what is loaded")
+        XCTAssertEqual(player.starts.first, 100, "its viewer sees the film move")
+        XCTAssertEqual(player.starts.count, 2)
         XCTAssertEqual(drift, 0, accuracy: 0.001)
-        XCTAssertLessThanOrEqual(player.parks.count, 2, "one to learn how long it takes")
-        // Never past the end, where the title would finish here first.
-        player = Player(position: 100, buffered: 1)
+    }
+
+    /// The others are half a minute on when its picture comes, and a seek
+    /// takes just as long. Its viewer would look at a still for minutes.
+    func testAScreenPlaysBeforeItSeeksHoweverFarBehindItIs() throws {
+        var player = Player(position: 100, load: 30, edge: 102, arriving: 0.5), following = SiloRemoteFollowing()
         following.cued()
-        _ = follow(&player, &following, line: 596 - start, seconds: 2, duration: 600)
-        XCTAssertEqual(player.parks.first.map { $0 <= 599 }, true)
+        _ = follow(&player, &following, line: 130 - start, seconds: 2)
+        XCTAssertEqual(player.starts, [100])
+        XCTAssertEqual(player.parks, [])
+        // Once it plays, that is too far to catch up with.
+        _ = follow(&player, &following, line: 130 - start, seconds: 2, from: start + 2.04)
+        XCTAssertGreaterThan(try XCTUnwrap(player.parks.first), 132)
+    }
+
+    /// The film arrives no faster than it plays, so waiting gets it nowhere.
+    func testOnALineThatIsTooSlowItSeeksOnceAndThenLetsTheScreenPlay() throws {
+        var player = Player(position: 100, load: 6, edge: 101, arriving: 1), following = SiloRemoteFollowing()
+        following.cued()
+        _ = follow(&player, &following, line: 104 - start, seconds: 11)
+        XCTAssertEqual(player.starts, [100])
+        XCTAssertEqual(player.parks, [])
+        _ = follow(&player, &following, line: 104 - start, seconds: 25, from: start + 11.04)
+        XCTAssertEqual(player.parks.count, 1)
+        // Never past the end, where the title would finish here first.
+        player = Player(position: 580, edge: 581, arriving: 1)
+        following = SiloRemoteFollowing()
+        following.cued()
+        _ = follow(&player, &following, line: 584.5 - start, seconds: 14, duration: 600)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(player.parks.first), 599)
         // Too late to be in step for. It plays the end it has.
         player = Player(position: 595)
         following = SiloRemoteFollowing()
@@ -146,10 +202,10 @@ final class SiloRemoteTimingTests: XCTestCase {
     }
 
     func testItWaitsForMediaThatIsAboutToArriveInsteadOfSeekingPastIt() {
-        // Ten seconds behind with one loaded, and five more every second.
+        // Four seconds behind with one loaded, and five more every second.
         var following = SiloRemoteFollowing(), now = start, step = SiloRemoteFollowing.Step.wait, line = SiloRemoteLine()
         following.cued()
-        for now in [start - 1, start] { line.add(110 - start, at: now) }
+        for now in [start - 1, start] { line.add(104 - start, at: now) }
         while step == .wait, now < start + 10 {
             now += 0.06
             let screen = SiloRemoteFollowing.Screen(position: 100, isRolling: false, isReady: true,
@@ -157,7 +213,7 @@ final class SiloRemoteTimingTests: XCTestCase {
             step = following.step(line: line, screen: screen, duration: 5_000, correctsByRate: false, at: now)
         }
         guard case .start(let position, let when) = step else { return XCTFail("sought instead: \(step)") }
-        XCTAssertEqual(position, 110 - start + when, accuracy: 0.001)
+        XCTAssertEqual(position, 104 - start + when, accuracy: 0.001)
         XCTAssertLessThan(now, start + 4)
     }
 
