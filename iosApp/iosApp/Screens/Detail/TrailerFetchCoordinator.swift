@@ -11,8 +11,9 @@ import os
 /// over — plus a floor under the settle counter, because an item refresh can
 /// sit on a slow provider far longer than a person refresh does. Two of the
 /// three server outcomes never poll at all: `cooldown` (the
-/// item was checked within the last week) and `disabled` (every library
-/// holding it has remote videos switched off) resolve immediately.
+/// item was checked within the last week) re-reads the item once, in case that
+/// check found something this page has not loaded, and `disabled` (every
+/// library holding it has remote videos switched off) resolves immediately.
 ///
 /// Both dependencies are injected closures rather than `SiloAPI.shared`
 /// so the whole state machine is testable headless with scripted responses
@@ -49,7 +50,11 @@ final class TrailerFetchCoordinator {
         /// looking unanswered) and from ``exhausted`` (the server did find
         /// trailers; "No trailers found" would be wrong).
         case foundUnplayable
-        /// The window (or the settle counter) lapsed without anything new.
+        /// The title already had trailers and there is nothing newer. Distinct
+        /// from ``exhausted``: "No trailers found" would contradict the rail.
+        case nothingNew
+        /// The window (or the settle counter) lapsed without anything new, and
+        /// the title had no trailers to begin with.
         case exhausted
         /// The POST itself never came back with an answer — a timeout, a
         /// transport failure, or the per-user rate limiter. Distinct from
@@ -75,6 +80,7 @@ final class TrailerFetchCoordinator {
         case .cooldown: return .detailTrailerFetchCooldown
         case .disabled: return .detailTrailerFetchDisabled
         case .foundUnplayable: return .detailTrailerFetchUnplayable
+        case .nothingNew: return .detailTrailerFetchNothingNew
         case .exhausted: return .detailTrailerFetchNotFound
         case .requestFailed(let rateLimited):
             return rateLimited
@@ -206,6 +212,7 @@ final class TrailerFetchCoordinator {
         let context = PollContext(
             baselineVideoKeys: Self.videoIdentities(baseline?.videos),
             baselineExtraIds: Self.extraIdentities(baseline?.extras),
+            baselineHasTrailers: Self.hasTrailers(baseline, allowRemote: remoteVideosDisplayable),
             remoteVideosDisplayable: remoteVideosDisplayable,
             onFound: onFound
         )
@@ -304,8 +311,12 @@ final class TrailerFetchCoordinator {
         /// payload is only published on ``Outcome/found``.
         let baselineVideoKeys: Set<String>
         let baselineExtraIds: Set<String>
+        let baselineHasTrailers: Bool
         let remoteVideosDisplayable: Bool
         let onFound: (@MainActor (ItemDetail) async -> Void)?
+
+        /// How a run that turned up nothing new ends.
+        var nothingFoundPhase: Phase { baselineHasTrailers ? .nothingNew : .exhausted }
     }
 
     /// The v2 client reports a `429` as a problem document, or as a bare
@@ -347,7 +358,7 @@ final class TrailerFetchCoordinator {
         case "queued":
             break
         case "cooldown":
-            phase = .cooldown(response.nextAllowedAt)
+            await finishCooldown(runID: runID, context: context, nextAllowedAt: response.nextAllowedAt)
             return
         case "disabled":
             phase = .disabled
@@ -361,6 +372,15 @@ final class TrailerFetchCoordinator {
 
         phase = .polling
         await poll(runID: runID, context: context)
+    }
+
+    /// The check that started the cooldown may have found trailers after this
+    /// page loaded, so look once before saying there is nothing new.
+    private func finishCooldown(runID: UUID, context: PollContext, nextAllowedAt: Date?) async {
+        let detail = try? await fetchDetail()
+        guard isCurrentRun(runID) else { return }
+        if let detail, await finishIfNew(detail, context: context) { return }
+        phase = detail != nil && context.baselineHasTrailers ? .nothingNew : .cooldown(nextAllowedAt)
     }
 
     /// The observe half of the run: re-fetch detail until something new
@@ -405,31 +425,7 @@ final class TrailerFetchCoordinator {
             }
             guard isCurrentRun(runID) else { return }
 
-            switch Self.outcome(
-                detail: detail,
-                baselineVideoKeys: context.baselineVideoKeys,
-                baselineExtraIds: context.baselineExtraIds,
-                remoteVideosDisplayable: context.remoteVideosDisplayable
-            ) {
-            case .found:
-                Self.logger.debug("trailerFetchFound")
-                phase = .found
-                // Hand the payload the trailers were observed in straight to
-                // the owner. Re-fetching instead would risk a transient
-                // failure (or a stale replica) leaving the page showing the
-                // old detail while this run has already reported success and
-                // cleared its status.
-                await context.onFound?(detail)
-                return
-            case .unplayable:
-                // Only non-displayable remote videos arrived; the rail will
-                // look exactly as it did. Say so rather than claiming a find.
-                Self.logger.debug("trailerFetchFoundUnplayable")
-                phase = .foundUnplayable
-                return
-            case .nothing:
-                break
-            }
+            if await finishIfNew(detail, context: context) { return }
 
             let current = DetailSignature(detail)
             if current == signature {
@@ -439,7 +435,7 @@ final class TrailerFetchCoordinator {
                 // cannot conclude anything.
                 if settledPolls >= settledPollCount, now() >= settleAllowedAt {
                     Self.logger.debug("trailerFetchSettled")
-                    phase = .exhausted
+                    phase = context.nothingFoundPhase
                     return
                 }
             } else {
@@ -449,7 +445,37 @@ final class TrailerFetchCoordinator {
         }
 
         guard isCurrentRun(runID) else { return }
-        phase = .exhausted
+        phase = context.nothingFoundPhase
+    }
+
+    /// Ends the run when `detail` holds something the baseline did not.
+    /// Returns false when there is nothing new and the run should go on.
+    private func finishIfNew(_ detail: ItemDetail, context: PollContext) async -> Bool {
+        switch Self.outcome(
+            detail: detail,
+            baselineVideoKeys: context.baselineVideoKeys,
+            baselineExtraIds: context.baselineExtraIds,
+            remoteVideosDisplayable: context.remoteVideosDisplayable
+        ) {
+        case .found:
+            Self.logger.debug("trailerFetchFound")
+            phase = .found
+            // Hand the payload the trailers were observed in straight to
+            // the owner. Re-fetching instead would risk a transient
+            // failure (or a stale replica) leaving the page showing the
+            // old detail while this run has already reported success and
+            // cleared its status.
+            await context.onFound?(detail)
+            return true
+        case .unplayable:
+            // Only non-displayable remote videos arrived; the rail will
+            // look exactly as it did. Say so rather than claiming a find.
+            Self.logger.debug("trailerFetchFoundUnplayable")
+            phase = .foundUnplayable
+            return true
+        case .nothing:
+            return false
+        }
     }
 
     private func isCurrentRun(_ runID: UUID) -> Bool {
@@ -479,6 +505,13 @@ final class TrailerFetchCoordinator {
     /// the rail plays.
     nonisolated static func extraIdentities(_ extras: [ItemExtra]?) -> Set<String> {
         Set((extras ?? []).map(\.contentId))
+    }
+
+    /// Whether the rail already shows a trailer. Other extras don't count: with
+    /// only a featurette on the page, "No trailers found" is still right.
+    nonisolated static func hasTrailers(_ detail: ItemDetail?, allowRemote: Bool) -> Bool {
+        TrailerRail.entries(videos: detail?.videos, extras: detail?.extras, allowRemote: allowRemote)
+            .contains { ["trailer", "teaser"].contains($0.kind) }
     }
 
     /// Classify a polled detail against the baseline the run started from.
