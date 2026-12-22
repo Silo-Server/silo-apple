@@ -31,7 +31,14 @@ final class LoginViewModel {
         static func live(_ auth: AuthService) -> SignInCalls {
             SignInCalls(password: { try await auth.login(username: $0, password: $1) },
                         network: { try await auth.signInWithNetworkIdentity($0) },
-                        browser: { try await ExternalSignInService.live.signIn(with: $0, selectAccount: $1) })
+                        browser: { provider, selectAccount in
+                            #if os(tvOS)
+                            // The TV signs in on a phone; it has no browser sign-in.
+                            _ = (provider, selectAccount)
+                            #else
+                            try await ExternalSignInService.live.signIn(with: provider, selectAccount: selectAccount)
+                            #endif
+                        })
         }
     }
     private let calls: SignInCalls
