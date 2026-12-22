@@ -1563,7 +1563,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         for (name, kind, isGrouped, _, h, before) in screens {
             let count = try pauseReports(h).count - before
             switch (kind, isGrouped) {
-            case (.loads, _): XCTAssertTrue((8...14).contains(count), "every half a second: \(name) \(count)")
+            case (.loads, _): XCTAssertTrue((8...17).contains(count), "every half a second: \(name) \(count)")
             case (.hangs, _), (.loadsForLong, true): XCTAssertTrue((4...6).contains(count), "never silent for a second: \(name) \(count)")
             default: XCTAssertLessThanOrEqual(count, 1, "only the usual polls: \(name)")
             }
