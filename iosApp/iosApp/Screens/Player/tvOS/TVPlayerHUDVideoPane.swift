@@ -97,7 +97,7 @@ struct HUDVideoPane: View {
                     if !viewModel.isWatchPartyPlayback {
                         if viewModel.remoteSessionReady,
                            SiloRemoteDevices.shared.snapshot?.local?.sessionId == viewModel.currentRemoteSessionId {
-                            HUDSettingRow(label: .remoteDevicesTitle, value: "", systemImage: "rectangle.on.rectangle") {
+                            HUDSettingRow(label: .remoteDevicesTitle, value: "", systemImage: "tv.and.hifispeaker.fill") {
                                 showingDevices = true
                             }
                             .focused($focusedField, equals: .devices)
@@ -158,7 +158,7 @@ struct HUDVideoPane: View {
             restoreFocus(old == .chapters && viewModel.chapters.isEmpty ? firstField : .detail(old))
         }
         .sheet(isPresented: $showingDevices, onDismiss: { focusedField = .devices }) {
-            SiloRemoteDevicesView(preferredSession: viewModel.currentRemoteSessionId)
+            SiloRemoteTVPicker(preferredSession: viewModel.currentRemoteSessionId)
         }
         .disabled(activePicker != nil || showStats)
         .opacity(activePicker != nil || showStats ? 0 : 1)

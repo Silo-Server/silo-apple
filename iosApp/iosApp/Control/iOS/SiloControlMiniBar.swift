@@ -88,6 +88,17 @@ struct SiloControlMiniBar: View {
                     }
                 }
                 Spacer(minLength: 8)
+                if SiloRemoteDevices.shared.isAvailable, !controller.isReconnecting, !isStartingOrSwitching {
+                    Button { SiloRemotePickerPresenter.present(session: controller.state?.sessionId) } label: {
+                        Image(systemName: SiloRemoteRoomsButton.symbol)
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 40, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(.remoteDevicesTitle))
+                    .accessibilityIdentifier("minibar.rooms")
+                }
                 if controller.isReconnecting {
                     ProgressView()
                         .frame(width: 24, height: 24)
@@ -163,7 +174,7 @@ struct SiloControlMiniBar: View {
                 }
             }
         } else if isPlayingTitle {
-            Text(.castPlayingOn(targetName))
+            Text(.castPlayingOn(SiloRemoteDevices.shared.roomNames(playing: controller.state?.sessionId) ?? targetName))
         } else {
             Text(.castMiniBarToTv(targetName))
         }

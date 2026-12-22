@@ -49,7 +49,6 @@ struct MobilePlayerControls: View {
     let onLockTouches: () -> Void
 
     @State private var activeSheet: PlayerSheet?
-    @State private var showingDevices = false
     @State private var tracksDetent: PresentationDetent = .medium
     @State private var tracksNestedSheetCovers = false
     @State private var pictureInPicture = PictureInPictureCoordinator.shared
@@ -172,7 +171,8 @@ struct MobilePlayerControls: View {
                             MobilePlayerTimeline(
                                 viewModel: viewModel,
                                 showsRemainingTime: $showsRemainingTime,
-                                open: { activeSheet = $0 }
+                                open: { activeSheet = $0 },
+                                openRooms: roomsAction
                             )
                             // The Duo's status indicators occupy the top of one
                             // side. The timeline and its buttons can use the
@@ -226,9 +226,6 @@ struct MobilePlayerControls: View {
         // Fades in, and out when its timer runs out. Tap takes it down at once
         // (see `PlayerViewModel.activateIntroSkipPrompt` and `skipCurrentSegment`).
         .animation(.easeOut(duration: 0.2), value: viewModel.skipPill?.segment)
-        .sheet(isPresented: $showingDevices, onDismiss: { viewModel.resumeAutoHide() }) {
-            SiloRemoteDevicesView(preferredSession: viewModel.currentRemoteSessionId)
-        }
         .sheet(item: modalSheetBinding) { sheet in
             menuContent(for: sheet)
         }
@@ -359,6 +356,15 @@ struct MobilePlayerControls: View {
         }
     }
 
+    /// Opens the rooms picker, for playback that other rooms can join.
+    private var roomsAction: (() -> Void)? {
+        guard viewModel.remoteSessionReady, SiloRemoteDevices.shared.isAvailable else { return nil }
+        return {
+            viewModel.pinControlsVisible()
+            SiloRemotePickerPresenter.present(session: viewModel.currentRemoteSessionId) { viewModel.resumeAutoHide() }
+        }
+    }
+
     private var closeButton: some View {
         Button(action: onDismiss) {
             Image(systemName: "xmark")
@@ -373,15 +379,6 @@ struct MobilePlayerControls: View {
 
     @ViewBuilder
     private var externalPlaybackControls: some View {
-        if viewModel.remoteSessionReady,
-           SiloRemoteDevices.shared.snapshot?.local?.sessionId == viewModel.currentRemoteSessionId {
-            controlButton(systemName: "rectangle.on.rectangle") {
-                viewModel.pinControlsVisible()
-                showingDevices = true
-            }
-            .accessibilityLabel(Text(.remoteDevicesTitle))
-            .accessibilityIdentifier("player.remote-devices")
-        }
         if !viewModel.isWatchPartyPlayback, pictureInPicture.isSupported, pictureInPicture.hasSource {
             controlButton(
                 systemName: pictureInPicture.isActive ? "pip.exit" : "pip.enter"
@@ -677,6 +674,7 @@ private struct MobilePlayerTimeline: View {
     let viewModel: PlayerViewModel
     @Binding var showsRemainingTime: Bool
     let open: (PlayerSheet) -> Void
+    var openRooms: (() -> Void)?
     /// Set only while a finger drags the scrub bar. Skip buttons and
     /// hold-seek also set `isScrubbing`, but they shouldn't play chapter ticks
     /// or change scrub speed.
@@ -776,6 +774,21 @@ private struct MobilePlayerTimeline: View {
 
     private func actions(labeled: Bool, symbols: Bool = true) -> some View {
         HStack(spacing: 8) {
+            if let openRooms {
+                // It keeps its name when the others have only their symbols.
+                Button(action: openRooms) {
+                    HStack(spacing: 6) {
+                        if symbols {
+                            Image(systemName: SiloRemoteRoomsButton.symbol).font(.system(size: 15, weight: .medium))
+                        }
+                        Text(.remoteDevicesTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                }
+                .buttonStyle(MobilePlayerGlassButtonStyle(size: 48))
+                .accessibilityIdentifier("player.remote-devices")
+            }
             if viewModel.audioTracks.count > 1 {
                 pill(.audio, title: .playerTracksAudio, icon: "speaker.wave.2", labeled: labeled, symbols: symbols)
             }

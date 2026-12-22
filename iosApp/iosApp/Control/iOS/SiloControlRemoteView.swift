@@ -115,7 +115,8 @@ struct SiloControlRemoteView: View {
     @State private var artwork = SiloControlArtworkResolver()
     @State private var spoilers = EpisodeSpoilerPreferences.shared
     @State private var isShowingPicker = false
-    @State private var showingDevices = false
+    private var devices: SiloRemoteDevices { .shared }
+    private func showRooms() { SiloRemotePickerPresenter.present(session: controller.state?.sessionId) }
     @State private var volumeButtons = RemoteHardwareVolumeInterceptor()
 
     private var displayedContentId: String? {
@@ -189,13 +190,6 @@ struct SiloControlRemoteView: View {
                     .accessibilityLabel(Text(.castRemoteMinimize))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    if SiloRemoteDevices.shared.snapshot?.sources.isEmpty == false {
-                        Button { showingDevices = true } label: {
-                            Label(.remoteDevicesTitle, systemImage: "rectangle.on.rectangle")
-                        }
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
                     RemoteMoreOptionsMenu(
                         supportsVideoGravity: controller.state?.supportsVideoGravity == true,
                         videoGravity: controller.state?.videoGravity,
@@ -209,9 +203,6 @@ struct SiloControlRemoteView: View {
                     )
                     .equatable()
                 }
-            }
-            .sheet(isPresented: $showingDevices) {
-                SiloRemoteDevicesView(preferredSession: controller.state?.sessionId)
             }
             .sheet(isPresented: $isShowingPicker) {
                 SiloControlTargetPickerView(request: nil, controller: controller)
@@ -279,7 +270,8 @@ struct SiloControlRemoteView: View {
                 state: controller.state,
                 pendingLaunch: controller.pendingLaunch,
                 clock: controller.clock,
-                targetName: controller.engagedTargetName,
+                targetName: devices.roomNames(playing: controller.state?.sessionId) ?? controller.engagedTargetName,
+                onRooms: devices.isAvailable ? showRooms : nil,
                 posterURL: foregroundPosterSlot?.url,
                 hidesPosterSpoiler: foregroundPosterSlot?.hidesSpoiler(with: spoilers.settings) == true,
                 posterAspectRatio: foregroundPosterAspectRatio,
@@ -313,6 +305,9 @@ struct SiloControlRemoteView: View {
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.siloSecondaryText)
+            if devices.isAvailable {
+                SiloRemoteRoomsButton(label: Text(.remoteDevicesTitle), action: showRooms)
+            }
         }
         .padding(32)
     }
@@ -381,6 +376,8 @@ struct RemoteNowPlayingContent: View {
     var pendingLaunch: SiloControlPendingLaunch? = nil
     let clock: RemotePlaybackClock
     let targetName: String?
+    /// Opens the rooms picker, where the server has one.
+    var onRooms: (() -> Void)? = nil
     let posterURL: String?
     var hidesPosterSpoiler: Bool = false
     var posterAspectRatio: CGFloat = 2.0 / 3.0
@@ -707,6 +704,10 @@ struct RemoteNowPlayingContent: View {
                     .strokeBorder(Color.siloPrimary.opacity(0.4), lineWidth: 1)
             }
             .transition(.opacity)
+        } else if let onRooms {
+            SiloRemoteRoomsButton(
+                label: targetName.map { Text(.castPlayingOn($0)) } ?? Text(.remoteDevicesTitle), action: onRooms)
+                .transition(.opacity)
         } else if let targetName, !targetName.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "appletvremote.gen4")

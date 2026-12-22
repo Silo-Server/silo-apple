@@ -63,6 +63,11 @@ struct SiloControlEngagedMenuItems: View {
             Button(action: onShowRemote) {
                 Label(.castPickerRemoteControl, systemImage: "slider.horizontal.3")
             }
+            if SiloRemoteDevices.shared.isAvailable {
+                Button { SiloRemotePickerPresenter.present(session: controller.state?.sessionId) } label: {
+                    Label(.remoteDevicesTitle, systemImage: SiloRemoteRoomsButton.symbol)
+                }
+            }
             Button(action: onChooseTarget) {
                 Label(.remoteChooseTv, systemImage: "tv")
             }

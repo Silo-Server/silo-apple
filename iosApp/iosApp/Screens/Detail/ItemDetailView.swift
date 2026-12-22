@@ -704,6 +704,7 @@ private struct ItemDetailPhoneContent: View {
     /// view, whichever is on top (`ItemDetailRemotePlaybackPresentation`).
     private var isShowingControl: Bool {
         controlRequestBox != nil || isShowingControlPicker || siloControl.isShowingRemoteControl
+            || SiloRemoteDevices.shared.showsPicker
     }
     #endif
     @Environment(AppRouter.self) private var router
@@ -979,6 +980,9 @@ private struct ItemDetailPhoneContent: View {
         // Refitting the detail would discard these, so it waits for them.
         .onChange(of: isShowingControl) { _, showing in
             router.itemDetailShowsControl = showing
+        }
+        .onChange(of: SiloRemoteDevices.shared.showsPicker) { _, showing in
+            if !showing { Task { router.refitItemDetail() } }
         }
         .onChange(of: seriesSelection) { _, selection in
             if let selection { onSeriesSelection?(selection) }

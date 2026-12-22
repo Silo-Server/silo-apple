@@ -482,7 +482,6 @@ class PlayerViewModel {
     @ObservationIgnored var notifyRemoteSeek: (() -> Void)?
     private var presentedRemoteSessionId: String?
     private var groupCorrectionRate = 1.0
-    private var groupCatchup = SiloRemoteCatchup()
     private var remoteGroupActive = false
 
     /// Both leaders and followers use the server's 1x timeline. Keep the
@@ -493,7 +492,7 @@ class PlayerViewModel {
         if !active { releaseWatchPartyHeldSeek() }
         remoteGroupActive = active
         groupCorrectionRate = 1
-        groupCatchup = SiloRemoteCatchup()
+        endAligning()
         if active { isHoldFastForwarding = false }
         guard !isDisposed, !isWatchPartyPlayback else { return }
         aetherPlaybackController.setSpeed(effectivePlaybackSpeed)
@@ -501,31 +500,76 @@ class PlayerViewModel {
 
     private static let groupCorrection = "remoteGroup"
 
-    /// A replan of the same session can replace the engine without vacating
-    /// this output. Only a committed first frame admits a new session.
-    func followRemoteGroup(position: Double?, paused: Bool = false) {
-        guard !isDisposed, !isWatchPartyPlayback, !isHoldFastForwarding else { return }
-        // A seek or replan in progress is an earlier correction still landing,
-        // even after the seek filter stopped waiting for it.
-        guard let position, remoteSessionReady, remoteGroupActive, !isScrubbing,
-              !isReconnecting, !hasReachedEndOfFile, seekTargetTime == nil,
-              currentTransportHasShownFrame, watchPartyPlaybackSnapshot.isReady else {
-            setRemoteRate(1)
-            return
-        }
-        let local = progressReportPosition
-        if let target = groupCatchup.step(local: local, leader: position, paused: paused, duration: duration,
-                                          at: Date(), reachable: watchPartyTargetReachableInPlace) {
-            setRemoteRate(1)
-            _ = commitSeek(to: target, source: Self.groupCorrection, roomCommand: true)
-        } else if !paused, isPlaying, WatchPartyCorrection.correctsByRate {
-            setRemoteRate(WatchPartyCorrection.nudge(drift: position - local, currentRate: groupCorrectionRate))
-        } else {
-            setRemoteRate(1)
+    /// This screen stops to get in step with others. That is not a Pause, so
+    /// nothing shows it.
+    @ObservationIgnored private var aligning: Task<Void, Never>?
+
+    private func align(for seconds: Double) {
+        aligning?.cancel()
+        isPlaying = true
+        aetherPlaybackController.onSystemPause = { [weak self] in self?.stopAligning() }
+        aligning = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self, !self.isDisposed else { return }
+            self.aligning = nil
+            self.isPlaying = self.aetherPlaybackController.engine.state == .playing
         }
     }
 
-    private func setRemoteRate(_ rate: Double) {
+    /// The system paused playback in the middle of that. The start that was
+    /// to follow must not undo it.
+    private func stopAligning() {
+        guard aligning != nil else { return }
+        endAligning()
+        aetherPlaybackController.pause()
+        isPlaying = false
+    }
+
+    private func endAligning() {
+        aligning?.cancel()
+        aligning = nil
+    }
+
+    /// Where playback is this instant, not at the engine's last tick.
+    var remoteReading: AetherPlaybackController.SyncReading? { aetherPlaybackController.syncReading }
+
+    /// The timeline shows a seek the group has yet to run, or that has yet to
+    /// land. The player's clock still reads the old position.
+    var isSeekPending: Bool { watchPartyHeldSeek != nil || seekReplanTask != nil }
+
+    var remoteScreen: SiloRemoteFollowing.Screen? {
+        guard !isWatchPartyPlayback, remoteSessionReady, currentTransportHasShownFrame, !hasReachedEndOfFile,
+              let reading = remoteReading, let onHand = aetherPlaybackController.syncOnHand else { return nil }
+        let isReady = !isReconnecting && !isScrubbing && seekReplanTask == nil && !isPreparingProtocolV3Replacement
+            && aetherPlaybackController.syncPrepared()
+        return .init(position: reading.position, isRolling: reading.isRolling, isReady: isReady, onHand: onHand,
+                     lead: aetherPlaybackController.syncLead, isFixed: aetherPlaybackController.syncStartsOnlyParkedFrame)
+    }
+
+    /// Starts `position` in `delay` seconds.
+    func startRemote(at position: Double, in delay: Double) {
+        groupCorrectionRate = 1
+        align(for: max(0, delay) + 0.6)
+        aetherPlaybackController.start(at: position, host: AetherPlaybackController.hostNow + delay)
+    }
+
+    /// Stops and seeks to a frame to start later.
+    func parkRemote(at position: Double) {
+        align(for: 12)
+        setRemoteRate(1)
+        aetherPlaybackController.holdForSync()
+        _ = commitSeek(to: position, source: Self.groupCorrection, roomCommand: true)
+    }
+
+    func pauseRemote() {
+        endAligning()
+        setRemoteRate(1)
+        aetherPlaybackController.pause()
+        // Get ready for the group's next Play now, not when it comes.
+        _ = aetherPlaybackController.syncPrepared()
+    }
+
+    func setRemoteRate(_ rate: Double) {
         guard groupCorrectionRate != rate else { return }
         groupCorrectionRate = rate
         if aetherPlaybackController.engine.state == .playing {
@@ -2418,7 +2462,7 @@ class PlayerViewModel {
                     handleAetherStartupMilestone(epoch: scopedEvent.epoch)
                 }
             case .paused:
-                isPlaying = false
+                if aligning == nil { isPlaying = false }
                 pushNowPlayingSnapshot()
             case .idle, .ended, .error:
                 isPlaying = false
@@ -9089,7 +9133,6 @@ class PlayerViewModel {
             armSeekFilterTimeout(restoringRoomPosition: true)
             return true
         }
-        if remoteGroupActive, source != Self.groupCorrection { groupCatchup.groupSeeks() }
         defer { notifyRemoteSeek?() }
         if isReconnecting || reconnectCycle.isHandingOff {
             // The transport is dead, or its replacement is not installed

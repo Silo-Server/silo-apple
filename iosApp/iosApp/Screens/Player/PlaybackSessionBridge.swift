@@ -1165,7 +1165,7 @@ actor PlaybackSessionBridge {
                 : devicePreferences?.trackSignature,
             currentAudioLanguage: selectedAudioLanguage
         )
-        let effectiveStartPosition = allowAlternateVersions == false ? normalizedResumePosition : resolvedStartPosition(
+        var effectiveStartPosition = allowAlternateVersions == false ? normalizedResumePosition : resolvedStartPosition(
             startFromBeginning: startFromBeginning,
             explicitResumePosition: normalizedResumePosition,
             storedResumePosition: storedResumePosition,
@@ -1173,6 +1173,11 @@ actor PlaybackSessionBridge {
             selectedVersion: selectedVersion,
             allowNearEndResume: allowNearEndResume
         )
+        // A room that joins others loads ahead of them, which must not be
+        // past the end. It has to have something left to start.
+        if remoteStart != nil, let position = effectiveStartPosition, let duration = selectedVersion.duration, duration > 0 {
+            effectiveStartPosition = min(position, max(0, duration - 5))
+        }
         logger.info(
             "Selected version fileId=\(selectedVersion.fileId, privacy: .public) source=\(String(describing: start.source), privacy: .public) resolution=\(selectedVersion.resolution ?? "unknown", privacy: .public) codec=\(selectedVersion.codecVideo ?? "unknown", privacy: .public) bitrate=\(selectedVersion.bitrate ?? 0)"
         )

@@ -302,6 +302,16 @@ struct ActiveFoldDivision: Equatable {
         return max(0, (frame.maxX + Self.clearance - sidebarOuterMaxX).rounded(.up))
     }
 
+    /// The device stands like a laptop, wherever the crease crosses the view.
+    static func isTabletop(_ proxy: GeometryProxy) -> Bool {
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.1, *) {
+            return proxy.reservedRegions(kind: .division).contains { $0.isActive && $0.frame.width > $0.frame.height }
+        }
+        #endif
+        return false
+    }
+
     static func from(_ proxy: GeometryProxy) -> ActiveFoldDivision? {
         #if canImport(SwiftUICore, _version: 8.0.85)
         if #available(iOS 27.1, *) {

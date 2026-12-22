@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import XCTest
 @testable import Silo
@@ -754,7 +755,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
     private static let remoteOperations = "/api/v2/playback/remote/operations"
     private static let remoteResponses = "/api/v2/playback/remote/responses"
 
-    @MainActor private func bindRemoteSession(to model: PlayerViewModel) throws {
+    @MainActor private func bindRemoteSession(to model: PlayerViewModel, presented: Bool = true) throws {
         let version = try HTTPClient.makeJSONDecoder().decode(FileVersion.self, from: Data(#"{"file_id":42}"#.utf8))
         model.bindMarkerReconciliationForTesting(
             sessionId: session, detail: WatchDetail(
@@ -763,7 +764,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
                 seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
                 effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
                 effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
-            ), version: version, presented: true
+            ), version: version, presented: presented
         )
     }
 
@@ -859,41 +860,175 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("left the group", timeout: .seconds(2)) { await MainActor.run { model.currentTime == 0 } }
     }
 
-    @MainActor func testAddNamesTheScreensItSkippedOnceAndLetsControlsThrough() async throws {
+    /// Rooms change independently, controls stay live meanwhile, and only the
+    /// room that failed is named.
+    @MainActor func testRoomsChangeWhileOthersJoinAndControlsStayLive() async throws {
         let h = try await makeHarness()
-        let devices = try await startRemote(h, remoteSnapshot(1))
-        let tv = try XCTUnwrap(devices.snapshot?.sources.first)
-        devices.perform("add", from: tv, targets: ["b", "c"])
-        let add = try XCTUnwrap(devices.pending)
-        try await waitUntil("progress shown") { await MainActor.run { devices.rootStatus == .joining } }
-
-        // Pause and skips work while the invited screens decide.
+        func roster(_ revision: Int, playing: [String] = ["tv"], operations: String = "") -> String {
+            let devices = ["tv", "bed", "den"].map { id in
+                let play = playing.contains(id) ? """
+                ,"session_id":"\(id == "tv" ? session : id)","content_id":"title","file_id":"42","position":50,"paused":false
+                """ + (playing.count > 1 ? #","group_id":"g","leader":\#(id == "tv")"# : "") : ""
+                return #"{"id":"\#(id)","name":"\#(id.capitalized)","platform":"tvos"\#(play)}"#
+            }
+            return """
+            {"self_id":"a","revision":\(revision),"server_ms":100,"groups":[],"commands":[],"operations":[\(operations)],
+             "devices":[{"id":"a","name":"This device","platform":"ios"},\(devices.joined(separator: ","))]}
+            """
+        }
+        func operations() throws -> [[String: Any]] {
+            try h.stub.requests.filter { $0.path == Self.remoteOperations }.map { try body($0) }
+        }
+        func sent(_ action: String, _ target: String? = nil) throws -> String? {
+            try operations().first {
+                $0["action"] as? String == action && (target == nil || $0["target_ids"] as? [String] == [target!])
+            }?["id"] as? String
+        }
+        let devices = try await startRemote(h, roster(1))
+        let panel = UUID()
+        devices.panel(panel, isVisible: true)
+        devices.toggle("bed")
+        devices.toggle("den")
+        XCTAssertEqual(devices.roomsOn, ["tv", "bed", "den"], "both checks fill at once")
+        let tv = try XCTUnwrap(devices.source)
         devices.perform("pause", from: tv)
         XCTAssertTrue(devices.isPaused(tv))
         devices.perform("seek", from: tv, position: devices.requestedPosition(tv) + 30)
         devices.perform("seek", from: tv, position: devices.requestedPosition(tv) + 30)
         XCTAssertGreaterThanOrEqual(devices.requestedPosition(tv), 110)
-        try await waitUntil("pause sent") {
-            h.stub.requests.contains {
-                $0.path == Self.remoteOperations && (try? self.body($0)["action"] as? String) == "pause"
-            }
+        try await waitUntil("each change sent on its own") {
+            let ready = try? sent("add", "bed") != nil && sent("add", "den") != nil && sent("pause") != nil
+            return ready == true
         }
-        XCTAssertEqual(devices.pending?.id, add.id)
-
-        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, group: "g", operations: """
-        {"id":"other","action":"teleport","status":"completed","payload":{"x":[1]}},
-        {"id":"\(add.id)","action":"add","status":"completed","skipped":["Bedroom","Den"],"later":true}
-        """))
-        try await waitUntil("add finished") { await MainActor.run { devices.pending == nil } }
-        let failure = try XCTUnwrap(devices.failure)
-        XCTAssertTrue(failure.message.contains("Bedroom") && failure.message.contains("Den"), failure.message)
-        XCTAssertEqual(devices.rootStatus, .failed(failure))
-        let panel = UUID()
-        devices.panel(panel, isVisible: true)
-        XCTAssertNil(devices.status, "an old error must not greet the next visit")
+        XCTAssertNil(devices.rootStatus, "the picker says it in its rows")
         devices.panel(panel, isVisible: false)
-        XCTAssertNil(devices.rootStatus)
+        try await waitUntil("progress outside the picker") { await MainActor.run { devices.rootStatus == .joining } }
+
+        let bed = try XCTUnwrap(sent("add", "bed")), den = try XCTUnwrap(sent("add", "den"))
+        h.stub.reply(path: Self.remoteOperations, 200, roster(2, playing: ["tv", "den"]))
+        h.stub.reply(path: Self.remoteSync, 200, roster(2, playing: ["tv", "den"], operations: """
+        {"id":"other","action":"teleport","status":"completed","payload":{"x":[1]}},
+        {"id":"\(bed)","action":"add","status":"failed","reason":"declined","skipped":["Bed"],"later":true},
+        {"id":"\(den)","action":"add","status":"completed"}
+        """))
+        try await waitUntil("both settled") { await MainActor.run { devices.rooms.isSettled } }
+        XCTAssertEqual(devices.roomsOn, ["tv", "den"])
+        let failure = try XCTUnwrap(devices.failure)
+        XCTAssertTrue(failure.message.contains("Bed") && !failure.message.contains("Den"), failure.message)
+        XCTAssertEqual(devices.rootStatus, .failed(failure))
+        devices.panel(panel, isVisible: true)
+        XCTAssertNil(devices.failure, "an old error must not greet the next visit")
+        XCTAssertTrue(devices.rooms.problems.isEmpty)
+
+        // A busy room is asked for again without a word.
+        h.stub.reply(path: Self.remoteOperations, 409, #"{"status":409,"title":"Changed"}"#)
+        devices.toggle("bed")
+        try await waitUntil("asked again", timeout: .seconds(4)) {
+            ((try? operations()) ?? []).filter { $0["target_ids"] as? [String] == ["bed"] }.count >= 3
+        }
+        XCTAssertTrue(devices.roomsOn.contains("bed"))
+        XCTAssertTrue(devices.rooms.problems.isEmpty)
+        devices.panel(panel, isVisible: false)
     }
+
+    /// The device slept until the server no longer listed the operation.
+    @MainActor func testARoomStopsJoiningOnceTheServerForgetsIt() async throws {
+        let h = try await makeHarness()
+        let devices = try await startRemote(h, remoteSnapshot(1))
+        h.stub.reply(path: Self.remoteOperations, 503, "{}")
+        devices.toggle("a")
+        let add = try XCTUnwrap(devices.rooms.changes.first)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, operations: """
+        {"id":"\(add.key)","action":"add","status":"pending"}
+        """))
+        try await waitUntil("listed") { await MainActor.run { devices.snapshot?.operations.isEmpty == false } }
+        XCTAssertEqual(devices.roomsOn, ["tv", "a"])
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(3))
+        try await waitUntil("given up", timeout: .seconds(2)) { await MainActor.run { devices.rooms.isSettled } }
+        XCTAssertEqual(devices.roomsOn, ["tv"])
+        XCTAssertNil(devices.failure)
+    }
+
+    /// Nothing plays between the two rooms of a move, and the server refuses
+    /// a stop then. The viewer asked for quiet all the same.
+    @MainActor func testStopDuringAMoveStopsTheRoomThatTakesOver() async throws {
+        let h = try await makeHarness()
+        func roster(_ revision: Int, playing: String? = nil, move: String) -> String {
+            let devices = ["tv", "bed"].map { (id: String) -> String in
+                #"{"id":"\#(id)","name":"\#(id)","platform":"tvos""# + (playing != id ? "}" : """
+                ,"session_id":"\(id == "tv" ? session : id)","content_id":"title","file_id":"42","position":50,"paused":false}
+                """)
+            }
+            return """
+            {"self_id":"a","revision":\(revision),"server_ms":100,"groups":[],"commands":[],"operations":[\(move)],
+             "devices":[{"id":"a","name":"This device","platform":"ios"},\(devices.joined(separator: ","))]}
+            """
+        }
+        func stops() throws -> [String?] {
+            try h.stub.requests.filter { $0.path == Self.remoteOperations }.map { try body($0) }
+                .filter { $0["action"] as? String == "stop_all" }.map { $0["source_id"] as? String }
+        }
+        let devices = try await startRemote(h, roster(1, playing: "tv", move: ""))
+        devices.panel(UUID(), isVisible: true)
+        devices.play(in: ["bed"])
+        let id = try XCTUnwrap(devices.rooms.changes.first?.key)
+        h.stub.reply(path: Self.remoteSync, 200, roster(2, move: #"{"id":"\#(id)","action":"move","status":"pending"}"#))
+        try await waitUntil("between rooms") { await MainActor.run { devices.snapshot?.revision == 2 } }
+        h.stub.reply(path: Self.remoteOperations, 409, #"{"status":409,"title":"Changed"}"#)
+        devices.perform("stop_all", from: try XCTUnwrap(devices.source))
+        XCTAssertEqual(devices.roomsOn, [])
+        try await waitUntil("refused") { ((try? stops()) ?? []).count == 1 }
+        h.stub.reply(path: Self.remoteOperations, 200, roster(3, playing: "bed", move: ""))
+        h.stub.reply(path: Self.remoteSync, 200, roster(3, playing: "bed", move: ""))
+        try await waitUntil("stopped there", timeout: .seconds(3)) { ((try? stops()) ?? []).last == "bed" }
+        XCTAssertNil(devices.failure)
+    }
+
+    /// Off and on again: the next start arrives while the player that just
+    /// closed is still on its way off the screen.
+    @MainActor func testARoomTurnedOnAgainWaitsForItsOldPlayerToLeave() async throws {
+        let h = try await makeHarness()
+        let devices = try await startRemote(h, remoteSnapshot(1))
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        devices.attach(model, start: nil)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, commands: """
+        {"id":"again","action":"offer","operation_id":"op","operation_action":"add","source_name":"Living Room",
+         "content_id":"title","file_id":"42","position":0}
+        """))
+        try await waitUntil("offer arrives") { await MainActor.run { devices.snapshot?.commands.isEmpty == false } }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(try remoteResults(h), [])
+        devices.detach(model)
+        #if os(iOS)
+        try await waitUntil("invitation shows") { await MainActor.run { devices.invite != nil } }
+        #else
+        try await waitUntil("offer answered") { ((try? self.remoteResults(h)) ?? []).isEmpty == false }
+        XCTAssertEqual(try remoteResults(h).first, "ready")
+        #endif
+    }
+
+    #if os(iOS) || os(tvOS)
+    /// Getting in step hides a short stop. A stop by the system in that
+    /// moment is the viewer's, and playback must not go on by itself.
+    @MainActor func testACallOrUnpluggedHeadphonesEndGettingInStep() async throws {
+        let events: [(Notification.Name, [String: UInt])] = [
+            (AVAudioSession.interruptionNotification,
+             [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]),
+            (AVAudioSession.routeChangeNotification,
+             [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue]),
+        ]
+        for (name, info) in events {
+            let model = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup() }
+            model.startRemote(at: 10, in: 0.3)
+            XCTAssertTrue(model.isPlaying)
+            NotificationCenter.default.post(name: name, object: nil, userInfo: info)
+            try await waitUntil("stopped", timeout: .seconds(0.25)) { await MainActor.run { !model.isPlaying } }
+            XCTAssertFalse(model.aetherPlaybackController.shouldPlayWhenReady)
+        }
+    }
+    #endif
 
     @MainActor func testNextPressedAgainReplacesAnUnfinishedRestore() async throws {
         let h = try await makeHarness()
@@ -917,6 +1052,80 @@ final class PlaybackSessionTransportTests: XCTestCase {
         h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(4))
         try await waitUntil("permission spent") { await MainActor.run { devices.yielded == nil } }
         XCTAssertNil(router.presentedPlayer)
+    }
+
+    /// Others follow this position to the hundredth, so the server has to know
+    /// when it was true. A server that does not ask refuses the field.
+    @MainActor func testPositionsSayWhenTheyWereReadOnlyWhereTheServerAsks() async throws {
+        for asks in [true, false] {
+            let h = try await makeHarness()
+            let model = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup() }
+            try bindRemoteSession(to: model)
+            func roster(_ revision: Int, _ commands: String = "") -> String {
+                """
+                {"self_id":"a","revision":\(revision),"server_ms":\(Int(Date().timeIntervalSince1970 * 1_000)),"groups":[],"operations":[],
+                 "commands":[\(commands)],"devices":[{"id":"a","name":"TV","platform":"tvos","session_id":"\(session)","group_id":"g","leader":true}]}
+                """
+            }
+            let devices = SiloRemoteDevices(client: h.api)
+            let router = AppRouter()
+            router.authState = .authenticated
+            h.stub.reply(path: "/api/v2/playback/capabilities", 200, asks
+                ? Self.remoteCapabilities.replacingOccurrences(of: "\"playback_group_v1\"", with: "\"playback_group_v1\",\"remote_sample_time_v1\"")
+                : Self.remoteCapabilities)
+            h.stub.reply(path: Self.remoteSync, 200, roster(1))
+            devices.attach(model, start: nil)
+            let run = Task { await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {}) }
+            defer { run.cancel() }
+            try await waitUntil("attached") { await MainActor.run { devices.snapshot != nil } }
+            // The first answer is lost, so it goes out again.
+            h.stub.reply(path: Self.remoteResponses, 503, "{}")
+            h.stub.reply(path: Self.remoteSync, 200, roster(2, """
+            {"id":"p","action":"pause","operation_id":"op","operation_action":"pause","session_id":"\(session)","position":5}
+            """))
+            try await waitUntil("answered twice", timeout: .seconds(5)) {
+                h.stub.requests.filter { $0.path == Self.remoteResponses }.count >= 2
+            }
+            let answers = try h.stub.requests.filter { $0.path == Self.remoteResponses }.map { try body($0)["sampled_at_ms"] as? Int }
+            XCTAssertEqual(Set(answers).count, 1, "a retry repeats the original")
+            XCTAssertEqual(answers.first.map { $0 != nil }, asks)
+            let reports = try h.stub.requests.filter { $0.path == Self.remoteSync }.map { try body($0) }
+                .filter { $0["position"] != nil && $0["revision"] as? Int != 0 }
+            XCTAssertFalse(reports.isEmpty)
+            XCTAssertTrue(reports.allSatisfy { ($0["sampled_at_ms"] != nil) == asks })
+            run.cancel()
+            await run.value
+        }
+    }
+
+    /// A room turned off while it loads has its stream already. Its start
+    /// goes away and a stop for the new session takes its place.
+    @MainActor func testAStopBeforeTheFirstFrameEndsTheLoadingPlayer() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter()
+        let devices = try await startRemote(h, remoteSnapshot(1), router: router)
+        func command(_ action: String) -> String {
+            """
+            {"id":"\(action)","action":"\(action)","operation_id":"op","operation_action":"add","content_id":"title",
+             "file_id":"42","playback_attempt_id":"\(session)","session_id":"\(action == "stop" ? session : "")","position":0}
+            """
+        }
+        // The player opened and took its stream, without a frame yet.
+        devices.yielded = ("op", false)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, commands: command("restore")))
+        try await waitUntil("player opens") { await MainActor.run { router.presentedPlayer != nil } }
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model, presented: false)
+        devices.attach(model, start: router.presentedPlayer?.remoteStart)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(3, commands: command("stop")))
+        try await waitUntil("stop answered") { ((try? self.remoteResults(h)) ?? []).isEmpty == false }
+        XCTAssertEqual(try remoteResults(h).first, "ended")
+        let reply = try body(h.stub.requests.first { $0.path == Self.remoteResponses })
+        XCTAssertEqual(reply["session_id"] as? String, session)
+        XCTAssertNil(router.presentedPlayer)
+        XCTAssertNil(devices.failure, "nothing went wrong")
     }
 
     @MainActor func testAStartThatHangsFailsBeforeTheServerGivesUp() async throws {

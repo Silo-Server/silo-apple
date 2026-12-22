@@ -12,7 +12,6 @@ struct SiloControlTargetPickerView: View {
     @Environment(\.scenePhase) private var scenePhase
     private var browser: SiloControlBrowser { controller.browser }
     @State private var searchTimedOut = false
-    @State private var showingDevices = false
     /// Read once: the picker lives for one search.
     @State private var rememberedRoku = SiloControlClient.rememberedRoku
     private let pairingKeys = SiloControlPairingKeys()
@@ -39,17 +38,12 @@ struct SiloControlTargetPickerView: View {
                 }
             }
             .safeAreaInset(edge: .top) {
-                if request == nil, SiloRemoteDevices.shared.snapshot?.sources.isEmpty == false {
-                    Button { showingDevices = true } label: {
-                        Label(.remoteDevicesTitle, systemImage: "rectangle.on.rectangle")
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                if request == nil, SiloRemoteDevices.shared.isAvailable {
+                    SiloRemoteRoomsButton(label: Text(.remoteDevicesTitle)) {
+                        SiloRemotePickerPresenter.present(replacing: dismiss, session: controller.state?.sessionId)
                     }
-                    .buttonStyle(.bordered)
-                    .padding(.horizontal)
+                    .padding(.vertical, 8)
                 }
-            }
-            .sheet(isPresented: $showingDevices) {
-                SiloRemoteDevicesView(preferredSession: controller.state?.sessionId)
             }
             .onChange(of: SiloRemoteDevices.shared.joining?.id) { _, id in
                 if id != nil { dismiss() }
