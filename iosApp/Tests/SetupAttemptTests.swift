@@ -1,0 +1,375 @@
+@testable import Silo
+import XCTest
+
+/// A setup attempt from start to end through its one owner (`SetupAttempt`),
+/// with the real setup and sign-in models reporting to it: every way it ends,
+/// a newer link at each stage, and a relaunch after each ending.
+@MainActor
+final class SetupAttemptTests: XCTestCase {
+    private let server = "https://media.example.com"
+    private let code = String(repeating: "A", count: 43)
+    private let otherCode = String(repeating: "B", count: 43)
+    private var suite = ""
+    private var defaults: UserDefaults!
+    private var clock = Date()
+
+    override func setUp() {
+        suite = "SetupAttemptTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+        clock = Date()
+    }
+
+    override func tearDown() {
+        UserDefaults().removePersistentDomain(forName: suite)
+    }
+
+    /// The owner as the app has it; a new one is the app after a relaunch.
+    private func owner() -> SetupAttempt {
+        SetupAttempt(defaults: defaults, now: { [unowned self] in clock })
+    }
+
+    private final class API: SetupCodeSignInAPI, @unchecked Sendable {
+        var capability = APIv2SetupCodeCapability(setupCodeSignIn: true, setupCodes: true, serverId: "server-1")
+        var preview: Result<APIv2SetupCodePreview, Error> = .success(APIv2SetupCodePreview(accountName: "Alex", expiresIn: 600))
+        var previews: [String] = []
+        var redeems: [String] = []
+        func setupCodeCapability() async throws -> APIv2SetupCodeCapability { capability }
+        func previewSetupCode(_ code: String, redeem: SetupCodeRedeem) async throws -> APIv2SetupCodePreview {
+            previews.append(code)
+            return try preview.get()
+        }
+        func redeemSetupCode(_ code: String, using method: SetupCodeRedeem) async throws { redeems.append(code) }
+    }
+
+    private func setup(_ owner: SetupAttempt, signedIn: Bool = false, saved: String = "",
+                       check: @escaping @Sendable (String) async throws -> APIv2SetupStatus = { _ in
+                           APIv2SetupStatus(needsSetup: false) }) -> ServerSetupViewModel {
+        ServerSetupViewModel(checkServer: check, hasSession: { signedIn }, attempts: owner,
+                             activeServerURL: { saved }, activeServerID: { "registry-1" })
+    }
+
+    private func signIn(_ owner: SetupAttempt, _ api: API,
+                        savedAccount: @escaping SetupCodeSignInModel.SavedAccountLookup = { _ in nil }) -> SetupCodeSignInModel {
+        SetupCodeSignInModel(api: api, attempts: owner, savedAccount: savedAccount, now: { [unowned self] in clock })
+    }
+
+    /// A link arrives, setup takes it and connects, and sign-in shows.
+    private func linkToSignIn(_ owner: SetupAttempt, server: String? = nil, code: String? = nil,
+                              router: AppRouter? = nil) async -> String {
+        owner.start(.opened(server: server ?? self.server, code: code ?? self.code, now: clock))
+        let attempt = owner.takeForSetup(hasPrefill: false)!
+        await setup(owner).connect(scanned: attempt.server, attempt: attempt.id, router: router ?? AppRouter())
+        return attempt.id
+    }
+
+    private func assertEndedForGood(_ owner: SetupAttempt, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertNil(owner.current, file: file, line: line)
+        let relaunched = self.owner()
+        XCTAssertNil(relaunched.current, "nothing comes back after a relaunch", file: file, line: line)
+        XCTAssertFalse(relaunched.opensSetup(authState: .needsProfile, activeServer: server), file: file, line: line)
+    }
+
+    // MARK: Ways it ends
+
+    func testContinueSignsInAndEndsTheAttempt() async {
+        let owner = owner()
+        let router = AppRouter()
+        _ = await linkToSignIn(owner, router: router)
+        XCTAssertEqual(router.authState, .needsLogin)
+        XCTAssertFalse(owner.opensSetup(authState: .needsLogin, activeServer: server), "its sign-in is showing")
+
+        let api = API()
+        let model = signIn(owner, api)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .offer(name: "Alex"))
+        let signedIn = await model.continueSignIn()
+        XCTAssertTrue(signedIn)
+        XCTAssertEqual(api.redeems, [code])
+        assertEndedForGood(owner)
+    }
+
+    /// Confirmed finding 2: a refused code's attempt ends, so it doesn't
+    /// reopen setup after a relaunch.
+    func testARefusedCodeEndsTheAttempt() async {
+        let owner = owner()
+        _ = await linkToSignIn(owner)
+        let api = API()
+        api.preview = .failure(SetupCodeError.invalid)
+        let model = signIn(owner, api)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .refused)
+        assertEndedForGood(owner)
+    }
+
+    /// A server whose identity can't be established, or that doesn't take
+    /// setup codes, ends the attempt too: normal sign-in shows.
+    func testAnUnusableServerEndsTheAttempt() async {
+        for capability in [APIv2SetupCodeCapability(setupCodeSignIn: true, setupCodes: true, serverId: nil),
+                           APIv2SetupCodeCapability(setupCodeSignIn: nil, setupCodes: true, serverId: "server-1"),
+                           APIv2SetupCodeCapability(setupCodeSignIn: true, setupCodes: true, serverId: "server-2")] {
+            let owner = owner()
+            _ = await linkToSignIn(owner)
+            let api = API()
+            api.capability = capability
+            await signIn(owner, api).load(serverURL: server, serverId: "server-1")
+            XCTAssertTrue(api.previews.isEmpty)
+            assertEndedForGood(owner)
+        }
+    }
+
+    /// The code's ten minutes pass before the check: never sent, and done.
+    func testAnExpiredCodeIsNeverSentAndEndsTheAttempt() async {
+        let owner = owner()
+        _ = await linkToSignIn(owner)
+        let api = API()
+        let model = signIn(owner, api)
+        model.claim(serverURL: server)
+        XCTAssertTrue(model.hidesOtherSignIn, "the fields wait while the code is checked")
+        clock.addTimeInterval(SetupHandoff.codeLifetime + 1)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .refused)
+        XCTAssertTrue(api.previews.isEmpty)
+        assertEndedForGood(owner)
+    }
+
+    func testBackOrCancelEndsTheAttempt() async {
+        let owner = owner()
+        owner.start(.opened(server: server, code: code, now: clock))
+        let attempt = owner.takeForSetup(hasPrefill: false)!
+        let viewModel = setup(owner)
+        await viewModel.connect(scanned: attempt.server, attempt: attempt.id, router: AppRouter())
+        viewModel.abandonAttempt()
+        assertEndedForGood(owner)
+    }
+
+    /// Reported finding 6: declining plain HTTP for the attempt's address
+    /// ends it.
+    func testDecliningPlainHTTPEndsTheAttempt() async {
+        let owner = owner()
+        owner.start(.opened(server: "http://192.168.1.20:8090", code: code, now: clock))
+        let attempt = owner.takeForSetup(hasPrefill: false)!
+        let viewModel = setup(owner)
+        await viewModel.connect(scanned: attempt.server, attempt: attempt.id, router: AppRouter())
+        XCTAssertNotNil(viewModel.insecurePrompt)
+        viewModel.cancelInsecure()
+        assertEndedForGood(owner)
+    }
+
+    /// Choosing another server on setup replaces the attempt's address.
+    func testAnotherServerEndsTheAttempt() async {
+        let owner = owner()
+        owner.start(.opened(server: server, code: code, now: clock))
+        let attempt = owner.takeForSetup(hasPrefill: false)!
+        let viewModel = setup(owner, check: { _ in throw URLError(.cannotConnectToHost) })
+        await viewModel.connect(scanned: attempt.server, attempt: attempt.id, router: AppRouter())
+        viewModel.host = "https://other.example.com"
+        await viewModel.connect(router: AppRouter())
+        assertEndedForGood(owner)
+    }
+
+    /// A server already signed in, and no code: its profiles, and the
+    /// attempt is done (it would otherwise reopen setup over and over).
+    func testASignedInServerWithoutACodeEndsTheAttempt() async {
+        let owner = owner()
+        owner.start(.opened(server: server, code: nil, now: clock))
+        let attempt = owner.takeForSetup(hasPrefill: false)!
+        let router = AppRouter()
+        await setup(owner, signedIn: true).connect(scanned: attempt.server, attempt: attempt.id, router: router)
+        XCTAssertEqual(router.authState, .needsProfile)
+        assertEndedForGood(owner)
+    }
+
+    /// Ten minutes on, an attempt that never signed in stops reopening
+    /// setup by itself; setup still offers its server for a while.
+    func testAnAttemptStopsReopeningSetupAfterTenMinutes() {
+        let owner = owner()
+        owner.start(.opened(server: server, code: code, now: clock))
+        XCTAssertTrue(owner.opensSetup(authState: .needsProfile, activeServer: ""))
+        clock.addTimeInterval(SetupHandoffStore.reopenWindow + 1)
+        XCTAssertFalse(owner.opensSetup(authState: .needsProfile, activeServer: ""))
+        XCTAssertNotNil(owner.takeForSetup(hasPrefill: false))
+    }
+
+    // MARK: The same person, already signed in
+
+    func testAConfirmedSwitchEndsTheAttemptWithTheCodeUnused() async {
+        let owner = owner()
+        _ = await linkToSignIn(owner)
+        let api = API()
+        let model = signIn(owner, api) { _ in ("a", "registry-1") }
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .alreadySignedIn(name: "Alex", accountId: "a", serverId: "registry-1"))
+        XCTAssertFalse(owner.opensSetup(authState: .needsProfile, activeServer: server),
+                       "the picker the switch passes through doesn't reopen setup")
+        model.switchEnded(confirmed: true)
+        XCTAssertTrue(api.redeems.isEmpty)
+        assertEndedForGood(owner)
+    }
+
+    /// Confirmed finding 3 and reported finding 5: a switch that fails for
+    /// any reason (refused on the way, or found expired only by the picker)
+    /// offers Continue with the code, and isn't tried again, even on a new
+    /// sign-in screen.
+    func testAFailedSwitchOffersContinueAndIsNotTriedAgain() async {
+        let owner = owner()
+        _ = await linkToSignIn(owner)
+        let api = API()
+        let match: SetupCodeSignInModel.SavedAccountLookup = { _ in ("a", "registry-1") }
+        let model = signIn(owner, api, savedAccount: match)
+        await model.load(serverURL: server, serverId: "server-1")
+        model.switchEnded(confirmed: false)
+        XCTAssertEqual(model.state, .offer(name: "Alex"))
+        XCTAssertNotNil(owner.current?.usableCode(now: clock), "the code is still there")
+        // The switch may have left the app on Change Account: setup reopens.
+        XCTAssertTrue(owner.opensSetup(authState: .needsProfile, activeServer: server))
+        XCTAssertFalse(owner.opensSetup(authState: .needsLogin, activeServer: server))
+
+        let next = signIn(owner, api, savedAccount: match)
+        await next.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(next.state, .offer(name: "Alex"), "no second switch")
+        let signedIn = await next.continueSignIn()
+        XCTAssertTrue(signedIn)
+        assertEndedForGood(owner)
+    }
+
+    /// Confirmed finding 4: a switch for an older attempt that fails late
+    /// leaves a newer link alone.
+    func testALateFailedSwitchLeavesANewerAttemptAlone() async {
+        let owner = owner()
+        _ = await linkToSignIn(owner)
+        let model = signIn(owner, API()) { _ in ("a", "registry-1") }
+        await model.load(serverURL: server, serverId: "server-1")
+        let newer = owner.start(.opened(server: server, code: otherCode, now: clock))
+        model.switchEnded(confirmed: false)
+        XCTAssertEqual(owner.current?.id, newer)
+        XCTAssertEqual(owner.current?.usableCode(now: clock), otherCode)
+        XCTAssertEqual(owner.current?.stage, .waiting)
+        model.switchEnded(confirmed: true)
+        XCTAssertEqual(owner.current?.id, newer, "nor does a late success")
+    }
+
+    // MARK: A newer link
+
+    func testANewerLinkWinsAtEveryStage() async {
+        let owner = owner()
+        // Waiting.
+        let first = owner.start(.opened(server: server, code: code, now: clock))
+        let second = owner.start(.opened(server: server, code: otherCode, now: clock))
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(owner.current?.id, second)
+        owner.finish(first)
+        XCTAssertEqual(owner.current?.id, second, "finishing the older one leaves the newer")
+
+        // Connecting: the older connect's result is stale.
+        let connecting = owner.takeForSetup(hasPrefill: false)!.id
+        let third = owner.start(.opened(server: server, code: code, now: clock))
+        XCTAssertEqual(owner.connected(id: connecting, saved: server, signedIn: false), .stale)
+        XCTAssertEqual(owner.current?.id, third)
+
+        // Sign-in for the same server: the newer link opens setup again.
+        let onSignIn = await linkToSignIn(owner)
+        XCTAssertFalse(owner.opensSetup(authState: .needsLogin, activeServer: server))
+        let fourth = owner.start(.opened(server: server, code: otherCode, now: clock))
+        XCTAssertTrue(owner.opensSetup(authState: .needsLogin, activeServer: server))
+        // The older sign-in finishing doesn't end the newer one.
+        owner.finish(onSignIn)
+        XCTAssertEqual(owner.current?.id, fourth)
+    }
+
+    /// A newer link while setup is still connecting to the first wins: the
+    /// first connect stops and the newest starts as soon as it has.
+    func testANewerLinkReplacesAConnectStillRunning() async {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        final class Seen: @unchecked Sendable { var servers: [String] = [] }
+        let seen = Seen()
+        let owner = owner()
+        let viewModel = setup(owner, check: { server in
+            seen.servers.append(server)
+            if server.contains("first") {
+                for await _ in gate { break }
+                throw URLError(.cannotConnectToHost)
+            }
+            return APIv2SetupStatus(needsSetup: false)
+        })
+        let router = AppRouter()
+        owner.start(.opened(server: "https://first.example.com", code: code, now: clock))
+        let first = owner.takeForSetup(hasPrefill: false)!
+        viewModel.replaceConnect { await viewModel.connect(scanned: first.server, attempt: first.id, router: router) }
+        while !viewModel.isLoading { await Task.yield() }
+        owner.start(.opened(server: "https://second.example.com", code: code, now: clock))
+        let second = owner.takeForSetup(hasPrefill: false)!
+        viewModel.replaceConnect { await viewModel.connect(scanned: second.server, attempt: second.id, router: router) }
+        release.yield()
+        release.finish()
+        for _ in 0..<200 where router.authState != .needsLogin { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(router.authState, .needsLogin)
+        XCTAssertEqual(owner.forSignIn(server: "https://second.example.com")?.id, second.id)
+        XCTAssertEqual(seen.servers.map { ServerRegistry.normalize(url: $0) },
+                       ["https://first.example.com", "https://second.example.com"])
+    }
+
+    // MARK: Where it leads
+
+    /// Confirmed finding 1: an `http://` link that connecting upgraded to a
+    /// signed-in HTTPS server keeps its code for Add Account there.
+    func testAnUpgradedSignedInServerKeepsTheCode() async {
+        let owner = owner()
+        owner.start(.opened(server: "http://silo.example.com:8090", code: code, now: clock))
+        let attempt = owner.takeForSetup(hasPrefill: false)!
+        let viewModel = setup(owner, signedIn: true, saved: "https://silo.example.com")
+        let router = AppRouter()
+        await viewModel.connect(scanned: attempt.server, attempt: attempt.id, router: router)
+        await viewModel.confirmInsecure(router: router)
+        let current = owner.current
+        XCTAssertEqual(current?.id, attempt.id)
+        XCTAssertEqual(current?.usableCode(now: clock), code)
+        XCTAssertNotNil(owner.forSignIn(server: "https://silo.example.com"), "sign-in on the saved address takes it")
+        XCTAssertNil(owner.forSignIn(server: "http://silo.example.com:8090"))
+        XCTAssertNil(owner.forSignIn(server: "https://silo.example.com:8443"))
+    }
+
+    /// The lost link: a late re-route of the launch away from the
+    /// attempt's sign-in opens setup again; its own sign-in doesn't.
+    func testALateReRouteOpensSetupAgain() async {
+        let owner = owner()
+        _ = await linkToSignIn(owner)
+        XCTAssertTrue(owner.opensSetup(authState: .needsProfile, activeServer: server))
+        XCTAssertTrue(owner.opensSetup(authState: .authenticated, activeServer: server))
+        XCTAssertFalse(owner.opensSetup(authState: .needsLogin, activeServer: server))
+        XCTAssertTrue(owner.opensSetup(authState: .needsLogin, activeServer: "https://other.example.com"),
+                      "sign-in for another server gives way to the attempt")
+        XCTAssertFalse(owner.opensSetup(authState: .loading, activeServer: server))
+        XCTAssertFalse(owner.opensSetup(authState: .needsServerSetup, activeServer: server))
+        // After a relaunch the attempt starts over, and setup opens for it.
+        XCTAssertTrue(self.owner().opensSetup(authState: .needsLogin, activeServer: server))
+    }
+
+    /// A server the person brought to setup another way wins over the attempt.
+    func testAPrefillEndsTheAttempt() {
+        let owner = owner()
+        owner.start(.opened(server: server, code: code, now: clock))
+        XCTAssertNil(owner.takeForSetup(hasPrefill: true))
+        assertEndedForGood(owner)
+    }
+
+    /// A setup screen SwiftUI kept on after its connect got through settles
+    /// when the app comes back to it, instead of hanging on "Connecting…".
+    func testASetupScreenShownAgainAfterItsConnectSettles() async {
+        let owner = owner()
+        let viewModel = setup(owner)
+        viewModel.begin { await viewModel.connect(scanned: self.server, router: AppRouter()) }
+        for _ in 0..<200 where !viewModel.isLoading { await Task.yield() }
+        for _ in 0..<100 { await Task.yield() }
+        XCTAssertTrue(viewModel.isLoading, "still showing the connect that got through")
+        XCTAssertTrue(viewModel.settleAfterConnectLeft())
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertFalse(viewModel.settleAfterConnectLeft(), "nothing to settle")
+    }
+
+    func testOnlySetupLinksStartAnAttempt() {
+        let owner = owner()
+        XCTAssertFalse(SetupLinkRouting.receive(URL(string: "https://silo.example/activate?code=12345678")!, attempts: owner))
+        XCTAssertNil(owner.current)
+        XCTAssertEqual(owner.arrivals, 0)
+    }
+}

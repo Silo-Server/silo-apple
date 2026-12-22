@@ -131,8 +131,6 @@ struct SetupHandoff: Codable, Equatable, Sendable {
 enum SetupHandoffStore {
     static let appGroup = "group.org.siloserver.silo"
     static let handoffKey = "setup.handoff.v1"
-    /// Where builds before the one record kept the code. Only ever removed.
-    static let legacyCodeKey = "setup.handoff.code.v1"
     /// A link older than this is ignored: the person has moved on.
     static let maxAge: TimeInterval = 7 * 24 * 60 * 60
     /// How long a link may send the app to setup by itself: a setup code's
@@ -143,24 +141,12 @@ enum SetupHandoffStore {
     static func save(_ handoff: SetupHandoff, defaults: UserDefaults? = shared) {
         guard let defaults, let data = try? JSONEncoder().encode(handoff) else { return }
         defaults.set(data, forKey: handoffKey)
-        defaults.removeObject(forKey: legacyCodeKey)
-    }
-
-    /// A setup link opened in the installed app: kept the way the Clip keeps
-    /// one, so setup connects to it and offers "Continue as …". The server
-    /// isn't checked here; setup connects to it next.
-    @discardableResult
-    static func save(_ link: SetupLink, now: Date = Date(), defaults: UserDefaults? = shared) -> SetupHandoff {
-        let handoff = SetupHandoff.opened(server: link.server, code: link.code, now: now)
-        save(handoff, defaults: defaults)
-        return handoff
     }
 
     /// The link waiting, if any. A stale one is removed; an expired code is
     /// removed from it, so its bytes don't outlive their ten minutes.
     static func current(now: Date = Date(), defaults: UserDefaults? = shared) -> SetupHandoff? {
         guard let defaults else { return nil }
-        defaults.removeObject(forKey: legacyCodeKey)
         guard let data = defaults.data(forKey: handoffKey) else { return nil }
         guard var handoff = try? JSONDecoder().decode(SetupHandoff.self, from: data),
               now.timeIntervalSince(handoff.savedAt) < maxAge, handoff.savedAt <= now.addingTimeInterval(60)
@@ -174,29 +160,6 @@ enum SetupHandoffStore {
             save(handoff, defaults: defaults)
         }
         return handoff
-    }
-
-    /// The link that should open setup by itself now: saved within
-    /// `reopenWindow`.
-    static func fresh(now: Date = Date(), defaults: UserDefaults? = shared) -> SetupHandoff? {
-        current(now: now, defaults: defaults).flatMap { now.timeIntervalSince($0.savedAt) < reopenWindow ? $0 : nil }
-    }
-
-    static func hasFresh(now: Date = Date(), defaults: UserDefaults? = shared) -> Bool {
-        fresh(now: now, defaults: defaults) != nil
-    }
-
-    /// Setup's read of the waiting link, left in place until it is finished
-    /// (`discard`): a launch that re-routes before sign-in finishes opens
-    /// setup again instead of losing it. A server the person brought to
-    /// setup another way (`hasPrefill`) wins, and the waiting link goes.
-    static func peekForFirstLaunch(hasPrefill: Bool, now: Date = Date(),
-                                   defaults: UserDefaults? = shared) -> SetupHandoff? {
-        guard !hasPrefill else {
-            removeAll(defaults: defaults)
-            return nil
-        }
-        return current(now: now, defaults: defaults)
     }
 
     // MARK: Changing one link's record
@@ -226,7 +189,6 @@ enum SetupHandoffStore {
     /// Removes whatever link is waiting, code included.
     static func removeAll(defaults: UserDefaults? = shared) {
         defaults?.removeObject(forKey: handoffKey)
-        defaults?.removeObject(forKey: legacyCodeKey)
     }
 
     private static func stored(_ defaults: UserDefaults) -> SetupHandoff? {

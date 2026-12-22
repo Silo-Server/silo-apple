@@ -21,7 +21,6 @@ struct LoginView: View {
     @State private var scannedCode: SetupInput?
     /// Discovery has answered, so browser sign-in may start by itself.
     @State private var optionsLoaded = false
-    @State private var isShowing = false
     @FocusState private var focusedField: Field?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
@@ -39,11 +38,8 @@ struct LoginView: View {
             // Before discovery can show the fields or start browser sign-in:
             // a code brought here is checked first.
             setupCode.claim(serverURL: server.serverURL)
-            viewModel.setupLinkID = setupCode.linkID
-                ?? SetupLinkRouting.shared.followedLink(on: server.serverURL)?.id
-            isShowing = true
+            viewModel.setupLinkID = setupCode.attemptID
         }
-        .onDisappear { isShowing = false }
         .task {
             MarqueeScene.shared.focus = .account
             MarqueeScene.shared.personalTint = nil
@@ -53,35 +49,23 @@ struct LoginView: View {
             }
             await server.load()
         }
-        // The code is for an account already signed in here: switch to it,
-        // leave the code unused, and say so without stopping anything.
+        // The code is for an account already signed in here: switch to it
+        // once. Only an account that opens with a session the server accepts
+        // counts; anything else offers Continue with the code.
         .onChange(of: setupCode.state) { _, state in
-            switch state {
-            case .refused, .wrongServer:
-                // The code can't sign in: its link is done with.
-                SetupLinkRouting.finish(setupCode.linkID)
-            default:
-                break
-            }
             guard case .alreadySignedIn(let name, let accountId, let serverId) = state else { return }
-            let linkID = setupCode.linkID
             Task {
+                var confirmed = false
                 do {
-                    // The code stays set aside until the account opens.
-                    guard try await router.openAccount(accountId, onServer: serverId) else {
-                        // Its session was refused on the way: the code is
-                        // still good for it, so Continue comes back.
-                        setupCode.switchDidNotOpen()
-                        await reloadSetupCodeIfStillShowing()
-                        return
+                    if try await router.openAccount(accountId, onServer: serverId) {
+                        confirmed = await Self.sessionConfirmed()
                     }
-                    setupCode.switchOpened()
-                    SetupLinkRouting.finish(linkID)
-                    router.showNotice(AppLanguage.string(.signInSetupCodeAlreadySignedIn(name)))
                 } catch {
-                    setupCode.switchDidNotOpen()
                     router.accountActionError = error.localizedDescription
-                    await reloadSetupCodeIfStillShowing()
+                }
+                setupCode.switchEnded(confirmed: confirmed)
+                if confirmed {
+                    router.showNotice(AppLanguage.string(.signInSetupCodeAlreadySignedIn(name)))
                 }
             }
         }
@@ -196,18 +180,17 @@ struct LoginView: View {
     /// Change Account while other accounts or servers are saved; otherwise to
     /// server setup, as on a first sign-in (`AppRouter.leaveSignIn`).
     private func leave() {
-        SetupLinkRouting.abandon()
+        SetupAttempt.shared.abandon(setupCode.attemptID)
         router.leaveSignIn()
     }
 
-    /// After a switch that didn't open the code's account: if this screen
-    /// is still the one showing, it offers the code again. A sign-in screen
-    /// the switch routed to picks it up itself.
-    private func reloadSetupCodeIfStillShowing() async {
-        try? await Task.sleep(for: .milliseconds(300))
-        guard isShowing, PendingSetupCode.shared.holds(server: server.serverURL) else { return }
-        let serverId = await AuthService.shared.verifiedIdentityOfActiveServer()
-        await setupCode.load(serverURL: server.serverURL, serverId: serverId)
+    /// The opened account's session, checked with the server: a profile
+    /// without a PIN opens before anything asks, so this is the first
+    /// request that can find the login refused (#1524 then routes to sign
+    /// in again).
+    private static func sessionConfirmed() async -> Bool {
+        guard (try? await AuthService.shared.currentAccount()) != nil else { return false }
+        return AuthService.shared.openAccount != nil
     }
 
     private var backLabel: String {
@@ -224,9 +207,9 @@ struct LoginView: View {
     private var serverOptions: some View {
         Section(server.hostLabel) {
             Button {
-                // Leaving this server leaves the link that led here, or
+                // Leaving this server leaves the attempt that led here, or
                 // setup would connect straight back to it.
-                SetupLinkRouting.abandon()
+                SetupAttempt.shared.abandon(setupCode.attemptID)
                 router.leaveSignInForServerSetup()
             } label: {
                 Label(.signInUseDifferentServer, systemImage: "server.rack")
@@ -375,7 +358,6 @@ struct LoginView: View {
                     Task {
                         let route = router.authState
                         guard await setupCode.continueSignIn() else { return }
-                        SetupLinkRouting.finish(setupCode.linkID ?? viewModel.setupLinkID)
                         // The person may have left this screen meanwhile.
                         guard router.authState == route else { return }
                         StartupContentPrefetcher.prefetchProfiles()

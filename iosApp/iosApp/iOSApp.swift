@@ -110,7 +110,7 @@ struct SiloApp: App {
                     #if os(iOS)
                     // A setup link (https://…/setup?server=…#code=…) opened in
                     // the app: it wins, as the App Clip's handoff does.
-                    if SetupLinkRouting.shared.receive(url) { return }
+                    if SetupLinkRouting.receive(url) { return }
                     #endif
                     SiloDeepLinkCoordinator.shared.receive(url)
                 }

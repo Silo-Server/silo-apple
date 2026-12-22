@@ -385,7 +385,7 @@ struct ContentView: View {
         // or when a link arrives while the app runs, go to server setup for
         // it, even with other accounts saved.
         .onChange(of: router.authState, initial: true) { _, _ in openSetupForFreshLink() }
-        .onChange(of: SetupLinkRouting.shared.arrivals) { _, _ in openSetupForFreshLink() }
+        .onChange(of: SetupAttempt.shared.arrivals) { _, _ in openSetupForFreshLink() }
         #endif
         .task(id: router.authState) {
             if router.authState != .authenticated {
@@ -1403,13 +1403,9 @@ struct ContentView: View {
 
     #if os(iOS)
     private func openSetupForFreshLink() {
-        let fresh = SetupHandoffStore.fresh()
-        let forLink = SetupLinkRouting.signInIsFor(fresh, following: SetupLinkRouting.shared.following,
-                                                   activeServer: ServerRegistry.shared.activeServerUrl)
-        guard SetupLinkRouting.opensServerSetup(hasFreshHandoff: fresh != nil,
-                                                authState: router.authState,
-                                                signInIsForLink: forLink) else { return }
-        SetupLinkRouting.shared.noteReopen()
+        guard SetupAttempt.shared.opensSetup(authState: router.authState,
+                                             activeServer: ServerRegistry.shared.activeServerUrl) else { return }
+        SetupAttempt.shared.noteReopen()
         router.resetToServerSetup()
     }
     #endif

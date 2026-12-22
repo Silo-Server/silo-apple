@@ -54,12 +54,12 @@ struct ServerSetupView: View {
         }
         #if os(iOS)
         // A setup link opened while this screen already shows.
-        .onChange(of: SetupLinkRouting.shared.arrivals) { _, _ in takeAppClipHandoff(hasPrefill: false) }
+        .onChange(of: SetupAttempt.shared.arrivals) { _, _ in takeAppClipHandoff(hasPrefill: false) }
         // The app left setup and came straight back for the link, and this
         // screen stayed on from before: it is still showing the connect that
         // got through. It settles and takes the link again; a new screen
         // takes it in onAppear.
-        .onChange(of: SetupLinkRouting.shared.reopens) { _, _ in
+        .onChange(of: SetupAttempt.shared.reopens) { _, _ in
             guard viewModel.settleAfterConnectLeft() else { return }
             takeAppClipHandoff(hasPrefill: false)
         }
@@ -278,32 +278,23 @@ struct ServerSetupView: View {
     /// reopening setup after ten minutes.
     private func takeAppClipHandoff(hasPrefill: Bool) {
         #if os(iOS)
-        guard let handoff = SetupHandoffStore.peekForFirstLaunch(hasPrefill: hasPrefill) else { return }
-        SetupLinkRouting.shared.follow(handoff)
-        viewModel.link = ServerSetupViewModel.Link(id: handoff.id, server: handoff.server)
-        // The code waits for the sign-in screen with the link's one expiry
-        // and what the Clip verified; a link without one clears any other.
-        PendingSetupCode.shared.clear()
-        if let code = handoff.usableCode(), let expires = handoff.codeExpires {
-            PendingSetupCode.shared.hold(code, server: handoff.server, expires: expires, linkID: handoff.id,
-                                         verifiedServerID: handoff.serverID)
-        }
-        // The newest link wins, even over a connect already running.
+        guard let attempt = SetupAttempt.shared.takeForSetup(hasPrefill: hasPrefill) else { return }
+        // The newest attempt wins, even over a connect already running or
+        // one that got through while the screen stayed.
+        viewModel.settleAfterConnectLeft()
         focusedField = nil
         submittedWithKeyboard = false
         viewModel.replaceConnect { [viewModel, router] in
-            await viewModel.connect(scanned: handoff.server, router: router)
+            await viewModel.connect(scanned: attempt.server, attempt: attempt.id, router: router)
         }
         #endif
     }
 
     /// Back or Cancel: the person is done with what setup was connecting to.
-    /// The running connect stops, and the link being followed and any code
-    /// waiting for sign-in go with it.
+    /// The running connect stops, and the attempt goes with it.
     private func dropLink() {
         viewModel.cancelConnect()
-        viewModel.link = nil
-        SetupLinkRouting.abandon()
+        viewModel.abandonAttempt()
     }
 
     /// Connects to what a scan or paste gave, as if picked or typed.
@@ -313,13 +304,11 @@ struct ServerSetupView: View {
         switch input {
         case .server(let address, let appCode):
             submittedWithKeyboard = false
-            // The sign-in screen offers "Continue as …" with it (one-tap, D1).
-            if let appCode {
-                PendingSetupCode.shared.hold(appCode, server: address)
-            } else {
-                PendingSetupCode.shared.clear()
-            }
-            viewModel.begin { await viewModel.connect(scanned: address, router: router) }
+            // A code starts an attempt like a link's, so the sign-in screen
+            // offers "Continue as …" with it (one-tap, D1).
+            let attempt = appCode.flatMap { SetupAttempt.shared.startScanned(server: address, code: $0) }
+            if attempt == nil { viewModel.abandonAttempt() }
+            viewModel.begin { await viewModel.connect(scanned: address, attempt: attempt?.id, router: router) }
         case .typed(let text):
             viewModel.host = text
             connect()

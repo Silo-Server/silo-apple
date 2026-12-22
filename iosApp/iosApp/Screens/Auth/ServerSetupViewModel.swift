@@ -75,25 +75,22 @@ class ServerSetupViewModel {
         category: "ServerSetup"
     )
 
-    /// The setup link being connected to. Its record stays saved until
-    /// sign-in for it finishes; connecting only finishes it when no sign-in
-    /// follows (its server is already signed in and no code came with it).
-    struct Link: Equatable {
-        let id: String
-        let server: String
-    }
-    var link: Link?
+    /// The setup attempt (`SetupAttempt`) whose address the field holds, if
+    /// any. A connect reports to the attempt it was started for.
+    @ObservationIgnored private(set) var attemptID: String?
+    @ObservationIgnored private let attempts: SetupAttempt
     /// A connect asked for while another ran: it starts once that one has
     /// stopped, unless that one got through and the screen moved on.
     @ObservationIgnored private var queuedConnect: (@MainActor () async -> Void)?
-    @ObservationIgnored private let finishLink: @MainActor (String) -> Void
     @ObservationIgnored private let activeServerURL: @MainActor () -> String
+    @ObservationIgnored private let activeServerID: @MainActor () -> String?
 
     init(
         checkServer: @escaping ServerCheck = { try await AuthService.shared.checkServer(url: $0) },
         hasSession: @escaping @Sendable () -> Bool = { AuthService.shared.isLoggedIn },
-        finishLink: @escaping @MainActor (String) -> Void = { SetupLinkRouting.finish($0) },
+        attempts: SetupAttempt = .shared,
         activeServerURL: @escaping @MainActor () -> String = { ServerRegistry.shared.activeServerUrl },
+        activeServerID: @escaping @MainActor () -> String? = { ServerRegistry.shared.activeServerId },
         // Typed, so it may wait as long as any address probe: a cold or
         // relayed tailnet path can take longer than background discovery's limit.
         resolveBareName: @escaping BareNameResolver = {
@@ -102,8 +99,9 @@ class ServerSetupViewModel {
     ) {
         self.checkServer = checkServer
         self.hasSession = hasSession
-        self.finishLink = finishLink
+        self.attempts = attempts
         self.activeServerURL = activeServerURL
+        self.activeServerID = activeServerID
         self.resolveBareName = resolveBareName
     }
 
@@ -114,9 +112,10 @@ class ServerSetupViewModel {
         /// looked up once HTTPS fails, before plain HTTP is offered.
         case typed(bareName: String?)
         case discovered(DiscoveredServer.ID)
-        /// The exact address a scanned or pasted setup code named. Errors
-        /// show on the address field, which holds that address.
-        case scanned
+        /// The exact address a link, or a scanned or pasted setup code,
+        /// named, for setup attempt `attempt` when there is one. Errors show
+        /// on the address field, which holds that address.
+        case scanned(attempt: String?)
     }
 
     /// Set when every secure address failed and the next one is plain HTTP.
@@ -158,6 +157,8 @@ class ServerSetupViewModel {
         return true
     }
 
+    private var hasQueuedConnect: Bool { queuedConnect != nil }
+
     /// Starts `attempt` now, or, while another connect runs, stops that one
     /// and starts `attempt` as soon as it has. The newest asked for wins.
     func replaceConnect(_ attempt: @escaping @MainActor () async -> Void) {
@@ -189,10 +190,12 @@ class ServerSetupViewModel {
         // it as that exact address, with the same policy.
         if let exact = exactAddress, host == exact, selectedScheme == .auto,
            port.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            await connect(scanned: exact, router: router)
+            await connect(scanned: exact, attempt: attemptID, router: router)
             return
         }
         exactAddress = nil
+        // Another address than the attempt's: the person chose it instead.
+        abandonAttempt()
 
         var candidates: [String]
         do {
@@ -223,6 +226,7 @@ class ServerSetupViewModel {
     /// typed address that falls back to HTTP.
     func connect(to server: DiscoveredServer, router: AppRouter) async {
         guard !isLoading else { return }
+        abandonAttempt()
         insecurePrompt = nil
         await run(candidates: [server.url], attempted: [], allowInsecure: false,
                   source: .discovered(server.id), router: router)
@@ -232,13 +236,21 @@ class ServerSetupViewModel {
     /// field. The code names the server's exact address, so no other scheme
     /// or port is tried, and plain HTTP still asks first: unlike a typed
     /// `http://`, nobody chose it.
-    func connect(scanned address: String, router: AppRouter) async {
+    func connect(scanned address: String, attempt: String? = nil, router: AppRouter) async {
         guard !isLoading else { return }
         useRecent(address)
         exactAddress = address
+        attemptID = attempt
         insecurePrompt = nil
         await run(candidates: [address], attempted: [], allowInsecure: false,
-                  source: .scanned, router: router)
+                  source: .scanned(attempt: attempt), router: router)
+    }
+
+    /// The person left the attempt this screen was connecting to, or chose
+    /// another server: it ends here.
+    func abandonAttempt() {
+        attempts.abandon(attemptID)
+        attemptID = nil
     }
 
     /// Fills in a saved server's address. Its URL already names the scheme
@@ -288,6 +300,11 @@ class ServerSetupViewModel {
         insecurePrompt = nil
         if case .typed = source {
             error = FormError(AppLanguage.string(.setupErrorHttpsOnly))
+        }
+        // Declining plain HTTP for an attempt's address ends the attempt.
+        if case .scanned(let attempt?) = source {
+            attempts.abandon(attempt)
+            if attemptID == attempt { attemptID = nil }
         }
     }
 
@@ -365,13 +382,20 @@ class ServerSetupViewModel {
                 // The server is active now, even if a cancel arrived while it
                 // was being saved, so the app goes on to it.
                 connected = true
-                // Connecting may have saved a verified HTTPS address for an
-                // `http://` one; a code and link for it follow there.
-                let saved = activeServerURL()
-                if !saved.isEmpty {
-                    PendingSetupCode.shared.follow(from: candidate, to: saved)
-                    if let link, PendingSetupCode.sameServer(link.server, candidate) {
-                        SetupLinkRouting.shared.followedLinkConnected(id: link.id, saved: saved)
+                // The attempt hears where the server was saved: connecting
+                // may have saved a verified HTTPS address for an `http://`
+                // one, and sign-in there is where the attempt leads.
+                let signedIn = !status.needsSetup && hasSession()
+                var outcome: SetupAttempt.Connected?
+                if case .scanned(let attempt?) = source {
+                    let saved = activeServerURL()
+                    outcome = attempts.connected(id: attempt, saved: saved.isEmpty ? candidate : saved,
+                                                 signedIn: signedIn)
+                    // A newer attempt replaced this one and waits to start:
+                    // it decides where the app goes, not this one.
+                    if outcome == .stale, hasQueuedConnect {
+                        connected = false
+                        return
                     }
                 }
                 // This view is also pushed onto the login stack (Change
@@ -382,22 +406,16 @@ class ServerSetupViewModel {
                 router.popToRoot()
                 // A saved server that is still signed in goes straight to its
                 // profiles; only a server without a session needs sign-in.
-                if !status.needsSetup, hasSession() {
+                if signedIn {
                     // A setup code for this server: sign-in decides. The
                     // same person switches to their account; someone else
                     // is offered "Continue as …" as another account.
-                    if PendingSetupCode.shared.holds(server: candidate),
-                       let serverId = ServerRegistry.shared.activeServerId {
-                        router.beginAddAccount(onServer: serverId, returningToChangeAccount: true)
-                        return
-                    }
-                    // No sign-in screen will take a held setup code. A link
-                    // that led here is done: its server is signed in already,
-                    // and left waiting it would send the app back to setup.
-                    PendingSetupCode.shared.clear()
-                    if let link, PendingSetupCode.sameServer(link.server, candidate) {
-                        finishLink(link.id)
-                        self.link = nil
+                    if outcome == .addAccount {
+                        if let serverId = activeServerID() {
+                            router.beginAddAccount(onServer: serverId, returningToChangeAccount: true)
+                            return
+                        }
+                        attempts.finish(attemptID)
                     }
                     router.showProfileSelection()
                     return

@@ -2,89 +2,6 @@ import Foundation
 import Observation
 import os
 
-/// A setup code waiting for the sign-in screen: from a setup link (the App
-/// Clip's or one opened in the app), or a scanned or pasted code. Memory
-/// only, never logged, for one exact server, read once, and gone at its one
-/// expiry.
-@MainActor
-final class PendingSetupCode {
-    static let shared = PendingSetupCode()
-    /// A setup code is good for ten minutes from when the web issued it.
-    static let lifetime: TimeInterval = SetupHandoff.codeLifetime
-
-    struct Held: Equatable, Sendable {
-        /// The exact address the code is for, normalized.
-        let server: String
-        let code: String
-        /// One expiry for the code's whole life: storage, setup, retry.
-        let expires: Date
-        /// The setup link it came with, if any.
-        let linkID: String?
-        /// The deployment the App Clip found at `server`, if it checked.
-        let verifiedServerID: String?
-    }
-
-    private var held: Held?
-    /// Bumped whenever the slot is emptied on purpose, so a screen that
-    /// read the code earlier can't put an abandoned code back.
-    private(set) var generation = 0
-    private let now: () -> Date
-
-    init(now: @escaping () -> Date = Date.init) {
-        self.now = now
-    }
-
-    func hold(_ code: String, server: String, expires: Date? = nil, linkID: String? = nil,
-              verifiedServerID: String? = nil) {
-        held = Held(server: ServerRegistry.normalize(url: server), code: code,
-                    expires: expires ?? now().addingTimeInterval(Self.lifetime), linkID: linkID,
-                    verifiedServerID: verifiedServerID)
-    }
-
-    /// Puts back a code read at `generation`, unless the slot was emptied or
-    /// refilled since, or the code has expired.
-    func restore(_ code: Held, readAt generation: Int) {
-        guard generation == self.generation, held == nil, code.expires > now() else { return }
-        held = code
-    }
-
-    /// The code for exactly `server`, removed as it is read. A code for
-    /// another server, or past its expiry, is dropped.
-    func take(server: String) -> Held? {
-        defer { held = nil }
-        guard let held, held.expires > now(), held.server == ServerRegistry.normalize(url: server) else { return nil }
-        return held
-    }
-
-    /// Connecting to `candidate` verified that the server lives at `saved`
-    /// (an `http://` address its overlay provider upgraded to HTTPS): a code
-    /// held for `candidate` is for `saved` now. The only upgrade accepted.
-    func follow(from candidate: String, to saved: String) {
-        guard let current = held, current.server == ServerRegistry.normalize(url: candidate) else { return }
-        held = Held(server: ServerRegistry.normalize(url: saved), code: current.code, expires: current.expires,
-                    linkID: current.linkID, verifiedServerID: current.verifiedServerID)
-    }
-
-    /// Exactly the same server; an upgrade counts only through `follow`.
-    static func sameServer(_ held: String, _ target: String) -> Bool {
-        ServerRegistry.normalize(url: held) == ServerRegistry.normalize(url: target)
-    }
-
-    func clear() {
-        held = nil
-        generation += 1
-    }
-
-    /// The setup link of the code held, if any.
-    var linkID: String? { held?.linkID }
-
-    /// Whether a code is held for exactly `server`, without taking it.
-    func holds(server: String) -> Bool {
-        guard let held, held.expires > now() else { return false }
-        return held.server == ServerRegistry.normalize(url: server)
-    }
-}
-
 /// The calls one-tap sign-in makes.
 protocol SetupCodeSignInAPI: Sendable {
     func setupCodeCapability() async throws -> APIv2SetupCodeCapability
@@ -163,73 +80,65 @@ final class SetupCodeSignInModel {
     /// The server signs in with setup codes and its identity checked out, so
     /// the screen offers "Scan the code on your computer".
     private(set) var offersScan = false
-    /// The code this screen is working with: offered, being checked, kept
-    /// for Try again, or set aside while switching to its account. One
-    /// expiry for its whole life.
-    private var current: PendingSetupCode.Held?
-    /// When `current` was read from the shared slot, so a screen that goes
-    /// away puts it back only if nothing has replaced or cleared it since.
-    private var readAt: Int?
+    /// The setup attempt this screen is working on (`SetupAttempt`), kept
+    /// through every ending so the right attempt is the one finished.
+    private(set) var attemptID: String?
+    /// The attempt came with a code, even if it has expired since.
+    private var claimedCode = false
     /// The capability read failed offline; Try again reads it first.
     private var retryNeedsCapability: (server: String, serverId: String?)?
     /// How the code signs in on this server, from its capability.
     private var method: SetupCodeRedeem?
     private let api: any SetupCodeSignInAPI
     private let appSupportsSync: Bool
-    private let pending: PendingSetupCode
+    private let attempts: SetupAttempt
     private let now: () -> Date
-
     private let savedAccount: SavedAccountLookup
 
-    init(api: any SetupCodeSignInAPI = AuthService.shared, pending: PendingSetupCode = .shared,
+    init(api: any SetupCodeSignInAPI = AuthService.shared, attempts: SetupAttempt = .shared,
          appSupportsSync: Bool = SetupCodeRedeem.appSupportsSync,
          savedAccount: @escaping SavedAccountLookup = SetupCodeSignInModel.activeServerLookup,
          now: @escaping () -> Date = Date.init) {
         self.api = api
-        self.pending = pending
+        self.attempts = attempts
         self.appSupportsSync = appSupportsSync
         self.savedAccount = savedAccount
         self.now = now
     }
 
-    /// The setup link the code came with, so finishing sign-in, or a code
-    /// that can't sign in, finishes that link and no newer one.
-    var linkID: String? { current?.linkID }
+    /// The attempt's code while it is still this screen's attempt and good.
+    private var attempt: SetupAttempt.Current? {
+        guard let attemptID, let current = attempts.current, current.id == attemptID else { return nil }
+        return current
+    }
 
-    /// Takes a code brought for `serverURL` before anything else on the
-    /// screen loads, so the fields and browser sign-in wait for its check.
+    /// Picks up the attempt that leads to sign-in on `serverURL` before
+    /// anything else on the screen loads, so the fields and browser sign-in
+    /// wait for its code's check.
     func claim(serverURL: String) {
-        guard current == nil else { return }
-        readAt = pending.generation
-        guard let held = pending.take(server: serverURL) else { return }
-        current = held
-        state = .checking
+        guard attemptID == nil, let current = attempts.forSignIn(server: serverURL) else { return }
+        attemptID = current.id
+        claimedCode = current.code != nil
+        if claimedCode { state = .checking }
     }
 
     /// On the sign-in screen for `serverURL`, whose verified identity is
-    /// `serverId` when known: checks a code brought here and offers it.
+    /// `serverId` when known: checks the attempt's code and offers it.
     func load(serverURL: String, serverId: String?) async {
         claim(serverURL: serverURL)
-        let held = current
+        let hasCode = claimedCode
         let capability: APIv2SetupCodeCapability
         do {
             capability = try await api.setupCodeCapability()
         } catch {
-            guard let held else { return }
-            if Self.isCancellation(error) {
-                // The screen went away mid-check: keep the code for the next
-                // one, unless the person left it on purpose.
-                putBack(held)
-                return
-            }
+            guard hasCode, !Self.isCancellation(error) else { return }
             // An older server, or offline: normal sign-in. Offline keeps the
             // code for Try again.
             if error is URLError {
                 retryNeedsCapability = (serverURL, serverId)
                 state = .tryLater(rateLimited: false)
             } else {
-                forget()
-                state = .failed
+                end(.failed)
             }
             return
         }
@@ -240,147 +149,116 @@ final class SetupCodeSignInModel {
         // normal sign-in.
         let connected = ServerIdentity.usable(serverId)
         let answering = ServerIdentity.usable(capability.serverId)
-        let clipChecked = ServerIdentity.usable(held?.verifiedServerID)
+        let clipChecked = ServerIdentity.usable(attempt?.verifiedServerID)
         if let connected, let answering, connected != answering
             || (clipChecked != nil && clipChecked != connected) {
             method = nil
             offersScan = false
-            if held != nil {
-                forget()
-                state = .wrongServer
-            }
+            if hasCode { end(.wrongServer) }
             return
         }
         guard method != nil else {
             // This server doesn't sign in with setup codes; the code is dropped unread.
             offersScan = false
-            if held != nil {
-                forget()
-                state = .none
-            }
+            if hasCode { end(.none) }
             return
         }
         guard connected != nil, answering != nil else {
             method = nil
             offersScan = false
-            if held != nil {
-                forget()
-                state = .failed
-            }
+            if hasCode { end(.failed) }
             return
         }
         offersScan = true
-        guard let held else { return }
-        await preview(held)
+        guard hasCode else { return }
+        await preview()
     }
 
-    /// A code scanned on the sign-in screen ("Scan the code on your computer").
-    /// Only offered once the server's identity checked out (`offersScan`).
+    /// A code scanned on the sign-in screen ("Scan the code on your
+    /// computer"). It starts a new attempt here, replacing any other. Only
+    /// offered once the server's identity checked out (`offersScan`).
     func scanned(code: String, server: String, currentServerURL: String) async {
-        guard PendingSetupCode.sameServer(server, currentServerURL) else {
+        guard ServerRegistry.normalize(url: server) == ServerRegistry.normalize(url: currentServerURL) else {
             state = .wrongServer
             return
         }
-        guard method != nil, offersScan else { return }
-        let held = PendingSetupCode.Held(server: ServerRegistry.normalize(url: server), code: code,
-                                         expires: now().addingTimeInterval(PendingSetupCode.lifetime),
-                                         linkID: nil, verifiedServerID: nil)
-        current = held
-        readAt = nil
-        await preview(held)
+        guard method != nil, offersScan,
+              let started = attempts.startOnSignIn(server: currentServerURL, code: code) else { return }
+        attemptID = started.id
+        claimedCode = true
+        await preview()
     }
 
-    private func preview(_ candidate: PendingSetupCode.Held) async {
-        guard candidate.expires > now() else {
-            // Past its ten minutes: never sent.
-            forget()
-            state = .refused
+    private func preview() async {
+        guard let attempt, let code = attempt.usableCode(now: now()) else {
+            // Past its ten minutes, or the attempt was replaced: never sent.
+            end(.refused)
             return
         }
         state = .checking
         do {
             guard let method else { return }
-            let preview = try await api.previewSetupCode(candidate.code, redeem: method)
+            let preview = try await api.previewSetupCode(code, redeem: method)
+            guard self.attempt != nil else { return }
             // Same person as an account already signed in here: switch to it
-            // and leave the code unused (setup-signin-spec.md). The code is
-            // set aside until the switch opens the account.
-            if let match = savedAccount(preview.accountName) {
+            // once and leave the code unused (setup-signin-spec.md). After a
+            // switch that didn't work, Continue is offered instead.
+            if let match = savedAccount(preview.accountName), attempts.beginSwitch(id: attempt.id) {
                 state = .alreadySignedIn(name: preview.accountName, accountId: match.accountId, serverId: match.serverId)
                 return
             }
             // The server may know the code ends sooner; it never lasts longer.
-            if let seconds = preview.expiresIn {
-                let serverExpiry = now().addingTimeInterval(TimeInterval(max(seconds, 0)))
-                if serverExpiry < candidate.expires {
-                    current = PendingSetupCode.Held(server: candidate.server, code: candidate.code,
-                                                    expires: serverExpiry, linkID: candidate.linkID,
-                                                    verifiedServerID: candidate.verifiedServerID)
-                }
-            }
+            serverExpiry = preview.expiresIn.map { now().addingTimeInterval(TimeInterval(max($0, 0))) }
             // A new code focuses the screen on it again.
             showsOtherSignIn = false
             state = .offer(name: preview.accountName)
         } catch SetupCodeError.invalid {
-            forget()
-            state = .refused
+            end(.refused)
         } catch SetupCodeError.unavailable {
             state = .tryLater(rateLimited: false)
         } catch SetupCodeError.rateLimited {
             state = .tryLater(rateLimited: true)
         } catch where Self.isCancellation(error) {
-            // The screen went away mid-check: keep the code for the next
-            // one, unless the person left it on purpose.
-            putBack(candidate)
+            // The screen went away mid-check; the attempt keeps the code.
             state = .none
         } catch is URLError {
             // Offline or timed out: not a refusal.
             state = .tryLater(rateLimited: false)
         } catch {
             Self.logger.error("Setup code preview failed: \(String(describing: type(of: error)), privacy: .public)")
-            forget()
-            state = .failed
+            end(.failed)
         }
     }
+
+    /// When the preview said the code ends, if sooner than the attempt's expiry.
+    private var serverExpiry: Date?
 
     /// Try again after `.tryLater`.
     func retry() async {
-        guard case .tryLater = state, let candidate = current else { return }
+        guard case .tryLater = state, attempt != nil else { return }
         if let target = retryNeedsCapability {
             retryNeedsCapability = nil
-            current = nil
-            readAt = pending.generation
-            pending.restore(candidate, readAt: pending.generation)
             await load(serverURL: target.server, serverId: target.serverId)
             return
         }
-        await preview(candidate)
+        await preview()
     }
 
-    /// Switching to the code's account opened it: the code stays unused.
-    func switchOpened() {
-        forget()
+    /// The switch to the code's account ended. `confirmed`: the account
+    /// opened and the server accepted its session, so the code stays unused
+    /// and the attempt is done. Otherwise, for any reason, Continue is
+    /// offered with the code, and the switch isn't tried again.
+    func switchEnded(confirmed: Bool) {
+        guard case .alreadySignedIn(let name, _, _) = state, let attemptID else { return }
+        attempts.switchEnded(id: attemptID, confirmed: confirmed)
+        state = confirmed ? .none : .offer(name: name)
     }
 
-    /// Switching to the code's account didn't open it (its session was
-    /// refused on the way, so it needs signing in again): the code is still
-    /// good for it, so it goes back for the sign-in screen to offer.
-    func switchDidNotOpen() {
-        guard case .alreadySignedIn = state, let held = current else { return }
-        current = nil
-        state = .none
-        pending.clear()
-        pending.hold(held.code, server: held.server, expires: held.expires, linkID: held.linkID,
-                     verifiedServerID: held.verifiedServerID)
-    }
-
-    private func putBack(_ held: PendingSetupCode.Held) {
-        current = nil
-        if let readAt { pending.restore(held, readAt: readAt) }
-    }
-
-    private func forget() {
-        current = nil
+    /// The code can't sign in here: the attempt ends, and `state` says why.
+    private func end(_ state: State) {
+        attempts.finish(attemptID)
         retryNeedsCapability = nil
+        self.state = state
     }
 
     static func isCancellation(_ error: Error) -> Bool {
@@ -389,24 +267,24 @@ final class SetupCodeSignInModel {
         return false
     }
 
-    /// The tap. Returns true once the session is installed.
+    /// The tap. Returns true once the session is installed; the attempt is
+    /// then done.
     func continueSignIn() async -> Bool {
-        guard case .offer(let name) = state, let held = current, let method else { return false }
-        guard held.expires > now() else {
+        guard case .offer(let name) = state, let attempt, let method else { return false }
+        guard let code = attempt.usableCode(now: now()), serverExpiry.map({ $0 > now() }) ?? true else {
             // Past its ten minutes: don't send it.
-            forget()
-            state = .refused
+            end(.refused)
             return false
         }
         state = .signingIn(name: name)
         notice = nil
         do {
-            try await api.redeemSetupCode(held.code, using: method)
+            try await api.redeemSetupCode(code, using: method)
+            attempts.finish(attempt.id)
             state = .none
             return true
         } catch SetupCodeError.invalid {
-            forget()
-            state = .refused
+            end(.refused)
         } catch SetupCodeError.unavailable {
             // Not a refusal: keep the offer and say to try again later.
             state = .offer(name: name)

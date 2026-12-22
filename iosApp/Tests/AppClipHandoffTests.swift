@@ -79,48 +79,11 @@ final class SetupHandoffStoreTests: XCTestCase {
         let now = Date()
         SetupHandoffStore.save(opened(at: now, code: code), defaults: defaults)
         let later = now.addingTimeInterval(11 * 60)
-        let read = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: later, defaults: defaults))
+        let read = try XCTUnwrap(SetupHandoffStore.current(now: later, defaults: defaults))
         XCTAssertEqual(read.server, "https://media.example.com")
         XCTAssertNil(read.usableCode(now: later))
         let bytes = try XCTUnwrap(storedBytes)
         XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains(code), "the code's bytes are gone")
-    }
-
-    /// Builds before the one record kept the code under its own key; it is
-    /// removed on the first read.
-    func testALegacyCodeIsRemoved() {
-        defaults.set(Data("old".utf8), forKey: SetupHandoffStore.legacyCodeKey)
-        _ = SetupHandoffStore.current(defaults: defaults)
-        XCTAssertNil(defaults.data(forKey: SetupHandoffStore.legacyCodeKey))
-    }
-
-    /// A server the person brought to setup another way wins over a
-    /// waiting link, which is removed with its code.
-    func testAPrefillRemovesTheWaitingLink() {
-        SetupHandoffStore.save(opened(at: Date(), code: code), defaults: defaults)
-        XCTAssertNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: true, defaults: defaults))
-        XCTAssertNil(storedBytes)
-    }
-
-    /// Setup reads the waiting link without taking it, so a launch that
-    /// re-routes before sign-in finishes brings setup back.
-    func testSetupReadsTheLinkWithoutTakingIt() throws {
-        let now = Date()
-        SetupHandoffStore.save(opened(at: now, code: code), defaults: defaults)
-        let first = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
-        let again = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
-        XCTAssertEqual(first, again)
-        XCTAssertTrue(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
-    }
-
-    /// A link stops reopening setup ten minutes after it was saved, though
-    /// setup still offers its server for a while (a Clip handoff can wait
-    /// for the app's install).
-    func testALinkStopsReopeningSetupAfterTenMinutes() {
-        let now = Date()
-        SetupHandoffStore.save(opened(at: now.addingTimeInterval(-11 * 60)), defaults: defaults)
-        XCTAssertFalse(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
-        XCTAssertNotNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
     }
 
     /// Finishing a link removes only that link: a newer one, even for the
@@ -156,30 +119,6 @@ final class SetupHandoffStoreTests: XCTestCase {
         XCTAssertFalse(SetupHandoffStore.update(linkID: link.id, to: verified, defaults: defaults))
     }
 
-    /// A setup link opened in the installed app is kept as the Clip keeps
-    /// one; a later link without a code carries none of the earlier one's.
-    func testALinkOpenedInTheAppIsKeptLikeTheClipsHandoff() throws {
-        let link = try XCTUnwrap(SetupLink(URL(string: "https://silo.example/setup?server=https://media.example.com#code=\(code)")!))
-        SetupHandoffStore.save(link, defaults: defaults)
-        let taken = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults))
-        XCTAssertEqual(taken.server, "https://media.example.com")
-        XCTAssertEqual(taken.usableCode(), code)
-
-        SetupHandoffStore.save(try XCTUnwrap(SetupLink(URL(string: "https://silo.example/setup?server=https://other.example.com")!)),
-                               defaults: defaults)
-        let second = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults))
-        XCTAssertEqual(second.server, "https://other.example.com")
-        XCTAssertNil(second.code)
-    }
-
-    /// The same link opened twice is a new link each time, so the second tap
-    /// opens setup again rather than being taken for the one already followed.
-    func testTheSameLinkTwiceIsTwoLinks() throws {
-        let link = try XCTUnwrap(SetupLink(URL(string: "https://silo.example/setup?server=https://media.example.com#code=\(code)")!))
-        let first = SetupHandoffStore.save(link, defaults: defaults)
-        let second = SetupHandoffStore.save(link, defaults: defaults)
-        XCTAssertNotEqual(first.id, second.id)
-    }
 }
 
 @MainActor
@@ -359,7 +298,7 @@ final class ClipSetupModelTests: XCTestCase {
         let model = model(responses)
         let check = Task { await model.handle(url) }
         try? await Task.sleep(for: .milliseconds(100))
-        let taken = SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults)
+        let taken = SetupHandoffStore.current(defaults: defaults)
         XCTAssertNotNil(taken)
         if let taken { SetupHandoffStore.discard(linkID: taken.id, defaults: defaults) }
         open.yield()
@@ -367,6 +306,18 @@ final class ClipSetupModelTests: XCTestCase {
         await check.value
         XCTAssertNil(saved)
         XCTAssertFalse(hasCode)
+    }
+
+    /// A redirect the Clip won't follow (an `http://` server moving to
+    /// HTTPS) leaves the link pending for the app to verify, not deleted.
+    func testARedirectedServerStaysPendingForTheApp() async {
+        let responses = Responses()
+        responses.identityStatus = 301
+        let model = model(responses)
+        await model.handle(url)
+        XCTAssertEqual(model.phase, .pending(host: "192.168.1.20:8090"))
+        XCTAssertEqual(saved?.state, .pending)
+        XCTAssertTrue(hasCode)
     }
 
     func testNotASiloServerRemovesWhatWasSaved() async {
@@ -398,45 +349,13 @@ final class ClipSetupModelTests: XCTestCase {
 /// Change Account can show count as somewhere to go back to.
 @MainActor
 final class SetupLinkRoutingTests: XCTestCase {
-    func testAFreshLinkOpensSetupOnceLaunchHasDecided() {
-        XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .authenticated))
-        XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsLogin),
-                      "sign-in for another server gives way to a new link")
-        XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsLogin,
-                                                         signInIsForLink: true),
-                       "sign-in for the link's server is where the link leads")
-        // A late re-route away from that sign-in opens setup again.
-        XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsProfile,
-                                                        signInIsForLink: true))
-        XCTAssertTrue(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsProfile))
-        // Still launching: wait. Setup already showing: it takes the link.
-        XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .loading))
-        XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: true, authState: .needsServerSetup))
-        XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: false, authState: .authenticated))
-    }
-
-    /// Sign-in counts as the link's only when setup took that very link
-    /// and connected it to the server sign-in is on. A newer link, even for
-    /// the same server, opens setup for itself.
-    func testSignInIsForTheLinkSetupIsFollowing() {
-        let link = SetupHandoff.opened(server: "https://silo.example.com", code: nil)
-        let followed = SetupLinkRouting.Followed(id: link.id, server: "https://silo.example.com")
-        XCTAssertTrue(SetupLinkRouting.signInIsFor(link, following: followed, activeServer: "https://silo.example.com/"))
-        let newer = SetupHandoff.opened(server: "https://silo.example.com", code: nil)
-        XCTAssertFalse(SetupLinkRouting.signInIsFor(newer, following: followed, activeServer: "https://silo.example.com"),
-                       "a second code for the same server isn't ignored")
-        XCTAssertFalse(SetupLinkRouting.signInIsFor(link, following: followed, activeServer: "https://other.example.com"))
-        XCTAssertFalse(SetupLinkRouting.signInIsFor(link, following: nil, activeServer: "https://silo.example.com"),
-                       "sign-in the person reached another way gives way to the link")
-        XCTAssertFalse(SetupLinkRouting.signInIsFor(nil, following: followed, activeServer: "https://silo.example.com"))
-        // An `http://` link that connecting upgraded follows the saved address.
-        let upgraded = SetupLinkRouting.Followed(id: link.id, server: "https://silo.example.com")
-        XCTAssertFalse(SetupLinkRouting.signInIsFor(link, following: upgraded, activeServer: "http://silo.example.com"))
-    }
-
     func testOnlySetupLinksAreTaken() {
-        XCTAssertFalse(SetupLinkRouting.shared.receive(URL(string: "https://silo.example/activate?code=12345678")!))
-        XCTAssertFalse(SetupLinkRouting.shared.receive(URL(string: "silo://play/abc")!))
+        let suite = "SetupLinkRoutingTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let attempts = SetupAttempt(defaults: UserDefaults(suiteName: suite))
+        XCTAssertFalse(SetupLinkRouting.receive(URL(string: "https://silo.example/activate?code=12345678")!, attempts: attempts))
+        XCTAssertFalse(SetupLinkRouting.receive(URL(string: "silo://play/abc")!, attempts: attempts))
+        XCTAssertNil(attempts.current)
     }
 
     /// After deleting and reinstalling the app, the Keychain still holds

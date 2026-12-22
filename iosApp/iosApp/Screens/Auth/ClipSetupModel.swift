@@ -135,6 +135,10 @@ final class ClipSetupModel {
                     else { return .notSilo }
                     return .silo(id)
                 }
+                // A redirect the Clip won't follow (an `http://` server that
+                // moves to HTTPS, say) isn't a "no": the app can verify an
+                // upgrade it makes itself, so the link waits for it.
+                if (300...399).contains(status) { return .unreachable }
                 if !(500...599).contains(status) { return .notSilo }
             } catch {
                 if Task.isCancelled { return .unreachable }

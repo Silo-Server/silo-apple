@@ -35,31 +35,18 @@ final class SetupCodeSignInTests: XCTestCase {
 
     private let server = "https://media.example.com"
 
-    /// Holds the capability read until released, then fails with `error`.
-    private final class GatedAPI: SetupCodeSignInAPI, @unchecked Sendable {
-        let base: FakeAPI
-        let gate: AsyncStream<Void>
-        let error: Error
-        init(_ base: FakeAPI, gate: AsyncStream<Void>, then error: Error) {
-            self.base = base; self.gate = gate; self.error = error
-        }
-        func setupCodeCapability() async throws -> APIv2SetupCodeCapability {
-            for await _ in gate { break }
-            throw error
-        }
-        func previewSetupCode(_ code: String, redeem: SetupCodeRedeem) async throws -> APIv2SetupCodePreview {
-            try await base.previewSetupCode(code, redeem: redeem)
-        }
-        func redeemSetupCode(_ code: String, using method: SetupCodeRedeem) async throws {
-            try await base.redeemSetupCode(code, using: method)
-        }
+    /// An attempt owner with its own storage, cleaned up after the test.
+    private func attempts(now: @escaping () -> Date = Date.init) -> SetupAttempt {
+        let suite = "SetupCodeSignInTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        return SetupAttempt(defaults: UserDefaults(suiteName: suite), now: now)
     }
 
     private func model(_ api: FakeAPI, holding code: String? = "code-1",
                        savedAccount: @escaping SetupCodeSignInModel.SavedAccountLookup = { _ in nil }) -> SetupCodeSignInModel {
-        let pending = PendingSetupCode()
-        if let code { pending.hold(code, server: server) }
-        return SetupCodeSignInModel(api: api, pending: pending, savedAccount: savedAccount)
+        let attempts = attempts()
+        if let code { _ = attempts.startOnSignIn(server: server, code: code) }
+        return SetupCodeSignInModel(api: api, attempts: attempts, savedAccount: savedAccount)
     }
 
     private func saved(_ id: String, _ username: String, expired: Bool = false) -> SavedAccountSummary {
@@ -81,8 +68,8 @@ final class SetupCodeSignInTests: XCTestCase {
 
     /// Same person: the model asks for a switch to their account and never
     /// redeems the code. (It doesn't switch accounts itself; the sign-in
-    /// screen does, and reports back with `switchOpened` or
-    /// `switchDidNotOpen`, covered below.)
+    /// screen does, and reports back with `switchEnded`, covered in
+    /// SetupAttemptTests.)
     func testACodeForASignedInAccountAsksForASwitchWithoutRedeeming() async {
         let api = FakeAPI()
         let model = model(api) { name in name == "Alex" ? ("a", "server-1") : nil }
@@ -92,35 +79,6 @@ final class SetupCodeSignInTests: XCTestCase {
         let signedIn = await model.continueSignIn()
         XCTAssertFalse(signedIn)
         XCTAssertTrue(api.signIns.isEmpty, "the code is never redeemed")
-    }
-
-    /// The saved account's session was refused during the switch: the code
-    /// is still good for it, so it goes back, with its expiry and link, and
-    /// the next check offers Continue (the account now needs signing in, so
-    /// it no longer counts as signed in).
-    func testASwitchThatDidNotOpenGivesTheCodeBack() async throws {
-        let api = FakeAPI()
-        let pending = PendingSetupCode()
-        let expires = Date().addingTimeInterval(300)
-        pending.hold("code-1", server: server, expires: expires, linkID: "link-1")
-        var signedIn = true
-        let model = SetupCodeSignInModel(api: api, pending: pending, savedAccount: { name in
-            signedIn && name == "Alex" ? ("a", "server-1") : nil
-        })
-        await model.load(serverURL: server, serverId: "server-1")
-        XCTAssertEqual(model.state, .alreadySignedIn(name: "Alex", accountId: "a", serverId: "server-1"))
-        signedIn = false
-        model.switchDidNotOpen()
-        XCTAssertEqual(model.state, .none)
-        let held = try XCTUnwrap(pending.take(server: server))
-        XCTAssertEqual(held.code, "code-1")
-        XCTAssertEqual(held.expires, expires)
-        XCTAssertEqual(held.linkID, "link-1")
-
-        pending.hold(held.code, server: server, expires: held.expires, linkID: held.linkID)
-        let next = SetupCodeSignInModel(api: api, pending: pending, savedAccount: { _ in nil })
-        await next.load(serverURL: server, serverId: "server-1")
-        XCTAssertEqual(next.state, .offer(name: "Alex"))
     }
 
     /// Different person, with two accounts already saved: Continue as them,
@@ -137,15 +95,6 @@ final class SetupCodeSignInTests: XCTestCase {
         let signedIn = await model.continueSignIn()
         XCTAssertTrue(signedIn)
         XCTAssertEqual(api.signIns, ["code-1"])
-    }
-
-    func testPeekingAtAHeldCodeDoesNotTakeIt() {
-        let pending = PendingSetupCode()
-        pending.hold("code-1", server: server)
-        XCTAssertTrue(pending.holds(server: server))
-        XCTAssertFalse(pending.holds(server: "https://other.example.com"))
-        XCTAssertEqual(pending.take(server: server)?.code, "code-1")
-        XCTAssertFalse(pending.holds(server: server))
     }
 
     func testAHeldCodeIsPreviewedAndOfferedWithoutSpendingIt() async {
@@ -306,16 +255,6 @@ final class SetupCodeSignInTests: XCTestCase {
         XCTAssertTrue(api.previews.isEmpty)
     }
 
-    func testPendingCodeIsForOneServerAndReadOnce() {
-        let pending = PendingSetupCode()
-        pending.hold("code", server: "https://media.example.com/")
-        XCTAssertNil(pending.take(server: "https://other.example.com"))
-        XCTAssertNil(pending.take(server: "https://media.example.com"))
-        pending.hold("code", server: "https://media.example.com")
-        XCTAssertEqual(pending.take(server: "https://media.example.com")?.code, "code")
-        XCTAssertNil(pending.take(server: "https://media.example.com"))
-    }
-
     /// The server's 403 `permission_denied` on a TV approval or handoff is
     /// the setup-code session signal; other refusals aren't.
     func testOnlyAPermissionDeniedRefusalIsTheSetupCodeSessionSignal() throws {
@@ -375,28 +314,6 @@ final class SetupCodeSignInTests: XCTestCase {
     }
 
 
-    /// A held code is for exactly one server: no port, path or scheme
-    /// change matches. Only connecting's own upgrade moves it (`follow`).
-    /// It is gone at its one expiry.
-    func testAHeldCodeMatchesExactlyAndExpires() {
-        var clock = Date(timeIntervalSince1970: 1_000)
-        let pending = PendingSetupCode(now: { clock })
-        for other in ["https://media.example:8096", "https://media.example", "http://media.example:8443",
-                      "http://media.example:8096/silo"] {
-            pending.hold("code-1", server: "http://media.example:8096")
-            XCTAssertNil(pending.take(server: other), other)
-        }
-        pending.hold("code-2", server: "http://media.example:8096")
-        pending.follow(from: "http://media.example:8096", to: "https://media.example")
-        XCTAssertEqual(pending.take(server: "https://media.example")?.code, "code-2")
-        pending.hold("code-3", server: "https://media.example")
-        pending.follow(from: "https://other.example", to: "https://media.example:8443")
-        XCTAssertTrue(pending.holds(server: "https://media.example"), "another server's upgrade doesn't move it")
-        clock.addTimeInterval(PendingSetupCode.lifetime + 1)
-        XCTAssertNil(pending.take(server: "https://media.example"))
-        XCTAssertFalse(PendingSetupCode.sameServer("http://media.example:8096", "https://media.example"))
-    }
-
     /// No code goes to a server whose identity isn't established: the
     /// capability must name the deployment the app connected to.
     func testACodeIsNotSentWithoutBothIdentities() async {
@@ -413,54 +330,6 @@ final class SetupCodeSignInTests: XCTestCase {
         await second.load(serverURL: server, serverId: nil)
         XCTAssertEqual(second.state, .failed)
         XCTAssertTrue(unknownConnected.previews.isEmpty)
-    }
-
-    /// The deployment the App Clip checked must be the one sign-in reached.
-    func testTheClipsCheckedServerMustMatch() async {
-        let api = FakeAPI()
-        let pending = PendingSetupCode()
-        pending.hold("code-1", server: server, verifiedServerID: "server-9")
-        let model = SetupCodeSignInModel(api: api, pending: pending, savedAccount: { _ in nil })
-        await model.load(serverURL: server, serverId: "server-1")
-        XCTAssertEqual(model.state, .wrongServer)
-        XCTAssertTrue(api.previews.isEmpty)
-
-        let matching = PendingSetupCode()
-        matching.hold("code-1", server: server, verifiedServerID: "server-1")
-        let ok = SetupCodeSignInModel(api: api, pending: matching, savedAccount: { _ in nil })
-        await ok.load(serverURL: server, serverId: "server-1")
-        XCTAssertEqual(ok.state, .offer(name: "Alex"))
-    }
-
-    /// A code past its one expiry is never sent, even to preview.
-    func testAnExpiredHeldCodeIsNeverPreviewed() async {
-        let api = FakeAPI()
-        var clock = Date(timeIntervalSince1970: 1_000)
-        let pending = PendingSetupCode(now: { clock })
-        pending.hold("code-1", server: server)
-        let model = SetupCodeSignInModel(api: api, pending: pending, savedAccount: { _ in nil }, now: { clock })
-        model.claim(serverURL: server)
-        clock.addTimeInterval(PendingSetupCode.lifetime + 1)
-        await model.load(serverURL: server, serverId: "server-1")
-        XCTAssertEqual(model.state, .refused)
-        XCTAssertTrue(api.previews.isEmpty)
-    }
-
-    /// Try again doesn't restart the ten minutes: past them, nothing is sent.
-    func testTryAgainKeepsTheOneExpiry() async {
-        let api = FakeAPI()
-        api.preview = .failure(SetupCodeError.unavailable)
-        var clock = Date(timeIntervalSince1970: 1_000)
-        let pending = PendingSetupCode(now: { clock })
-        pending.hold("code-1", server: server)
-        let model = SetupCodeSignInModel(api: api, pending: pending, savedAccount: { _ in nil }, now: { clock })
-        await model.load(serverURL: server, serverId: "server-1")
-        XCTAssertEqual(model.state, .tryLater(rateLimited: false))
-        clock.addTimeInterval(PendingSetupCode.lifetime + 1)
-        api.preview = .success(APIv2SetupCodePreview(accountName: "Alex", expiresIn: 600))
-        await model.retry()
-        XCTAssertEqual(model.state, .refused)
-        XCTAssertEqual(api.previews.count, 1)
     }
 
     /// A code brought here is claimed before discovery can answer, so the
@@ -484,35 +353,6 @@ final class SetupCodeSignInTests: XCTestCase {
         api.preview = .success(APIv2SetupCodePreview(accountName: "Alex", expiresIn: 600))
         await model.retry()
         XCTAssertEqual(model.state, .offer(name: "Alex"))
-    }
-
-    /// A check cut short because the screen went away puts the code back.
-    func testACancelledCheckPutsTheCodeBack() async {
-        let api = FakeAPI()
-        api.preview = .failure(CancellationError())
-        let pending = PendingSetupCode()
-        pending.hold("code-1", server: server)
-        let model = SetupCodeSignInModel(api: api, pending: pending, savedAccount: { _ in nil })
-        await model.load(serverURL: server, serverId: "server-1")
-        XCTAssertEqual(model.state, .none)
-        XCTAssertEqual(pending.take(server: server)?.code, "code-1")
-    }
-
-    /// A check cut short because the person left (the slot was cleared)
-    /// doesn't put an abandoned code back for the next sign-in.
-    func testALeftCheckDoesNotPutTheCodeBack() async {
-        let api = FakeAPI()
-        let (gate, open) = AsyncStream<Void>.makeStream()
-        let pending = PendingSetupCode()
-        pending.hold("code-1", server: server)
-        let model = SetupCodeSignInModel(api: GatedAPI(api, gate: gate, then: CancellationError()), pending: pending, savedAccount: { _ in nil })
-        let check = Task { await model.load(serverURL: server, serverId: "server-1") }
-        while model.state != .checking { await Task.yield() }
-        pending.clear()
-        open.yield()
-        open.finish()
-        await check.value
-        XCTAssertFalse(pending.holds(server: server))
     }
 
     /// An offer past the preview's expires_in isn't sent.
