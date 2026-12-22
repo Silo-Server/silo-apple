@@ -19,6 +19,9 @@ struct LoginView: View {
     @State private var setupCode = SetupCodeSignInModel()
     @State private var showsCodeScanner = false
     @State private var scannedCode: SetupInput?
+    /// Discovery has answered, so browser sign-in may start by itself.
+    @State private var optionsLoaded = false
+    @State private var isShowing = false
     @FocusState private var focusedField: Field?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
@@ -32,6 +35,15 @@ struct LoginView: View {
         // Leaving mid-sign-in would let the finished sign-in pull the app
         // back from server setup, so going back waits until it settles.
         stage
+        .onAppear {
+            // Before discovery can show the fields or start browser sign-in:
+            // a code brought here is checked first.
+            setupCode.claim(serverURL: server.serverURL)
+            viewModel.setupLinkID = setupCode.linkID
+                ?? SetupLinkRouting.shared.followedLink(on: server.serverURL)?.id
+            isShowing = true
+        }
+        .onDisappear { isShowing = false }
         .task {
             MarqueeScene.shared.focus = .account
             MarqueeScene.shared.personalTint = nil
@@ -46,19 +58,30 @@ struct LoginView: View {
         .onChange(of: setupCode.state) { _, state in
             switch state {
             case .refused, .wrongServer:
-                // The code can't sign in: the link is done with.
-                SetupLinkRouting.linkFinished()
+                // The code can't sign in: its link is done with.
+                SetupLinkRouting.finish(setupCode.linkID)
             default:
                 break
             }
             guard case .alreadySignedIn(let name, let accountId, let serverId) = state else { return }
-            SetupLinkRouting.linkFinished()
+            let linkID = setupCode.linkID
             Task {
                 do {
-                    try await router.openAccount(accountId, onServer: serverId)
+                    // The code stays set aside until the account opens.
+                    guard try await router.openAccount(accountId, onServer: serverId) else {
+                        // Its session was refused on the way: the code is
+                        // still good for it, so Continue comes back.
+                        setupCode.switchDidNotOpen()
+                        await reloadSetupCodeIfStillShowing()
+                        return
+                    }
+                    setupCode.switchOpened()
+                    SetupLinkRouting.finish(linkID)
                     router.showNotice(AppLanguage.string(.signInSetupCodeAlreadySignedIn(name)))
                 } catch {
+                    setupCode.switchDidNotOpen()
                     router.accountActionError = error.localizedDescription
+                    await reloadSetupCodeIfStillShowing()
                 }
             }
         }
@@ -70,6 +93,12 @@ struct LoginView: View {
         }
         .task {
             await viewModel.loadSignInOptions()
+            optionsLoaded = true
+        }
+        // Browser sign-in starts by itself only once discovery has answered
+        // and no setup code is being checked or offered.
+        .task(id: [optionsLoaded, setupCode.holdsBackAutoStart]) {
+            guard optionsLoaded, !setupCode.holdsBackAutoStart else { return }
             await viewModel.startRequestedSignIn(router: router)
         }
         .onChange(of: scenePhase) { _, phase in
@@ -93,9 +122,7 @@ struct LoginView: View {
             guard case .server(let address, let code?) = scannedCode else { return }
             scannedCode = nil
             Task {
-                let serverId = await AuthService.shared.verifiedIdentityOfActiveServer()
-                await setupCode.scanned(code: code, server: address, currentServerURL: server.serverURL,
-                                        serverId: serverId)
+                await setupCode.scanned(code: code, server: address, currentServerURL: server.serverURL)
             }
         }) {
             SetupCodeScannerSheet { scannedCode = $0 }
@@ -169,8 +196,18 @@ struct LoginView: View {
     /// Change Account while other accounts or servers are saved; otherwise to
     /// server setup, as on a first sign-in (`AppRouter.leaveSignIn`).
     private func leave() {
-        SetupLinkRouting.linkFinished()
+        SetupLinkRouting.abandon()
         router.leaveSignIn()
+    }
+
+    /// After a switch that didn't open the code's account: if this screen
+    /// is still the one showing, it offers the code again. A sign-in screen
+    /// the switch routed to picks it up itself.
+    private func reloadSetupCodeIfStillShowing() async {
+        try? await Task.sleep(for: .milliseconds(300))
+        guard isShowing, PendingSetupCode.shared.holds(server: server.serverURL) else { return }
+        let serverId = await AuthService.shared.verifiedIdentityOfActiveServer()
+        await setupCode.load(serverURL: server.serverURL, serverId: serverId)
     }
 
     private var backLabel: String {
@@ -187,6 +224,9 @@ struct LoginView: View {
     private var serverOptions: some View {
         Section(server.hostLabel) {
             Button {
+                // Leaving this server leaves the link that led here, or
+                // setup would connect straight back to it.
+                SetupLinkRouting.abandon()
                 router.leaveSignInForServerSetup()
             } label: {
                 Label(.signInUseDifferentServer, systemImage: "server.rack")
@@ -335,8 +375,8 @@ struct LoginView: View {
                     Task {
                         let route = router.authState
                         guard await setupCode.continueSignIn() else { return }
+                        SetupLinkRouting.finish(setupCode.linkID ?? viewModel.setupLinkID)
                         // The person may have left this screen meanwhile.
-                        SetupLinkRouting.linkFinished()
                         guard router.authState == route else { return }
                         StartupContentPrefetcher.prefetchProfiles()
                         router.skipsSingleProfilePicker = true

@@ -70,30 +70,103 @@ final class ServerSetupRoutingTests: XCTestCase {
         XCTAssertEqual(router.path.count, 1)
     }
 
-    /// A setup link stays saved until a connect to its server succeeds: one
-    /// that connects is dropped, one that fails stays for setup to try again.
+    private final class Finished { var ids: [String] = [] }
+
+    private func linkModel(_ check: @escaping @Sendable (String) async throws -> APIv2SetupStatus,
+                           hasSession: Bool, finished: Finished, saved: String = "") -> ServerSetupViewModel {
+        ServerSetupViewModel(checkServer: check, hasSession: { hasSession },
+                             finishLink: { finished.ids.append($0) }, activeServerURL: { saved })
+    }
+
+    /// A link that leads to sign-in stays until sign-in finishes: connecting
+    /// doesn't finish it, and a failed connect keeps it for setup to retry.
     func testASetupLinkOutlivesItsConnect() async {
+        let finished = Finished()
+        let failing = linkModel({ _ in throw URLError(.cannotConnectToHost) }, hasSession: false, finished: finished)
+        failing.link = .init(id: "link-1", server: "https://silo.example.com")
+        await failing.connect(scanned: "https://silo.example.com", router: AppRouter())
+        XCTAssertEqual(finished.ids, [])
+
+        let router = AppRouter()
+        let connecting = linkModel({ _ in APIv2SetupStatus(needsSetup: false) }, hasSession: false, finished: finished)
+        connecting.link = .init(id: "link-1", server: "https://silo.example.com")
+        await connecting.connect(scanned: "https://silo.example.com", router: router)
+        XCTAssertEqual(router.authState, .needsLogin)
+        XCTAssertEqual(finished.ids, [], "a connected link waits for sign-in")
+    }
+
+    /// `silo://connect` (a server, no code) for a server already signed in
+    /// goes to its profiles, and the link is finished there. Left waiting, it
+    /// would send the app straight back to setup, over and over.
+    func testALinkToASignedInServerIsFinishedSoSetupDoesNotLoop() async {
         let suite = "ServerSetupLinkTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        SetupHandoffStore.save(SetupHandoff(server: "https://silo.example.com", serverID: nil, serverName: nil,
-                                            savedAt: Date(), state: .pending), defaults: defaults)
+        PendingSetupCode.shared.clear()
+        let link = SetupHandoff.opened(server: "https://silo.example.com", code: nil)
+        SetupHandoffStore.save(link, defaults: defaults)
 
-        let failing = ServerSetupViewModel(checkServer: { _ in throw URLError(.cannotConnectToHost) },
-                                           hasSession: { false })
-        failing.linkServer = "https://silo.example.com"
-        await failing.connect(scanned: "https://silo.example.com", router: AppRouter())
-        XCTAssertTrue(SetupHandoffStore.hasFresh(defaults: defaults), "a failed connect keeps the link")
-
-        // A connect leads to sign-in, but a late launch re-route can still
-        // land elsewhere: the link waits until sign-in finishes.
         let router = AppRouter()
-        let connecting = ServerSetupViewModel(checkServer: { _ in APIv2SetupStatus(needsSetup: false) },
-                                              hasSession: { false })
-        connecting.linkServer = "https://silo.example.com"
-        await connecting.connect(scanned: "https://silo.example.com", router: router)
+        let viewModel = ServerSetupViewModel(
+            checkServer: { _ in APIv2SetupStatus(needsSetup: false) }, hasSession: { true },
+            finishLink: { SetupHandoffStore.discard(linkID: $0, defaults: defaults) }, activeServerURL: { "" })
+        viewModel.link = .init(id: link.id, server: link.server)
+        await viewModel.connect(scanned: "https://silo.example.com", router: router)
+
+        // The auth state that follows the connect doesn't reopen setup.
+        XCTAssertEqual(router.authState, .needsProfile)
+        XCTAssertFalse(SetupLinkRouting.opensServerSetup(
+            hasFreshHandoff: SetupHandoffStore.hasFresh(defaults: defaults), authState: router.authState))
+        XCTAssertNil(viewModel.link)
+    }
+
+    /// A second link while setup is still connecting to the first wins: the
+    /// first connect stops and the newest starts as soon as it has.
+    func testANewerLinkReplacesAConnectStillRunning() async {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        final class Seen: @unchecked Sendable { var servers: [String] = [] }
+        let seen = Seen()
+        let viewModel = ServerSetupViewModel(
+            checkServer: { server in
+                seen.servers.append(server)
+                if server.contains("first") {
+                    for await _ in gate { break }
+                    try Task.checkCancellation()
+                    throw URLError(.cannotConnectToHost)
+                }
+                return APIv2SetupStatus(needsSetup: false)
+            },
+            hasSession: { false }, finishLink: { _ in }, activeServerURL: { "" })
+        let router = AppRouter()
+        viewModel.replaceConnect { await viewModel.connect(scanned: "https://first.example.com", router: router) }
+        while !viewModel.isLoading { await Task.yield() }
+        viewModel.replaceConnect { await viewModel.connect(scanned: "https://second.example.com", router: router) }
+        release.yield()
+        release.finish()
+        for _ in 0..<200 where router.authState != .needsLogin { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(router.authState, .needsLogin)
-        XCTAssertTrue(SetupHandoffStore.hasFresh(defaults: defaults), "a connected link waits for sign-in")
+        XCTAssertEqual(viewModel.host, "https://second.example.com")
+        XCTAssertEqual(seen.servers.map { ServerRegistry.normalize(url: $0) },
+                       ["https://first.example.com", "https://second.example.com"])
+    }
+
+    /// Connecting saved a verified HTTPS address for an `http://` code: the
+    /// code follows it there, and nowhere else.
+    func testAHeldCodeFollowsOnlyTheUpgradeConnectingMade() async {
+        PendingSetupCode.shared.clear()
+        defer { PendingSetupCode.shared.clear() }
+        PendingSetupCode.shared.hold("code", server: "http://silo.example.com:8090")
+        let finished = Finished()
+        let viewModel = linkModel({ _ in APIv2SetupStatus(needsSetup: false) }, hasSession: false,
+                                  finished: finished, saved: "https://silo.example.com")
+        let router = AppRouter()
+        await viewModel.connect(scanned: "http://silo.example.com:8090", router: router)
+        // A scanned plain-HTTP address asks first.
+        XCTAssertNotNil(viewModel.insecurePrompt)
+        await viewModel.confirmInsecure(router: router)
+        XCTAssertFalse(PendingSetupCode.shared.holds(server: "http://silo.example.com:8090"))
+        XCTAssertFalse(PendingSetupCode.shared.holds(server: "https://silo.example.com:8443"))
+        XCTAssertTrue(PendingSetupCode.shared.holds(server: "https://silo.example.com"))
     }
 
     /// The fields keep the keyboard during a slow connect, but the probe is

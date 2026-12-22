@@ -75,13 +75,25 @@ class ServerSetupViewModel {
         category: "ServerSetup"
     )
 
-    /// The server of a setup link being connected to, so Back or Cancel can
-    /// drop the link. The link itself stays saved until sign-in finishes.
-    var linkServer: String?
+    /// The setup link being connected to. Its record stays saved until
+    /// sign-in for it finishes; connecting only finishes it when no sign-in
+    /// follows (its server is already signed in and no code came with it).
+    struct Link: Equatable {
+        let id: String
+        let server: String
+    }
+    var link: Link?
+    /// A connect asked for while another ran: it starts once that one has
+    /// stopped, unless that one got through and the screen moved on.
+    @ObservationIgnored private var queuedConnect: (@MainActor () async -> Void)?
+    @ObservationIgnored private let finishLink: @MainActor (String) -> Void
+    @ObservationIgnored private let activeServerURL: @MainActor () -> String
 
     init(
         checkServer: @escaping ServerCheck = { try await AuthService.shared.checkServer(url: $0) },
         hasSession: @escaping @Sendable () -> Bool = { AuthService.shared.isLoggedIn },
+        finishLink: @escaping @MainActor (String) -> Void = { SetupLinkRouting.finish($0) },
+        activeServerURL: @escaping @MainActor () -> String = { ServerRegistry.shared.activeServerUrl },
         // Typed, so it may wait as long as any address probe: a cold or
         // relayed tailnet path can take longer than background discovery's limit.
         resolveBareName: @escaping BareNameResolver = {
@@ -90,6 +102,8 @@ class ServerSetupViewModel {
     ) {
         self.checkServer = checkServer
         self.hasSession = hasSession
+        self.finishLink = finishLink
+        self.activeServerURL = activeServerURL
         self.resolveBareName = resolveBareName
     }
 
@@ -123,7 +137,24 @@ class ServerSetupViewModel {
         connectTask = Task {
             await attempt()
             connectTask = nil
+            if let next = queuedConnect {
+                queuedConnect = nil
+                // A connect that got through keeps `isLoading` while the
+                // screen leaves; the app routes the newer link itself.
+                if !isLoading { begin(next) }
+            }
         }
+    }
+
+    /// Starts `attempt` now, or, while another connect runs, stops that one
+    /// and starts `attempt` as soon as it has. The newest asked for wins.
+    func replaceConnect(_ attempt: @escaping @MainActor () async -> Void) {
+        guard connectTask != nil else {
+            begin(attempt)
+            return
+        }
+        queuedConnect = attempt
+        connectTask?.cancel()
     }
 
     /// Stops the running connect. It ends without an error, and the address,
@@ -131,6 +162,7 @@ class ServerSetupViewModel {
     /// ended, so the screen's ways back keep waiting for it. A server that
     /// has already answered still opens (see `AuthService.checkServer`).
     func cancelConnect() {
+        queuedConnect = nil
         connectTask?.cancel()
     }
 
@@ -321,6 +353,15 @@ class ServerSetupViewModel {
                 // The server is active now, even if a cancel arrived while it
                 // was being saved, so the app goes on to it.
                 connected = true
+                // Connecting may have saved a verified HTTPS address for an
+                // `http://` one; a code and link for it follow there.
+                let saved = activeServerURL()
+                if !saved.isEmpty {
+                    PendingSetupCode.shared.follow(from: candidate, to: saved)
+                    if let link, PendingSetupCode.sameServer(link.server, candidate) {
+                        SetupLinkRouting.shared.followedLinkConnected(id: link.id, saved: saved)
+                    }
+                }
                 // This view is also pushed onto the login stack (Change
                 // Server, then Add Server) while `authState` is already
                 // `needsLogin`. Setting the same state is a no-op there, so
@@ -338,8 +379,14 @@ class ServerSetupViewModel {
                         router.beginAddAccount(onServer: serverId, returningToChangeAccount: true)
                         return
                     }
-                    // No sign-in screen will take a held setup code.
+                    // No sign-in screen will take a held setup code. A link
+                    // that led here is done: its server is signed in already,
+                    // and left waiting it would send the app back to setup.
                     PendingSetupCode.shared.clear()
+                    if let link, PendingSetupCode.sameServer(link.server, candidate) {
+                        finishLink(link.id)
+                        self.link = nil
+                    }
                     router.showProfileSelection()
                     return
                 }

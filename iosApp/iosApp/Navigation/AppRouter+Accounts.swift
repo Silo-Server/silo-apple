@@ -398,7 +398,11 @@ extension AppRouter {
     /// The switch closes the open profile, so the main screens never stay up
     /// after it, whichever way it ends. They stay only when it fails before
     /// anything changed.
-    func openAccount(_ localAccountId: String, onServer serverId: String) async throws {
+    ///
+    /// Returns false when the server refused the account's login on the way
+    /// and the app routed to sign it in again instead.
+    @discardableResult
+    func openAccount(_ localAccountId: String, onServer serverId: String) async throws -> Bool {
         guard !isSigningOut else { throw CancellationError() }
         isSigningOut = true
         isOpeningAccount = true
@@ -413,7 +417,7 @@ extension AppRouter {
             try await AccountSessions.switchTo(account: localAccountId, onServer: serverId, using: accountStores)
         } catch AccountSwitchError.signInRequired {
             showExpiredSignIn(account: localAccountId, onServer: serverId)
-            return
+            return false
         } catch {
             if hadOpenAccount, accountStores.auth.openAccount == nil {
                 routeWithoutSignedInAccount()
@@ -430,11 +434,12 @@ extension AppRouter {
         pickerRequestedByPerson = false
         guard accountStores.auth.openAccount != nil else {
             routeWithoutSignedInAccount()
-            return
+            return false
         }
         withoutStackCrossfade { resetAfterServerResolution(to: .needsProfile) }
         // The picker's first request can be the one the server refuses.
         justOpenedAccount = AccountSelection(serverId: serverId, localAccountId: localAccountId)
+        return true
     }
 
     /// Whether a profile chosen on `picker` (`profileFlowRevision`) may open

@@ -47,9 +47,11 @@ struct SetupLink: Equatable, Sendable {
 }
 
 /// A server's address as setup shows it to check where a sign-in goes: the
-/// host, and the port when it isn't the scheme's default. No scheme, path or
-/// user info. The App Clip's ready screen and the sign-in screen's
-/// "Continue as …" both show it, so the two match.
+/// host, the port when it isn't the scheme's default, and the path of a
+/// server behind a reverse proxy (`example.com/silo`), so two servers on one
+/// host look different. No scheme, user info, query or trailing slash. The
+/// App Clip's ready screen and the sign-in screen's "Continue as …" both
+/// show it, so the two match.
 enum SetupAddress {
     static func label(_ server: String) -> String {
         guard let components = URLComponents(string: server), let bare = components.host, !bare.isEmpty else {
@@ -58,190 +60,176 @@ enum SetupAddress {
         // An IPv6 address keeps its brackets, so the port stays readable.
         let host = bare.contains(":") && !bare.hasPrefix("[") ? "[\(bare)]" : bare
         let scheme = components.scheme?.lowercased()
-        guard let port = components.port,
-              !(scheme == "https" && port == 443), !(scheme == "http" && port == 80) else { return host }
-        return "\(host):\(port)"
+        var label = host
+        if let port = components.port, !(scheme == "https" && port == 443), !(scheme == "http" && port == 80) {
+            label += ":\(port)"
+        }
+        let path = components.percentEncodedPath
+        if path != "/" { label += path.hasSuffix("/") ? String(path.dropLast()) : path }
+        return label
     }
 }
 
-/// What the App Clip hands the full app: the server a setup link named,
-/// whether the Clip could reach it, and when. Kept in the shared App Group
-/// so the full app reads it on first launch (an App Clip and its app share
-/// the group, and the group survives the Clip being replaced by the app).
+/// One setup link being followed, from the App Clip or opened in the app:
+/// the server it named, its one-time code, what the Clip verified, and when.
+/// Server and code live in this one record, written at once, so a code can
+/// never pair with another link's server. Kept in the shared App Group so
+/// the full app reads it on first launch (an App Clip and its app share the
+/// group, and the group survives the Clip being replaced by the app).
 struct SetupHandoff: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable {
         /// The server answered with its identity.
         case verified
         /// The Clip couldn't reach it (a home server seen from mobile data,
-        /// say). The app tries again.
+        /// say), or the link was opened in the app. Setup connects next.
         case pending
     }
 
+    /// A setup code is good for ten minutes from when the page made it. The
+    /// app can't know exactly when that was, so it counts from the link
+    /// opening, once, and the server has the final say.
+    static let codeLifetime: TimeInterval = 10 * 60
+
     let server: String
-    let serverID: String?
-    let serverName: String?
+    /// The deployment the Clip found at `server`. Sign-in sends the code only
+    /// to that same deployment.
+    var serverID: String?
+    var serverName: String?
     let savedAt: Date
-    let state: State
-    /// The setup link this record came from, so a later result for that
-    /// link updates or removes only its own record: a newer link's, or one
-    /// the app has already taken, is left alone. nil in records saved before
-    /// this field.
+    var state: State
+    /// Which link this is. A later result for a link changes only its own
+    /// record, and finishing one link never removes a newer one. nil in
+    /// records saved before this field (see `id`).
     var linkID: String? = nil
+    /// The link's one-time code; nil without one or once it has expired.
+    var code: String? = nil
+    /// When `code` stops working: one time, never restarted.
+    var codeExpires: Date? = nil
+
+    /// The link's identity, also for a record saved before `linkID`.
+    var id: String { linkID ?? "saved-\(savedAt.timeIntervalSinceReferenceDate)" }
+
+    /// A link that has just opened, not yet checked.
+    static func opened(server: String, code: String?, now: Date = Date(),
+                       linkID: String = UUID().uuidString) -> SetupHandoff {
+        SetupHandoff(server: server, serverID: nil, serverName: nil, savedAt: now, state: .pending,
+                     linkID: linkID, code: code, codeExpires: code == nil ? nil : now.addingTimeInterval(codeLifetime))
+    }
+
+    /// The code, while it still works at `now`.
+    func usableCode(now: Date = Date()) -> String? {
+        guard let code, let codeExpires, codeExpires > now else { return nil }
+        return code
+    }
 }
 
-/// Reads and writes the handoff in the shared App Group, where both the
-/// Clip and the app can reach it. The one-time sign-in code is kept apart
-/// from the record, never logged, and read once and deleted. It can't go in
-/// the shared Keychain group: iOS refuses to install an App Clip with
-/// `keychain-access-groups`. Contract C1 allows the App Group for it.
+/// Reads and writes the link record in the shared App Group, where both the
+/// Clip and the app can reach it. The code is never logged and goes as soon
+/// as it expires or its link is finished. It can't go in the shared Keychain
+/// group: iOS refuses to install an App Clip with `keychain-access-groups`.
+/// Contract C1 allows the App Group for it.
 enum SetupHandoffStore {
     static let appGroup = "group.org.siloserver.silo"
     static let handoffKey = "setup.handoff.v1"
-    static let codeKey = "setup.handoff.code.v1"
-    /// A handoff older than this is ignored: the person has moved on.
+    /// Where builds before the one record kept the code. Only ever removed.
+    static let legacyCodeKey = "setup.handoff.code.v1"
+    /// A link older than this is ignored: the person has moved on.
     static let maxAge: TimeInterval = 7 * 24 * 60 * 60
+    /// How long a link may send the app to setup by itself: a setup code's
+    /// ten minutes. Past it, a link that never signed in stops reopening setup.
+    static let reopenWindow: TimeInterval = 10 * 60
     static var shared: UserDefaults? { UserDefaults(suiteName: appGroup) }
-
-    // MARK: Handoff record
 
     static func save(_ handoff: SetupHandoff, defaults: UserDefaults? = shared) {
         guard let defaults, let data = try? JSONEncoder().encode(handoff) else { return }
         defaults.set(data, forKey: handoffKey)
-    }
-
-    /// The handoff, removed as it is read. A stale one is removed and ignored.
-    static func take(now: Date = Date(), defaults: UserDefaults? = shared) -> SetupHandoff? {
-        guard let defaults, let data = defaults.data(forKey: handoffKey) else { return nil }
-        defaults.removeObject(forKey: handoffKey)
-        guard let handoff = try? JSONDecoder().decode(SetupHandoff.self, from: data),
-              now.timeIntervalSince(handoff.savedAt) < maxAge, handoff.savedAt <= now.addingTimeInterval(60)
-        else { return nil }
-        return handoff
-    }
-
-    /// How long a link may send the app to setup by itself: a setup code's
-    /// ten minutes. Past it, a link that never connected stops reopening setup.
-    static let reopenWindow: TimeInterval = 10 * 60
-
-    /// Whether a link is waiting that should open setup now, without taking
-    /// it: saved within `reopenWindow`.
-    static func hasFresh(now: Date = Date(), defaults: UserDefaults? = shared) -> Bool {
-        freshServer(now: now, defaults: defaults) != nil
-    }
-
-    /// The server of a link waiting within `reopenWindow`, if any.
-    static func freshServer(now: Date = Date(), defaults: UserDefaults? = shared) -> String? {
-        guard let defaults, let data = defaults.data(forKey: handoffKey),
-              let handoff = try? JSONDecoder().decode(SetupHandoff.self, from: data),
-              now.timeIntervalSince(handoff.savedAt) < reopenWindow,
-              handoff.savedAt <= now.addingTimeInterval(60) else { return nil }
-        return handoff.server
-    }
-
-    /// Setup's read of the waiting link: its server and its code if still
-    /// good, left in place until sign-in for it finishes or the person
-    /// backs out (`drop`). A launch that re-routes before then opens setup again
-    /// instead of losing the link. A link opened in the app itself
-    /// (`hasPrefill`) wins: the waiting one is dropped.
-    static func peekForFirstLaunch(hasPrefill: Bool, now: Date = Date(),
-                                   defaults: UserDefaults? = shared) -> (server: String, code: String?)? {
-        guard !hasPrefill, let defaults, let data = defaults.data(forKey: handoffKey),
-              let handoff = try? JSONDecoder().decode(SetupHandoff.self, from: data),
-              now.timeIntervalSince(handoff.savedAt) < maxAge, handoff.savedAt <= now.addingTimeInterval(60)
-        else {
-            drop(defaults: defaults)
-            return nil
-        }
-        return (handoff.server, peekCode(for: handoff.server, now: now, defaults: defaults))
-    }
-
-    /// Removes the waiting link and its code: sign-in for it finished, its
-    /// code can't sign in, or the person backed out of it.
-    static func drop(defaults: UserDefaults? = shared) {
-        defaults?.removeObject(forKey: handoffKey)
-        deleteCode(defaults: defaults)
+        defaults.removeObject(forKey: legacyCodeKey)
     }
 
     /// A setup link opened in the installed app: kept the way the Clip keeps
     /// one, so setup connects to it and offers "Continue as …". The server
     /// isn't checked here; setup connects to it next.
-    static func save(_ link: SetupLink, now: Date = Date(), defaults: UserDefaults? = shared) {
-        save(SetupHandoff(server: link.server, serverID: nil, serverName: nil, savedAt: now, state: .pending),
-             defaults: defaults)
-        if let code = link.code {
-            saveCode(code, server: link.server, now: now, defaults: defaults)
-        } else {
-            deleteCode(defaults: defaults)
-        }
+    @discardableResult
+    static func save(_ link: SetupLink, now: Date = Date(), defaults: UserDefaults? = shared) -> SetupHandoff {
+        let handoff = SetupHandoff.opened(server: link.server, code: link.code, now: now)
+        save(handoff, defaults: defaults)
+        return handoff
     }
 
-    // MARK: Updating one link's record
+    /// The link waiting, if any. A stale one is removed; an expired code is
+    /// removed from it, so its bytes don't outlive their ten minutes.
+    static func current(now: Date = Date(), defaults: UserDefaults? = shared) -> SetupHandoff? {
+        guard let defaults else { return nil }
+        defaults.removeObject(forKey: legacyCodeKey)
+        guard let data = defaults.data(forKey: handoffKey) else { return nil }
+        guard var handoff = try? JSONDecoder().decode(SetupHandoff.self, from: data),
+              now.timeIntervalSince(handoff.savedAt) < maxAge, handoff.savedAt <= now.addingTimeInterval(60)
+        else {
+            defaults.removeObject(forKey: handoffKey)
+            return nil
+        }
+        if handoff.code != nil, handoff.usableCode(now: now) == nil {
+            handoff.code = nil
+            handoff.codeExpires = nil
+            save(handoff, defaults: defaults)
+        }
+        return handoff
+    }
+
+    /// The link that should open setup by itself now: saved within
+    /// `reopenWindow`.
+    static func fresh(now: Date = Date(), defaults: UserDefaults? = shared) -> SetupHandoff? {
+        current(now: now, defaults: defaults).flatMap { now.timeIntervalSince($0.savedAt) < reopenWindow ? $0 : nil }
+    }
+
+    static func hasFresh(now: Date = Date(), defaults: UserDefaults? = shared) -> Bool {
+        fresh(now: now, defaults: defaults) != nil
+    }
+
+    /// Setup's read of the waiting link, left in place until it is finished
+    /// (`discard`): a launch that re-routes before sign-in finishes opens
+    /// setup again instead of losing it. A server the person brought to
+    /// setup another way (`hasPrefill`) wins, and the waiting link goes.
+    static func peekForFirstLaunch(hasPrefill: Bool, now: Date = Date(),
+                                   defaults: UserDefaults? = shared) -> SetupHandoff? {
+        guard !hasPrefill else {
+            removeAll(defaults: defaults)
+            return nil
+        }
+        return current(now: now, defaults: defaults)
+    }
+
+    // MARK: Changing one link's record
 
     /// Replaces the record with `handoff` only while it still belongs to
-    /// `linkID`. Returns false, changing nothing, when a newer link replaced
-    /// it or the app already took it.
+    /// `linkID`, keeping its code and expiry. Returns false, changing
+    /// nothing, when a newer link replaced it or it was finished.
     @discardableResult
     static func update(linkID: String, to handoff: SetupHandoff, defaults: UserDefaults? = shared) -> Bool {
-        guard let defaults, current(defaults)?.linkID == linkID else { return false }
-        save(handoff, defaults: defaults)
+        guard let defaults, let existing = stored(defaults), existing.id == linkID else { return false }
+        var merged = handoff
+        merged.code = existing.code
+        merged.codeExpires = existing.codeExpires
+        save(merged, defaults: defaults)
         return true
     }
 
-    /// Removes the record and its code only while they still belong to
-    /// `linkID`.
+    /// Removes the record, code included, only while it is still `linkID`'s:
+    /// that link signed in, can't, or was left. A newer link stays.
     @discardableResult
     static func discard(linkID: String, defaults: UserDefaults? = shared) -> Bool {
-        guard let defaults, current(defaults)?.linkID == linkID else { return false }
-        defaults.removeObject(forKey: handoffKey)
-        deleteCode(defaults: defaults)
+        guard let defaults, let existing = stored(defaults), existing.id == linkID else { return false }
+        removeAll(defaults: defaults)
         return true
     }
 
-    private static func current(_ defaults: UserDefaults) -> SetupHandoff? {
+    /// Removes whatever link is waiting, code included.
+    static func removeAll(defaults: UserDefaults? = shared) {
+        defaults?.removeObject(forKey: handoffKey)
+        defaults?.removeObject(forKey: legacyCodeKey)
+    }
+
+    private static func stored(_ defaults: UserDefaults) -> SetupHandoff? {
         defaults.data(forKey: handoffKey).flatMap { try? JSONDecoder().decode(SetupHandoff.self, from: $0) }
-    }
-
-    // MARK: One-time code
-
-    private struct StoredCode: Codable {
-        let code: String
-        let server: String
-        let expiresAt: Date
-    }
-
-    /// Saves the setup link's code for the server it came with. The code
-    /// is good for ten minutes from when the page made it; the Clip can't
-    /// know exactly when that was, so it counts ten minutes from now and the
-    /// server has the final say.
-    static func saveCode(_ code: String, server: String, now: Date = Date(), defaults: UserDefaults? = shared) {
-        guard let defaults,
-              let data = try? JSONEncoder().encode(StoredCode(code: code, server: server,
-                                                              expiresAt: now.addingTimeInterval(10 * 60)))
-        else { return }
-        defaults.set(data, forKey: codeKey)
-    }
-
-    /// The code for `server`, removed as it is read. Expired or for another
-    /// server: removed and nil.
-    static func takeCode(for server: String, now: Date = Date(), defaults: UserDefaults? = shared) -> String? {
-        guard let defaults, let data = defaults.data(forKey: codeKey) else { return nil }
-        defaults.removeObject(forKey: codeKey)
-        guard let stored = try? JSONDecoder().decode(StoredCode.self, from: data),
-              stored.server == server, stored.expiresAt > now
-        else { return nil }
-        return stored.code
-    }
-
-    /// The code for `server`, left in place. Expired or for another server: nil.
-    static func peekCode(for server: String, now: Date = Date(), defaults: UserDefaults? = shared) -> String? {
-        guard let defaults, let data = defaults.data(forKey: codeKey),
-              let stored = try? JSONDecoder().decode(StoredCode.self, from: data),
-              stored.server == server, stored.expiresAt > now
-        else { return nil }
-        return stored.code
-    }
-
-    static func deleteCode(defaults: UserDefaults? = shared) {
-        defaults?.removeObject(forKey: codeKey)
     }
 }

@@ -38,6 +38,7 @@ final class SetupLinkTests: XCTestCase {
 final class SetupHandoffStoreTests: XCTestCase {
     private var defaults: UserDefaults!
     private var suite: String!
+    private let code = String(repeating: "A", count: 43)
 
     override func setUp() {
         suite = "SetupHandoffStoreTests.\(UUID().uuidString)"
@@ -46,127 +47,138 @@ final class SetupHandoffStoreTests: XCTestCase {
 
     override func tearDown() {
         defaults.removePersistentDomain(forName: suite)
-        SetupHandoffStore.deleteCode(defaults: defaults)
     }
 
-    private func handoff(savedAt: Date) -> SetupHandoff {
-        SetupHandoff(server: "https://media.example.com", serverID: "server-1", serverName: "Sam's Cinema",
-                     savedAt: savedAt, state: .verified)
+    private func opened(at now: Date, code: String? = nil, server: String = "https://media.example.com") -> SetupHandoff {
+        SetupHandoff.opened(server: server, code: code, now: now)
     }
 
-    func testIsReadOnce() {
-        let saved = handoff(savedAt: Date())
+    private var storedBytes: Data? { defaults.data(forKey: SetupHandoffStore.handoffKey) }
+
+    func testServerAndCodeAreOneRecordWithOneExpiry() throws {
+        let now = Date()
+        let saved = opened(at: now, code: code)
         SetupHandoffStore.save(saved, defaults: defaults)
-        XCTAssertEqual(SetupHandoffStore.take(defaults: defaults), saved)
-        XCTAssertNil(SetupHandoffStore.take(defaults: defaults))
+        let read = try XCTUnwrap(SetupHandoffStore.current(now: now, defaults: defaults))
+        XCTAssertEqual(read, saved)
+        XCTAssertEqual(read.usableCode(now: now), code)
+        XCTAssertEqual(read.codeExpires, now.addingTimeInterval(10 * 60))
+        XCTAssertNotNil(read.linkID)
     }
 
-    func testIgnoresAStaleHandoff() {
+    func testIgnoresAndRemovesAStaleLink() {
         let now = Date()
-        SetupHandoffStore.save(handoff(savedAt: now.addingTimeInterval(-8 * 24 * 3600)), defaults: defaults)
-        XCTAssertNil(SetupHandoffStore.take(now: now, defaults: defaults))
-        XCTAssertNil(defaults.data(forKey: SetupHandoffStore.handoffKey))
+        SetupHandoffStore.save(opened(at: now.addingTimeInterval(-8 * 24 * 3600)), defaults: defaults)
+        XCTAssertNil(SetupHandoffStore.current(now: now, defaults: defaults))
+        XCTAssertNil(storedBytes)
     }
 
-    /// An expired code doesn't come out; the server still does.
-    func testFirstLaunchDropsAnExpiredCode() {
+    /// An expired code doesn't come out, and its bytes are gone from
+    /// storage; the server still does.
+    func testAnExpiredCodeIsRemovedFromStorage() throws {
         let now = Date()
-        SetupHandoffStore.save(handoff(savedAt: now), defaults: defaults)
-        SetupHandoffStore.saveCode("code", server: "https://media.example.com", now: now, defaults: defaults)
-        let taken = SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now.addingTimeInterval(11 * 60),
-                                                         defaults: defaults)
-        XCTAssertEqual(taken?.server, "https://media.example.com")
-        XCTAssertNil(taken?.code)
+        SetupHandoffStore.save(opened(at: now, code: code), defaults: defaults)
+        let later = now.addingTimeInterval(11 * 60)
+        let read = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: later, defaults: defaults))
+        XCTAssertEqual(read.server, "https://media.example.com")
+        XCTAssertNil(read.usableCode(now: later))
+        let bytes = try XCTUnwrap(storedBytes)
+        XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains(code), "the code's bytes are gone")
     }
 
-    /// A link opened in the app wins over the Clip's handoff, which is dropped.
-    func testALinkOpenedInTheAppWins() {
-        SetupHandoffStore.save(handoff(savedAt: Date()), defaults: defaults)
-        SetupHandoffStore.saveCode("code", server: "https://media.example.com", defaults: defaults)
+    /// Builds before the one record kept the code under its own key; it is
+    /// removed on the first read.
+    func testALegacyCodeIsRemoved() {
+        defaults.set(Data("old".utf8), forKey: SetupHandoffStore.legacyCodeKey)
+        _ = SetupHandoffStore.current(defaults: defaults)
+        XCTAssertNil(defaults.data(forKey: SetupHandoffStore.legacyCodeKey))
+    }
+
+    /// A server the person brought to setup another way wins over a
+    /// waiting link, which is removed with its code.
+    func testAPrefillRemovesTheWaitingLink() {
+        SetupHandoffStore.save(opened(at: Date(), code: code), defaults: defaults)
         XCTAssertNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: true, defaults: defaults))
-        XCTAssertNil(defaults.data(forKey: SetupHandoffStore.handoffKey))
-        XCTAssertNil(defaults.data(forKey: SetupHandoffStore.codeKey))
-    }
-
-    func testCodeIsReadOnceForItsServerBeforeItExpires() {
-        let now = Date()
-        SetupHandoffStore.saveCode("code-1", server: "https://media.example.com", now: now, defaults: defaults)
-        XCTAssertNil(SetupHandoffStore.takeCode(for: "https://other.example.com", now: now, defaults: defaults))
-        // A read for another server still removes it.
-        XCTAssertNil(SetupHandoffStore.takeCode(for: "https://media.example.com", now: now, defaults: defaults))
-
-        SetupHandoffStore.saveCode("code-2", server: "https://media.example.com", now: now, defaults: defaults)
-        XCTAssertEqual(SetupHandoffStore.takeCode(for: "https://media.example.com", now: now, defaults: defaults), "code-2")
-        XCTAssertNil(SetupHandoffStore.takeCode(for: "https://media.example.com", now: now, defaults: defaults))
-
-        SetupHandoffStore.saveCode("code-3", server: "https://media.example.com", now: now, defaults: defaults)
-        XCTAssertNil(SetupHandoffStore.takeCode(for: "https://media.example.com",
-                                                now: now.addingTimeInterval(11 * 60), defaults: defaults))
-    }
-
-    /// Peeking doesn't take the handoff; a stale one isn't fresh.
-    func testHasFreshPeeksWithoutTaking() {
-        let now = Date()
-        XCTAssertFalse(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
-        SetupHandoffStore.save(handoff(savedAt: now), defaults: defaults)
-        XCTAssertTrue(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
-        XCTAssertTrue(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
-        XCTAssertFalse(SetupHandoffStore.hasFresh(now: now.addingTimeInterval(8 * 24 * 3600), defaults: defaults))
-        XCTAssertNotNil(SetupHandoffStore.take(now: now, defaults: defaults))
+        XCTAssertNil(storedBytes)
     }
 
     /// Setup reads the waiting link without taking it, so a launch that
-    /// re-routes before it connects brings setup back. Dropping it removes
-    /// link and code.
-    func testSetupPeeksUntilTheLinkConnects() throws {
+    /// re-routes before sign-in finishes brings setup back.
+    func testSetupReadsTheLinkWithoutTakingIt() throws {
         let now = Date()
-        SetupHandoffStore.save(handoff(savedAt: now), defaults: defaults)
-        SetupHandoffStore.saveCode("code", server: "https://media.example.com", now: now, defaults: defaults)
+        SetupHandoffStore.save(opened(at: now, code: code), defaults: defaults)
         let first = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
-        XCTAssertEqual(first.server, "https://media.example.com")
-        XCTAssertEqual(first.code, "code")
         let again = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
-        XCTAssertEqual(again.code, "code", "still there for setup's next appearance")
+        XCTAssertEqual(first, again)
         XCTAssertTrue(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
-        SetupHandoffStore.drop(defaults: defaults)
-        XCTAssertNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
-        XCTAssertFalse(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
     }
 
-    /// A link that never connects stops reopening setup after a setup
-    /// code's ten minutes, though setup still offers its server for a while
-    /// (a Clip handoff can wait for the app's install).
+    /// A link stops reopening setup ten minutes after it was saved, though
+    /// setup still offers its server for a while (a Clip handoff can wait
+    /// for the app's install).
     func testALinkStopsReopeningSetupAfterTenMinutes() {
         let now = Date()
-        SetupHandoffStore.save(handoff(savedAt: now.addingTimeInterval(-11 * 60)), defaults: defaults)
+        SetupHandoffStore.save(opened(at: now.addingTimeInterval(-11 * 60)), defaults: defaults)
         XCTAssertFalse(SetupHandoffStore.hasFresh(now: now, defaults: defaults))
         XCTAssertNotNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, now: now, defaults: defaults))
     }
 
-    /// A link the person opened in the app itself wins over a waiting one.
-    func testAPrefillDropsTheWaitingLink() {
-        SetupHandoffStore.save(handoff(savedAt: Date()), defaults: defaults)
-        XCTAssertNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: true, defaults: defaults))
-        XCTAssertNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults))
+    /// Finishing a link removes only that link: a newer one, even for the
+    /// same server, stays with its code.
+    func testFinishingALinkLeavesANewerOne() throws {
+        let now = Date()
+        let older = opened(at: now, code: code)
+        SetupHandoffStore.save(older, defaults: defaults)
+        let newer = opened(at: now, code: String(repeating: "B", count: 43))
+        SetupHandoffStore.save(newer, defaults: defaults)
+        XCTAssertNotEqual(older.id, newer.id)
+        XCTAssertFalse(SetupHandoffStore.discard(linkID: older.id, defaults: defaults))
+        XCTAssertEqual(SetupHandoffStore.current(now: now, defaults: defaults), newer)
+        XCTAssertTrue(SetupHandoffStore.discard(linkID: newer.id, defaults: defaults))
+        XCTAssertNil(storedBytes)
+    }
+
+    /// The Clip's check upgrades the record it made, keeping its code; a
+    /// newer link's record is left alone.
+    func testAnUpdateKeepsTheCodeAndOnlyTouchesItsOwnLink() throws {
+        let now = Date()
+        let link = opened(at: now, code: code)
+        SetupHandoffStore.save(link, defaults: defaults)
+        let verified = SetupHandoff(server: link.server, serverID: "server-1", serverName: "Sam's Cinema",
+                                    savedAt: now, state: .verified, linkID: link.linkID)
+        XCTAssertTrue(SetupHandoffStore.update(linkID: link.id, to: verified, defaults: defaults))
+        let read = try XCTUnwrap(SetupHandoffStore.current(now: now, defaults: defaults))
+        XCTAssertEqual(read.serverID, "server-1")
+        XCTAssertEqual(read.usableCode(now: now), code)
+        XCTAssertEqual(read.codeExpires, link.codeExpires, "the expiry doesn't restart")
+
+        SetupHandoffStore.save(opened(at: now), defaults: defaults)
+        XCTAssertFalse(SetupHandoffStore.update(linkID: link.id, to: verified, defaults: defaults))
     }
 
     /// A setup link opened in the installed app is kept as the Clip keeps
-    /// one: the server for setup, and its code for "Continue as …".
+    /// one; a later link without a code carries none of the earlier one's.
     func testALinkOpenedInTheAppIsKeptLikeTheClipsHandoff() throws {
-        let code = String(repeating: "A", count: 43)
         let link = try XCTUnwrap(SetupLink(URL(string: "https://silo.example/setup?server=https://media.example.com#code=\(code)")!))
         SetupHandoffStore.save(link, defaults: defaults)
         let taken = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults))
         XCTAssertEqual(taken.server, "https://media.example.com")
-        XCTAssertEqual(taken.code, code)
+        XCTAssertEqual(taken.usableCode(), code)
 
-        // A later link without a code drops the earlier one's code.
-        SetupHandoffStore.save(link, defaults: defaults)
         SetupHandoffStore.save(try XCTUnwrap(SetupLink(URL(string: "https://silo.example/setup?server=https://other.example.com")!)),
                                defaults: defaults)
         let second = try XCTUnwrap(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults))
         XCTAssertEqual(second.server, "https://other.example.com")
         XCTAssertNil(second.code)
+    }
+
+    /// The same link opened twice is a new link each time, so the second tap
+    /// opens setup again rather than being taken for the one already followed.
+    func testTheSameLinkTwiceIsTwoLinks() throws {
+        let link = try XCTUnwrap(SetupLink(URL(string: "https://silo.example/setup?server=https://media.example.com#code=\(code)")!))
+        let first = SetupHandoffStore.save(link, defaults: defaults)
+        let second = SetupHandoffStore.save(link, defaults: defaults)
+        XCTAssertNotEqual(first.id, second.id)
     }
 }
 
@@ -222,7 +234,7 @@ final class ClipSetupModelTests: XCTestCase {
         defaults.data(forKey: SetupHandoffStore.handoffKey).flatMap { try? JSONDecoder().decode(SetupHandoff.self, from: $0) }
     }
 
-    private var hasCode: Bool { defaults.data(forKey: SetupHandoffStore.codeKey) != nil }
+    private var hasCode: Bool { saved?.code != nil }
 
     func testVerifiedServerIsSavedWithItsNameAndCode() async {
         let model = model(Responses())
@@ -232,7 +244,7 @@ final class ClipSetupModelTests: XCTestCase {
         XCTAssertEqual(saved?.serverID, "server-1")
         XCTAssertEqual(saved?.serverName, "Sam's Cinema")
         XCTAssertEqual(saved?.server, "http://192.168.1.20:8090")
-        XCTAssertEqual(SetupHandoffStore.takeCode(for: "http://192.168.1.20:8090", defaults: defaults), code)
+        XCTAssertEqual(saved?.usableCode(), code, "the check kept the code with the server")
     }
 
     /// Someone who leaves during a slow check (iOS's "Powered by Silo"
@@ -347,8 +359,9 @@ final class ClipSetupModelTests: XCTestCase {
         let model = model(responses)
         let check = Task { await model.handle(url) }
         try? await Task.sleep(for: .milliseconds(100))
-        XCTAssertNotNil(SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults))
-        SetupHandoffStore.drop(defaults: defaults)
+        let taken = SetupHandoffStore.peekForFirstLaunch(hasPrefill: false, defaults: defaults)
+        XCTAssertNotNil(taken)
+        if let taken { SetupHandoffStore.discard(linkID: taken.id, defaults: defaults) }
         open.yield()
         open.finish()
         await check.value
@@ -402,12 +415,23 @@ final class SetupLinkRoutingTests: XCTestCase {
         XCTAssertFalse(SetupLinkRouting.opensServerSetup(hasFreshHandoff: false, authState: .authenticated))
     }
 
-    func testSignInIsForTheLinkOnlyOnItsServer() {
-        XCTAssertTrue(SetupLinkRouting.isLinkServer("https://silo.example.com", activeServer: "https://silo.example.com/"))
-        XCTAssertTrue(SetupLinkRouting.isLinkServer("http://silo.example.com", activeServer: "https://silo.example.com"))
-        XCTAssertFalse(SetupLinkRouting.isLinkServer("https://silo.example.com", activeServer: "https://other.example.com"))
-        XCTAssertFalse(SetupLinkRouting.isLinkServer(nil, activeServer: "https://silo.example.com"))
-        XCTAssertFalse(SetupLinkRouting.isLinkServer("https://silo.example.com", activeServer: ""))
+    /// Sign-in counts as the link's only when setup took that very link
+    /// and connected it to the server sign-in is on. A newer link, even for
+    /// the same server, opens setup for itself.
+    func testSignInIsForTheLinkSetupIsFollowing() {
+        let link = SetupHandoff.opened(server: "https://silo.example.com", code: nil)
+        let followed = SetupLinkRouting.Followed(id: link.id, server: "https://silo.example.com")
+        XCTAssertTrue(SetupLinkRouting.signInIsFor(link, following: followed, activeServer: "https://silo.example.com/"))
+        let newer = SetupHandoff.opened(server: "https://silo.example.com", code: nil)
+        XCTAssertFalse(SetupLinkRouting.signInIsFor(newer, following: followed, activeServer: "https://silo.example.com"),
+                       "a second code for the same server isn't ignored")
+        XCTAssertFalse(SetupLinkRouting.signInIsFor(link, following: followed, activeServer: "https://other.example.com"))
+        XCTAssertFalse(SetupLinkRouting.signInIsFor(link, following: nil, activeServer: "https://silo.example.com"),
+                       "sign-in the person reached another way gives way to the link")
+        XCTAssertFalse(SetupLinkRouting.signInIsFor(nil, following: followed, activeServer: "https://silo.example.com"))
+        // An `http://` link that connecting upgraded follows the saved address.
+        let upgraded = SetupLinkRouting.Followed(id: link.id, server: "https://silo.example.com")
+        XCTAssertFalse(SetupLinkRouting.signInIsFor(link, following: upgraded, activeServer: "http://silo.example.com"))
     }
 
     func testOnlySetupLinksAreTaken() {
@@ -442,7 +466,11 @@ final class SetupAddressTests: XCTestCase {
         XCTAssertEqual(SetupAddress.label("https://media.example.com:443"), "media.example.com")
         XCTAssertEqual(SetupAddress.label("http://192.168.1.20:80"), "192.168.1.20")
         XCTAssertEqual(SetupAddress.label("http://192.168.1.20:8096"), "192.168.1.20:8096")
-        XCTAssertEqual(SetupAddress.label("https://user:secret@media.example.com/silo/web"), "media.example.com")
+        XCTAssertEqual(SetupAddress.label("https://user:secret@media.example.com"), "media.example.com")
+        // A server behind a reverse proxy keeps its path, so two on one host differ.
+        XCTAssertEqual(SetupAddress.label("https://example.com/silo"), "example.com/silo")
+        XCTAssertEqual(SetupAddress.label("https://example.com:8443/silo/"), "example.com:8443/silo")
+        XCTAssertNotEqual(SetupAddress.label("https://example.com/silo"), SetupAddress.label("https://example.com/other"))
         XCTAssertEqual(SetupAddress.label("https://[fd00::1]:8443"), "[fd00::1]:8443")
         XCTAssertEqual(ClipSetupModel.hostLabel("https://silo.example.net:9106"), SetupAddress.label("https://silo.example.net:9106"))
     }

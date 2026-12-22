@@ -1403,9 +1403,10 @@ struct ContentView: View {
 
     #if os(iOS)
     private func openSetupForFreshLink() {
-        let linkServer = SetupHandoffStore.freshServer()
-        let forLink = SetupLinkRouting.isLinkServer(linkServer, activeServer: ServerRegistry.shared.activeServerUrl)
-        guard SetupLinkRouting.opensServerSetup(hasFreshHandoff: linkServer != nil,
+        let fresh = SetupHandoffStore.fresh()
+        let forLink = SetupLinkRouting.signInIsFor(fresh, following: SetupLinkRouting.shared.following,
+                                                   activeServer: ServerRegistry.shared.activeServerUrl)
+        guard SetupLinkRouting.opensServerSetup(hasFreshHandoff: fresh != nil,
                                                 authState: router.authState,
                                                 signInIsForLink: forLink) else { return }
         router.resetToServerSetup()

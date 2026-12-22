@@ -271,16 +271,31 @@ struct ServerSetupView: View {
     private func takeAppClipHandoff(hasPrefill: Bool) {
         #if os(iOS)
         guard let handoff = SetupHandoffStore.peekForFirstLaunch(hasPrefill: hasPrefill) else { return }
-        viewModel.linkServer = handoff.server
-        use(.server(address: handoff.server, appCode: handoff.code))
+        SetupLinkRouting.shared.follow(handoff)
+        viewModel.link = ServerSetupViewModel.Link(id: handoff.id, server: handoff.server)
+        // The code waits for the sign-in screen with the link's one expiry
+        // and what the Clip verified; a link without one clears any other.
+        PendingSetupCode.shared.clear()
+        if let code = handoff.usableCode(), let expires = handoff.codeExpires {
+            PendingSetupCode.shared.hold(code, server: handoff.server, expires: expires, linkID: handoff.id,
+                                         verifiedServerID: handoff.serverID)
+        }
+        // The newest link wins, even over a connect already running.
+        focusedField = nil
+        submittedWithKeyboard = false
+        viewModel.replaceConnect { [viewModel, router] in
+            await viewModel.connect(scanned: handoff.server, router: router)
+        }
         #endif
     }
 
-    /// Back or Cancel: the person is done with a setup link being tried.
+    /// Back or Cancel: the person is done with what setup was connecting to.
+    /// The running connect stops, and the link being followed and any code
+    /// waiting for sign-in go with it.
     private func dropLink() {
-        guard viewModel.linkServer != nil else { return }
-        viewModel.linkServer = nil
-        SetupHandoffStore.drop()
+        viewModel.cancelConnect()
+        viewModel.link = nil
+        SetupLinkRouting.abandon()
     }
 
     /// Connects to what a scan or paste gave, as if picked or typed.

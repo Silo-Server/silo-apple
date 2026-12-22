@@ -3,6 +3,9 @@ import Foundation
 @MainActor
 @Observable
 final class LoginViewModel {
+    /// The setup link that led to this sign-in, if any: signing in
+    /// finishes it, and only it.
+    var setupLinkID: String?
     var username: String = ""
     var password: String = ""
     var isLoading: Bool = false
@@ -132,7 +135,7 @@ final class LoginViewModel {
 
         do {
             try await auth.login(username: username, password: password)
-            SetupLinkRouting.linkFinished()
+            SetupLinkRouting.finish(setupLinkID)
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
@@ -159,7 +162,7 @@ final class LoginViewModel {
         do {
             try await auth.signInWithNetworkIdentity(provider)
             guard router.authState == route else { return true }
-            SetupLinkRouting.linkFinished()
+            SetupLinkRouting.finish(setupLinkID)
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
@@ -188,7 +191,7 @@ final class LoginViewModel {
         do {
             try await ExternalSignInService.live.signIn(with: provider, selectAccount: selectAccount)
             prompt.clear(serverId: serverId)
-            SetupLinkRouting.linkFinished()
+            SetupLinkRouting.finish(setupLinkID)
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()

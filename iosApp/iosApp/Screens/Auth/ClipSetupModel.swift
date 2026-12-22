@@ -86,14 +86,8 @@ final class ClipSetupModel {
         let linkID = UUID().uuidString
         let host = Self.hostLabel(link.server)
         phase = .checking(host: host, slow: false)
-        SetupHandoffStore.save(SetupHandoff(server: link.server, serverID: nil, serverName: nil,
-                                            savedAt: Date(), state: .pending, linkID: linkID),
-                               defaults: defaults)
-        if let code = link.code {
-            SetupHandoffStore.saveCode(code, server: link.server, defaults: defaults)
-        } else {
-            SetupHandoffStore.deleteCode(defaults: defaults)
-        }
+        // Server and code in one write: never one link's server with another's code.
+        SetupHandoffStore.save(.opened(server: link.server, code: link.code, linkID: linkID), defaults: defaults)
 
         let slowTimer = Task { [self] in
             try? await Task.sleep(for: slowAfter)
