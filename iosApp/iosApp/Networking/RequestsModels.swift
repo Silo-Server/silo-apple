@@ -241,7 +241,7 @@ struct RequestMediaDetail: Codable {
     let networks: [String]?
     let director: String?
     let creators: [String]?
-    let recommendations: [RequestMediaResult]?
+    var recommendations: [RequestMediaResult]?
     let availability: RequestAvailability
     let libraryContentId: String?
     /// Mutable so a follow toggle can patch the viewer's state in place.

@@ -18,6 +18,8 @@ struct RequestOptionsView: View {
     @State private var editing: String?
     @State private var loading = false
     @State private var failure: String?
+    /// The offer and request the draft was built from.
+    @State private var installed: RequestEditorKey.Source?
 
     static var title: LocalizedStringResource {
         .requestsPlanTitle
@@ -52,11 +54,11 @@ struct RequestOptionsView: View {
                     }
                     if let failure {
                         Text(failure).foregroundStyle(.secondary)
-                        Button(.commonRetry) { Task { await model.load() } }
+                        Button(.commonRetry) { edit { Task { await model.load() } } }
                     }
                     // Outside the editor, so a failed read still has a way back.
                     if editing != nil {
-                        Button(.commonBack) { editing = nil }
+                        Button(.commonBack) { edit { editing = nil } }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -75,10 +77,20 @@ struct RequestOptionsView: View {
         .buttonStyle(TVPillButtonStyle(kind: .secondary, focusTreatment: .compact, stabilizesFocusMotion: true))
         #endif
         .interactiveDismissDisabled(model.isSubmitting)
-        .task(id: RequestEditorKey(revision: model.offerRevision, editing: editing)) {
-            guard let editing else { reset(); return }
-            draft = nil
-            await load(scope: [], editing: editing)
+        .task(id: RequestEditorKey(
+            source: .init(revision: model.offerRevision, editing: editing), isSubmitting: model.isSubmitting)) {
+            // A new offer waits until the draft being sent has its answer.
+            let source = RequestEditorKey.Source(revision: model.offerRevision, editing: editing)
+            guard !model.isSubmitting, installed != source else { return }
+            if let editing {
+                installed = nil
+                draft = nil
+                await load(scope: [], editing: editing)
+                if Task.isCancelled { return }
+            } else {
+                reset()
+            }
+            installed = source
         }
         .task(id: draft?.seasons) {
             guard let scope = draft?.seasons, !scope.isEmpty else { return }
@@ -95,8 +107,18 @@ struct RequestOptionsView: View {
     }
 
     private struct RequestEditorKey: Equatable {
-        let revision: Int
-        let editing: String?
+        struct Source: Equatable {
+            let revision: Int
+            let editing: String?
+        }
+        let source: Source
+        let isSubmitting: Bool
+    }
+
+    /// tvOS keeps the controls enabled while a request is sent, so the draft
+    /// itself refuses changes.
+    private func edit(_ change: () -> Void) {
+        if !model.isSubmitting { change() }
     }
 
     private func reset() {
@@ -201,8 +223,10 @@ struct RequestOptionsView: View {
         if let reason = record.outcomeReason { Text(reason) }
         if model.canEdit(record) {
             Button(.requestsPlanSettings) {
-                draft = nil
-                editing = record.id
+                edit {
+                    draft = nil
+                    editing = record.id
+                }
             }
             .accessibilityLabel(RequestRowCopy.action(.requestsPlanSettings, on: record))
         }
@@ -329,7 +353,7 @@ struct RequestOptionsView: View {
     }
 
     private func choice(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button { edit(action) } label: {
             Label(label, systemImage: selected ? "checkmark.circle.fill" : "circle")
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

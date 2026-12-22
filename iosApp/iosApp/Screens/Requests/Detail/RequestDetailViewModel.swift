@@ -31,6 +31,7 @@ enum RequestPrimaryAction: Equatable {
 final class RequestDetailViewModel {
     let mediaType: RequestMediaType
     let tmdbId: Int
+    private var titleKey: RequestDetailCache.Key { .init(mediaType: mediaType, tmdbId: tmdbId) }
 
     private(set) var detail: RequestMediaDetail?
     /// False while the page shows a cached or provisional first frame; the
@@ -92,15 +93,6 @@ final class RequestDetailViewModel {
     /// Every request in the last complete `/requests/mine` read this page
     /// made, so a request that turns up later can be told apart.
     private var ownRecordIds: Set<String>?
-    /// What cards know after one of the title's requests changed.
-    private enum CardState {
-        case current
-        /// The next detail read tells every card what the title shows now.
-        case awaitingRead
-        /// That read failed, so cards show no state until one succeeds.
-        case withheld
-    }
-    private var cardState = CardState.current
 
     private(set) var titleRecords: [MediaRequest] = []
     private(set) var offerRevision = 0
@@ -420,8 +412,9 @@ final class RequestDetailViewModel {
         return reloadTask
     }
 
-    /// Bus consumer: the title was followed or unfollowed on another page.
+    /// Bus consumer: a title's state changed on another page.
     func applyTitleStateUpdate(_ update: RequestTitleStateUpdate) {
+        updateRecommendations { $0.applyTitleState(update) }
         guard ownerIsCurrent, update.mediaType == mediaType, update.tmdbId == tmdbId else { return }
         // SwiftUI can deliver an older publication after a toggle times out.
         // It cannot settle that toggle or supersede its recovery read.
@@ -461,6 +454,18 @@ final class RequestDetailViewModel {
         (detail?.recommendations ?? []).filter { $0.mediaType != .unknown }
     }
 
+    private func updateRecommendations(_ patch: (inout [RequestMediaResult]) -> Void) {
+        guard ownerIsCurrent, var cards = detail?.recommendations else { return }
+        patch(&cards)
+        detail?.recommendations = cards
+    }
+
+    /// Bus consumer: no read could show what a title's requests became. This
+    /// page's own title reads again on `titleRefresh`.
+    func withholdTitleState(_ key: RequestDetailCache.Key) {
+        updateRecommendations { $0.withholdTitleState(key) }
+    }
+
     func load() async {
         guard ownerIsCurrent else { return }
         loadGeneration &+= 1
@@ -497,15 +502,11 @@ final class RequestDetailViewModel {
                         startedAt: startedAt))
                 }
             }
-            if cardState != .current {
-                cardState = .current
-                RequestsEventBus.shared.publishTitleState(RequestTitleStateUpdate(
-                    mediaType: mediaType, tmdbId: tmdbId, request: fresh.request, startedAt: startedAt), fromRead: true)
-            }
-            // A slow request plugin must not delay the user's own status.
-            async let options = readTitleOptions(for: fresh)
-            // The user's records follow the title; a failed read keeps the
-            // previous value, so a slow list never blocks the page.
+            RequestsEventBus.shared.settleTitle(titleKey, with: fresh.request, readStartedAt: startedAt)
+            // Each shows as soon as it arrives: a slow request plugin must not
+            // delay the user's own status, nor a slow list the Request button.
+            async let options: Void = loadTitleOptions(for: fresh, generation: generation)
+            // A failed read of the user's records keeps the previous value.
             let mineStartedAt = ContinuousClock.now
             do {
                 let mine = try await api.myRequests()
@@ -517,11 +518,7 @@ final class RequestDetailViewModel {
                     titleRefreshError = RequestErrorCopy.message(for: error)
                 }
             }
-            let (latest, namedSeasonsOnly, failed) = await options
-            guard generation == loadGeneration, ownerIsCurrent else { return }
-            needsSeasonScope = namedSeasonsOnly
-            offerFailed = failed
-            offer = latest
+            await options
         } catch {
             guard ownerIsCurrent, generation == loadGeneration else { return }
             if detail == nil {
@@ -536,12 +533,16 @@ final class RequestDetailViewModel {
                     titleRefreshError = RequestErrorCopy.message(for: error)
                 }
             }
-            if cardState == .awaitingRead {
-                cardState = .withheld
-                RequestsEventBus.shared.withholdTitleState(
-                    .init(mediaType: mediaType, tmdbId: tmdbId), readStartedAt: loadStartedAt)
-            }
+            RequestsEventBus.shared.settleTitle(titleKey, with: nil, readStartedAt: loadStartedAt)
         }
+    }
+
+    private func loadTitleOptions(for fresh: RequestMediaDetail, generation: Int) async {
+        let (latest, namedSeasonsOnly, failed) = await readTitleOptions(for: fresh)
+        guard ownerIsCurrent, generation == loadGeneration else { return }
+        needsSeasonScope = namedSeasonsOnly
+        offerFailed = failed
+        offer = latest
     }
 
     private func readTitleOptions(
@@ -608,7 +609,7 @@ final class RequestDetailViewModel {
             // Never resend: hold Cancel until a fresh read shows the result.
             // Follow confirmations cannot settle an unrelated cancellation.
             unconfirmedCancelText = RequestErrorCopy.unconfirmedCancelMessage
-            if !RequestMutationFailure.isOwnerChanged(error) { await load() }
+            if !RequestMutationFailure.isOwnerChanged(error) { await loadAfterSelectionChange() }
         } catch {
             mutationError = RequestErrorCopy.message(for: error)
         }
@@ -654,7 +655,7 @@ final class RequestDetailViewModel {
     /// The changed request says nothing about the title's others, so only a
     /// read made after the change may update the cards.
     private func loadAfterSelectionChange() async {
-        cardState = .awaitingRead
+        RequestsEventBus.shared.titleChanged(titleKey)
         await load()
     }
 
@@ -744,7 +745,7 @@ final class RequestDetailViewModel {
             isSubmitting = false
             // A read under a replaced owner says nothing about this create.
             if !RequestMutationFailure.isOwnerChanged(error) {
-                await load()
+                await loadAfterSelectionChange()
             }
         } catch {
             mutationError = RequestErrorCopy.message(for: error)
@@ -762,7 +763,9 @@ final class RequestDetailViewModel {
 
     /// Bus consumer: another surface mutated this title (e.g. cancel from
     /// My Requests while this page sits in the nav stack).
-    func applyRequestUpdate(_ record: MediaRequest) {
+    func applyRequestUpdate(_ update: RequestRecordUpdate) {
+        updateRecommendations { $0.applyRequestUpdate(update) }
+        let record = update.record
         guard let detail,
               record.mediaType == detail.mediaType,
               record.tmdbId == detail.tmdbId,

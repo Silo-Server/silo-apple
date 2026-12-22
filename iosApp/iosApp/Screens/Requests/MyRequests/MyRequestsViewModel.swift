@@ -120,17 +120,18 @@ final class MyRequestsViewModel {
             let selection = request.hasRequestingProfile && features.selectionsSupported
             let updated = try await api.cancelRequest(id: request.id, selection: selection)
             guard api.ownerSnapshot == owner else { return }
-            let bus = RequestsEventBus.shared
-            bus.publish(updated, coversTitle: false)
+            RequestsEventBus.shared.publish(updated, coversTitle: false)
             if refresh == nil { await load() }
             release(token)
-            await bus.refreshTitleState(
-                .init(mediaType: request.mediaType, tmdbId: request.tmdbId), api: api, owner: owner)
         } catch where RequestMutationFailure.isUncertain(error) {
             await hold(request, token: token, after: error, refresh: refresh, message: RequestErrorCopy.unconfirmedCancelMessage)
+            if RequestMutationFailure.isOwnerChanged(error) { return }
         } catch {
             actionErrorMessage = RequestErrorCopy.message(for: error)
+            return
         }
+        await RequestsEventBus.shared.refreshTitleState(
+            .init(mediaType: request.mediaType, tmdbId: request.tmdbId), api: api, owner: owner)
     }
 
     /// Removes one of the user's failed requests that delivered nothing

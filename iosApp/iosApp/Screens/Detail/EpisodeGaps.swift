@@ -436,6 +436,8 @@ struct EpisodeGapsService {
     /// Synchronous so the request ID can be checked in the same main-actor
     /// turn as publication, after confirming the read still owns the page.
     var titleState: @MainActor (_ tmdbId: Int) -> RequestState? = { _ in nil }
+    /// The title's request state from a detail read.
+    var readTitleState: (_ tmdbId: Int) async throws -> RequestState = { _ in throw CancellationError() }
     /// The series' fileless seasons as of `today` (`YYYY-MM-DD`), in the
     /// library the page shows the series in.
     var unavailableSeasons: (_ seriesId: String, _ libraryId: Int?, _ today: String) async throws -> [UnavailableSeason]
@@ -463,6 +465,7 @@ struct EpisodeGapsService {
         titleState: { tmdbId in
             RequestDetailCache.shared.requestState(mediaType: .series, tmdbId: tmdbId)
         },
+        readTitleState: { try await SiloAPI.shared.requestsDetail(mediaType: .series, tmdbId: $0).request },
         unavailableSeasons: { try await SiloAPI.shared.unavailableSeasons(seriesId: $0, libraryId: $1, today: $2) }
     )
 
@@ -655,7 +658,7 @@ final class EpisodeGapsStore {
         self.service = service
         self.requests = requests ?? .shared
         titleSubscription = RequestsEventBus.shared.titleChanges.sink { [weak self] update in
-            guard let self, prepareTitleState(update) else { return }
+            guard let self, !publishingRefresh, prepareTitleState(update) else { return }
             let generation = readGeneration
             Task { [weak self] in
                 guard let self, generation == readGeneration else { return }
@@ -1177,6 +1180,7 @@ final class EpisodeGapsStore {
         }
         outdateSeasonAnswers()
         var created: MediaRequest?
+        var titleMayHaveChanged = true
         do {
             created = try await service.createRequest(body, offer.owner)
         } catch where RequestMutationFailure.isUncertain(error) {
@@ -1187,6 +1191,7 @@ final class EpisodeGapsStore {
             // As on the request page: say why. The read below decides
             // whether to offer the season again, unless the server refused
             // the season itself.
+            titleMayHaveChanged = false
             requestError = RequestErrorCopy.message(for: error)
             requestErrorSeason = gap.seasonId
             if Self.isRefusal(error) { refusedSeasons.insert(gap.seasonId) }
@@ -1196,7 +1201,7 @@ final class EpisodeGapsStore {
         if !(await service.isCurrentOwner(offer.owner)) { isUnconfirmedForGood = true }
         if let created, !isUnconfirmedForGood {
             publishedRequest = created
-            RequestsEventBus.shared.publish(created)
+            RequestsEventBus.shared.publish(created, coversTitle: !requests.selectionsSupported)
         }
         // Reads begun while it was sending may predate it too.
         outdateSeasonAnswers()
@@ -1206,8 +1211,31 @@ final class EpisodeGapsStore {
             // The first answer can settle the write, but another season may
             // still be checking whether the same request covers it.
             isRefreshingAfterCreate = true
-            defer { isRefreshingAfterCreate = false }
+            // Started first, so its answer leaves the season reads valid.
+            let titleRead = titleMayHaveChanged && requests.selectionsSupported
+                ? refreshCards(forTitle: body.tmdbId, owner: offer.owner) : nil
             await readRequestStates(first: gap.seasonId)
+            isRefreshingAfterCreate = false
+            await titleRead?.value
+        }
+    }
+
+    /// One of the title's requests was created here, which says nothing about
+    /// its others: cards take the title's state from a read. This page reads
+    /// its own seasons, so it does not listen to the answer.
+    private func refreshCards(forTitle tmdbId: Int, owner: CapturedOrdinaryRequestAuth) -> Task<Void, Never> {
+        let bus = RequestsEventBus.shared
+        let key = RequestDetailCache.Key(mediaType: .series, tmdbId: tmdbId)
+        bus.titleChanged(key)
+        let lookup = bus.beginTitleLookup(key)
+        return Task {
+            defer { bus.finishTitleLookup(lookup) }
+            let state = try? await service.readTitleState(tmdbId)
+            guard await service.isCurrentOwner(owner), requestIdentity() == pageOwner,
+                  bus.isTitleLookupCurrent(lookup) else { return }
+            publishingRefresh = true
+            defer { publishingRefresh = false }
+            bus.settleTitle(key, with: state, readStartedAt: lookup.startedAt)
         }
     }
 

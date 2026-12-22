@@ -67,12 +67,13 @@ struct RequestDetailView: View {
         }
         .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
             if let update {
-                viewModel.applyRequestUpdate(update.record)
+                viewModel.applyRequestUpdate(update)
             }
         }
         .onReceive(RequestsEventBus.shared.titleRefresh) { key in
             viewModel.refreshTitle(key)
         }
+        .onReceive(RequestsEventBus.shared.titleStateWithheld) { viewModel.withholdTitleState($0) }
         .onReceive(RequestsEventBus.shared.titleChanges) { update in
             viewModel.applyTitleStateUpdate(update)
         }

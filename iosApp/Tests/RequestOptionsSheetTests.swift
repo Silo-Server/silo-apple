@@ -11,8 +11,16 @@ final class RequestOptionsSheetTests: XCTestCase {
 
     private static let selection = #"{"id":"one","version":"automatic","result_labels":["Dub","Original"],"status":"pending","requested_by_viewer":true,"following":true,"can_cancel":true}"#
 
+    private static let versions = #"""
+    {"offer":"","options":[],"versions":[
+      {"version":"standard","offer":"hd","options":[],"requires_approval":false},
+      {"version":"uhd","offer":"4k","options":[],"requires_approval":false}]}
+    """#
+
     /// A title with one pending request the profile made and can still edit.
-    private func loadedModel() async throws -> RequestDetailViewModel {
+    private func loadedModel(
+        offering offer: String = #"{"offer":"","options":[],"selections":[\#(selection)]}"#
+    ) async throws -> RequestDetailViewModel {
         let name = "RequestOptionsSheetTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         let shared = SharedDefaults.shared
@@ -41,8 +49,7 @@ final class RequestOptionsSheetTests: XCTestCase {
         {"media_type":"movie","tmdb_id":949,"title":"Heat","availability":"missing",
          "request":{"status":"pending","requestable":false,"reason":"already_requested","request_id":"one"}}
         """#)
-        stub.reply(path: "/api/v2/requests/options/movie/949", 200,
-                   #"{"offer":"","options":[],"selections":[\#(Self.selection)]}"#)
+        stub.reply(path: "/api/v2/requests/options/movie/949", 200, offer)
         stub.reply(path: "/api/v2/requests/mine", 200, #"""
         {"items":[{"id":"one","media_type":"movie","tmdb_id":949,"title":"Heat","status":"pending","outcome":"active",
           "requested_by_profile_id":"profile-one","targets":[],
@@ -74,15 +81,80 @@ final class RequestOptionsSheetTests: XCTestCase {
         return false
     }
 
+    /// The options read again while a choice is being sent: the sheet keeps
+    /// showing, and accepting nothing but, what was sent.
+    func testTheDraftStaysAsSentUntilTheAnswer() async throws {
+        HostedAccessibility.setAccessibilityRuntimeEnabled?(true)
+        defer { HostedAccessibility.setAccessibilityRuntimeEnabled?(false) }
+        let model = try await loadedModel(offering: Self.versions)
+        let window = show(model)
+        func choice(_ version: String) -> NSObject? {
+            window.layoutIfNeeded()
+            let label = RequestVersionLabel.text(version)
+            return HostedAccessibility.labelledNodes(window).first {
+                $0.label == label && $0.node.accessibilityTraits.contains(.button)
+            }?.node
+        }
+        func isChosen(_ version: String) -> Bool { choice(version)?.accessibilityTraits.contains(.selected) == true }
+        let shown = try await wait { choice("uhd") != nil }
+        XCTAssertTrue(shown)
+        _ = choice("uhd")?.accessibilityActivate()
+        let chosen = try await wait { isChosen("uhd") }
+        XCTAssertTrue(chosen)
+
+        stub.reply(path: "/api/v2/requests", 429, "{}")
+        stub.hold(path: "/api/v2/requests")
+        let settings = try XCTUnwrap(model.offer?.settings(version: "uhd"))
+        let submit = Task { await model.submit(settings: settings, seasons: []) }
+        await stub.waitUntilHeld()
+        await model.load()
+        XCTAssertTrue(model.isSubmitting)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(isChosen("uhd"), "a new offer must not replace the draft being sent")
+        _ = choice("standard")?.accessibilityActivate()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(isChosen("uhd"), "a press must not change the draft being sent")
+
+        stub.release()
+        await submit.value
+        let renewed = try await wait { choice("uhd") != nil && !isChosen("uhd") }
+        XCTAssertTrue(renewed, "the new offer needs a new choice")
+    }
+
+    func testBackFromAnEditThatIsStillLoadingReturnsToTheChoices() async throws {
+        HostedAccessibility.setAccessibilityRuntimeEnabled?(true)
+        defer { HostedAccessibility.setAccessibilityRuntimeEnabled?(false) }
+        let model = try await loadedModel(offering: Self.versions)
+        let window = show(model)
+        func button(_ label: String) -> NSObject? {
+            window.layoutIfNeeded()
+            return HostedAccessibility.labelledNodes(window).first {
+                $0.label.contains(label) && $0.node.accessibilityTraits.contains(.button)
+            }?.node
+        }
+        let uhd = RequestVersionLabel.text("uhd")
+        let shown = try await wait { button(uhd) != nil }
+        XCTAssertTrue(shown)
+        stub.hold(path: "/api/v2/requests/one/options")
+        _ = button(AppLanguage.string(.requestsPlanSettings))?.accessibilityActivate()
+        await stub.waitUntilHeld()
+        let editing = try await wait { button(uhd) == nil && button(AppLanguage.string(.commonBack)) != nil }
+        XCTAssertTrue(editing)
+        _ = button(AppLanguage.string(.commonBack))?.accessibilityActivate()
+        let returned = try await wait { button(uhd) != nil }
+        XCTAssertTrue(returned)
+        stub.release()
+    }
+
     #if os(iOS)
     func testAFailedEditReadStillOffersTheWayBack() async throws {
-        ArtworkPlaceholderAccessibilityTests.setAccessibilityRuntimeEnabled?(true)
-        defer { ArtworkPlaceholderAccessibilityTests.setAccessibilityRuntimeEnabled?(false) }
+        HostedAccessibility.setAccessibilityRuntimeEnabled?(true)
+        defer { HostedAccessibility.setAccessibilityRuntimeEnabled?(false) }
         let model = try await loadedModel()
         let window = show(model)
         func node(_ text: String) -> NSObject? {
             window.layoutIfNeeded()
-            return ArtworkPlaceholderAccessibilityTests.labelledNodes(window).first { $0.label.contains(text) }?.node
+            return HostedAccessibility.labelledNodes(window).first { $0.label.contains(text) }?.node
         }
         let settings = AppLanguage.string(.requestsPlanSettings)
         let shown = try await wait { node(settings) != nil }

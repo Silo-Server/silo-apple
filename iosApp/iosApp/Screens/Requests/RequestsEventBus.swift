@@ -36,6 +36,14 @@ final class RequestsEventBus {
     // Track only lookups in flight. SwiftUI can coalesce two publications
     // for different titles before a waiting page sees the first one.
     @ObservationIgnored private var titleLookups: [TitleLookup: RequestDetailCache.Key] = [:]
+    private struct TitleChange {
+        let at = ContinuousClock.now
+        var isWithheld = false
+    }
+
+    /// Titles whose requests changed, until a read made after the change
+    /// answers. A failed one withholds the state once.
+    @ObservationIgnored private var unsettledTitles: [RequestDetailCache.Key: TitleChange] = [:]
     /// The most recent request the user removed. Kept apart from
     /// `lastUpdate`: the record no longer exists, so lists drop it.
     private(set) var lastRemoval: MediaRequest?
@@ -85,9 +93,28 @@ final class RequestsEventBus {
         titleRefresh.send(key)
     }
 
+    /// One of the title's requests changed, or may have. Its record cannot
+    /// speak for the title, so cards wait for the next read.
+    func titleChanged(_ key: RequestDetailCache.Key) {
+        unsettledTitles[key] = TitleChange()
+    }
+
+    /// Tells every card how a detail read ended, `request` being nil when it
+    /// failed. Ignored unless the title still waits for a read this recent.
+    func settleTitle(_ key: RequestDetailCache.Key, with request: RequestState?, readStartedAt: ContinuousClock.Instant) {
+        guard let change = unsettledTitles[key], readStartedAt >= change.at else { return }
+        if let request {
+            publishTitleState(RequestTitleStateUpdate(
+                mediaType: key.mediaType, tmdbId: key.tmdbId, request: request, startedAt: readStartedAt), fromRead: true)
+        } else if !change.isWithheld {
+            unsettledTitles[key]?.isWithheld = true
+            withholdTitleState(key, readStartedAt: readStartedAt)
+        }
+    }
+
     /// A failed read after a change leaves the title's state unknown. Lookups
     /// that started after it can still answer.
-    func withholdTitleState(_ key: RequestDetailCache.Key, readStartedAt: ContinuousClock.Instant) {
+    private func withholdTitleState(_ key: RequestDetailCache.Key, readStartedAt: ContinuousClock.Instant) {
         titleLookups = titleLookups.filter { $0.value != key || $0.key.startedAt > readStartedAt }
         // Observers that have not seen this state yet must not restore it.
         if let last = lastTitleState, last.mediaType == key.mediaType, last.tmdbId == key.tmdbId { lastTitleState = nil }
@@ -104,6 +131,9 @@ final class RequestsEventBus {
             $0.value != key || (update.followingOnly && $0.key.isMutation)
                 || (fromRead && $0.key.startedAt > update.startedAt)
         }
+        if let change = unsettledTitles[key], update.startedAt >= change.at, update.request != nil, !update.followingOnly {
+            unsettledTitles[key] = nil
+        }
         RequestDetailCache.shared.applyTitleState(update)
         lastTitleState = update
         titleChanges.send(update)
@@ -114,22 +144,19 @@ final class RequestsEventBus {
     /// published once another owner acts.
     func refreshTitleState(_ key: RequestDetailCache.Key, api: SiloAPI, owner: CredentialOwnerSnapshot) async {
         guard api.ownerSnapshot == owner else { return }
+        titleChanged(key)
         let lookup = beginTitleLookup(key)
         defer { finishTitleLookup(lookup) }
         let fresh = try? await api.requestsDetail(mediaType: key.mediaType, tmdbId: key.tmdbId)
         guard api.ownerSnapshot == owner, isTitleLookupCurrent(lookup) else { return }
-        guard let fresh else {
-            withholdTitleState(key, readStartedAt: lookup.startedAt)
-            return
-        }
-        publishTitleState(RequestTitleStateUpdate(
-            mediaType: key.mediaType, tmdbId: key.tmdbId, request: fresh.request, startedAt: lookup.startedAt), fromRead: true)
+        settleTitle(key, with: fresh?.request, readStartedAt: lookup.startedAt)
     }
 
     /// Sign-out / profile switch: don't leak one account's last mutation
     /// into the next session's `.onChange` observers.
     func reset() {
         titleLookups.removeAll()
+        unsettledTitles.removeAll()
         lastUpdate = nil
         lastTitleState = nil
         lastRemoval = nil
