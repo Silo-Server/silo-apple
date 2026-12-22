@@ -1418,8 +1418,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
     /// film has to play in the next room. Only the end screen stands still for
     /// good. None of them may ask the server without end.
     @MainActor func testAScreenThatLoadsOrHangsIsNotPausedAndAnEndedOneIsQuiet() async throws {
-        enum Kind: CaseIterable { case loads, loadsForLong, hangs, ended }
-        var screens: [(name: String, kind: Kind, h: Harness, before: Int)] = []
+        enum Kind: CaseIterable { case loads, loadsForLong, hangs, lostSound, ended }
+        var screens: [(name: String, kind: Kind, isGrouped: Bool, model: PlayerViewModel, h: Harness, before: Int)] = []
         for (kind, isGrouped) in Kind.allCases.flatMap({ [($0, true), ($0, false)] }) {
             let h = try await makeHarness(), model = PlayerViewModel()
             addTeardownBlock { @MainActor in model.cleanup() }
@@ -1428,29 +1428,42 @@ final class PlaybackSessionTransportTests: XCTestCase {
                 : groupRoster(1, own: "", lead: "")
             let devices = try await startRemote(h, roster)
             holdPolls(h, roster)
-            if kind == .loadsForLong { devices.longestLoad = .seconds(3) }
-            model.isPlaying = true
+            if kind == .loadsForLong || kind == .lostSound { devices.longestLoad = .seconds(3) }
+            model.isPlaying = kind != .lostSound
+            if kind == .lostSound {
+                // It was playing as the call came.
+                model.aetherPlaybackController.holdForSync()
+                interrupt(.began)
+            }
             model.isLoading = kind == .loads || kind == .loadsForLong
             model.hasReachedEndOfFile = kind == .ended
             model.currentTime = 700
             devices.attach(model, start: nil)
-            screens.append(("\(kind) grouped \(isGrouped)", kind, h, 0))
+            screens.append(("\(kind) grouped \(isGrouped)", kind, isGrouped, model, h, 0))
         }
         // The first moments are brisk.
         try await Task.sleep(for: .seconds(5.5))
         for i in screens.indices { screens[i].before = try pauseReports(screens[i].h).count }
         try await Task.sleep(for: .seconds(4))
-        for (name, kind, h, before) in screens {
-            let reports = try pauseReports(h), count = reports.count - before
-            switch kind {
-            case .loads: XCTAssertTrue((8...14).contains(count), "every half a second: \(name) \(count)")
-            case .loadsForLong, .hangs: XCTAssertTrue((4...6).contains(count), "never silent for a second: \(name) \(count)")
-            case .ended: XCTAssertLessThanOrEqual(count, 1, name)
+        for (name, kind, isGrouped, _, h, before) in screens {
+            let count = try pauseReports(h).count - before
+            switch (kind, isGrouped) {
+            case (.loads, _): XCTAssertTrue((8...14).contains(count), "every half a second: \(name) \(count)")
+            case (.hangs, _), (.loadsForLong, true): XCTAssertTrue((4...6).contains(count), "never silent for a second: \(name) \(count)")
+            default: XCTAssertLessThanOrEqual(count, 1, "only the usual polls: \(name)")
             }
         }
         // Others gave up on it after 12 seconds. It is still not paused.
         try await Task.sleep(for: .seconds(4))
-        for (name, kind, h, _) in screens { XCTAssertEqual(Set(try pauseReports(h)), [kind == .ended], name) }
+        for (name, kind, isGrouped, _, h, _) in screens {
+            XCTAssertEqual(Set(try pauseReports(h)), [kind == .ended || kind == .lostSound && isGrouped], name)
+        }
+        // One that nobody follows was left to the usual polls. Now it moves.
+        let alone = try XCTUnwrap(screens.first { $0.kind == .loadsForLong && !$0.isGrouped })
+        let before = try pauseReports(alone.h).count
+        alone.model.currentTime = 710
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertGreaterThanOrEqual(try pauseReports(alone.h).count - before, 3)
     }
 
     /// Paused for minutes, a screen stands still for minutes. Play is news all the same.
@@ -1525,14 +1538,59 @@ final class PlaybackSessionTransportTests: XCTestCase {
             try await waitUntil("told about \(way)") { ((try? self.pauseReports(h).count) ?? 0) >= before + 3 }
             XCTAssertEqual(Set(try pauseReports(h)), [false], way)
             guard way == "a call" else { continue }
-            // The others play on without it, unless they go by this screen.
-            say(own: #","group_id":"g""#, lead: #","group_id":"g","leader":true"#)
-            try await waitUntil("a follower") { (try? self.pauseReports(h).last) == true }
-            say(own: #","group_id":"g","leader":true"#, lead: #","group_id":"g""#)
-            try await waitUntil("the leader") { (try? self.pauseReports(h).last) == false }
+            // A group plays on without it.
+            for (own, lead) in [(#","group_id":"g","leader":true"#, #","group_id":"g""#), (#","group_id":"g""#, #","group_id":"g","leader":true"#)] {
+                say(own: own, lead: lead)
+                try await waitUntil("in a group") { (try? self.pauseReports(h).last) == true }
+                say(own: "", lead: "")
+                try await waitUntil("on its own again") { (try? self.pauseReports(h).last) == false }
+            }
             controller.pause()
             try await waitUntil("a Pause during the call") { (try? self.pauseReports(h).last) == true }
         }
+    }
+
+    /// The call takes over the leading phone, and its reports stop. The server
+    /// moves it on from what it said last. The others must not go back there.
+    @MainActor func testACallOnTheLeaderDoesNotPullTheOthersBack() async throws {
+        let phone = try await makeHarness(), phoneModel = PlayerViewModel()
+        addTeardownBlock { @MainActor in phoneModel.cleanup() }
+        try await loadPicture(in: phoneModel)
+        let leads = groupRoster(1, own: #","group_id":"g","leader":true"#, lead: #","group_id":"g""#)
+        let phoneDevices = try await startRemote(phone, leads)
+        holdPolls(phone, leads)
+        phoneDevices.attach(phoneModel, start: nil)
+        try await waitUntil("leads") { (try? self.pauseReports(phone).last) == false }
+        interrupt(.began)
+        phoneModel.aetherPlaybackController.engine.pause()
+        try await waitUntil("the call") { await MainActor.run { !phoneModel.isPlaying } }
+        try await Task.sleep(for: .seconds(1))
+        let paused = try XCTUnwrap(pauseReports(phone).last)
+        XCTAssertTrue(paused)
+        phoneModel.cleanup()
+
+        let h = try await makeHarness(), model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let devices = try await startRemote(h, groupRoster(0))
+        // "LINE" is where this screen is, so both are in step.
+        let began = Date().addingTimeInterval(2 - (try XCTUnwrap(model.remoteReading?.position)))
+        h.stub.reply(path: Self.remoteSync, live(groupRoster(1, position: "LINE"), since: began))
+        devices.attach(model, start: nil)
+        try await waitUntil("follows") { await MainActor.run { devices.snapshot?.revision == 1 && devices.followsAnyone } }
+        try await Task.sleep(for: .milliseconds(500))
+        // The phone stood still for two seconds before it went silent.
+        h.stub.reply(path: Self.remoteSync, live(groupRoster(2, paused: paused, position: paused ? "2" : "LINE"),
+                                                 since: began.addingTimeInterval(2)))
+        // A jump back there, or a wait for it, would leave it two seconds behind.
+        var behind = 0.0
+        for _ in 0..<150 {
+            if let position = model.remoteReading?.position {
+                behind = max(behind, 2 + Date().timeIntervalSince(began) - position)
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertLessThan(behind, 1)
     }
     #endif
 

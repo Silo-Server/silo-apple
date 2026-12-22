@@ -31,7 +31,8 @@ final class SiloRemoteDevices {
     @ObservationIgnored private var samples = SiloRemoteSamples()
     /// Where the picture stands, and since when.
     @ObservationIgnored private var standing: (position: Double, since: ContinuousClock.Instant)?
-    /// How long a load is worth a report every moment. Internal for tests.
+    /// How long a load is worth a report every moment, and any standstill of
+    /// a screen on its own. Internal for tests.
     @ObservationIgnored var longestLoad = Duration.seconds(SiloRemoteHold.longestAtAll)
     /// The server wants to know when a position was read.
     @ObservationIgnored private var datesPositions = false
@@ -1126,12 +1127,14 @@ final class SiloRemoteDevices {
     }
 
     /// What others are told. Nobody paused a player that loads, hangs or lost
-    /// its sound to a call, so whoever takes its film over has to play. A
-    /// group plays on without a follower in a call. Only a film that has ended
-    /// stands still for good.
+    /// its sound to a call, so whoever takes its film over has to play. Only a
+    /// screen on its own can hand it over. A group plays on without one in a
+    /// call, whose reports can stop: the server would move it on as if it
+    /// played, and pull the others back. Only a film that has ended stands
+    /// still for good.
     private func countsAsPlaying(_ player: PlayerViewModel) -> Bool {
-        let follows = transportSource.map { $0.groupId != nil && $0.leader != true } == true
-        return (player.isMeantToPlay || player.hasLostSound && !follows) && !player.hasReachedEndOfFile
+        let alone = transportSource?.groupId == nil
+        return (player.isMeantToPlay || player.hasLostSound && alone) && !player.hasReachedEndOfFile
     }
 
     /// Says so when this screen is no longer where it told the others: a
@@ -1143,6 +1146,8 @@ final class SiloRemoteDevices {
         let tolerance = player.remoteReading == nil ? max(tolerance, 0.25) : tolerance
         guard reported.isPlaying != countsAsPlaying(player) || abs(reportedValue(player) - reported.value) > tolerance else { return }
         let since = reported.at.duration(to: .now), stands = standstill(of: player)
+        // Nobody follows it, so the usual poll will do until it moves.
+        if stands >= longestLoad, transportSource?.groupId == nil { return }
         if stands < .seconds(3) {
             // Others go by it once a second report agrees.
             if since > .milliseconds(200) { hurry(for: 0.7) }
