@@ -68,6 +68,7 @@ final class AppRouter {
             // was open when the menu row was chosen. Any route change, even
             // to Home again under another account or profile, closes them.
             if addProfileRequest != nil { addProfileRequest = nil }
+            if isProfileSwitcherPresented { isProfileSwitcherPresented = false }
             justOpenedAccount = nil
             #if os(tvOS)
             // Back reopens the closed profile only from the picker Switch
@@ -85,6 +86,7 @@ final class AppRouter {
             } else if authState == .authenticated {
                 choosesAccountFirst = false
             }
+            if authState != .needsProfile || showsChangeAccountRoot { pickerStart = nil }
             guard oldValue != authState else { return }
             recordAuthStateBreadcrumb(from: oldValue, to: authState, reason: reason)
             // Leaving the authenticated state is an identity boundary: a video
@@ -165,11 +167,21 @@ final class AppRouter {
     private var accountError: (message: String, origin: AccountAlertScene)?
     var accountActionError: String? {
         get { accountError?.message }
-        set { accountError = newValue.map { ($0, .main) } }
+        set {
+            accountError = newValue.map { ($0, .main) }
+            closeSwitcherForAccountError()
+        }
     }
 
     func setAccountActionError(_ message: String, originScene: AccountAlertScene) {
         accountError = (message, originScene)
+        closeSwitcherForAccountError()
+    }
+
+    /// The main window's alert can't present over the switcher.
+    private func closeSwitcherForAccountError() {
+        guard isProfileSwitcherPresented, accountError != nil, accountActionErrorScene == .main else { return }
+        isProfileSwitcherPresented = false
     }
 
     // MARK: - Accounts
@@ -199,6 +211,16 @@ final class AppRouter {
     /// Add Profile was chosen in the profile menu and its new-profile form
     /// is up (`AddProfileFromMenuModifier`).
     var addProfileRequest: AddProfileRequest?
+    /// The profile menu's profile and account switcher is up
+    /// (`ProfileSwitcherModifier`; not on Apple TV).
+    var isProfileSwitcherPresented = false
+    /// What the picker does as soon as it opens, chosen in the switcher.
+    @ObservationIgnored private(set) var pickerStart: PickerStart?
+
+    func takePickerStart() -> PickerStart? {
+        defer { pickerStart = nil }
+        return pickerStart
+    }
     /// The person asked for the picker (Switch Profile), so it shows even
     /// when there is only one profile to choose.
     var pickerRequestedByPerson = false
@@ -1318,7 +1340,14 @@ final class AppRouter {
 
     /// User-initiated profile switching has one persistence and cache
     /// boundary regardless of which menu or settings surface initiated it.
-    func switchProfile() {
+    func switchProfile() { showPicker(starting: nil) }
+
+    /// Closes the open profile and shows its account's picker, which goes on
+    /// with `start` when there is one. `start` belongs to the profile and
+    /// account it was chosen under. Closing the profile can wait on the
+    /// server, and if either changes meanwhile, as when Profile Selection
+    /// asks again on a return from the background, that route stands.
+    func showPicker(starting start: PickerStart?) {
         #if os(tvOS)
         guard !isSwitchingProfile else { return }
         isSwitchingProfile = true
@@ -1330,14 +1359,22 @@ final class AppRouter {
             let returnPoint = currentReturnPoint()
             let place = tvShellPlace
             #endif
-            let result = await completeRequestedProfileSwitch()
+            let scope = start == nil ? nil : AccountScope.current
+            let result = await completeRequestedProfileSwitch(from: scope)
+            if let scope {
+                let now = AccountScope.current
+                guard authState == .authenticated, now?.serverId == scope.serverId,
+                      now?.localAccountId == scope.localAccountId else { return }
+            }
             guard result.switched else {
                 // A refusal here leaves the user on the current screen with no
                 // visible change, which reads as "the app ignored me".
                 Self.recordAuthActionBreadcrumb(reason: "switchProfile", outcome: "refused")
+                if start != nil { accountActionError = AppLanguage.string(.shellErrorIdentityChanged) }
                 return
             }
             pickerRequestedByPerson = true
+            pickerStart = start
             #if os(tvOS)
             // From a pushed screen (Settings) the shell's stack would pop
             // while fading out and leave the picker with nothing focused, so
@@ -1522,7 +1559,10 @@ final class AppRouter {
     #endif
 
     /// Whether the switch went ahead and, on Apple TV, the profile it closed.
-    private func completeRequestedProfileSwitch() async -> (switched: Bool, closed: ClosedProfile?) {
+    /// Off Apple TV, `scope` refuses to close any profile but its own.
+    private func completeRequestedProfileSwitch(
+        from scope: AccountScope? = nil
+    ) async -> (switched: Bool, closed: ClosedProfile?) {
         #if os(tvOS)
         var closing = await AuthService.shared.openProfileForSwitch()
         if await AuthService.shared.beginExplicitProfileSelection(expectedProfileID: closing?.profileID) {
@@ -1536,7 +1576,7 @@ final class AppRouter {
         let switched = await AuthService.shared.beginExplicitProfileSelection(expectedProfileID: closing?.profileID)
         return (switched, closing)
         #else
-        return (await AuthService.shared.beginExplicitProfileSelection(), nil)
+        return (await AuthService.shared.beginExplicitProfileSelection(expectedProfileID: scope?.profileId), nil)
         #endif
     }
 

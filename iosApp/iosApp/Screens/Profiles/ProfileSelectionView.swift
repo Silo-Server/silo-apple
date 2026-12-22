@@ -27,6 +27,8 @@ struct ProfileSelectionView: View {
     /// whose only profile has no PIN draws the loading state instead of its
     /// tile, so a picker that opens that profile is never drawn (spec §4.2).
     @State private var hasSettled: Bool
+    /// A profile chosen in the switcher is opening, so its picker isn't drawn.
+    @State private var isOpeningChosenProfile: Bool
     #if !os(tvOS)
     @State private var headerHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
@@ -73,6 +75,9 @@ struct ProfileSelectionView: View {
         self.router = router
         // A picker the person asked for shows even a single profile, at once.
         _hasSettled = State(initialValue: router.pickerRequestedByPerson && !router.skipsSingleProfilePicker)
+        var opensProfile = false
+        if case .open = router.pickerStart { opensProfile = true }
+        _isOpeningChosenProfile = State(initialValue: opensProfile)
     }
 
     var body: some View {
@@ -90,8 +95,22 @@ struct ProfileSelectionView: View {
             MarqueeScene.shared.focus = .profiles
             requestedByPerson = router.pickerRequestedByPerson
             router.pickerRequestedByPerson = false
+            let start = router.takePickerStart()
+            if case .open(let id, let pin) = start {
+                await openChosenProfile(id, pin: pin)
+                isOpeningChosenProfile = false
+                guard router.authState == .needsProfile else { return }
+            }
             async let account: Void = viewModel.loadAccount()
             await loadProfilesAndSettle()
+            // The password change, or another route, takes over instead.
+            if !viewModel.requiresPasswordChange, router.authState == .needsProfile {
+                switch start {
+                case .manage: managing = true
+                case .add: beginManagement()
+                case .open, nil: break
+                }
+            }
             await account
         }
         .onChange(of: viewModel.requiresPasswordChange) { _, required in
@@ -281,6 +300,23 @@ struct ProfileSelectionView: View {
         if viewModel.rememberOffer == nil { hasSettled = true }
     }
 
+    /// Opens the profile chosen in the switcher. If it can't, the picker
+    /// stays, asking for the PIN when the profile has one after all.
+    private func openChosenProfile(_ id: String, pin: String?) async {
+        guard let profile = viewModel.profiles.first(where: { $0.id == id }) else { return }
+        if let pin, profile.hasPin {
+            do {
+                try await viewModel.selectProfileWithPIN(profile, pin: pin, router: router)
+            } catch {
+                managementError = ErrorState(error).message
+            }
+        } else if profile.hasPin {
+            pinEntryContext = PINEntryContext(profile: profile, purpose: .profileSelection)
+        } else if viewModel.beginSelection(profile) {
+            await viewModel.completeSelection(profile, router: router)
+        }
+    }
+
     /// A household with one profile and no PIN doesn't need a picker after
     /// signing in: go straight to Home. A failed load keeps the request, so a
     /// successful Retry still skips, and so does the picker shown after a
@@ -312,7 +348,7 @@ struct ProfileSelectionView: View {
     /// lands, keep the loading state rather than flash a refusal.
     private var showsLoading: Bool {
         viewModel.requiresPasswordChange || (viewModel.isLoading && viewModel.profiles.isEmpty)
-            || awaitsOnlyProfile
+            || awaitsOnlyProfile || isOpeningChosenProfile
     }
 
     /// The list is one profile without a PIN and the picker has yet to

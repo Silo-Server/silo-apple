@@ -285,7 +285,6 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                             profile: profileStore.profile,
                             onOpenSettings: { router.navigate(to: .settings) },
                             onOpenRequests: { open(.requests, route: .requestsHub) },
-                            onSwitchProfile: { router.switchProfile() },
                             onSignOut: { router.signOutAndReset() }
                         )
                     }
@@ -348,12 +347,14 @@ struct ProfileAvatarMenu: View {
     var showsName = false
     #if os(iOS)
     @State private var isPresented = false
+    /// The header was tapped. iOS drops a sheet presented while this menu is
+    /// still closing, so the switcher opens once the menu is gone.
+    @State private var opensSwitcherOnClose = false
     @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 40
     #endif
     let onOpenSettings: () -> Void
     let onOpenRequests: () -> Void
     var onOpenWatchParty: (() -> Void)? = nil
-    let onSwitchProfile: () -> Void
     let onSignOut: () -> Void
     private let directory = AccountDirectory.shared
 
@@ -414,32 +415,17 @@ struct ProfileAvatarMenu: View {
     @ViewBuilder
     private var accountActions: some View {
         menuButton(.menuSettings, systemImage: "gearshape", action: onOpenSettings)
-        if let profileRow {
-            menuButton(profileRow.title, systemImage: profileRow.systemImage) {
-                choose(profileRow)
-            }
+        #if os(macOS)
+        // A system menu's header can't be pressed, so the switcher has a row.
+        menuButton(.menuSwitchProfileOrAccount, systemImage: "person.2") {
+            router.isProfileSwitcherPresented = true
         }
-        menuButton(.menuChangeAccount, systemImage: "person.crop.circle.badge.checkmark") {
-            router.showChangeAccount()
-        }
+        #endif
     }
 
     private var signOut: some View {
         menuButton(.menuSignOut, systemImage: "rectangle.portrait.and.arrow.forward",
                    role: .destructive, action: onSignOut)
-    }
-
-    /// Switch Profile, Add Profile, or no row, by the open account's profile
-    /// count and limit.
-    private var profileRow: ProfileMenuRow? {
-        ProfileMenuRow.row(for: directory.openAccount)
-    }
-
-    private func choose(_ row: ProfileMenuRow) {
-        switch row {
-        case .switchProfile: onSwitchProfile()
-        case .addProfile: router.beginAddProfile()
-        }
     }
 
     private var avatarSize: CGFloat {
@@ -488,11 +474,22 @@ struct ProfileAvatarMenu: View {
             }
             .frame(idealWidth: 300, maxWidth: 340)
             .presentationCompactAdaptation(.popover)
+            .onDisappear {
+                guard opensSwitcherOnClose else { return }
+                opensSwitcherOnClose = false
+                // The session can end while the menu closes.
+                guard router.authState == .authenticated else { return }
+                router.isProfileSwitcherPresented = true
+            }
         }
     }
 
-    private var menuContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    /// Who is watching, and the way to change it.
+    private var switcherButton: some View {
+        Button {
+            opensSwitcherOnClose = true
+            isPresented = false
+        } label: {
             HStack(spacing: 12) {
                 ProfileAvatarView(
                     avatar: profile?.avatarEmoji, imageUrl: profile?.avatarImageUrl,
@@ -506,10 +503,22 @@ struct ProfileAvatarMenu: View {
                     }
                 }
                 .lineLimit(2)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(Text(.menuSwitchProfileOrAccount))
+    }
+
+    private var menuContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            switcherButton
             Divider().padding(.vertical, 4)
             if requestsEnabled || showsWatchParty {
                 featureActions

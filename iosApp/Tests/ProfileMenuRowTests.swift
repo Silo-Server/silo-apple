@@ -76,6 +76,42 @@ final class ProfileMenuRowTests: XCTestCase {
         XCTAssertEqual(AddProfileRequest.start(profiles: [], openProfileID: "p-open"), .unavailable)
     }
 
+    /// Add in the switcher sits beside the profiles, so several are expected.
+    /// The form opens in place only while the primary profile is open; any
+    /// other profile goes through the picker, which asks for the primary's PIN.
+    func testSwitcherAddsInPlaceOnlyForTheOpenPrimaryProfile() {
+        let primary = UserProfile(id: "p-main", name: "Main", avatarEmoji: nil, hasPin: true, isChild: false, isPrimary: true)
+        let child = UserProfile(id: "p-child", name: "Child", avatarEmoji: nil, hasPin: false, isChild: true)
+        func start(_ open: String?) -> AddProfileRequest.Start {
+            AddProfileRequest.start(profiles: [child, primary], openProfileID: open, allowsSeveral: true)
+        }
+
+        XCTAssertEqual(start("p-main"), .form(primary: primary))
+        XCTAssertEqual(start("p-child"), .picker)
+        XCTAssertEqual(start(nil), .picker)
+        // Nothing was added: the list is as long as before.
+        XCTAssertFalse(AddProfileRequest.showsPicker(afterCreateWith: 2, previousCount: 2))
+        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: 3, previousCount: 2))
+    }
+
+    /// The switcher belongs to the open profile, and an error alert can't
+    /// present over it: a route change or an error closes it.
+    @MainActor
+    func testSwitcherClosesOnRouteChangeAndError() {
+        let router = AppRouter()
+        router.sessionOwner = { nil }
+        router.setAuthState(.authenticated, reason: "test")
+
+        router.isProfileSwitcherPresented = true
+        router.setAuthState(.authenticated, reason: "test")
+        XCTAssertFalse(router.isProfileSwitcherPresented)
+
+        router.isProfileSwitcherPresented = true
+        router.accountActionError = "failure"
+        XCTAssertFalse(router.isProfileSwitcherPresented)
+        XCTAssertEqual(router.accountActionError, "failure")
+    }
+
     /// The PIN prompt and the form belong to the profile that was open when
     /// Add Profile was chosen. A route change closes them, including Home
     /// committed again under another account or profile.
