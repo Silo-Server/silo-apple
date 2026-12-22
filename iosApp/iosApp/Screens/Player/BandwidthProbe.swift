@@ -103,6 +103,10 @@ struct BandwidthProbeMeter {
     enum Mode: Equatable {
         /// Automatic. `targetKbps` is the server's `bandwidth_probe_target_kbps`.
         case quick(targetKbps: Int?)
+        /// One leg of an automatic test that measures the regular path and
+        /// then the direct one. It has no target: two paths that both reach
+        /// it would read the same.
+        case quickCompare
         /// **Test speed** only.
         case accurate
         /// One leg of a **Test speed** that measures the regular path and
@@ -157,7 +161,7 @@ struct BandwidthProbeMeter {
     init(mode: Mode) {
         self.mode = mode
         switch mode {
-        case .quick:
+        case .quick, .quickCompare:
             requestedBytes = BandwidthProbe.quickBytes
             maxMs = BandwidthProbe.quickMaxMs
             settleWindows = BandwidthProbe.quickSettleWindows
@@ -245,7 +249,8 @@ struct BandwidthProbeMeter {
             return Measurement(kbps: BandwidthProbe.maxKbps, lowerBound: true, bytes: bytes, durationMs: durationMs)
         }
         // A compare leg whose bytes ran out before its time.
-        let ranOut = mode == .compare && transferDidEnd && hasEveryRequestedByte
+        let compares = mode == .compare || mode == .quickCompare
+        let ranOut = compares && transferDidEnd && hasEveryRequestedByte
         return Measurement(kbps: kbps, lowerBound: ranOut || transferWasCut, bytes: bytes, durationMs: durationMs)
     }
 

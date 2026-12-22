@@ -611,6 +611,8 @@ final class DirectConnectionsTests: XCTestCase {
     private var signedOut = false
     private var waits: [Duration] = []
     /// The Connection path kept for each saved account, by "server/account".
+    private var comparisons: [String: DirectRouteComparison] = [:]
+    private var network = "home"
     private var storedPaths: [String: DirectConnectionPath] = [:]
     /// The choice of the account the tests sign in.
     private var storedPath: DirectConnectionPath {
@@ -662,6 +664,11 @@ final class DirectConnectionsTests: XCTestCase {
                 self.storedPaths[key] = path
                 self.savedPaths.append("\(key) \(path.rawValue)")
             },
+            routeComparison: { [unowned self] account, network in
+                account.localAccountId == "local-1" ? self.comparisons[network] : nil
+            },
+            saveRouteComparison: { [unowned self] comparison, _, network in self.comparisons[network] = comparison },
+            network: { [unowned self] in self.network },
             localRouteActive: { [unowned self] registryServerID in self.localRoute && registryServerID == "registry-1" }
         )
         // The tests of a start's wait and of the engine's lifetime set these.
@@ -1120,25 +1127,6 @@ extension DirectConnectionsTests {
         XCTAssertEqual(savedPaths.count, 1)
     }
 
-    func testTheChoiceIsOfferedWhereTheServerOffersDirectOrTheAccountIsDirectOnly() async {
-        XCTAssertFalse(direct.offersConnectionPath, "no client, no choice")
-        await direct.refresh(reason: "test")
-        engines[0].publish(status(2, reason: "capability_unavailable"))
-        await settled({ self.direct.coordinator?.status?.generation == 2 }, "the status is read")
-        XCTAssertFalse(direct.offersConnectionPath, "the server says Direct is unusable here")
-
-        engines[0].publish(status(3, reason: "not_enrolled"))
-        await settled({ self.direct.coordinator?.status?.generation == 3 }, "the status is read")
-        XCTAssertTrue(direct.offersConnectionPath)
-
-        // Set to Direct only, the choice stays reachable even after the
-        // server stops offering Direct, so it can be set back.
-        await direct.setConnectionPath(.directOnly)
-        engines[0].publish(status(4, reason: "capability_unavailable"))
-        await settled({ self.direct.coordinator?.status?.generation == 4 }, "the status is read")
-        XCTAssertTrue(direct.offersConnectionPath)
-    }
-
     /// With no client yet (the server has not served the account its
     /// capability), the choice is still the account's, and the client is
     /// made with it.
@@ -1223,7 +1211,6 @@ extension DirectConnectionsTests {
         XCTAssertNil(direct.coordinator)
         XCTAssertTrue(direct.isDirectOnly(for: auth()))
         XCTAssertEqual(direct.connectionPath, .directOnly)
-        XCTAssertTrue(direct.offersConnectionPath, "so it can be set back")
 
         server.documents = [.failure(APIv2Error.serverUpdateRequired)]
         await direct.refresh(reason: "session_hydrate")
@@ -1244,7 +1231,6 @@ extension DirectConnectionsTests {
         await direct.setConnectionPath(.automatic)
         XCTAssertEqual(savedPaths, ["registry-1/local-1 automatic"])
         XCTAssertFalse(direct.isDirectOnly(for: auth()))
-        XCTAssertFalse(direct.offersConnectionPath)
     }
 
     /// A start without a transport is planned as regular. A Direct-only
@@ -1252,7 +1238,7 @@ extension DirectConnectionsTests {
     /// client that read makes, and sends what the client advises.
     func testARequestOnADirectOnlyDeviceWaitsForTheClientBeingMade() async {
         storedPath = .directOnly
-        engineAdvice = #"{"media_transport":"direct","reason":"","stop":false}"#
+        engineAdvice = directAdvice
         server.holdsDocuments = true
         let direct = direct!
         let refresh = Task { await direct.refresh(reason: "session_hydrate") }
@@ -1278,7 +1264,7 @@ extension DirectConnectionsTests {
     /// in flight: the request makes one more.
     func testARequestOnADirectOnlyDeviceReadsTheCapabilityAgainForItsClient() async {
         storedPath = .directOnly
-        engineAdvice = #"{"media_transport":"direct","reason":"","stop":false}"#
+        engineAdvice = directAdvice
         server.documents = [.failure(APIv2Error.serverUpdateRequired)]
         await direct.refresh(reason: "session_hydrate")
         XCTAssertNil(direct.coordinator)
@@ -1627,7 +1613,7 @@ extension DirectConnectionsTests {
     func testARecoveryOfARegularPlanWhoseLocalRouteWentAsksForTheDirectPath() async {
         storedPath = .directOnly
         localRoute = true
-        engineAdvice = #"{"media_transport":"direct","reason":"","stop":false}"#
+        engineAdvice = directAdvice
         await direct.refresh(reason: "session_hydrate")
         let recovery = PlaybackTransportChoice.recovery(planID: "plan-1", current: .regular)
 
@@ -1643,7 +1629,7 @@ extension DirectConnectionsTests {
     }
 
     func testAnAutomaticDevicesRecoveryKeepsThePlansOwnTransport() async {
-        engineAdvice = #"{"media_transport":"direct","reason":"","stop":false}"#
+        engineAdvice = directAdvice
         await direct.refresh(reason: "session_hydrate")
         let advice = await direct.transportAdvice(
             for: auth(), choice: .recovery(planID: "plan-1", current: .regular))
@@ -1708,28 +1694,133 @@ extension DirectConnectionsTests {
         XCTAssertFalse(engines[0].calls.contains("transport"))
     }
 
-    func testThePathStoreKeepsOneChoicePerSavedAccount() throws {
-        let name = "DirectConnectionPathStoreTests.\(UUID().uuidString)"
+    // MARK: The much faster path
+
+    private static func comparison(regular: Int, direct: Int, lowerBound: Bool = false,
+                                   at measuredAt: Date = Date()) -> DirectRouteComparison {
+        DirectRouteComparison(
+            regularKbps: regular, directKbps: direct, directIsLowerBound: lowerBound, measuredAt: measuredAt)
+    }
+
+    /// The server enrolls the device, so its requests name a transport.
+    private func enroll() async {
+        engines[0].publish(status(2, actions: [enrollAction()]))
+        await settled({ self.engines[0].calls.contains { $0.hasPrefix("ticket") } }, "the device enrolls")
+    }
+
+    /// Where the regular path measured much faster, a start takes it and
+    /// does not ask the engine. Another network has its own comparison.
+    func testAStartTakesTheRegularPathOnlyWhereItMeasuredMuchFaster() async {
+        engineAdvice = directAdvice
+        await direct.refresh(reason: "test")
+        await enroll()
+        comparisons["home"] = Self.comparison(regular: 484_000, direct: 60_000)
+
+        let slow = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(slow, .transport(.regular))
+        let replan = await direct.transportAdvice(for: auth(), choice: .advisedNow)
+        XCTAssertEqual(replan, .transport(.regular))
+        XCTAssertFalse(engines[0].calls.contains("transport"))
+
+        network = "office"
+        let other = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(other, .transport(.direct))
+        comparisons["office"] = Self.comparison(regular: 90_000, direct: 60_000)
+        let close = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(close, .transport(.direct), "faster, but not by enough")
+    }
+
+    /// The first start after launch waits for the account's client only where
+    /// it could take the direct path.
+    func testAStartWithNoClientYetDoesNotWaitWhereTheRegularPathIsMuchFaster() async {
+        comparisons["home"] = Self.comparison(regular: 484_000, direct: 60_000)
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .unspecified)
+        XCTAssertEqual(server.calls, [])
+    }
+
+    func testADirectOnlyDeviceKeepsTheDirectPathHoweverSlow() async {
+        storedPath = .directOnly
+        engineAdvice = directAdvice
+        await direct.refresh(reason: "test")
+        await enroll()
+        comparisons["home"] = Self.comparison(regular: 484_000, direct: 60_000)
+        let advice = await direct.transportAdvice(for: auth(), choice: .advised)
+        XCTAssertEqual(advice, .transport(.direct))
+    }
+
+    /// An automatic test compares the paths only where a direct one is up
+    /// and nothing compared them lately.
+    func testAComparisonIsNeededOnceWhereADirectPathIsUp() async {
+        await direct.refresh(reason: "test")
+        engines[0].publish(status(2, reason: "udp_blocked"))
+        await settled({ self.direct.coordinator?.status?.generation == 2 }, "the status is read")
+        let without = await direct.needsRouteComparison(for: auth(), network: "home", waitsForPath: false)
+        XCTAssertFalse(without, "no direct path")
+
+        engines[0].publish(directStatus(3))
+        await settled({ self.direct.coordinator?.status?.path == .direct }, "the path is up")
+        let needed = await direct.needsRouteComparison(for: auth(), network: "home", waitsForPath: false)
+        XCTAssertTrue(needed)
+
+        direct.record(Self.comparison(regular: 100_000, direct: 100_000), network: "home", for: auth())
+        let again = await direct.needsRouteComparison(for: auth(), network: "home", waitsForPath: false)
+        XCTAssertFalse(again)
+        let elsewhere = await direct.needsRouteComparison(for: auth(), network: "office", waitsForPath: false)
+        XCTAssertTrue(elsewhere)
+    }
+
+    func testTheRegularPathHasToBeTwiceAsFastAsASlowDirectOne() {
+        XCTAssertTrue(Self.comparison(regular: 120_000, direct: 60_000).prefersRegular)
+        XCTAssertFalse(Self.comparison(regular: 119_999, direct: 60_000).prefersRegular)
+        XCTAssertTrue(Self.comparison(regular: 900_000, direct: 99_999).prefersRegular)
+        XCTAssertFalse(Self.comparison(regular: 900_000, direct: 100_000).prefersRegular, "fast enough for any video")
+        XCTAssertFalse(Self.comparison(regular: 900_000, direct: 60_000, lowerBound: true).prefersRegular,
+                       "how fast the direct path is was never seen")
+    }
+
+    func testAComparisonStandsForADayWhenItChoseRegularAndAWeekOtherwise() {
+        let measured = Date(timeIntervalSinceReferenceDate: 800_000_000), day: TimeInterval = 86_400
+        let regular = Self.comparison(regular: 400_000, direct: 50_000, at: measured)
+        XCTAssertTrue(regular.isCurrent(at: measured.addingTimeInterval(day - 1)))
+        XCTAssertFalse(regular.isCurrent(at: measured.addingTimeInterval(day)))
+        let direct = Self.comparison(regular: 100_000, direct: 100_000, at: measured)
+        XCTAssertTrue(direct.isCurrent(at: measured.addingTimeInterval(7 * day - 1)))
+        XCTAssertFalse(direct.isCurrent(at: measured.addingTimeInterval(7 * day)))
+        XCTAssertFalse(direct.isCurrent(at: measured.addingTimeInterval(-1)), "a clock set back")
+    }
+
+    func testTheComparisonStoreKeepsTheNewestNetworksOfEachAccount() throws {
+        let name = "DirectRouteComparisonStoreTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let store = DirectConnectionPathStore(defaults: SharedDefaults(suite: suite, standard: suite))
+        let store = DirectRouteComparisonStore(defaults: SharedDefaults(suite: suite, standard: suite))
         let first = pair().account, second = pair(local: "local-2").account
-        XCTAssertEqual(store.path(for: first), .automatic)
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        for index in 0...DirectRouteComparisonStore.networkLimit {
+            store.set(Self.comparison(regular: 100_000 + index, direct: 100_000,
+                                      at: start.addingTimeInterval(TimeInterval(index))),
+                      for: first, network: "network-\(index)")
+        }
+        let now = start.addingTimeInterval(60)
+        XCTAssertNil(store.comparison(for: first, network: "network-0", at: now), "the oldest made room")
+        XCTAssertEqual(store.comparison(for: first, network: "network-1", at: now)?.regularKbps, 100_001)
+        XCTAssertNil(store.comparison(for: second, network: "network-1", at: now))
+        // Removing the account removes its comparisons.
+        XCTAssertTrue(AccountScopedKeyAdoption.isKey(
+            DirectRouteComparisonStore.key(for: first), ofAccount: "local-1", onServer: "registry-1"))
+    }
 
+    /// Nothing is saved, so a "Direct only" that an earlier build saved, or
+    /// that a debug build set, is gone at the next launch.
+    func testTheConnectionPathIsKeptPerAccountWhileTheAppRuns() {
+        let store = DirectConnectionPathStore()
+        let first = pair(local: "local-\(UUID().uuidString)").account, second = pair(local: "local-2").account
+        addTeardownBlock { store.set(.automatic, for: first) }
+        XCTAssertEqual(store.path(for: first), .automatic)
         store.set(.directOnly, for: first)
         XCTAssertEqual(store.path(for: first), .directOnly)
         XCTAssertEqual(store.path(for: second), .automatic)
-        // Another address of the same saved server is the same account.
-        XCTAssertEqual(store.path(for: pair(url: "https://other.example").account), .directOnly)
-
-        // The key is one of the account's own, so removing the account
-        // removes the choice, and no other account's removal does.
-        let key = DirectConnectionPathStore.key(for: first)
-        XCTAssertTrue(AccountScopedKeyAdoption.isKey(key, ofAccount: "local-1", onServer: "registry-1"))
-        XCTAssertFalse(AccountScopedKeyAdoption.isKey(key, ofAccount: "local-2", onServer: "registry-1"))
-
-        store.set(.automatic, for: first)
-        XCTAssertNil(suite.object(forKey: key), "Automatic stores nothing")
     }
 }
 
@@ -2547,6 +2638,7 @@ final class DirectConnectionsStartTests: XCTestCase {
     private var nextTurn: AsyncStream<Void>.Continuation!
     private var appIsActive = true
     private var inBackground = false
+    private var regularIsMuchFaster = false
     private var coordinator: DirectConnectionsCoordinator!
 
     override func setUp() async throws {
@@ -2561,6 +2653,7 @@ final class DirectConnectionsStartTests: XCTestCase {
         (turns, nextTurn) = AsyncStream.makeStream(of: Void.self)
         appIsActive = true
         inBackground = false
+        regularIsMuchFaster = false
         make()
     }
 
@@ -2579,7 +2672,8 @@ final class DirectConnectionsStartTests: XCTestCase {
             startPathWait: Self.wait,
             engineRenewal: keepsWarm ? DirectEngineLifetime.renewal : nil,
             appIsActive: { [unowned self] in self.appIsActive },
-            appIsInBackground: { [unowned self] in self.inBackground })
+            appIsInBackground: { [unowned self] in self.inBackground },
+            regularIsMuchFaster: { [unowned self] in self.regularIsMuchFaster })
     }
 
     /// A poll for the path passes at once and moves the clock. A keep-warm
@@ -2632,6 +2726,30 @@ final class DirectConnectionsStartTests: XCTestCase {
         XCTAssertEqual(clock.now - began, .milliseconds(300), "it went out as soon as the path was up")
         XCTAssertEqual(asksAndWakes, ["transport", "intent play", "transport"],
                        "asked, woke the engine for the play, and asked again once the path was up")
+    }
+
+    /// The device can move, during the wait, to a network whose regular path
+    /// is much faster.
+    func testAStartThatWaitedTakesTheRegularPathWhereThatIsMuchFasterNow() async {
+        await lookForThePath()
+        onNap = { [unowned self] in
+            guard self.naps == 3 else { return }
+            self.regularIsMuchFaster = true
+            self.engine.advice = directAdvice
+            self.engine.raise(directStatus(3))
+        }
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+    }
+
+    /// It does not wait for a path there that it would not take.
+    func testAStartStopsWaitingWhereTheRegularPathIsMuchFasterNow() async {
+        await lookForThePath()
+        onNap = { [unowned self] in if self.naps == 3 { self.regularIsMuchFaster = true } }
+        let began = clock.now
+        let advice = await coordinator.transportAdvice(.advised)
+        XCTAssertEqual(advice, .transport(.regular))
+        XCTAssertEqual(clock.now - began, .milliseconds(300))
     }
 
     /// Enrollment is part of coming up: a device the server has not
