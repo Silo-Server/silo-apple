@@ -112,6 +112,9 @@ final class TVCardBadges {
     }
 
     private func draw(_ key: Key) {
+        // Thumbnail badges are drawn at the current setting. A layer queued
+        // before it changed is no longer wanted, and would be saved wrong.
+        guard key.posterSize == UICustomizationPreferences.shared.cardPresentation.posterSize else { return }
         let renderer = ImageRenderer(
             content: key.overlays.layers
                 .frame(width: key.width, height: key.height)
@@ -124,6 +127,10 @@ final class TVCardBadges {
 }
 
 /// A card's badge layer: its prepared image, or the badges themselves.
+///
+/// A card that starts with live badges keeps them until it is next rebuilt.
+/// They're flattened, so a frame costs the same either way, and the work of
+/// laying them out is already done.
 struct TVCardBadgeLayer: View {
     let overlays: CardOverlays
     let size: CGSize
