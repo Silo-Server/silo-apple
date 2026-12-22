@@ -1111,7 +1111,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         .made {
             let now = Date()
             return .json(roster.replacingOccurrences(of: #""server_ms":100"#, with: #""server_ms":\#(Int(now.timeIntervalSince1970 * 1_000))"#)
-                .replacingOccurrences(of: "LINE", with: String(2 + now.timeIntervalSince(start))))
+                .replacingOccurrences(of: "LINE", with: String(max(0, 2 + now.timeIntervalSince(start)))))
         }
     }
 
@@ -2357,22 +2357,34 @@ final class PlaybackSessionTransportTests: XCTestCase {
         let devices: SiloRemoteDevices, router: AppRouter
         private var run: Task<Void, Never>?
         private var activity: ContentView.RemoteActivity?
-        private var isReturning = false
+        private var phase = ScenePhase.background, isReturning = false, pictureInPicture = false
 
         init(_ devices: SiloRemoteDevices, _ router: AppRouter) {
             self.devices = devices
             self.router = router
         }
 
-        func enter(_ phase: ScenePhase, hasPlayer: Bool = true) {
+        func enter(_ phase: ScenePhase, pictureInPicture: Bool = false) {
             #if os(iOS)
             devices.sceneIsActive = phase == .active
             if phase == .background { devices.enteredBackground() }
             #endif
             if phase != .inactive { isReturning = phase == .background }
+            self.phase = phase
+            self.pictureInPicture = pictureInPicture
+            update()
+        }
+
+        /// SwiftUI looks again after every change of what it has read.
+        private func update() {
             let profile = ContentView.ConfigurationKey(signedIn: true, server: "server", profile: "one", generation: 1, switching: false)
-            let new = ContentView.RemoteActivity(profile: profile, phase: phase, isReturning: isReturning, hasPlayer: hasPlayer,
-                                                 showingSplash: false, pictureInPicture: false)
+            let new = withObservationTracking {
+                ContentView.RemoteActivity(profile: profile, phase: phase, isReturning: isReturning,
+                                           hasPlayer: devices.staysInactive(router), showingSplash: false,
+                                           pictureInPicture: pictureInPicture)
+            } onChange: { [weak self] in
+                Task { @MainActor in self?.update() }
+            }
             guard new != activity else { return }
             activity = new
             run?.cancel()
@@ -2399,6 +2411,28 @@ final class PlaybackSessionTransportTests: XCTestCase {
         return (devices, scene)
     }
 
+    /// Opens `model` on the screen of `scene`, which closes as its stop goes out.
+    @MainActor private func openPlayer(_ model: PlayerViewModel, in scene: RemoteScene) {
+        scene.router.presentedPlayer = AppRouter.PlayerPresentation(
+            contentId: "title", fileId: 42, audioTrackIndex: nil, subtitleTrackIndex: nil, startFromBeginning: false,
+            resumePosition: nil, prefersLastUsedVersion: false, returnToContentId: nil, detailPresentationID: nil,
+            posterURL: nil, backdropURL: nil)
+        scene.devices.attach(model, start: nil)
+        scene.devices.confirmStop = { [devices = scene.devices, router = scene.router] model, _ in
+            router.presentedPlayer = nil
+            devices.detach(model)
+            try? await Task.sleep(for: .milliseconds(300))
+            return true
+        }
+    }
+
+    private func leave(_ action: String, for operation: String) -> String {
+        """
+        {"id":"\(action)","action":"\(action)","operation_id":"next","operation_action":"\(operation)",
+         "content_id":"title","file_id":"42","session_id":"\(session)","position":50}
+        """
+    }
+
     /// Control Center lies over the app, and the film plays on. What is pressed
     /// there is for the group.
     @MainActor func testAPauseUnderControlCenterGoesToTheGroup() async throws {
@@ -2406,7 +2440,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         addTeardownBlock { @MainActor in model.cleanup() }
         try bindRemoteSession(to: model)
         let (devices, scene) = try await openScene(h, groupRoster(1))
-        devices.attach(model, start: nil)
+        openPlayer(model, in: scene)
         model.isPlaying = true
         func asked() -> Int { h.stub.requests.filter { $0.path == Self.capabilities }.count }
         XCTAssertEqual(asked(), 1)
@@ -2438,14 +2472,198 @@ final class PlaybackSessionTransportTests: XCTestCase {
     @MainActor func testAnIdleTVLeavesAsItBecomesInactive() async throws {
         let h = try await makeHarness()
         let (devices, scene) = try await openScene(h, remoteSnapshot(1))
-        scene.enter(.inactive, hasPlayer: false)
+        scene.enter(.inactive)
         try await waitUntil("left") { await MainActor.run { devices.snapshot == nil } }
-        scene.enter(.active, hasPlayer: false)
+        scene.enter(.active)
         try await waitUntil("back") { await MainActor.run { devices.snapshot != nil } }
+    }
+
+    /// Its player closes for others under the screen saver. The server has to
+    /// hear of that, and may send the next episode or bring the film back.
+    @MainActor func testAnInactiveTVStaysUntilNothingIsExpectedOfIt() async throws {
+        for (action, operation) in [("yield", "next"), ("yield", "move"), ("stop", "stop_all")] {
+            let h = try await makeHarness(), model = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup() }
+            try bindRemoteSession(to: model)
+            let (devices, scene) = try await openScene(h, groupRoster(1))
+            openPlayer(model, in: scene)
+            scene.enter(.inactive)
+            let back = restore(session)
+            h.stub.reply(path: Self.remoteResponses, live(groupRoster(3, own: "", commands: operation == "next" ? back : "")))
+            h.stub.reply(path: Self.remoteSync, live(groupRoster(2, commands: leave(action, for: operation))))
+            try await waitUntil("closed") { (try? self.remoteResults(h)) == ["ended"] }
+            if action == "stop" {
+                try await waitUntil("nothing left to do") { await MainActor.run { devices.snapshot == nil } }
+                continue
+            }
+            if operation == "move" {
+                try await Task.sleep(for: .milliseconds(500))
+                XCTAssertNotNil(devices.snapshot, "the other screen may not start")
+                h.stub.reply(path: Self.remoteSync, live(groupRoster(4, own: "", commands: back)))
+            }
+            try await waitUntil("plays again") { await MainActor.run { scene.router.presentedPlayer?.remoteStart != nil } }
+        }
     }
     #endif
 
     #if os(iOS)
+    /// Next on the TV closes the film under Control Center as well. The next
+    /// episode waits for the viewer and then plays along, wherever the others
+    /// are by then.
+    @MainActor func testTheNextEpisodeWaitsUnderControlCenter() async throws {
+        for pauses in [false, true] {
+            let h = try await makeHarness(), model = PlayerViewModel(), next = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup(); next.cleanup() }
+            try bindRemoteSession(to: model)
+            try await loadPicture(in: next)
+            next.aetherPlaybackController.pause()
+            let (devices, scene) = try await openScene(h, groupRoster(1))
+            openPlayer(model, in: scene)
+            scene.enter(.inactive)
+            // The TV shows the next episode after 2.5 seconds.
+            let line = Date().addingTimeInterval(4.5)
+            func say(_ revision: Int, paused: Bool = false, commands: String = "") -> APIv2TestStub.Reply {
+                live(groupRoster(revision, own: "", paused: paused, position: paused ? "1.5" : "LINE", commands: commands), since: line)
+            }
+            h.stub.reply(path: Self.remoteResponses, say(3, commands: restore(session)))
+            h.stub.reply(path: Self.remoteSync, live(groupRoster(2, commands: leave("yield", for: "next"))))
+            try await waitUntil("closed") { (try? self.remoteResults(h)) == ["ended"] }
+            h.stub.reply(path: Self.remoteResponses, say(6, paused: pauses))
+            h.stub.reply(path: Self.remoteSync, say(4, commands: restore(session)))
+            try await Task.sleep(for: .seconds(pauses ? 1 : 5))
+            if pauses {
+                h.stub.reply(path: Self.remoteSync, say(5, paused: true, commands: restore(session)))
+                try await waitUntil("the TV pauses") { await MainActor.run { devices.snapshot?.revision == 5 } }
+            }
+            XCTAssertEqual(try remoteResults(h), ["ended"])
+            XCTAssertNil(scene.router.presentedPlayer, "nothing starts by itself")
+
+            scene.enter(.active)
+            try await waitUntil("opens") { await MainActor.run { scene.router.presentedPlayer?.remoteStart != nil } }
+            devices.attach(next, start: scene.router.presentedPlayer?.remoteStart)
+            devices.playerChanged(next)
+            try await waitUntil("started", timeout: .seconds(4)) { (try? self.remoteResults(h)) == ["ended", "started"] }
+            if pauses {
+                try await waitUntil("on their frame") { await MainActor.run { abs((next.remoteReading?.position ?? 0) - 1.5) < 0.2 } }
+                XCTAssertFalse(next.isPlaying)
+            } else {
+                try await waitUntil("plays") { await MainActor.run { next.remoteReading?.isRolling == true } }
+                XCTAssertEqual(try XCTUnwrap(next.remoteReading?.position), 2 + Date().timeIntervalSince(line), accuracy: 0.15)
+            }
+        }
+    }
+
+    /// However else that wait ends, the server hears it once at the most, and
+    /// in time to go on without this phone.
+    @MainActor func testEveryOtherWayOutOfThatWait() async throws {
+        enum End: CaseIterable { case tooLate, background, pictureInPicture, takenBack, nextAgain }
+        for end in End.allCases {
+            let h = try await makeHarness()
+            let (devices, scene) = try await openScene(h, groupRoster(1, own: ""))
+            devices.yielded = ("next", false)
+            scene.enter(.inactive)
+            let again = UUID().uuidString
+            var command = restore(session)
+            let deadline = Date().addingTimeInterval(7)
+            if end == .tooLate {
+                command = command.replacingOccurrences(
+                    of: #""position":"#, with: #""expires_at_ms":\#(Int(deadline.timeIntervalSince1970 * 1_000)),"position":"#)
+            }
+            h.stub.reply(path: Self.remoteResponses, live(groupRoster(9, own: "")))
+            h.stub.reply(path: Self.remoteSync, live(groupRoster(2, own: "", commands: command)))
+            try await waitUntil("comes") { await MainActor.run { devices.snapshot?.commands.isEmpty == false } }
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(try remoteResults(h), [], "\(end)")
+            var answers: [String] = []
+            switch end {
+            case .tooLate:
+                try await waitUntil("gives up") { (try? self.remoteResults(h)) == ["failed"] }
+                XCTAssertLessThan(Date(), deadline)
+                answers = ["failed"]
+            case .background:
+                scene.enter(.background)
+                try await waitUntil("ends") { await MainActor.run { devices.snapshot == nil } }
+            case .pictureInPicture:
+                scene.enter(.background, pictureInPicture: true)
+                try await waitUntil("refused at once") { (try? self.remoteResults(h)) == ["failed"] }
+                answers = ["failed"]
+            case .takenBack:
+                h.stub.reply(path: Self.remoteSync, live(groupRoster(3, own: "")))
+                try await waitUntil("gone") { await MainActor.run { devices.snapshot?.revision == 3 } }
+            case .nextAgain:
+                h.stub.reply(path: Self.remoteSync, live(groupRoster(3, own: "", commands: restore(again))))
+                try await waitUntil("replaced") { await MainActor.run { devices.snapshot?.revision == 3 } }
+            }
+            scene.enter(.active)
+            if end == .nextAgain {
+                try await waitUntil("opens") { await MainActor.run { scene.router.presentedPlayer != nil } }
+                XCTAssertEqual(scene.router.presentedPlayer?.remoteStart?.attemptId, again)
+            } else {
+                try await Task.sleep(for: .milliseconds(700))
+                XCTAssertNil(scene.router.presentedPlayer, "\(end)")
+            }
+            let sent = try remoteResults(h)
+            if end == .background {
+                // Its session ended with the wait. The next one refuses.
+                XCTAssertEqual(sent.last, "failed")
+            } else {
+                XCTAssertEqual(sent, answers, "\(end)")
+            }
+        }
+    }
+
+    /// An invitation waits as well, for as long as someone could still answer.
+    @MainActor func testAnInvitationShowsOnceTheViewerIsBack() async throws {
+        for comesBack in [true, false] {
+            let h = try await makeHarness()
+            let (devices, scene) = try await openScene(h, remoteSnapshot(1))
+            scene.enter(.inactive)
+            let deadline = Date().addingTimeInterval(7)
+            h.stub.reply(path: Self.remoteResponses, live(remoteSnapshot(3)))
+            h.stub.reply(path: Self.remoteSync, live(remoteSnapshot(2, commands: """
+            {"id":"offer","action":"offer","operation_id":"op","operation_action":"add","content_id":"title","file_id":"42",
+             "position":0,"expires_at_ms":\(Int(deadline.timeIntervalSince1970 * 1_000))}
+            """)))
+            try await waitUntil("comes") { await MainActor.run { devices.snapshot?.commands.isEmpty == false } }
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertNil(devices.invite)
+            XCTAssertEqual(try remoteResults(h), [])
+            if comesBack {
+                scene.enter(.active)
+                try await waitUntil("asks") { await MainActor.run { devices.invite != nil } }
+                XCTAssertEqual(try remoteResults(h), [])
+            } else {
+                try await waitUntil("declined") { (try? self.remoteResults(h)) == ["declined"] }
+                XCTAssertLessThan(Date(), deadline)
+            }
+        }
+    }
+
+    /// The group refuses a Pause from Control Center. The viewer hears of it
+    /// back in the app, unless they have pressed something else since.
+    @MainActor func testARefusedPauseIsToldOnceTheViewerIsBack() async throws {
+        for pressesAgain in [false, true] {
+            let h = try await makeHarness(), model = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup() }
+            try bindRemoteSession(to: model)
+            let (devices, scene) = try await openScene(h, groupRoster(1))
+            openPlayer(model, in: scene)
+            model.isPlaying = true
+            scene.enter(.inactive)
+            h.stub.reply(path: Self.remoteOperations, 409, "{}")
+            try model.applySiloControlCommand(.init(name: .pause))
+            XCTAssertNotNil(devices.transport)
+            try await waitUntil("refused") { await MainActor.run { devices.transport == nil } }
+            XCTAssertNil(model.activeNotice, "nobody would read it")
+            if pressesAgain {
+                h.stub.reply(path: Self.remoteOperations, 200, groupRoster(1))
+                try model.applySiloControlCommand(.init(name: .pause))
+            }
+            scene.enter(.active)
+            XCTAssertEqual(model.activeNotice != nil, !pressesAgain)
+        }
+    }
+
     /// Under Control Center nobody can answer an invitation or read a message,
     /// and a change of rooms goes on.
     @MainActor func testUnderControlCenterThePhoneTakesNothingAndLosesNothing() async throws {
@@ -2458,12 +2676,13 @@ final class PlaybackSessionTransportTests: XCTestCase {
         h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, commands: """
         {"id":"offer","action":"offer","operation_id":"\(add)","operation_action":"add","content_id":"title","file_id":"42","position":0}
         """, operations: #"{"id":"\#(add)","action":"add","status":"pending"}"#))
-        try await waitUntil("declined") { (try? self.remoteResults(h)) == ["declined"] }
-        XCTAssertNil(devices.invite)
+        try await waitUntil("comes") { await MainActor.run { devices.snapshot?.revision == 2 } }
         h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(3, operations: """
-        {"id":"\(add)","action":"add","status":"failed","reason":"declined","skipped":["This device"]}
+        {"id":"\(add)","action":"add","status":"failed","reason":"timeout","skipped":["This device"]}
         """))
         try await waitUntil("over") { await MainActor.run { devices.rooms.changes.isEmpty } }
+        XCTAssertNil(devices.invite)
+        XCTAssertEqual(try remoteResults(h), [])
         XCTAssertNil(devices.failure, "nobody would read it")
         scene.enter(.active)
         try await waitUntil("says why") { await MainActor.run { devices.failure?.message.contains("This device") == true } }

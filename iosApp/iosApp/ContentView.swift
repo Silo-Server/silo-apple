@@ -389,8 +389,8 @@ struct ContentView: View {
         let engaged = false
         #endif
         return RemoteActivity(profile: configurationKey, phase: scenePhase, isReturning: isReturningFromBackground,
-                              hasPlayer: router.presentedPlayer != nil, showingSplash: isShowingStartupSplash,
-                              pictureInPicture: engaged)
+                              hasPlayer: SiloRemoteDevices.shared.staysInactive(router),
+                              showingSplash: isShowingStartupSplash, pictureInPicture: engaged)
     }
 
     private var remoteEventContent: some View {
