@@ -29,6 +29,11 @@ final class SiloRemoteDevices {
     /// position while it does not.
     @ObservationIgnored private var reported: (value: Double, isPlaying: Bool, at: ContinuousClock.Instant)?
     @ObservationIgnored private var samples = SiloRemoteSamples()
+    /// Where the picture stands, and since when.
+    @ObservationIgnored private var standing: (position: Double, since: ContinuousClock.Instant)?
+    /// A player that stands still for this long tells the others that it is
+    /// paused. They no longer wait for it by then. Internal for tests.
+    @ObservationIgnored var longestStandstill = Duration.seconds(SiloRemoteHold.longest)
     /// The server wants to know when a position was read.
     @ObservationIgnored private var datesPositions = false
     /// Ask and report several times a second for a moment, because playback
@@ -51,12 +56,17 @@ final class SiloRemoteDevices {
         let command: String
         /// Where playback was as the command came.
         let line: Double
-        /// The screens it joins. The first choice stays: later on, another
-        /// group with the same file may be closer to where they were then.
+        /// The screens seen in the group it joins. The lead can pass from one
+        /// to another while this one loads, and the first can leave.
         var screens: Set<String> = []
         let loadedAt = ContinuousClock.now
         var readyAt: ContinuousClock.Instant?
+        /// Since when only the leader is missing for a start.
+        var waitsSince: ContinuousClock.Instant?
     }
+
+    /// Internal for tests.
+    @ObservationIgnored var longestCue = 10.0
 
     /// A play, pause or seek for `group`, or for one screen on its own.
     struct Transport {
@@ -113,6 +123,10 @@ final class SiloRemoteDevices {
     @ObservationIgnored private var kept: Kept?
     @ObservationIgnored private var owesProblems = false
     @ObservationIgnored private var poll: Task<SiloRemoteSnapshot, Error>?
+    /// When ``poll`` went out, if the server answers it at once.
+    @ObservationIgnored private var shortPollSent: ContinuousClock.Instant?
+    /// The next one goes out as soon as that is back.
+    @ObservationIgnored private var pollsAgain = false
     @ObservationIgnored private var handlers: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var receipts: [SiloRemoteResponse] = []
     @ObservationIgnored private var withheldFailure: String?
@@ -553,14 +567,18 @@ final class SiloRemoteDevices {
                 let sent = SiloRemoteClock.now
                 let task = Task { [request] in try await service.send("sync", request) }
                 poll = task
+                shortPollSent = request.waitMs == 0 ? started : nil
+                pollsAgain = false
                 let result = try await withTaskCancellationHandler {
                     try await task.value
                 } onCancel: { task.cancel() }
                 guard epoch == generation, !Task.isCancelled else { return }
                 poll = nil
+                shortPollSent = nil
                 accept(result, sent: request.waitMs == 0 ? sent : nil)
                 if lingering != nil, !isChangingRooms { return }
                 retry = 1
+                if pollsAgain { continue }
                 if isBrisk {
                     try await Task.sleep(for: .milliseconds(200))
                     continue
@@ -604,12 +622,15 @@ final class SiloRemoteDevices {
         }
         poll?.cancel()
         poll = nil
+        shortPollSent = nil
+        pollsAgain = false
         timeout?.cancel()
         inviteTimeout?.cancel()
         pacer?.cancel()
         pacer = nil
         reported = nil
         samples = SiloRemoteSamples()
+        standing = nil
         joinedStandingStill = false
         cue = nil
         withdrawn = nil
@@ -708,7 +729,13 @@ final class SiloRemoteDevices {
         playerOwner = client.tokenStore.ownerSnapshot
         mountedStart = start
         syncGroup()
-        model.notifyRemoteSeek = { [weak self] in self?.poll?.cancel() }
+        model.notifyRemoteSeek = { [weak self] in self?.reportNow() }
+        model.followsGroup = { [weak self, weak model] in
+            guard let self, let model, self.player === model else { return false }
+            if self.cue != nil { return true }
+            guard let own = self.transportSource else { return false }
+            return own.groupId != nil && own.leader != true
+        }
         model.pendingGroupPlayIntent = { [weak self, weak model] in
             guard let self, let model, self.player === model, !self.applyingTransport,
                   let device = self.transportSource, device.groupId != nil else { return nil }
@@ -727,7 +754,7 @@ final class SiloRemoteDevices {
                                              position: position), group: group)
             return true
         }
-        poll?.cancel()
+        reportNow()
     }
 
     func detach(_ model: PlayerViewModel) {
@@ -740,9 +767,10 @@ final class SiloRemoteDevices {
         model.pendingGroupPlayIntent = nil
         model.pendingGroupSeek = nil
         model.notifyRemoteSeek = nil
+        model.followsGroup = nil
         model.sendGroupTransport = nil
         if let joining { failLaunch(joining, closing: model) }
-        poll?.cancel()
+        reportNow()
     }
 
     func playerChanged(_ model: PlayerViewModel) {
@@ -750,7 +778,7 @@ final class SiloRemoteDevices {
         syncGroup()
         drainTransport()
         settleHeldSeek()
-        poll?.cancel()
+        reportNow()
         guard let joining, mountedStart?.attemptId == joining.playbackAttemptId else { return }
         if model.error != nil {
             cancelLaunch(joining)
@@ -818,7 +846,7 @@ final class SiloRemoteDevices {
                 guard epoch == generation else { return }
                 rooms.taken(request.id)
                 accept(result, sent: sent)
-                poll?.cancel()
+                reportNow()
             } catch {
                 guard epoch == generation else { return }
                 if transport?.request.id == request.id {
@@ -838,7 +866,7 @@ final class SiloRemoteDevices {
                 } else {
                     return
                 }
-                poll?.cancel()
+                reportNow()
             }
         }
     }
@@ -1028,7 +1056,19 @@ final class SiloRemoteDevices {
 
     private func hurry(for seconds: Double = 1.5) {
         stayBrisk(for: seconds)
-        poll?.cancel()
+        reportNow()
+    }
+
+    /// Tells and asks the server right away. A poll that it holds gives way.
+    /// One that it answers at once already brings what others want from this
+    /// screen, and on a slow connection none would ever arrive if each new one
+    /// cancelled the last. Only one that seems lost is given up.
+    private func reportNow() {
+        if let shortPollSent, shortPollSent.duration(to: .now) < .seconds(3) {
+            pollsAgain = true
+        } else {
+            poll?.cancel()
+        }
     }
 
     private func stayBrisk(for seconds: Double) {
@@ -1039,7 +1079,7 @@ final class SiloRemoteDevices {
     private func sample(_ player: PlayerViewModel) -> (position: Double, at: Int64?) {
         let new = dated(player)
         guard let at = new.at else { return new }
-        let told = samples.next(.init(position: new.position, at: at, isPlaying: player.isPlaying))
+        let told = samples.next(.init(position: new.position, at: at, isPlaying: seemsToPlay(player)))
         return (told.position, told.at)
     }
 
@@ -1063,14 +1103,33 @@ final class SiloRemoteDevices {
         }
         if sample.position != nil {
             (sample.position, sample.sampledAtMs) = self.sample(player)
-            reported = (reportedValue(player), player.isPlaying, .now)
+            sample.paused = !seemsToPlay(player)
+            reported = (reportedValue(player), seemsToPlay(player), .now)
         }
         return sample
     }
 
     private func reportedValue(_ player: PlayerViewModel) -> Double {
-        let position = player.remoteReading?.position ?? player.progressReportPosition
-        return player.isPlaying ? position - serverNow : position
+        let position = position(of: player)
+        return seemsToPlay(player) ? position - serverNow : position
+    }
+
+    private func position(of player: PlayerViewModel) -> Double {
+        player.remoteReading?.position ?? player.progressReportPosition
+    }
+
+    /// How long the picture of `player` has not moved.
+    private func standstill(of player: PlayerViewModel) -> Duration {
+        let position = position(of: player)
+        if let standing, abs(position - standing.position) < 0.02 { return standing.since.duration(to: .now) }
+        standing = (position, .now)
+        return .zero
+    }
+
+    /// What others are told. A player can mean to play without getting
+    /// anywhere, and would have to correct its last report without end.
+    private func seemsToPlay(_ player: PlayerViewModel) -> Bool {
+        player.isPlaying && !player.hasReachedEndOfFile && standstill(of: player) < longestStandstill
     }
 
     /// Says so when this screen is no longer where it told the others: a
@@ -1080,23 +1139,31 @@ final class SiloRemoteDevices {
         // Without a reading, as in a reload, only the timeline is left. That is
         // good enough to say that playback stands still.
         let tolerance = player.remoteReading == nil ? max(tolerance, 0.25) : tolerance
-        guard reported.isPlaying != player.isPlaying || abs(reportedValue(player) - reported.value) > tolerance,
-              reported.at.duration(to: .now) > .milliseconds(200) else { return }
-        // Others go by it once a second report agrees.
-        hurry(for: 0.7)
+        guard reported.isPlaying != seemsToPlay(player) || abs(reportedValue(player) - reported.value) > tolerance else { return }
+        let since = reported.at.duration(to: .now)
+        if standstill(of: player) < .seconds(3) {
+            // Others go by it once a second report agrees.
+            if since > .milliseconds(200) { hurry(for: 0.7) }
+        } else if since > .milliseconds(700) {
+            // Just often enough. They take a second of silence for playback.
+            reportNow()
+        }
     }
 
     private func trackLeader(_ result: SiloRemoteSnapshot) {
         let found: SiloRemoteDevice?
         if let cue, let joining {
             // Not in the group yet. Several rooms may play this title.
-            let screens = cue.screens.isEmpty
-                ? result.joined(by: joining, at: cue.line + Double(result.serverMs) / 1_000) : cue.screens
-            self.cue?.screens = screens
-            found = result.sources.first { screens.contains($0.id) && $0.plays(joining) }
-        } else if let own = transportSource, let group = own.groupId, own.leader != true {
+            found = result.leader(of: cue.screens, playing: joining)
+                ?? result.joined(by: joining, at: cue.line + Double(result.serverMs) / 1_000)
+            if let found { self.cue?.screens.formUnion(result.participants(found).map(\.id)) }
+        } else if let own = transportSource, let group = own.groupId {
+            // The lead can pass to this screen while it still waits on a frame.
+            // It starts as the one that it waits for gets there.
+            let awaited = own.leader == true && player?.isHeldForOthers == true ? leader?.id : nil
             found = result.devices.first {
-                $0.leader == true && $0.groupId == group && $0.fileId == own.fileId && $0.contentId == own.contentId
+                (own.leader == true ? $0.id == awaited : $0.leader == true) &&
+                    $0.groupId == group && $0.fileId == own.fileId && $0.contentId == own.contentId
             }
         } else {
             found = nil
@@ -1136,15 +1203,16 @@ final class SiloRemoteDevices {
             return rest
         }
         // Others follow this screen.
-        guard own.leader != true else {
+        guard own.leader != true || player.isHeldForOthers else {
             correctReport(tolerance: 0.01)
             return .milliseconds(150)
         }
         guard let leader, let lead = snapshot?.devices.first(where: { $0.id == leader.id }) else { return rest }
         // Only here is there someone to wait for. A Pause for the group comes
         // as a command. A leader that stands still without one, as in a call,
-        // leaves this screen to play on like all the others.
-        if lead.paused != true { player.keepHold() }
+        // leaves this screen to play on like all the others. So does one that
+        // still loads, once others follow this screen.
+        if lead.paused != true, own.leader != true || line.isSteady { player.keepHold() }
         guard snapshot?.commands.isEmpty == true, transport == nil else { return soon }
         if player.isPlaying {
             joinedStandingStill = false
@@ -1218,11 +1286,14 @@ final class SiloRemoteDevices {
             finishLaunch(command, session: player.currentRemoteSessionId)
             return true
         }
-        if let screen = player.remoteScreen {
+        let screen = player.remoteScreen
+        // A seek under way takes its time.
+        if cue?.waitsSince == nil || leader != nil && screen?.isReady == false { cue?.waitsSince = now }
+        if let screen {
             perform(following.step(line: line, screen: screen, duration: player.duration, correctsByRate: false, at: serverNow), on: player)
         }
         // Better roughly in step than stuck on a frame.
-        if waited > .seconds(leader == nil ? 1.5 : 10) {
+        if (cue?.waitsSince ?? now).duration(to: now) > .seconds(leader == nil ? 1.5 : longestCue) {
             player.startRemote(at: player.remoteReading?.position ?? 0, in: 0.2)
             finishLaunch(command, session: player.currentRemoteSessionId)
         }
@@ -1467,7 +1538,7 @@ final class SiloRemoteDevices {
             default: return failed
             }
             let at = stamp
-            if let at { samples.sent(.init(position: reached, at: at, isPlaying: player.isPlaying)) }
+            if let at { samples.sent(.init(position: reached, at: at, isPlaying: seemsToPlay(player))) }
             return .init(commandId: command.id, result: "applied", position: reached, sampledAtMs: at, sessionId: session)
         } catch { return failed }
     }
@@ -1615,7 +1686,7 @@ final class SiloRemoteDevices {
             guard epoch == generation else { return }
             if let result { accept(result, sent: sent) }
             handlers[response.commandId] = nil
-            poll?.cancel()
+            reportNow()
         }
     }
 }

@@ -485,6 +485,10 @@ class PlayerViewModel {
     /// The newest group seek this screen asked for and has not performed.
     @ObservationIgnored var pendingGroupSeek: (() -> Double?)?
     @ObservationIgnored var notifyRemoteSeek: (() -> Void)?
+    /// Another screen leads the group this one plays in. What playback does by
+    /// itself, such as skipping an intro, is up to that one. It takes the
+    /// others along, and they would only ask for the same again.
+    @ObservationIgnored var followsGroup: (() -> Bool)?
     private var presentedRemoteSessionId: String?
     private var groupCorrectionRate = 1.0
     private var remoteGroupActive = false
@@ -519,7 +523,10 @@ class PlayerViewModel {
     var isInterrupted: Bool { aetherPlaybackController.isInterrupted }
 
     /// Says that there still is a leader to wait for.
-    func keepHold() { hold?.renew(at: SiloRemoteClock.now) }
+    func keepHold() {
+        guard hold != nil else { return }
+        hold?.renew(at: SiloRemoteClock.now, isLoading: remoteScreen?.isReady == false)
+    }
 
     private func align(_ body: @escaping @MainActor (PlayerViewModel) async -> Void) {
         endAligning()
@@ -839,14 +846,17 @@ class PlayerViewModel {
         "Connection lost\nSilo couldn't reconnect to the server. Check your connection, then try again to continue where you left off."
     var remoteDismissToken: UUID?
     var audioTracks: [PlayerTrack] = [] {
-        didSet { audioTracksFileId = currentSelectedVersion?.fileId }
+        didSet { audioTracksFileId = mountedFileId ?? currentSelectedVersion?.fileId }
     }
     /// The file `audioTracks` lists. A replan can adopt another file before
     /// that file's tracks are published.
     @ObservationIgnored private var audioTracksFileId: Int?
+    /// The file of the transport that is mounted. Until the adopted one
+    /// replaces it, that transport can still publish its own tracks.
+    @ObservationIgnored private var mountedFileId: Int?
     var subtitleTracks: [PlayerTrack] = [] {
         didSet {
-            subtitleTracksFileId = currentSelectedVersion?.fileId
+            subtitleTracksFileId = mountedFileId ?? currentSelectedVersion?.fileId
             updateSubtitleSyncActiveTrack()
         }
     }
@@ -5850,6 +5860,7 @@ class PlayerViewModel {
             prepared.protocolV3?.plan.effectiveRecipe.dynamicRange
         )
         activeAetherLoadEpoch = loadEpoch
+        mountedFileId = prepared.selectedVersion.fileId
         // Aether keeps a speed only across a reload of the same source, so a
         // party member's rate is handed over again once this load plays.
         watchPartyAppliedRate = nil
@@ -9437,6 +9448,7 @@ class PlayerViewModel {
         }
         if let plan {
             committedProtocolV3LoadEpoch = activeAetherLoadEpoch
+            mountedFileId = version.fileId
             activePreparedProtocolV3 = plan
             lastLoadRequest = LoadRequest(
                 contentId: detail.contentId, preferredFileId: version.fileId, preferredAudioTrackIndex: nil,
@@ -9599,7 +9611,9 @@ class PlayerViewModel {
     /// move every member. A member who may seek gets the offer instead; one
     /// who may not gets no pill to press.
     private var introSkipMode: IntroSkipMode {
-        guard isWatchPartyPlayback else { return settings.introSkipMode }
+        guard isWatchPartyPlayback else {
+            return settings.introSkipMode == .always && followsGroup?() == true ? .never : settings.introSkipMode
+        }
         guard canRequestSeek else { return .never }
         return settings.introSkipMode == .never ? .never : .ask
     }
@@ -9623,7 +9637,7 @@ class PlayerViewModel {
             range: creditsRange,
             markerKey: key,
             skippedKeys: autoSkippedCreditsKeys
-        ), let key else {
+        ), let key, endsPlayback(at: target) || followsGroup?() != true else {
             return
         }
 
@@ -9652,7 +9666,7 @@ class PlayerViewModel {
             range: recapRange,
             markerKey: key,
             skippedKeys: autoSkippedRecapKeys
-        ), let key else {
+        ), let key, followsGroup?() != true else {
             return
         }
 
@@ -9668,15 +9682,17 @@ class PlayerViewModel {
         seekTo(seconds: target, revealingControls: false)
     }
 
+    private func endsPlayback(at target: Double) -> Bool {
+        duration.isFinite && duration > 0 && target >= duration - 0.5
+    }
+
     private func performCreditsSkip(to target: Double) {
         if watchPartyAdapter?.request(.seek(target)) == true { return }
         // Aether deliberately parks a programmatic seek at the exact duration
         // in a paused state. TheIntroDB uses that exact bound when credits run
         // to EOF, so complete the item through Silo's normal end/Next Up path
         // instead of leaving a frozen final frame.
-        if duration.isFinite,
-           duration > 0,
-           target >= duration - 0.5 {
+        if endsPlayback(at: target) {
             if presentNextUpOverCredits() { return }
             currentTime = duration
             handleEndOfFile(sourceEnded: false)

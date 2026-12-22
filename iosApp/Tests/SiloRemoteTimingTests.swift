@@ -19,6 +19,7 @@ final class SiloRemoteTimingTests: XCTestCase {
         var isFixed = false
         var starts: [Double] = []
         var parks: [Double] = []
+        var rates: [Double] = []
 
         func at(_ now: Double) -> Double { offset.map { now + $0 } ?? position }
     }
@@ -69,7 +70,9 @@ final class SiloRemoteTimingTests: XCTestCase {
                 player.offset = nil
                 player.readyAt = now + player.load
                 player.parks.append(position)
-            case .rate(let rate): player.rate = rate
+            case .rate(let rate):
+                player.rate = rate
+                player.rates.append(rate)
             }
             now += 0.06
             if let offset = player.offset { player.offset = offset + (player.rate - 1) * 0.06 }
@@ -201,6 +204,15 @@ final class SiloRemoteTimingTests: XCTestCase {
         XCTAssertEqual(player.starts.count, 1)
     }
 
+    func testAPhoneDoesNotChaseALeaderThatStillWaitsForItsOwnStart() {
+        var player = Player(position: 100, offset: 100 - start), following = SiloRemoteFollowing()
+        // It stands on the frame that is due in 0.7 s, and says that it plays.
+        let drift = follow(&player, &following, seconds: 5, phone: true, leader: { [start] in 100 + max(0.7, $0 - start) })
+        XCTAssertEqual(drift, 0, accuracy: 0.001)
+        XCTAssertEqual(player.rates, [])
+        XCTAssertEqual(player.starts, [])
+    }
+
     func testANudgeCutShortBySomethingElseStartsOver() {
         var player = Player(position: 0, offset: 100 - start), following = SiloRemoteFollowing()
         _ = follow(&player, &following, line: 100.3 - start, seconds: 1, phone: true)
@@ -222,6 +234,14 @@ final class SiloRemoteTimingTests: XCTestCase {
     }
 
     /// The engine's own renderer. Every correction costs it a seek.
+    func testAHoldDoesNotRunOutWhileItsOwnScreenLoads() {
+        var hold = SiloRemoteHold(at: 0)
+        for now in stride(from: 0.0, through: 20, by: 0.5) { hold.renew(at: now, isLoading: true) }
+        XCTAssertFalse(hold.isOver(at: 20.5))
+        for now in stride(from: 20.5, through: 33, by: 0.5) { hold.renew(at: now) }
+        XCTAssertTrue(hold.isOver(at: 33), "the leader has its time from then on")
+    }
+
     func testAScreenThatOnlyStartsItsParkedFrameGetsThereAndStaysThere() {
         for (lateness, seeks) in [(0, 1), (0.03, 1), (0.08, 3)] {
             // It stopped where the leader was a moment ago.

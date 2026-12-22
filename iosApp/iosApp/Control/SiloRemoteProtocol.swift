@@ -104,18 +104,29 @@ struct SiloRemoteSnapshot: Decodable, Sendable {
         return active.count == 1 ? active.first : nil
     }
 
-    /// The screens a start joins. The command does not name their group, and
-    /// another one can play the same file. The server wrote both in the same
-    /// moment, so the right one is where the command is.
+    /// The screen a start goes by: the leader of the group it joins. The
+    /// command does not name that, and another one can play the same file. The
+    /// server wrote both in the same moment, so the right one is where the
+    /// command is.
     /// - Parameter position: What the command says, moved on to this snapshot.
-    func joined(by command: SiloRemoteCommand, at position: Double) -> Set<String> {
+    func joined(by command: SiloRemoteCommand, at position: Double) -> SiloRemoteDevice? {
         func away(_ device: SiloRemoteDevice) -> Double { abs((device.position ?? .infinity) - position) }
-        let near = sources.filter {
-            $0.id != selfId && $0.plays(command) && ($0.paused == true) == (command.paused == true) && away($0) < 5
+        let playing = sources.filter {
+            $0.id != selfId && $0.plays(command) && ($0.paused == true) == (command.paused == true)
         }
+        // A start that took long to get here is no longer where they are, but
+        // never by more than it lasts. Further off, its source has left, and
+        // whoever plays this title has nothing to do with it.
+        guard playing.count > 1 else { return playing.first { away($0) < 90 } }
+        let near = playing.filter { away($0) < 5 }
         let named = near.filter { participants($0).contains { $0.name == command.sourceName } }
-        let source = (named.isEmpty ? near : named).min { away($0) < away($1) }
-        return Set(source.map(participants)?.map(\.id) ?? [])
+        return (named.isEmpty ? near : named).min { away($0) < away($1) }
+    }
+
+    /// The leader of the group that most of `screens` play `command` in now.
+    func leader(of screens: Set<String>, playing command: SiloRemoteCommand) -> SiloRemoteDevice? {
+        func members(_ source: SiloRemoteDevice) -> Int { participants(source).count { screens.contains($0.id) } }
+        return sources.filter { $0.id != selfId && $0.plays(command) && members($0) > 0 }.max { members($0) < members($1) }
     }
 
     func participants(_ source: SiloRemoteDevice) -> [SiloRemoteDevice] {

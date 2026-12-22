@@ -630,20 +630,25 @@ extension SiloControlMultiControllerTests {
             SiloRemoteDevice(id: id, name: id, platform: "tvos", sessionId: id, contentId: "movie", fileId: file,
                              position: position, paused: paused, groupId: group, leader: leader)
         }
-        func joined(_ devices: SiloRemoteDevice..., source: String? = nil) throws -> Set<String> {
+        func joined(_ devices: SiloRemoteDevice..., source: String? = nil) throws -> String? {
             let command = try HTTPClient.makeJSONDecoder().decode(SiloRemoteCommand.self, from: Data("""
             {"id":"c","operation_id":"o","operation_action":"add","action":"start","content_id":"movie","file_id":"42",
              "position":100\(source.map { #","source_name":"\#($0)""# } ?? "")}
             """.utf8))
             return SiloRemoteSnapshot(selfId: "a", revision: 1, serverMs: 1, devices: devices, groups: [], commands: [], operations: [])
-                .joined(by: command, at: 103)
+                .joined(by: command, at: 103)?.id
         }
         let group = [device("b", 103, group: "g", leader: true), device("c", 103, group: "g", leader: false)]
         // Where the command was, but paused and no part of it.
-        XCTAssertEqual(try joined(device("d", 100, paused: true), group[0], group[1]), ["b", "c"])
-        XCTAssertEqual(try joined(device("d", 103), group[0], group[1], source: "c"), ["b", "c"], "the name breaks a tie")
-        XCTAssertEqual(try joined(device("d", 900), device("e", 104), source: "d"), ["e"], "and does nothing else")
-        XCTAssertEqual(try joined(device("d", 103, file: "43"), device("e", 200)), [])
+        XCTAssertEqual(try joined(device("d", 100, paused: true), group[0], group[1]), "b")
+        XCTAssertEqual(try joined(device("d", 103), group[0], group[1], source: "c"), "b", "the name breaks a tie")
+        XCTAssertEqual(try joined(device("d", 900), device("e", 104), source: "d"), "e", "and does nothing else")
+        XCTAssertNil(try joined(device("d", 900), device("e", 200)))
+        // The start took long to get here, and only one screen plays this file.
+        XCTAssertEqual(try joined(device("d", 103, file: "43"), device("e", 160)), "e")
+        // The source has left, and someone else happens to watch the same.
+        XCTAssertNil(try joined(device("e", 103, paused: true)))
+        XCTAssertNil(try joined(device("e", 703)))
     }
 
     func testMovePinsAttemptPositionAndTracksToOneFile() throws {

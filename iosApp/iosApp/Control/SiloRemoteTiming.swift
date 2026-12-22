@@ -258,7 +258,10 @@ struct SiloRemoteFollowing {
         let drift = leader - screen.position
         if now > startsAt + 5 { isFresh = false }
         let tolerated = isFresh && !screen.isFixed ? Self.freshTolerance : Self.tolerance[min(misses, Self.tolerance.count - 1)]
-        if correctsByRate, abs(drift) <= Self.rateBand { return nudge(screen, drift) }
+        if correctsByRate, abs(drift) <= Self.rateBand {
+            // A leader whose own start is still to come is not there yet.
+            return leaderLine.isSteady || screen.rate != 1 ? nudge(screen, drift) : .wait
+        }
         if abs(drift) <= tolerated {
             isSettled = !isFresh || now >= nextFix
             // One that always lands late would otherwise stop again and again.
@@ -343,7 +346,7 @@ struct SiloRemoteHold: Equatable {
     /// A leader that takes longer is followed from wherever it lands.
     static let longest = 12.0
 
-    private let since: Double
+    private var since: Double
     private let longest: Double
     private var renewed: Double
 
@@ -353,7 +356,11 @@ struct SiloRemoteHold: Equatable {
         self.longest = longest
     }
 
-    mutating func renew(at now: Double) { renewed = now }
+    /// - Parameter isLoading: This screen could not start yet anyway.
+    mutating func renew(at now: Double, isLoading: Bool = false) {
+        renewed = now
+        if isLoading { since = now }
+    }
 
     /// Playback has to go on.
     func isOver(at now: Double) -> Bool { now - renewed > Self.lease || now - since > longest }
