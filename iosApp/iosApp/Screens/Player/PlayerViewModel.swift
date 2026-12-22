@@ -475,10 +475,10 @@ class PlayerViewModel {
     var onSiloControlStateChange: (() -> Void)?
     @ObservationIgnored var onRemoteShuffleResult: ((String?) -> Void)?
 
-    /// The content ID the player is currently loading or playing.
     /// The film's average, in kbit/s.
     var remoteBitrate: Double? { currentSelectedVersion?.bitrate.map(Double.init) }
 
+    /// The content ID the player is currently loading or playing.
     var currentRemoteContentId: String? {
         lastLoadRequest?.contentId
     }

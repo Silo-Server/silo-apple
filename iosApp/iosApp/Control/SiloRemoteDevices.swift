@@ -595,6 +595,8 @@ final class SiloRemoteDevices {
         let service = SiloRemoteAPI(owner: owner, selection: selection, client: client)
         pacer = Task { [weak self] in
             while !Task.isCancelled, let pause = self?.pace() { try? await Task.sleep(for: pause, tolerance: .milliseconds(5)) }
+            // Nobody looks at the limit from here on.
+            self?.player?.setReadAhead(limited: false)
         }
         while !Task.isCancelled, epoch == generation {
             do {
