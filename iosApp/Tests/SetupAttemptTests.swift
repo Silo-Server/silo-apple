@@ -344,6 +344,25 @@ final class SetupAttemptTests: XCTestCase {
         XCTAssertTrue(self.owner().opensSetup(authState: .needsLogin, activeServer: server))
     }
 
+    /// The launch's expiry route can put sign-in up before setup has
+    /// connected the attempt. The sign-in screen found nothing then; the
+    /// owner says when the attempt reaches sign-in, and the screen takes it.
+    func testASignInScreenAlreadyShowingTakesTheAttemptWhenItArrives() async {
+        let owner = owner()
+        let model = signIn(owner, API())
+        owner.start(.opened(server: server, code: code, now: clock))
+        let attempt = owner.takeForSetup(hasPrefill: false)!
+        model.claim(serverURL: server)
+        XCTAssertNil(model.attemptID, "still connecting: nothing to take yet")
+        let before = owner.readyForSignIn
+        _ = owner.connected(id: attempt.id, saved: server, signedIn: false)
+        XCTAssertEqual(owner.readyForSignIn, before + 1)
+        model.claim(serverURL: server)
+        XCTAssertEqual(model.attemptID, attempt.id)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .offer(name: "Alex"))
+    }
+
     /// A server the person brought to setup another way wins over the attempt.
     func testAPrefillEndsTheAttempt() {
         let owner = owner()

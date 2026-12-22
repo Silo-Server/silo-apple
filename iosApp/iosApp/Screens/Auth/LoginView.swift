@@ -75,6 +75,18 @@ struct LoginView: View {
             let serverId = await AuthService.shared.verifiedIdentityOfActiveServer()
             await setupCode.load(serverURL: server.serverURL, serverId: serverId)
         }
+        // An attempt reached sign-in for this server after the screen came
+        // up (a launch's expiry route can put sign-in up first): take it.
+        .onChange(of: SetupAttempt.shared.readyForSignIn) { _, _ in
+            guard setupCode.attemptID == nil,
+                  SetupAttempt.shared.forSignIn(server: server.serverURL) != nil else { return }
+            setupCode.claim(serverURL: server.serverURL)
+            viewModel.setupLinkID = setupCode.attemptID
+            Task {
+                let serverId = await AuthService.shared.verifiedIdentityOfActiveServer()
+                await setupCode.load(serverURL: server.serverURL, serverId: serverId)
+            }
+        }
         .task {
             await viewModel.loadSignInOptions()
             optionsLoaded = true

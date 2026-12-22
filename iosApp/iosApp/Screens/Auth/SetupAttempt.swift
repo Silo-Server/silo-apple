@@ -59,6 +59,9 @@ final class SetupAttempt {
     /// Bumped each time the app goes back to setup for the attempt. A setup
     /// screen SwiftUI kept on through a quick leave-and-return hears it.
     private(set) var reopens = 0
+    /// Bumped when an attempt reaches sign-in, so a sign-in screen already
+    /// showing for its server (the launch may have put one up first) takes it.
+    private(set) var readyForSignIn = 0
 
     private struct Progress {
         let id: String
@@ -153,6 +156,7 @@ final class SetupAttempt {
         guard let attempt = current, attempt.id == id else { return .stale }
         progress = Progress(id: id, stage: .signIn, savedServer: ServerRegistry.normalize(url: saved),
                             triedSwitch: progress?.id == id ? progress?.triedSwitch ?? false : false)
+        readyForSignIn += 1
         guard signedIn else { return .signIn }
         guard attempt.usableCode(now: now()) != nil else {
             finish(id)
