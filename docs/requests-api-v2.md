@@ -17,7 +17,7 @@ Every operation is profile scoped. A call needs a selected profile, sends `X-Pro
 - Search sends `q`, `media_type` (`movie`, `series` or `all`) and a 1-based `page`. Blank text is refused before dispatch because the server answers 422.
 - Discovery decodes `{items}`. The server omits `page` because the collection is bounded. Each row may carry `next_page` when rating backfill used more than one provider page.
 - Detail accepts only `movie` and `series` in the path.
-- The hub shows discovery and the user's requests each as they arrive. My Requests follows `page.next_cursor` with a page size of 50. A failed page, a missing or repeated cursor, an owner change, or the 100-page bound fails the load instead of showing a partial list.
+- The hub's first render waits for both discovery and the user's requests, so neither moves the other. If one read fails, the other's result still shows. Later refreshes keep the content on screen. My Requests follows `page.next_cursor` with a page size of 50. A failed page, a missing or repeated cursor, an owner change, or the 100-page bound fails the load instead of showing a partial list.
 
 Every read requires status 200.
 

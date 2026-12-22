@@ -181,6 +181,38 @@ final class RequestOptionsSheetTests: XCTestCase {
         stub.release()
     }
 
+    /// The options already omit the withdrawn copy, but its record remains.
+    func testACopyWhoseCancelIsInDoubtShowsNoSettings() async throws {
+        HostedAccessibility.setAccessibilityRuntimeEnabled?(true)
+        defer { HostedAccessibility.setAccessibilityRuntimeEnabled?(false) }
+        let model = try await loadedModel()
+        let window = show(model)
+        func offers(_ action: LocalizedStringResource) -> Bool {
+            window.layoutIfNeeded()
+            let text = AppLanguage.string(action)
+            return HostedAccessibility.labelledNodes(window).contains {
+                $0.label.contains(text) && $0.node.accessibilityTraits.contains(.button)
+            }
+        }
+        let shown = try await wait { offers(.requestsPlanSettings) && offers(.requestsActionCancel) }
+        XCTAssertTrue(shown)
+        stub.sequence(path: "/api/v2/requests/selections/one/cancel", [.failure(URLError(.networkConnectionLost))])
+        stub.reply(path: "/api/v2/requests/options/movie/949", 200, Self.versions)
+        stub.hold(path: "/api/v2/requests/mine")
+        let selection = try XCTUnwrap(model.offer?.selections?.first)
+        let cancel = Task { await model.changeSelection(selection) }
+        await stub.waitUntilHeld()
+        let refreshed = try await wait { !model.isSubmitting && model.offer != nil }
+        XCTAssertTrue(refreshed)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(offers(.requestsPlanSettings))
+        XCTAssertFalse(offers(.requestsActionCancel))
+        stub.release()
+        await cancel.value
+        let settled = try await wait { offers(.requestsPlanSettings) }
+        XCTAssertTrue(settled, "the list still shows the copy active")
+    }
+
     #if os(iOS)
     func testAFailedEditReadStillOffersTheWayBack() async throws {
         HostedAccessibility.setAccessibilityRuntimeEnabled?(true)

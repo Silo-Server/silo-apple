@@ -983,24 +983,128 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(hub.carousels.first?.results.first?.request.requestable, true)
     }
 
+    /// "Your requests" sits above discovery, so it must not arrive later.
     @MainActor
-    func testDiscoveryDoesNotWaitForTheUsersOwnList() async throws {
+    func testTheHubsFirstRenderWaitsForDiscoveryAndTheUsersOwnList() async throws {
         let (_, _, _, tokens) = try await twoCopiesModel()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        stub.reply(path: "/api/v2/requests/discover", 200, #"""
+        let discoverPath = "/api/v2/requests/discover"
+        stub.reply(path: discoverPath, 200, #"""
         {"items":[{"key":"trending_movies","title":"Trending","page":1,"total_pages":1,"total_results":1,"results":[\#(Self.result)]}]}
         """#)
         let hub = RequestsHubViewModel(api: api)
-        stub.hold(path: Self.minePath)
+        let first = stub.hold(path: Self.minePath)
         let load = Task { await hub.load() }
         await stub.waitUntilHeld()
         for _ in 0..<100 where hub.carousels.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(hub.carousels.count, 1)
-        XCTAssertFalse(hub.isLoading)
+        XCTAssertTrue(hub.isLoading)
+        // A read that overtakes this one is still the first render.
+        stub.hold(path: Self.minePath)
+        let newer = Task { await hub.load() }
+        await stub.waitUntilHeld()
+        XCTAssertTrue(hub.isLoading)
+        await first.open()
         stub.release()
-        let succeeded = await load.value
+        _ = await load.value
+        let succeeded = await newer.value
         XCTAssertTrue(succeeded)
+        XCTAssertFalse(hub.isLoading)
         XCTAssertEqual(hub.myRequests.count, 2)
+
+        stub.hold(path: Self.minePath)
+        let refresh = Task { await hub.load() }
+        await stub.waitUntilHeld()
+        XCTAssertFalse(hub.isLoading, "a refresh keeps the content")
+        stub.release()
+        _ = await refresh.value
+
+        for failing in [discoverPath, Self.minePath] {
+            let hub = RequestsHubViewModel(api: api)
+            stub.sequence(path: failing, Array(repeating: .failure(URLError(.notConnectedToInternet)), count: 8))
+            let succeeded = await hub.load()
+            stub.sequence(path: failing, [])
+            XCTAssertFalse(succeeded)
+            XCTAssertFalse(hub.isLoading)
+            XCTAssertNil(hub.error)
+            XCTAssertEqual(hub.carousels.isEmpty, failing == discoverPath)
+            XCTAssertEqual(hub.myRequests.isEmpty, failing == Self.minePath)
+        }
+    }
+
+    @MainActor
+    func testTheUsersOwnListSettlesACancelWhileTitleReadsFail() async throws {
+        let defaults = SharedDefaults.shared
+        let savedProfile = defaults.string(forKey: SharedStorage.profileIdKey)
+        defaults.set("profile-one", forKey: SharedStorage.profileIdKey)
+        addTeardownBlock { @MainActor in
+            defaults.set(savedProfile, forKey: SharedStorage.profileIdKey)
+            RequestsEventBus.shared.reset()
+        }
+        let (model, _) = try await followModel(
+            detail: Self.detail(showing: "copy-hd", status: "pending"), mine: Self.list(Self.ownRecord("copy-hd")))
+        let failures = Array(repeating: APIv2TestStub.Reply.failure(URLError(.notConnectedToInternet)), count: 20)
+        stub.sequence(path: "/api/v2/requests/copy-hd/cancel", [.failure(URLError(.networkConnectionLost))])
+        stub.sequence(path: Self.titlePath, failures)
+        stub.sequence(path: Self.minePath, failures)
+        await model.cancel()
+        XCTAssertTrue(model.isCancelUnconfirmed)
+
+        stub.sequence(path: Self.minePath, [])
+        stub.reply(path: Self.minePath, 200, Self.list(Self.ownRecord("copy-hd")))
+        let reads = stub.requestedPaths.filter { $0 == Self.minePath }.count
+        stub.hold(path: Self.titlePath)
+        let left = Task { await model.load() }
+        await stub.waitUntilHeld()
+        left.cancel()
+        await left.value
+        stub.release()
+        XCTAssertEqual(stub.requestedPaths.filter { $0 == Self.minePath }.count, reads, "a cancelled load reads nothing more")
+        XCTAssertTrue(model.isCancelUnconfirmed)
+
+        await model.load()
+        XCTAssertFalse(model.isCancelUnconfirmed)
+        XCTAssertNil(model.actionErrorMessage)
+        XCTAssertTrue(model.canCancel)
+    }
+
+    /// The refreshed options can still list the copy, or already omit it.
+    @MainActor
+    func testACopyWhoseCancelIsInDoubtOffersNoActionUntilTheListSettlesIt() async throws {
+        let cancelPath = "/api/v2/requests/selections/copy-hd/cancel"
+        for omitted in [true, false] {
+            let (model, _, _, _) = try await twoCopiesModel()
+            let copy = try XCTUnwrap(model.titleRecords.first { $0.id == "copy-hd" })
+            let other = try XCTUnwrap(model.titleRecords.first { $0.id == "copy-4k" })
+            let selection = try XCTUnwrap(model.offer?.selections?.first)
+            XCTAssertTrue(model.canEdit(copy))
+            stub.sequence(path: cancelPath, [.failure(URLError(.networkConnectionLost))])
+            if omitted {
+                stub.reply(path: "/api/v2/requests/options/movie/949", 200, #"""
+                {"offer":"","options":[],"selections":[
+                  {"id":"copy-4k","version":"uhd","status":"queued","requested_by_viewer":true,"following":true,"can_cancel":true}]}
+                """#)
+            }
+            stub.hold(path: Self.minePath)
+            let cancel = Task { await model.changeSelection(selection) }
+            await stub.waitUntilHeld()
+            for _ in 0..<100 where model.isSubmitting { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertFalse(model.isSubmitting)
+            XCTAssertEqual(model.offer?.selections?.count, omitted ? 1 : 2)
+            XCTAssertFalse(model.canEdit(copy))
+            XCTAssertTrue(model.canEdit(other))
+            let sent = stub.requestedPaths.filter { $0 == cancelPath }.count
+            if !omitted {
+                let again = Task { await model.changeSelection(selection) }
+                try await Task.sleep(for: .milliseconds(200))
+                XCTAssertEqual(stub.requestedPaths.filter { $0 == cancelPath }.count, sent, "never resent while in doubt")
+                stub.release()
+                await again.value
+            }
+            stub.release()
+            await cancel.value
+            XCTAssertTrue(model.canEdit(copy), "the list still shows it active")
+        }
     }
 
     @MainActor
@@ -2361,7 +2465,7 @@ final class RequestsV2Tests: XCTestCase {
         await expectEventually("late receipt recheck failed") { await model.actionErrorMessage == expected }
         await model.toggleFollow()
         XCTAssertTrue(model.needsFollowRetry)
-        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET", "GET", "GET"])
     }
 
     @MainActor
@@ -2425,7 +2529,7 @@ final class RequestsV2Tests: XCTestCase {
         model.applyTitleStateUpdate(queued)
         XCTAssertNotNil(model.actionErrorMessage)
         await model.toggleFollow()
-        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
     }
 
     @MainActor
@@ -2492,7 +2596,7 @@ final class RequestsV2Tests: XCTestCase {
         stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[],"page":{"has_more":false}}"#)
         await model.toggleFollow()
-        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET", "GET", "GET"])
         XCTAssertFalse(model.needsFollowRetry)
         XCTAssertTrue(model.isFollowing)
         XCTAssertNil(model.actionErrorMessage)
@@ -2595,7 +2699,7 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertNil(model.followNotice)
         XCTAssertEqual(cache.requestState(mediaType: .movie, tmdbId: 949)?.following, false)
         XCTAssertEqual(bus.lastTitleState, unrelated)
-        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET", "GET"])
     }
 
     @MainActor
@@ -2709,7 +2813,7 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(model.primaryAction, .retry)
         XCTAssertNotNil(model.actionErrorMessage)
         await model.submitRequest()
-        XCTAssertEqual(stub.requests.map(\.method), ["GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET"])
         stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
         await model.load()
@@ -2848,7 +2952,7 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(refreshes, [key])
         XCTAssertTrue(cache.needsRefresh(key))
         XCTAssertTrue(model.needsFollowRetry)
-        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET"])
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
         let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
@@ -2879,7 +2983,7 @@ final class RequestsV2Tests: XCTestCase {
         stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: false))
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
         await model.toggleFollow()
-        XCTAssertEqual(stub.requests.map(\.method), ["DELETE", "GET", "GET", "GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["DELETE", "GET", "GET", "GET", "GET"])
         XCTAssertFalse(model.isFollowing)
         XCTAssertNil(model.actionErrorMessage)
     }
@@ -2898,7 +3002,7 @@ final class RequestsV2Tests: XCTestCase {
         stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
         await model.toggleFollow()
-        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET", "GET", "GET"])
         XCTAssertTrue(model.isFollowing)
         XCTAssertNil(model.actionErrorMessage)
     }
@@ -3126,7 +3230,7 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertNotNil(model.actionErrorMessage)
         XCTAssertFalse(model.canCancel)
         await model.cancel()
-        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET", "GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET", "GET", "GET"])
 
         stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
         stub.reply(path: "/api/v2/requests/mine", 200, mine)
@@ -3147,7 +3251,7 @@ final class RequestsV2Tests: XCTestCase {
         stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: false))
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
         await model.submitRequest()
-        XCTAssertEqual(stub.requests.map(\.method), ["GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET"])
         await model.load()
         XCTAssertEqual(model.primaryAction, .status(.pending))
         XCTAssertNil(model.actionErrorMessage)
@@ -3165,7 +3269,7 @@ final class RequestsV2Tests: XCTestCase {
         stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
         await model.toggleFollow()
-        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET", "GET"])
+        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET", "GET", "GET"])
         XCTAssertTrue(model.isFollowing)
         XCTAssertNil(model.actionErrorMessage)
         XCTAssertEqual(model.followToggledCount, 0)

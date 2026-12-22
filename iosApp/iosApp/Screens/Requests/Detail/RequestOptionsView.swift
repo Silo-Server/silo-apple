@@ -180,7 +180,7 @@ struct RequestOptionsView: View {
                         recordDetails(own)
                     }
                     if selection.requestedByViewer {
-                        if selection.canCancel {
+                        if model.canCancel(selection) {
                             Button(.requestsActionCancel, role: .destructive) {
                                 Task { await model.changeSelection(selection) }
                             }

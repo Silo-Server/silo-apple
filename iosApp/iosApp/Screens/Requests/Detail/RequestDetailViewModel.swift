@@ -504,7 +504,7 @@ final class RequestDetailViewModel {
     }
 
     /// Returns the read of the user's own list, still running. Nil when the
-    /// title could not be read or a newer load took over.
+    /// load was cancelled or a newer one took over.
     private func loadTitle() async -> Task<Void, Never>? {
         guard ownerIsCurrent else { return nil }
         loadGeneration &+= 1
@@ -512,11 +512,13 @@ final class RequestDetailViewModel {
         isLoading = detail == nil
         defer { if generation == loadGeneration { isLoading = false } }
         error = nil
-        guard let fresh = await readTitle(generation: generation) else { return nil }
+        let fresh = await readTitle(generation: generation)
+        guard !Task.isCancelled, ownerIsCurrent, generation == loadGeneration else { return nil }
         // Each shows as soon as it arrives: a slow request plugin must not
         // delay the user's own status, nor a slow list the Request button.
+        // The list also settles writes in doubt when the title can't be read.
         let ownList = Task { await loadOwnRecords(generation: generation) }
-        await loadTitleOptions(for: fresh, generation: generation)
+        if let fresh { await loadTitleOptions(for: fresh, generation: generation) }
         return ownList
     }
 
@@ -700,8 +702,15 @@ final class RequestDetailViewModel {
         }
     }
 
+    /// A copy whose cancel is in doubt offers no action until the user's own
+    /// list settles it.
+    func canCancel(_ selection: RequestSelection) -> Bool {
+        selection.canCancel && !cancelsInDoubt.contains(selection.id)
+    }
+
     func canEdit(_ request: MediaRequest) -> Bool {
-        features.optionsSupported && request.status == .pending && request.outcome == .active
+        features.optionsSupported && !cancelsInDoubt.contains(request.id)
+            && request.status == .pending && request.outcome == .active
             && (request.targets ?? []).isEmpty && request.hasRequestingProfile
             && request.requestedByProfileId == AuthService.shared.profileId
     }
@@ -715,7 +724,7 @@ final class RequestDetailViewModel {
     func changeSelection(_ selection: RequestSelection) async {
         guard ownerIsCurrent, managesSelections, !isSubmitting, let current = offer?.selections?.first(where: { $0.id == selection.id }),
               current.requestedByViewer == selection.requestedByViewer,
-              current.requestedByViewer ? current.canCancel : current.following == selection.following else { return }
+              current.requestedByViewer ? canCancel(current) : current.following == selection.following else { return }
         let lock = submissionLock.claim()
         defer { submissionLock.release(lock) }
         followErrorIntent = nil

@@ -73,11 +73,12 @@ final class RequestsHubViewModel {
     func load() async -> Bool {
         listGeneration &+= 1
         let generation = listGeneration
-        isLoading = carousels.isEmpty && myRequests.isEmpty
+        // A read that overtakes the first one keeps the page loading.
+        isLoading = isLoading || (carousels.isEmpty && myRequests.isEmpty)
         error = nil
         defer { if generation == listGeneration { isLoading = false } }
-        // Each shows as soon as it arrives: a long list of requests must not
-        // delay discovery.
+        // The first render waits for both: the user's requests sit above
+        // discovery and would push its cards down under a finger.
         async let discover: Void = loadDiscover(generation: generation)
         async let mine: Void = loadMyRequests(generation: generation)
         var failure: Error?
@@ -98,7 +99,6 @@ final class RequestsHubViewModel {
             RequestsEventBus.shared.reconcile(&rows[index].results, readStartedAt: startedAt)
         }
         carousels = rows
-        if !rows.isEmpty { isLoading = false }
     }
 
     private func loadMyRequests(generation: Int) async throws {
@@ -108,7 +108,6 @@ final class RequestsHubViewModel {
         // The cache too: a removed record must not seed its title's page.
         let requests = answer.filter { !removedRequestIds.contains($0.id) }
         myRequests = MyRequestsBucket.bucket(requests).flatMap(\.requests)
-        if !myRequests.isEmpty { isLoading = false }
         RequestDetailCache.shared.storeOwnRecords(requests, startedAt: startedAt)
         RequestDetailCache.shared.prefetch(myRequests, api: api)
     }
