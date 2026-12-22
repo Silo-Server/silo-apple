@@ -181,6 +181,34 @@ final class RequestOptionsSheetTests: XCTestCase {
         stub.release()
     }
 
+    /// A withdrawn copy leaves the sheet; one an admin closed stays listed.
+    func testAWithdrawnCopyIsNotListed() async throws {
+        HostedAccessibility.setAccessibilityRuntimeEnabled?(true)
+        defer { HostedAccessibility.setAccessibilityRuntimeEnabled?(false) }
+        let model = try await loadedModel(offering: Self.versions)
+        func record(_ id: String, folder: String, targets: String) -> String {
+            #"""
+            {"id":"\#(id)","media_type":"movie","tmdb_id":949,"title":"Heat","status":"pending","outcome":"cancelled",
+             "requested_by_profile_id":"profile-one","targets":\#(targets),
+             "options":[{"label":"Library folder","value_label":"\#(folder)"}],
+             "created_at":"2026-01-02T03:04:05.000Z","updated_at":"2026-01-02T03:04:05.000Z"}
+            """#
+        }
+        let closed = record("closed", folder: "Closed folder", targets: #"[{"status":"failed","closed":true}]"#)
+        stub.reply(path: "/api/v2/requests/mine", 200,
+                   #"{"items":[\#(record("withdrawn", folder: "Withdrawn folder", targets: "[]")),\#(closed)]}"#)
+        await model.load()
+        XCTAssertEqual(model.titleRecords.count, 2)
+        let window = show(model)
+        func shows(_ text: String) -> Bool {
+            window.layoutIfNeeded()
+            return HostedAccessibility.labelledNodes(window).contains { $0.label.contains(text) }
+        }
+        let listed = try await wait { shows("Closed folder") }
+        XCTAssertTrue(listed)
+        XCTAssertFalse(shows("Withdrawn folder"))
+    }
+
     /// The options already omit the withdrawn copy, but its record remains.
     func testACopyWhoseCancelIsInDoubtShowsNoSettings() async throws {
         HostedAccessibility.setAccessibilityRuntimeEnabled?(true)

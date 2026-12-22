@@ -197,7 +197,7 @@ struct RequestOptionsView: View {
             }
         }
         ForEach(model.titleRecords) { record in
-            if !hasSelection(record) && (model.canEdit(record) || record.options?.isEmpty == false || record.targets?.isEmpty == false) {
+            if !hasSelection(record) && model.showsInOptions(record) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(RequestVersionLabel.text(record.requestedVersion, includes: record.includedVersions, results: record.resultLabels)
                         + " · " + RequestProgress(record: record).shortLabel).font(.headline)

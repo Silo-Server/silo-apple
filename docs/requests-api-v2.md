@@ -51,7 +51,7 @@ An unconfirmed create or settings save (`UnconfirmedSubmission`) holds only its 
 - A save is settled when its request shows the sent settings, or is no longer pending.
 - A create is settled by a record that a complete read before the submission did not list, made by the same profile, with the same version, seasons and settings. A create that named no seasons is matched against the aired, incomplete seasons the title listed when it was sent, which is what the server asks for. If the title's answer cannot tell which those are, no record settles it. Servers without selection support may omit the profile.
 
-An unconfirmed cancel on the detail page holds Settings and Cancel for its own request, also for at most 60 seconds, and is never sent again on its own. Its notice stays until a complete `/requests/mine` read, or the server's answer to another cancel of that request, settles it.
+An unconfirmed cancel on the detail page holds Settings and Cancel for its own request, also for at most 60 seconds, and is never sent again on its own. Its notice stays until a complete `/requests/mine` read, or a successful answer to another cancel of that request, settles it.
 
 The detail CTA shows "Not confirmed yet" only while the automatic plan it would send is held.
 

@@ -159,8 +159,14 @@ final class RequestDetailViewModel {
         if canRequestFromOptions && (canChooseSeasons || offer?.options.isEmpty == false || offer?.availableVersions.isEmpty == false) {
             return true
         }
-        return titleRecords.contains { canEdit($0) || $0.options?.isEmpty == false || $0.targets?.isEmpty == false }
-            && features.offersSupported
+        return titleRecords.contains(where: showsInOptions) && features.offersSupported
+    }
+
+    /// Whether the options list this request of the user's. One they withdrew
+    /// has nothing left to show; one an admin closed still says so.
+    func showsInOptions(_ record: MediaRequest) -> Bool {
+        guard record.outcome != .cancelled || record.wasClosed else { return false }
+        return canEdit(record) || record.options?.isEmpty == false || record.targets?.isEmpty == false
     }
 
     private let api: SiloAPI
