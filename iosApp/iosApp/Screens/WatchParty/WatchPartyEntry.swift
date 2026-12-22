@@ -2,8 +2,7 @@ import SwiftUI
 
 @MainActor
 enum WatchPartyEntry {
-    // Off in Release until the physical-device and mixed-client gate clears;
-    // users opt in from Settings > Extra Features.
+    // General > Features stores the device choice. Server support is checked separately.
     static var isEnabled: Bool {
         ExperimentalFeatures.shared.isEnabled(.watchParty)
     }

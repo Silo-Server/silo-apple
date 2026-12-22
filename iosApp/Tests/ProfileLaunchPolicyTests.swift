@@ -549,6 +549,14 @@ final class ProfileLaunchIdentityTests: XCTestCase {
         XCTAssertEqual(profileA, "profile-a")
         XCTAssertEqual(proofA, "proof-a")
 
+        // CarPlay finished loading after the phone selected a protected profile.
+        let latePicker = await harness.store.activateProfile(
+            profileID: "profile-b", profileToken: nil, expectedAccount: account, requiringNoOpenProfile: true
+        )
+        XCTAssertFalse(latePicker)
+        let retainedProof = await harness.store.getProfileToken()
+        XCTAssertEqual(retainedProof, "proof-a")
+
         let activatedB = await harness.store.activateProfile(
             profileID: "profile-b",
             profileToken: nil,

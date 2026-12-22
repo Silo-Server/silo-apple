@@ -17,6 +17,9 @@ enum APIv2Error: LocalizedError, Sendable {
     /// refused the call before it left the device, or a v2 route answered with
     /// the legacy listener's plain 404. Never routed to a v1 path instead.
     case serverUpdateRequired
+    /// The address belongs to Silo's Jellyfin compatibility listener rather
+    /// than the main Silo server API.
+    case jellyfinCompatEndpoint
     case invalidSubtitleResponse
     case invalidNotificationContinuation
     case incompleteAuthResponse
@@ -69,6 +72,8 @@ enum APIv2Error: LocalizedError, Sendable {
             return AppLanguage.string(.errorsAppleV2IncompleteRequestList)
         case .serverUpdateRequired:
             return UpdateRequirement.serverMessage
+        case .jellyfinCompatEndpoint:
+            return AppLanguage.string(.setupErrorJellyfinCompat)
         case .problem(let problem):
             if UpdateRequirement.isClientUpgradeRequired(problem) { return UpdateRequirement.appMessage }
             return problem.localized(problem.detail.isEmpty ? problem.title : problem.detail)
@@ -123,8 +128,24 @@ struct APIv2Client: Sendable {
     /// runs first and which throws on `.updateServer`, is the gate for
     /// explicit-URL operations.
     func setupStatus(serverURL: String) async throws -> APIv2SetupStatus {
-        try await mapErrors {
-            try await http.getUnauthenticated(serverURL: serverURL, path: "/api/v2/system/setup")
+        do {
+            return try await mapErrors {
+                try await http.getUnauthenticated(serverURL: serverURL, path: "/api/v2/system/setup")
+            }
+        } catch let error where Self.isUnclassifiedSetupNotFound(error) {
+            if await APIv2Probe(httpClient: http).isSiloJellyfinCompat(serverURL: serverURL) {
+                throw APIv2Error.jellyfinCompatEndpoint
+            }
+            throw error
+        }
+    }
+
+    private static func isUnclassifiedSetupNotFound(_ error: Error) -> Bool {
+        switch error {
+        case APIv2Error.serverUpdateRequired, APIv2Error.httpStatus(404):
+            return true
+        default:
+            return false
         }
     }
 
@@ -881,13 +902,27 @@ struct APIv2Client: Sendable {
         return try response.completeItems()
     }
 
-    /// `GET /api/v2/capabilities/unavailable-episodes` reports `available`:
-    /// the server can list a season's fileless episodes. A missing route
+    /// What `GET /api/v2/capabilities/unavailable-episodes` reports: whether
+    /// the server lists a season's fileless episodes (`available`), and a
+    /// series' fileless seasons (`unavailable_seasons`). A missing route
     /// (older servers) throws, which callers read as unavailable.
-    func unavailableEpisodesAvailable() async throws -> Bool {
+    func unavailableEpisodesSupport() async throws -> UnavailableEpisodesSupport {
         let data = try await settingsRead("/api/v2/capabilities/unavailable-episodes", profileRequired: true)
         let capability = try HTTPClient.makeJSONDecoder().decode(APIv2UnavailableEpisodesCapability.self, from: data)
-        return capability.state == "available" && capability.allowed != false
+        let episodes = capability.state == "available" && capability.allowed != false
+        return UnavailableEpisodesSupport(episodes: episodes, seasons: episodes && capability.unavailableSeasons == true)
+    }
+
+    /// The series' seasons that no library has a file for, missing or
+    /// upcoming as of `today` (`YYYY-MM-DD`, the viewer's local date).
+    func catalogUnavailableSeasons(seriesId: String, libraryId: String? = nil, today: String,
+                                   artwork: [String: String] = [:]) async throws -> [UnavailableSeason] {
+        var query = catalogReadScope(libraryId: libraryId, artwork: artwork)
+        query["today"] = today
+        let response: APIv2CatalogReadCollection<UnavailableSeason> = try await catalogRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seriesId))/unavailable-seasons",
+            query: query)
+        return try response.completeItems()
     }
 
     /// Every listed, dated episode of the season that has no file, aired or
@@ -1530,6 +1565,9 @@ struct APIv2Client: Sendable {
         } catch HTTPError.http(let statusCode, let body) {
             if let body, let data = body.data(using: .utf8),
                let problem = try? HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: data) {
+                if problem.identifier == APIv2Probe.jellyfinCompatEndpointProblem {
+                    throw APIv2Error.jellyfinCompatEndpoint
+                }
                 throw APIv2Error.problem(problem)
             }
             // Every path here is `/api/v2`, so Go's plain 404 can only come
@@ -1546,4 +1584,6 @@ struct APIv2Client: Sendable {
 private struct APIv2UnavailableEpisodesCapability: Decodable {
     let state: String
     let allowed: Bool?
+    /// Servers that predate the unavailable-seasons list leave it out.
+    let unavailableSeasons: Bool?
 }

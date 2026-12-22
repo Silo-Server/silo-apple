@@ -53,6 +53,10 @@ struct TVEpisodeRail: View {
     /// Upcoming and missing episodes merged into `episodes`, by id.
     var gapEntries: [String: EpisodeGapEntry] = [:]
     var gaps: EpisodeGapsStore? = nil
+    /// Markers for missing seasons the rail skips, merged into `episodes`,
+    /// by id, and what selecting one does.
+    var seasonMarkers: [String: SeasonGapMarker] = [:]
+    var onSelectSeasonMarker: ((SeasonGapMarker) -> Void)? = nil
 
     private struct SeasonScrollUpdate: Equatable {
         let request: Int
@@ -207,8 +211,9 @@ struct TVEpisodeRail: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: cardSpacing) {
+                    let spoilers = EpisodeSpoilerPreferences.shared.settings
                     ForEach(episodes) { episode in
-                        episodeCard(episode)
+                        episodeCard(episode, spoilers: spoilers)
                             .id(episode.contentId)
                             .focused($focusedCardId, equals: episode.contentId)
                     }
@@ -265,8 +270,16 @@ struct TVEpisodeRail: View {
     }
 
     @ViewBuilder
-    private func episodeCard(_ episode: EpisodeListItem) -> some View {
-        if let gaps, let entry = gapEntries[episode.contentId] {
+    private func episodeCard(_ episode: EpisodeListItem, spoilers: EpisodeSpoilerSettings) -> some View {
+        if let marker = seasonMarkers[episode.contentId] {
+            TVSeasonGapMarkerCard(
+                marker: marker,
+                onSelect: { onSelectSeasonMarker?(marker) },
+                baseCardWidth: baseCardWidth,
+                posterSize: uiCustomization.cardPresentation.posterSize,
+                cardHeightRatio: cardHeightRatio
+            )
+        } else if let gaps, let entry = gapEntries[episode.contentId] {
             switch entry {
             case .gap(let gap):
                 TVEpisodeGapCard(
@@ -291,13 +304,14 @@ struct TVEpisodeRail: View {
                 )
             }
         } else {
-            regularEpisodeCard(episode)
+            regularEpisodeCard(episode, spoilers: spoilers)
         }
     }
 
-    private func regularEpisodeCard(_ episode: EpisodeListItem) -> TVEpisodeCard {
+    private func regularEpisodeCard(_ episode: EpisodeListItem, spoilers: EpisodeSpoilerSettings) -> TVEpisodeCard {
         TVEpisodeCard(
             episode: episode,
+            spoilers: spoilers,
             isCurrent: currentContentId == episode.contentId,
             episodeLabels: episodeLabels,
             baseCardWidth: baseCardWidth,
@@ -472,8 +486,11 @@ struct TVEpisodeRail: View {
     private func anchoredCards(viewportWidth: CGFloat) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: cardSpacing) {
+                // Resolve the active profile once for the rail. The store is
+                // observable, so a new answer also updates mounted cards.
+                let spoilers = EpisodeSpoilerPreferences.shared.settings
                 ForEach(episodes) { episode in
-                    episodeCard(episode)
+                    episodeCard(episode, spoilers: spoilers)
                         .focused($focusedCardId, equals: episode.contentId)
                         .zIndex(focusedCardId == episode.contentId ? 1 : 0)
                 }
@@ -650,6 +667,7 @@ private extension View {
 struct TVEpisodeCard: View {
     @Environment(\.locale) private var locale
     let episode: EpisodeListItem
+    let spoilers: EpisodeSpoilerSettings
     var isCurrent: Bool = false
     /// The series' episode labels; "air_date" names episodes by date.
     var episodeLabels: String? = nil
@@ -678,15 +696,17 @@ struct TVEpisodeCard: View {
     private let stillCornerRadius: CGFloat = 18
 
     var body: some View {
+        let metadata = EpisodeRailMetadata(episode, locale: locale)
         let button = Button(action: onSelect) {
             EpisodeCardLabel(
                 episode: episode,
                 isPlayed: isPlayed,
-                hidesStill: EpisodeSpoilerPreferences.shared.settings.hidesImage(
+                hidesStill: spoilers.hidesImage(
                     for: EpisodeWatchState(episode.userData, playedOverride: playedOverride), isEpisodeStill: episode.stillIsEpisodeStill
                 ),
                 isCurrent: isCurrent,
                 episodeLabels: episodeLabels,
+                metadata: metadata,
                 cardWidth: cardWidth,
                 stillHeight: stillHeight,
                 stillCornerRadius: stillCornerRadius,
@@ -695,7 +715,14 @@ struct TVEpisodeCard: View {
         }
         .applyEpisodeButtonStyle(anchored: usesAnchoredStyle)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityDescription)
+        .accessibilityLabel(episodeRailAccessibilityLabel(
+            for: episode,
+            isCurrent: isCurrent,
+            isPlayed: isPlayed,
+            episodeLabels: episodeLabels,
+            metadata: metadata,
+            locale: locale
+        ))
 
         let hasContextMenu = onSetWatched != nil || onSetFavorite != nil || onSetWatchlist != nil
             || EpisodeSpoilerPreferences.shared.awaitingAnswer
@@ -734,16 +761,6 @@ struct TVEpisodeCard: View {
 
     private var isFavorite: Bool {
         favoriteOverride ?? initialIsFavorite
-    }
-
-    private var accessibilityDescription: String {
-        episodeRailAccessibilityLabel(
-            for: episode,
-            isCurrent: isCurrent,
-            isPlayed: isPlayed,
-            episodeLabels: episodeLabels,
-            locale: locale
-        )
     }
 
     @ViewBuilder
@@ -837,6 +854,7 @@ private struct EpisodeCardLabel: View {
     var hidesStill = false
     let isCurrent: Bool
     let episodeLabels: String?
+    let metadata: EpisodeRailMetadata
     let cardWidth: CGFloat
     let stillHeight: CGFloat
     let stillCornerRadius: CGFloat
@@ -846,6 +864,7 @@ private struct EpisodeCardLabel: View {
 
     @Environment(\.isFocused) private var isFocused
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: TVEpisodeCardCaptionMetrics.gap) {
@@ -862,11 +881,11 @@ private struct EpisodeCardLabel: View {
                 )
                 .tvCardTitleFocus(isFocused: isHighlighted)
                 let metadataFont = Font.system(size: usesAnchoredStyle ? 17 : 18, weight: .medium)
-                if let rangeCount = episode.rangeCountText(locale: locale) {
+                if let rangeCount = metadata.rangeCount {
                     // A multi-episode video: "2 episodes" leads the line.
                     HStack(spacing: 10) {
                         EpisodeRangeTag(text: rangeCount, font: metadataFont, color: nil)
-                        if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
+                        if let metadata = metadata.dateAndRuntime {
                             Text(metadata)
                                 .font(metadataFont)
                                 .lineLimit(1)
@@ -882,7 +901,7 @@ private struct EpisodeCardLabel: View {
                         transaction.disablesAnimations = true
                     }
                     .tvCardSubtitleFocus(isFocused: isHighlighted)
-                } else if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
+                } else if let metadata = metadata.dateAndRuntime {
                     captionLine(
                         metadata,
                         font: metadataFont,
@@ -945,15 +964,18 @@ private struct EpisodeCardLabel: View {
             if isPlayed {
                 Color.black.opacity(0.35)
                     .frame(width: cardWidth, height: stillHeight)
-
-                VStack {
-                    HStack {
-                        Spacer()
-                        watchedBadge.padding(12)
+                    .overlay(alignment: .topTrailing) {
+                        CardWatchStatus(
+                            played: true,
+                            episodesLeft: nil,
+                            metrics: WatchStatusMetrics(
+                                artwork: CGSize(width: cardWidth, height: stillHeight),
+                                variant: .wide,
+                                dynamicTypeSize: dynamicTypeSize
+                            )
+                        )
                     }
-                    Spacer()
-                }
-                .frame(width: cardWidth, height: stillHeight)
+                    .environment(\.layoutDirection, .leftToRight)
             }
 
             if let progress = progressFraction {
@@ -977,18 +999,6 @@ private struct EpisodeCardLabel: View {
             isFocused: isFocused,
             reduceMotion: reduceMotion
         )
-    }
-
-    private var watchedBadge: some View {
-        ZStack {
-            Circle()
-                .fill(Color.white)
-                .frame(width: 40, height: 40)
-                .shadow(color: .black.opacity(0.3), radius: 3)
-            Image(systemName: "checkmark")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundColor(.black)
-        }
     }
 
     private var progressFraction: Double? {

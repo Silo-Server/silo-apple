@@ -97,10 +97,15 @@ final class SettingsViewModel {
         set { PlayerSettings.shared.setAutoPlayNextEpisode(newValue) }
     }
 
-    /// (id, label) for every allowed threshold, shared by the iOS/macOS and tvOS rows.
-    /// Computed so the counts follow the app language's digits.
-    static var stillWatchingChoices: [(id: String, label: LocalizedStringResource)] {
-        PlayerSettings.stillWatchingThresholdRange.map { (String($0), stillWatchingLabel($0)) }
+    /// Curated thresholds (`Off`, `2–5 episodes`), plus any stored off-list value
+    /// in `0...20` so values authored on another client stay lossless.
+    static func stillWatchingChoices(including current: Int) -> [(id: String, label: LocalizedStringResource)] {
+        var values = [0, 2, 3, 4, 5]
+        if PlayerSettings.stillWatchingThresholdRange.contains(current), !values.contains(current) {
+            values.append(current)
+            values.sort()
+        }
+        return values.map { (String($0), stillWatchingLabel($0)) }
     }
 
     /// The threshold as a picker tag.
@@ -138,9 +143,31 @@ final class SettingsViewModel {
         set { PlayerSettings.shared.setIntroSkipMode(newValue) }
     }
 
+    var skipRecaps: Bool {
+        get { PlayerSettings.shared.autoSkipRecap }
+        set { PlayerSettings.shared.setAutoSkipRecap(newValue) }
+    }
+
     var skipCredits: Bool {
         get { PlayerSettings.shared.autoSkipCredits }
         set { PlayerSettings.shared.setAutoSkipCredits(newValue) }
+    }
+
+    var availableNextEpisodeModes: [NextEpisodeMode] {
+        PlayerSettings.shared.availableNextEpisodeModes
+    }
+
+    var nextEpisodeMode: NextEpisodeMode {
+        get { PlayerSettings.shared.nextEpisodeMode }
+        set { PlayerSettings.shared.setNextEpisodeMode(newValue) }
+    }
+
+    var hasNextEpisodeDeviceOverride: Bool {
+        PlayerSettings.shared.hasNextEpisodeDeviceOverride
+    }
+
+    var hasPlaybackDeviceOverrides: Bool {
+        PlayerSettings.shared.hasPlaybackDeviceOverrides
     }
 
     /// The player settings the HDR rows edit. Injectable so a test can drive
@@ -228,9 +255,6 @@ final class SettingsViewModel {
     // language/behavior selection that lives server-side). Changed through
     // the subtitle setters below.
     var subtitleAppearance: SubtitleAppearance { PlayerSettings.shared.subtitleAppearance }
-    var subtitleUsesDeviceAppearanceOverride: Bool {
-        PlayerSettings.shared.subtitleUsesDeviceAppearanceOverride
-    }
     var subtitleMatchesSystemAppearance: Bool {
         PlayerSettings.shared.subtitleMatchesSystemAppearance
     }
@@ -247,8 +271,8 @@ final class SettingsViewModel {
     }
 
     var subtitleBrightness: SubtitleBrightness { PlayerSettings.shared.subtitleBrightness }
-    var subtitleUsesDeviceBrightnessOverride: Bool {
-        PlayerSettings.shared.subtitleUsesDeviceBrightnessOverride
+    var subtitleUsesDeviceOverride: Bool {
+        PlayerSettings.shared.subtitleUsesDeviceOverride
     }
 
     func effectiveSubtitleBrightness(for range: SubtitleDynamicRange) -> Int {
@@ -358,6 +382,7 @@ final class SettingsViewModel {
         }
         return PlaybackLanguageOption.label(forCode: tag)
     }
+    #endif
 
     /// The app version, with the build number when it adds anything.
     static let versionString: String = {
@@ -370,7 +395,6 @@ final class SettingsViewModel {
         }
         return "\(version) (\(build))"
     }()
-    #endif
 
     /// Main-actor isolated: it publishes into observable state the settings
     /// views are already rendering, and seeds the profile editor, which is
@@ -503,7 +527,7 @@ final class SettingsViewModel {
 
     @MainActor
     func resetPlaybackDeviceSettings() async {
-        await PlayerSettings.shared.resetAllDeviceSettings()
+        await PlayerSettings.shared.resetPlaybackDeviceOverrides()
     }
 
     // MARK: Learned connection limit
@@ -543,6 +567,7 @@ final class SettingsViewModel {
     /// with `connection_speed_v1`, the Connection group.
     @MainActor
     func loadPlaybackConnection() async {
+        clearStaleDirectRetry(for: BandwidthProbeScheduler.shared.connectionRevision)
         learnedLimitResetError = nil
         // Only the latest read publishes: a cancelled one, or one a newer
         // read overtook, changes nothing.
@@ -596,6 +621,15 @@ final class SettingsViewModel {
         }
     }
 
+    // MARK: Direct connections
+
+    static let directDeviceLimitMessage: LocalizedStringResource = .errorDirectDeviceLimit
+
+    /// The server refused to enroll this device for Direct connections
+    /// because the account holds the most devices it may.
+    @MainActor
+    var directDeviceLimitReached: Bool { DirectConnections.shared.deviceLimitReached }
+
     // MARK: Connection speed
 
     /// The server advertises `connection_speed_v1`: Playback settings show a
@@ -613,12 +647,15 @@ final class SettingsViewModel {
     /// in N seconds" clears itself once the N seconds have passed.
     private(set) var connectionSpeedMessage: LocalizedStringResource?
     @ObservationIgnored private var connectionSpeedMessageExpiry: Task<Void, Never>?
+    @ObservationIgnored private var directRetryRevision: UInt64?
     /// When the measurement the server didn't save was taken. Settings keeps
     /// showing the server's reading rather than that one.
     @ObservationIgnored private var unsavedMeasurementAt: Date?
 
     static let connectionSectionTitle: LocalizedStringResource = .settingsConnectionTitle
     static let connectionSpeedTitle: LocalizedStringResource = .settingsConnectionSpeed
+    static let directSpeedTitle: LocalizedStringResource = .settingsConnectionDirectSpeed
+    static let directSpeedUnavailableText: LocalizedStringResource = .settingsConnectionDirectUnavailable
     static let testSpeedAction: LocalizedStringResource = .settingsConnectionTest
     static let testingSpeedLabel: LocalizedStringResource = .settingsConnectionTesting
     static let notMeasuredText: LocalizedStringResource = .settingsConnectionNotMeasured
@@ -661,6 +698,28 @@ final class SettingsViewModel {
         return AppLanguage.string(Self.notMeasuredText)
     }
 
+    /// The Direct connection speed row's line as of `now`: that the last
+    /// **Test speed** found no direct path, or the direct path's speed. Nil
+    /// hides the row: the account has no direct path to measure, or no test
+    /// has tried on this connection since the app started.
+    @MainActor
+    func directSpeedLine(at now: Date) -> String? {
+        guard connectionSpeedSkippedText == nil, DirectConnections.shared.measuresDirectSpeed else { return nil }
+        return Self.directSpeedText(
+            reading: BandwidthProbeScheduler.shared.directReading,
+            unavailable: BandwidthProbeScheduler.shared.directSpeedUnavailable, now: now)
+    }
+
+    /// "Direct unavailable" after a test that found no direct path, else the
+    /// direct path's speed, worded as the regular path's is.
+    static func directSpeedText(reading: BandwidthReading?, unavailable: Bool, now: Date) -> String? {
+        if unavailable { return AppLanguage.string(directSpeedUnavailableText) }
+        guard let reading, case .probe(let transport) = reading.source else { return nil }
+        return connectionSpeedText(
+            kbps: reading.kbps, lowerBound: reading.lowerBound, measuredAt: reading.measuredAt,
+            transport: transport, now: now)
+    }
+
     /// Why speed tests are skipped on the network in use, or nil when they
     /// run. With a note, neither **Test speed** nor the budget shows.
     @MainActor
@@ -685,18 +744,31 @@ final class SettingsViewModel {
     /// connection again for the server's budget.
     @MainActor
     func testConnectionSpeed() async {
+        await testConnectionSpeed(using: .shared, reload: loadPlaybackConnection)
+    }
+
+    @MainActor
+    func testConnectionSpeed(using scheduler: BandwidthProbeScheduler, reload: () async -> Void) async {
         guard !isTestingConnectionSpeed else { return }
         isTestingConnectionSpeed = true
         setConnectionSpeedMessage(nil)
         defer { isTestingConnectionSpeed = false }
-        switch await BandwidthProbeScheduler.shared.runNow() {
+        switch await scheduler.runNow() {
         case .measured:
             unsavedMeasurementAt = nil
-            await loadPlaybackConnection()
+            // The direct leg alone was refused: the Direct line keeps its
+            // earlier reading, and this says why it did not move.
+            if let remaining = scheduler.directRetryAfterSeconds,
+               let seconds = Int(exactly: remaining.rounded(.up)) {
+                // Round up only for the label. Expire at the original deadline.
+                setConnectionSpeedMessage(Self.tryAgainMessage(seconds: seconds), for: .seconds(remaining))
+                directRetryRevision = scheduler.connectionRevision
+            }
+            await reload()
         case .notSaved(let measurement):
             unsavedMeasurementAt = measurement.reading.measuredAt
             setConnectionSpeedMessage(Self.speedTestNotSavedMessage)
-            await loadPlaybackConnection()
+            await reload()
         case .rateLimited(let seconds):
             setConnectionSpeedMessage(Self.tryAgainMessage(seconds: seconds), for: .seconds(seconds))
         case .playbackActive:
@@ -714,17 +786,27 @@ final class SettingsViewModel {
         .settingsConnectionRetry(seconds)
     }
 
+    /// The same connection reloads after each successful measurement. Only
+    /// a different connection invalidates the message about its Direct row.
+    @MainActor
+    func clearStaleDirectRetry(for revision: UInt64) {
+        guard let directRetryRevision, directRetryRevision != revision else { return }
+        setConnectionSpeedMessage(nil)
+    }
+
     /// Shows `message`, for `lifetime` when one is given.
     @MainActor
     private func setConnectionSpeedMessage(_ message: LocalizedStringResource?, for lifetime: Duration? = nil) {
         connectionSpeedMessageExpiry?.cancel()
         connectionSpeedMessageExpiry = nil
+        directRetryRevision = nil
         connectionSpeedMessage = message
         guard let lifetime else { return }
+        let deadline = ContinuousClock.now.advanced(by: lifetime)
         connectionSpeedMessageExpiry = Task { [weak self] in
-            try? await Task.sleep(for: lifetime)
+            try? await Task.sleep(until: deadline, clock: .continuous)
             guard !Task.isCancelled else { return }
-            self?.connectionSpeedMessage = nil
+            self?.setConnectionSpeedMessage(nil)
         }
     }
 
@@ -832,6 +914,7 @@ final class SettingsViewModel {
         case .bufferingQualityMode: return bufferingQualityMode.wireValue
         case .audioLanguage: return audioLanguageChoiceID
         case .introSkipMode: return introSkipMode.wireValue
+        case .autoSkipRecap: return skipRecaps ? Self.onTag : Self.offTag
         case .autoSkipCredits: return skipCredits ? Self.onTag : Self.offTag
         case .autoPlayNext: return autoPlayNext ? Self.onTag : Self.offTag
         case .nextUpPrompt: return nextUpChoiceTag
@@ -875,6 +958,8 @@ final class SettingsViewModel {
         case .introSkipMode:
             guard let mode = IntroSkipMode(wireValue: tag) else { return }
             introSkipMode = mode
+        case .autoSkipRecap:
+            skipRecaps = tag == Self.onTag
         case .autoSkipCredits:
             skipCredits = tag == Self.onTag
         case .autoPlayNext:
@@ -910,35 +995,9 @@ final class SettingsViewModel {
         return code.isEmpty ? PlaybackPrefSentinel.originalLanguage : PlaybackPrefSentinel.canonical(code)
     }
 
-    // MARK: Use Profile Settings
-
-    static let useProfileSettingsTitle: LocalizedStringResource = .settingsProfileSettingsConfirmTitle
-
-    /// The confirmation's message. It says plainly that settings the profile
-    /// has no value for — the device-only ones — go back to their defaults,
-    /// since there is no profile setting for them to return to.
-    var useProfileSettingsMessage: String {
-        let count = PlayerSettings.shared.deviceChangedSettingCount
-        let removes: LocalizedStringResource = switch count {
-        case 0: .settingsProfileSettingsRemovesAny
-        case 1: .settingsProfileSettingsRemovesOne
-        default: .settingsProfileSettingsRemovesCount(count)
-        }
-        var message = AppLanguage.string(removes)
-        if count == 0 || PlayerSettings.shared.deviceChangesIncludeDeviceOnlySettings {
-            message += " " + AppLanguage.string(.settingsProfileSettingsDeviceOnlyDefaults)
-        }
-        return message
-    }
-
     @MainActor
     func setSubtitleAppearance(_ appearance: SubtitleAppearance) async {
         await PlayerSettings.shared.setSubtitleAppearance(appearance)
-    }
-
-    @MainActor
-    func setSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
-        await PlayerSettings.shared.setSubtitleDeviceOverrideEnabled(enabled)
     }
 
     @MainActor
@@ -960,8 +1019,13 @@ final class SettingsViewModel {
     }
 
     @MainActor
-    func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
-        await PlayerSettings.shared.setSubtitleBrightnessDeviceOverrideEnabled(enabled)
+    func setUnifiedSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
+        await PlayerSettings.shared.setUnifiedSubtitleDeviceOverrideEnabled(enabled)
+    }
+
+    @MainActor
+    func resetSubtitleStyle() async {
+        await PlayerSettings.shared.resetSubtitleStyle()
     }
 
     func setSubtitleMatchesSystemAppearance(_ enabled: Bool) {

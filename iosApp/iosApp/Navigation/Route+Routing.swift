@@ -23,6 +23,10 @@ extension Route {
             return "sectionCatalog"
         case .boxSet:
             return "boxSet"
+        #if os(tvOS)
+        case .tvDetailPlayer:
+            return "player"
+        #endif
         case .player:
             return "player"
         case .playerWithFile:

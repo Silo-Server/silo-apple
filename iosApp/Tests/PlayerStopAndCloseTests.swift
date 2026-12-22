@@ -171,6 +171,52 @@ final class PlayerStopAndCloseTests: XCTestCase {
     }
 
     #if os(tvOS)
+    /// Start Over takes the same asynchronous handoff as Resume without
+    /// waiting for a real watch response. Commands in this actor turn arrive
+    /// before the player has a transport or a load request.
+    private func startFromDetails(_ player: PlayerViewModel) {
+        player.loadAndPlay(from: TVDetailPlayback(
+            contentId: "movie", libraryId: nil, source: nil,
+            selection: DetailPlaybackSelection(), pinnedFileId: nil,
+            startFromBeginning: true, cached: nil, quality: "auto"
+        ))
+        XCTAssertNil(player.lastLoadRequest)
+    }
+
+    func testRemoteStopBeforeDetailHandoffClosesWithoutStarting() async throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        startFromDetails(player)
+        try player.applySiloControlCommand(SiloControlCommand(name: .stop))
+
+        await expectEventually("the stop requests dismissal") { player.remoteDismissToken != nil }
+        XCTAssertNil(player.lastLoadRequest)
+    }
+
+    func testDetailHandoffKeepsPauseUntilTheTransportIsReady() async throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        startFromDetails(player)
+        try player.applySiloControlCommand(SiloControlCommand(name: .pause))
+
+        await expectEventually("the detail request starts") { player.lastLoadRequest != nil }
+        XCTAssertEqual(player.freshLoadPlayIntent, false)
+    }
+
+    func testPlayPauseBeforeTheFirstFrameTogglesThePendingStart() async {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        startFromDetails(player)
+        player.togglePlayPause()
+        XCTAssertEqual(player.freshLoadPlayIntent, false, "one press pauses the pending start")
+        player.togglePlayPause()
+        XCTAssertEqual(player.freshLoadPlayIntent, true, "a second press resumes it")
+        player.togglePlayPause()
+
+        await expectEventually("the detail request starts") { player.lastLoadRequest != nil }
+        XCTAssertEqual(player.freshLoadPlayIntent, false)
+    }
+
     /// A suspended tvOS app plays nothing, and one killed while suspended
     /// could never stop its session, so the next launch showed a second
     /// stream from the same Apple TV. Leaving the app stops and closes.

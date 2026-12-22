@@ -155,7 +155,7 @@ final class ConnectionMonitor {
                 Self.logger.warning("Server answered the v2 probe as v1-only; update required")
             }
             contractStatus = .updateRequired
-        case .failure:
+        case .jellyfinCompatEndpoint, .failure:
             break
         }
     }

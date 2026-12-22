@@ -237,8 +237,8 @@ extension AppleDecodeCapabilities {
 struct PlaybackV3CodecCapabilities: Codable, Equatable {
     /// How this client knows what it can decode. Online iOS and Apple TV 4K playback
     /// uses `declared` for the pinned Aether/FFmpeg manifest and lets Aether
-    /// probe the exact stream at load time. Persistent downloads and the
-    /// conservative Apple surfaces retain bounded `platform_attested` entries.
+    /// probe the exact stream at load time. Apple TV HD declares its own
+    /// decoder limits. Downloads keep bounded `platform_attested` entries.
     let videoEvidence: String
     let audioEvidence: String
     let codecsVideo: [String]
@@ -249,7 +249,7 @@ struct PlaybackV3CodecCapabilities: Codable, Equatable {
     let hdr: Bool
     let hdrDetails: PlaybackV3HDRCapabilities?
     let audioPassthrough: PlaybackV3AudioPassthrough?
-    let videoDecode: [PlaybackV3VideoDecodeCapability]
+    var videoDecode: [PlaybackV3VideoDecodeCapability]
 }
 
 struct PlaybackV3DeviceContext: Codable, Equatable {
@@ -330,7 +330,7 @@ struct PlaybackV3ClientContext: Codable, Equatable {
 
 struct PlaybackV3StartRequest: Codable, Equatable {
     let protocolVersion: Int
-    let clientFeatures: [String]
+    var clientFeatures: [String]
     let fileId: Int
     let profileId: String
     let playbackAttemptId: String
@@ -346,7 +346,7 @@ struct PlaybackV3StartRequest: Codable, Equatable {
     let subtitleTrackId: String?
     let subtitleTrackIndex: Int?
     let metered: Bool
-    let bandwidthEstimateKbps: Int?
+    var bandwidthEstimateKbps: Int?
     let bandwidthCapKbps: Int?
     let clientCapabilities: PlaybackV3CodecCapabilities
     let clientPlaybackContext: PlaybackV3ClientContext
@@ -358,6 +358,30 @@ struct PlaybackV3StartRequest: Codable, Equatable {
     /// alongside the feature.
     var bandwidthEstimateSource: String? = nil
     var learnedLimit: String? = nil
+    /// `regular` or `direct`, set when the body is encoded
+    /// (``applying(_:)``). Nil names no transport, which plans as regular
+    /// and is all a server from before Direct connections accepts.
+    var mediaTransport: String? = nil
+}
+
+extension PlaybackV3StartRequest {
+    /// This start as it goes out under `advice`.
+    ///
+    /// A Direct attempt never gets a proxy origin, so
+    /// `authorized_media_origins_v1` rides only on a start that is not
+    /// Direct. The estimate a start carries is the stored reading of the
+    /// regular path (the speed test, or a playback sample), which says
+    /// nothing about the direct one, so a Direct start sends none.
+    func applying(_ advice: PlaybackTransportAdvice) -> PlaybackV3StartRequest {
+        var request = self
+        request.mediaTransport = advice.mediaTransport?.rawValue
+        if advice.mediaTransport == .direct {
+            request.clientFeatures.removeAll { $0 == PlaybackProtocolV3.authorizedMediaOriginsFeature }
+            request.bandwidthEstimateKbps = nil
+            request.bandwidthEstimateSource = nil
+        }
+        return request
+    }
 }
 
 struct PlaybackV3TrackIdentity: Codable, Equatable {
@@ -409,6 +433,9 @@ struct PlaybackV3ReplanRequest: Codable, Equatable {
     /// The playing plan's throughput so far, sent only with
     /// `observed_rebuffer` (``PlaybackV3BufferingQualityRequest``).
     var observedThroughputKbps: Int? = nil
+    /// `regular` or `direct`; nil names no transport. See
+    /// ``PlaybackV3StartRequest/mediaTransport``.
+    var mediaTransport: String? = nil
 }
 
 /// The client features and buffering-quality members of one start or replan.
@@ -783,6 +810,18 @@ struct PlaybackV3Plan: Codable, Equatable {
     /// The `availableQualities` label this plan delivers, when the server
     /// advertises `plan_active_quality_v1`; nil when it delivers none.
     var activeQuality: String? = nil
+    /// The path that carries this plan's media: `direct` only when the
+    /// request asked for it and the API host serves the media over a live
+    /// direct path. A server from before Direct connections sends none,
+    /// which means regular.
+    var mediaTransport: String? = nil
+}
+
+extension PlaybackV3Plan {
+    /// The transport the plan itself names, regular when it names none.
+    var transport: PlaybackMediaTransport {
+        mediaTransport.flatMap(PlaybackMediaTransport.init(rawValue:)) ?? .regular
+    }
 }
 
 /// `playback_plan.bandwidth_limit`: the learned limit Auto planned under,
@@ -846,6 +885,10 @@ struct PlaybackV3DecisionResponse: Codable, Equatable {
     let sessionId: String?
     let playbackPlan: PlaybackV3Plan?
     let terminal: PlaybackV3Terminal?
+    /// The `playback_plan` member's bytes exactly as the server sent them.
+    /// The Direct connections client takes the plan this way; the decoded
+    /// model keeps only the fields it names.
+    var rawPlaybackPlan: Data? = nil
 }
 
 enum PlaybackV3DecisionValidation: Equatable {

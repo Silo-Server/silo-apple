@@ -10,6 +10,8 @@ struct OverlayIcon: View {
     let size: CGFloat
     /// The badge's text colour, which every icon is drawn in.
     let tint: Color
+    /// A wordmark beside a watch count may have less room than its ideal width.
+    var fitWordmark = false
 
     var body: some View {
         if let wordmark = iconId.wordmark {
@@ -20,7 +22,9 @@ struct OverlayIcon: View {
                 .font(.system(size: size * units / 12, weight: .black))
                 .tracking(iconId == .atmos ? size * 0.5 / 12 : 0)
                 .foregroundStyle(tint)
-                .fixedSize()
+                .lineLimit(1)
+                .minimumScaleFactor(fitWordmark ? 0.5 : 1)
+                .fixedSize(horizontal: !fitWordmark, vertical: true)
                 .frame(height: size)
         } else if iconId == .dolbyVision {
             DolbyVisionMark()

@@ -155,11 +155,14 @@ final class AuthService: @unchecked Sendable {
     /// use none until that one is chosen (spec §4.4).
     var openAccount: Account? {
         guard let account = activeAccount,
-              AccountScope.current?.localAccountId == account.localAccountId else { return nil }
+              scope?.localAccountId == account.localAccountId else { return nil }
         return account
     }
 
     var hasProfile: Bool { profileId != nil }
+
+    /// The server, account and profile selected now.
+    var scope: AccountScope? { AccountScope.current(defaults: defaults) }
 
     // MARK: - Server Check
 
@@ -476,10 +479,16 @@ final class AuthService: @unchecked Sendable {
         profileId: String,
         pin: String? = nil,
         requiresPIN: Bool = false,
-        rememberSelection: Bool = true
+        rememberSelection: Bool = true,
+        pickerAccount: RefreshAccountIdentity? = nil
     ) async throws {
         guard let expectedAccount = await TokenStore.shared.refreshAccountIdentity() else {
             throw ProfileTransitionError.noActiveAccount
+        }
+        // An external picker must not replace a choice made on the phone
+        // while its account or profile list was loading.
+        if let pickerAccount, pickerAccount != expectedAccount {
+            throw ProfileTransitionError.identityChanged
         }
         guard !(await TokenStore.shared.hasTemporaryScope()) else {
             throw ProfileTransitionError.temporaryIdentityActive
@@ -492,12 +501,23 @@ final class AuthService: @unchecked Sendable {
         if requiresPIN, profileToken == nil {
             throw ProfileTransitionError.missingPINProof
         }
+        if pickerAccount != nil, profileToken == nil {
+            // Closing playback and flushing the previous profile can take
+            // seconds. Confirm eligibility after that work, before publishing
+            // an identity that local downloads and the phone can use.
+            let profiles = try await apiV2Client.householdProfiles()
+            guard let target = profiles.first(where: { $0.id == profileId }) else {
+                throw ProfileTransitionError.identityChanged
+            }
+            guard !target.hasPin else { throw ProfileTransitionError.missingPINProof }
+        }
         try await activateProfile(
             profileID: profileId,
             profileToken: profileToken,
             requiresPIN: requiresPIN,
             rememberSelection: rememberSelection,
-            expectedAccount: expectedAccount
+            expectedAccount: expectedAccount,
+            requiringNoOpenProfile: pickerAccount != nil
         )
         await MainActor.run { SessionConfiguration.shared.seed() }
     }
@@ -648,12 +668,16 @@ final class AuthService: @unchecked Sendable {
     /// the previous profile.
     /// `expectedProfileID` refuses the switch if another profile opened
     /// meanwhile.
-    func beginExplicitProfileSelection(expectedProfileID: String? = nil) async -> Bool {
+    func beginExplicitProfileSelection(
+        expectedProfileID: String? = nil,
+        pickerAccount: RefreshAccountIdentity? = nil
+    ) async -> Bool {
         await PlayerSettings.shared.flushPendingDeviceSettings()
         return await deactivateProfile(
             preserveRememberedProfile: true,
             markSelectionRequired: true,
-            expectedProfileID: expectedProfileID
+            expectedProfileID: expectedProfileID,
+            pickerAccount: pickerAccount
         )
     }
 
@@ -705,11 +729,13 @@ final class AuthService: @unchecked Sendable {
     func deactivateProfile(
         preserveRememberedProfile: Bool,
         markSelectionRequired: Bool = false,
-        expectedProfileID: String? = nil
+        expectedProfileID: String? = nil,
+        pickerAccount: RefreshAccountIdentity? = nil
     ) async -> Bool {
         guard !(await TokenStore.shared.hasTemporaryScope()) else { return false }
         if let expectedProfileID, profileId != expectedProfileID { return false }
         let expectedAccount = await TokenStore.shared.refreshAccountIdentity()
+        if let pickerAccount, pickerAccount != expectedAccount { return false }
         let localAccountID = expectedAccount?.localAccountId
         let removedRememberedProfile = preserveRememberedProfile
             ? nil
@@ -1035,8 +1061,15 @@ final class AuthService: @unchecked Sendable {
     func signOut(expecting expected: Account? = nil) async -> SignOutResult {
         let refused = SignOutResult(outcome: .refused, localAccountId: nil)
         let serverID = serverRegistry.activeServerId
+        // Pin the login before the first suspension, even when a damaged
+        // URL prevents a full request capture.
+        let generation = tokenStore.ownerSnapshot.credentialGenerationID
+        let sameLogin: @Sendable () -> Bool = {
+            self.serverRegistry.activeServerId == serverID &&
+                self.tokenStore.ownerSnapshot.credentialGenerationID == generation
+        }
         let capturedAuth = await tokenStore.captureOrdinaryRequestAuth()
-        guard case .allowed(let account) = Self.signOutAuthorization(
+        guard sameLogin(), case .allowed(let account) = Self.signOutAuthorization(
             activeServerId: serverID, capturedAuth: capturedAuth
         ) else { return refused }
         if let expected {
@@ -1051,14 +1084,33 @@ final class AuthService: @unchecked Sendable {
         // sign-out keeps the server signed in, so its pushes are turned back
         // on.
         if let serverID { await unregisterPush(serverID) }
-        guard let lease = await httpClient.beginIdentityTransition() else {
+        // A new login can reuse the saved account ID during the push wait.
+        // Check the generation at detachment and again at withdrawal, before
+        // the HTTP transition closes dispatch.
+        let directAccountID = account?.localAccountId
+        if let serverID {
+            guard await DirectConnections.shared.signOut(
+                registryServerID: serverID, localAccountID: directAccountID,
+                expectedGeneration: generation, onlyIf: sameLogin
+            ) else {
+                await restorePush(serverID)
+                return refused
+            }
+        }
+        defer {
+            if let serverID {
+                DirectConnections.signOutEnded(registryServerID: serverID, localAccountID: directAccountID)
+            }
+        }
+        guard sameLogin(), let lease = await httpClient.beginIdentityTransition() else {
             if let serverID { await restorePush(serverID) }
             return refused
         }
-        await httpClient.cancelInFlightRequests()
-        guard !Task.isCancelled,
-              serverRegistry.activeServerId == serverID,
-              await tokenStore.refreshAccountIdentity() == account else {
+        // A replacement may have held the lease ahead of us.
+        if sameLogin() { await httpClient.cancelInFlightRequests() }
+        // The withdrawals above are this login's last requests. The server
+        // may answer them by refusing it, which is no reason to keep it.
+        guard !Task.isCancelled, sameLogin(), await tokenStore.stillHolds(account) else {
             await httpClient.endIdentityTransition(lease)
             if let serverID { await restorePush(serverID) }
             return refused

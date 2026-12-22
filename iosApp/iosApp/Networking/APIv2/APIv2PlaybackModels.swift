@@ -27,6 +27,7 @@ struct APIv2PlaybackStartBody: Encodable {
     let watchPartyPreparation: WatchPartyPreparation?
     let bandwidthEstimateSource: String?
     let learnedLimit: String?
+    let mediaTransport: String?
 
     init(_ request: PlaybackV3StartRequest, installationID: String) {
         installationId = installationID
@@ -50,6 +51,7 @@ struct APIv2PlaybackStartBody: Encodable {
         clientPlaybackContext = request.clientPlaybackContext
         allowAlternateVersions = request.allowAlternateVersions
         watchPartyPreparation = request.watchPartyPreparation
+        mediaTransport = request.mediaTransport
         // Only the buffering-quality members the server accepts.
         let permitted = PlaybackV3BufferingQualityRequest.permittedMembers(
             clientFeatures: request.clientFeatures,
@@ -136,6 +138,7 @@ struct APIv2PlaybackPlan: Decodable {
     let availableQualities: [PlaybackV3AvailableQuality]
     let bandwidthLimit: PlaybackV3BandwidthLimit?
     let activeQuality: String?
+    let mediaTransport: String?
 
     func legacy() throws -> PlaybackV3Plan {
         PlaybackV3Plan(
@@ -162,7 +165,8 @@ struct APIv2PlaybackPlan: Decodable {
             subtitleFidelityPolicy: subtitleFidelityPolicy,
             availableQualities: availableQualities,
             bandwidthLimit: bandwidthLimit,
-            activeQuality: activeQuality)
+            activeQuality: activeQuality,
+            mediaTransport: mediaTransport)
     }
 }
 
@@ -329,14 +333,22 @@ struct APIv2PlaybackBandwidthProbeResult: Encodable, Equatable, Sendable {
     /// automatic quick test. A manual result above the stored learned limit
     /// clears it. Sent only when true, like `lower_bound`.
     let manual: Bool?
+    /// The `Silo-Connection-Receipt` the probe's bytes came with, so the
+    /// server files the result under the connection that carried them. A
+    /// device that holds a Direct connections enrollment must return it.
+    /// Sent only when the probe gave one: a server that sends none may not
+    /// know the member.
+    let connectionReceipt: String?
 
-    init(kbps: Int, bytes: Int, durationMs: Int, transport: String, lowerBound: Bool, manual: Bool = false) {
+    init(kbps: Int, bytes: Int, durationMs: Int, transport: String, lowerBound: Bool, manual: Bool = false,
+         connectionReceipt: String? = nil) {
         self.kbps = kbps
         self.bytes = bytes
         self.durationMs = durationMs
         self.transport = transport
         self.lowerBound = lowerBound ? true : nil
         self.manual = manual ? true : nil
+        self.connectionReceipt = connectionReceipt
     }
 }
 

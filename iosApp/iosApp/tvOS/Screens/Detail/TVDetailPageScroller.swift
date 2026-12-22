@@ -2,6 +2,25 @@
 import SwiftUI
 import UIKit
 
+/// Keep a native focus target below the hero and episodes at all times.
+/// With a cast row in place, the HD can wait to lay out the sections below
+/// it until the page scrolls. Without cast the first of these rows must be
+/// ready to take focus even while the episode carousel pins the page.
+struct TVDetailSecondarySections<Content: View>: View {
+    let hasCast: Bool
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        if AppleDecodeCapabilities.isAppleTVHD && hasCast {
+            LazyVStack(alignment: .leading, spacing: TVDetailLayout.bodySectionSpacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+}
+
 /// Moves the movie and series pages' outer vertical scroll view when focus
 /// changes region: back to the hero when the top of the page takes focus,
 /// and to a centered section when a rail below it does. Every nested

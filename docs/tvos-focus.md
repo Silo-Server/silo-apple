@@ -141,6 +141,11 @@ of a page. Apply `tvPageFocusOwner` to any placeholder that can be a page's
 entire content. It makes the placeholder a real focus target, routes Up back to
 the top menu, and seeds itself from the shell's content hand-down token.
 
+While the player loads its first frame, a single `TVPressCaptureView` keeps
+Play/Pause and Menu in the player's responder chain. Play/Pause toggles
+whether the pending start should play. Select and the arrows act only on a
+visible buffering prompt. The normal controls take over after startup.
+
 Signed-out screens (setup, sign-in, the pairing panels) seed their first
 focus with `marqueeTVSeedFocus`, because `defaultFocus` alone leaves a newly
 shown screen with nothing focused. The seed waits for the startup splash to
@@ -197,14 +202,12 @@ page input to that comparison. A page asks for the top menu through
 `TVTopMenuFocusRelay`, not a closure over the shell: a page that skipped an
 update would call an outdated copy of the shell.
 
-A page that opens its own panel over its content, like the library Sort panel,
-publishes `TVPagePanelOpenKey`, and the shell disables the bar while the panel
-is open. The bar sits outside the page, so disabling the page's own content
-does not stop Up from the panel's first row from reaching a tab. Explicit bar
-claims, such as the focus watchdog's last-resort repair, lift that lock until
-the panel closes. Only publish it for a panel that reliably claims focus when it
-opens: with the bar disabled, a failed claim leaves nothing focused until that
-last-resort repair, about ten seconds later.
+Library Sort and Filter use `fullScreenCover(item:)`. The cover gives the
+panel its own focus environment, with the grid and top bar behind it. Set
+the default focus on the list inside the panel. Sort opens on the current
+key. Filter opens on the first available facet and remembers the facet when
+returning from its values. Check that Up from the top row stays in the
+panel and Menu returns to the button that opened it.
 
 The bar's own menus stay mounted when closed, so dwell-opening one does not
 mount a new panel subtree. A closed menu is invisible but still covers the page, and
@@ -228,6 +231,8 @@ while bar focus rests on one of them (`isPageBehindMenu`), so before the preview
 opens a Down click has no native target and the tab's move handler opens and
 enters the menu. A swipe fires no move handler; it enters once the preview is
 up. Home, Calendar, and Search have no menu and Down goes to the page.
+Turning off hit testing does not stop every control from holding focus, so page
+placeholders and `ErrorView` also step aside on `isTVPageBehindMenu`.
 
 Implementation details may use booleans, but the state machine above is the
 contract. In entered mode, it should be impossible for the bar to accept focus

@@ -182,6 +182,8 @@ struct RestoredSessionValidator: Sendable {
         // `APIv2Client` turns every non-2xx answer into `APIv2Error`;
         // transport, decoding and identity failures stay `HTTPError`.
         switch error {
+        case APIv2Error.jellyfinCompatEndpoint:
+            return .serverRecovery(.serverNotRecognized)
         case APIv2Error.problem(let problem):
             return Self.result(forStatus: problem.status, stage: stage)
         case APIv2Error.httpStatus(let statusCode):

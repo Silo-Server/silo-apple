@@ -52,17 +52,6 @@ struct TVTopMenuAnchorKey: PreferenceKey {
     }
 }
 
-/// True while the page shows a panel that owns focus, such as the library
-/// Sort panel. The shell disables the bar meanwhile, so a move past the
-/// panel's edge can't land on a tab behind it.
-struct TVPagePanelOpenKey: PreferenceKey {
-    static let defaultValue = false
-
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
-    }
-}
-
 /// True while the page's card focus is on a row below its first. Up from such
 /// a row should land on the row above; when it reaches the bar instead (a
 /// quick run of presses outran the rows loading above), the shell hands focus
@@ -1256,7 +1245,7 @@ struct TVProfileDropdown: View {
                 avatar: avatar,
                 imageUrl: avatarImageUrl,
                 name: profileName,
-                size: 44,
+                size: 52,
                 backgroundColor: Color.white.opacity(0.16),
                 textColor: .white
             )
@@ -1268,10 +1257,9 @@ struct TVProfileDropdown: View {
                     .lineLimit(1)
 
                 if let serverHost, !serverHost.isEmpty {
-                    Text(serverHost.uppercased())
-                        .font(.system(size: SiloTheme.Skyline.dropdownHeaderSize, design: .monospaced))
-                        .tracking(1.4)
-                        .foregroundStyle(Color.white.opacity(0.38))
+                    Text(serverHost)
+                        .font(.system(size: SiloTheme.Skyline.dropdownHeaderSize))
+                        .foregroundStyle(Color.white.opacity(0.75))
                         .lineLimit(1)
                 }
             }

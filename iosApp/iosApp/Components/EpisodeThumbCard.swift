@@ -75,10 +75,6 @@ struct EpisodeThumbCard: View {
 
     @FocusState private var standaloneFocused: Bool
 
-    private var isFocused: Bool {
-        guard let focusedItemId else { return standaloneFocused }
-        return focusedItemId.wrappedValue == item.contentId
-    }
     #endif
 
     var body: some View {
@@ -273,32 +269,21 @@ struct EpisodeThumbCard: View {
             .allowsHitTesting(false)
             #endif
 
-            // Server / user-customized overlay badges. `wide` variant
-            // gives the bottom corners enough headroom for the progress bar.
-            if overlayStore.enabled {
-                CardOverlays(
-                    data: resolvedOverlayData,
-                    prefs: overlayStore.prefs,
-                    variant: .wide,
-                    images: overlayStore.images
-                )
-                .frame(width: cardWidth, height: cardHeight)
-                .clipShape(shape)
-            }
+            CardOverlays(
+                data: overlayStore.enabled ? resolvedOverlayData : nil,
+                played: isPlayed,
+                prefs: overlayStore.prefs,
+                variant: .wide,
+                images: overlayStore.images
+            )
+            .frame(width: cardWidth, height: cardHeight)
+            .clipShape(shape)
 
             // Progress bar (resume)
             if let p = barProgress, p > 0 {
                 ProgressBar(value: p)
                     .frame(width: cardWidth, height: cardHeight)
             }
-
-            // Unified emerald watched check across all poster and still cards.
-            CardWatchStatus(
-                played: isPlayed,
-                episodesLeft: nil,
-                cardWidth: cardWidth,
-                variant: .wide
-            )
 
             #if !os(tvOS)
             DownloadedBadgeOverlay(contentId: item.contentId, padding: 6, clearsProgressBar: (barProgress ?? 0) > 0)
@@ -393,17 +378,20 @@ struct EpisodeThumbCard: View {
             itemId: item.contentId,
             standaloneBinding: $standaloneFocused
         )
-        .shadow(
-            color: .black.opacity(isFocused ? 0.5 : 0.2),
-            radius: isFocused ? 20 : 8,
-            y: isFocused ? 10 : 4
-        )
-        .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
         .applyPlayPauseAction(playAction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
 
-        withMenu(button)
+        if AppleDecodeCapabilities.isAppleTVHD {
+            // The button style already marks focus. Reading the row's focus
+            // here for a second shadow rebuilt every thumbnail and its menu.
+            withMenu(button)
+        } else {
+            let focused = focusedItemId.map { $0.wrappedValue == item.contentId } ?? standaloneFocused
+            withMenu(button
+                .shadow(color: .black.opacity(focused ? 0.5 : 0.2), radius: focused ? 20 : 8, y: focused ? 10 : 4)
+                .animation(.easeOut(duration: SiloTheme.fastDuration), value: focused))
+        }
     }
     #endif
 

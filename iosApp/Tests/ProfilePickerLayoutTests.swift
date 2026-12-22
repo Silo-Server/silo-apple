@@ -12,12 +12,14 @@ final class ProfilePickerLayoutTests: XCTestCase {
         let first = UserProfile(id: "a", name: "A", avatarEmoji: nil, hasPin: false, isChild: false)
         let second = UserProfile(id: "b", name: "B", avatarEmoji: nil, hasPin: false, isChild: false)
         let picker = ProfileSelectionViewModel()
+        picker.profiles = [first, second]
         XCTAssertTrue(picker.beginSelection(first))
         XCTAssertFalse(picker.beginSelection(second))
         XCTAssertFalse(picker.beginSelection(first))
         XCTAssertEqual(picker.selectingProfileID, first.id)
 
         let offering = ProfileSelectionViewModel()
+        offering.profiles = [first, second]
         offering.rememberOffer = first
         XCTAssertFalse(offering.beginSelection(second))
         XCTAssertNil(offering.selectingProfileID)

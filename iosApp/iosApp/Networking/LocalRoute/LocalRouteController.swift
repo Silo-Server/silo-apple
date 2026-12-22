@@ -324,6 +324,7 @@ final class LocalRouteController {
             serverID: server.id, savedOrigin: server.savedOrigin, localOrigin: origin, generation: generation))
         activeLocalOrigin = origin
         BandwidthProbeScheduler.shared.localRouteChanged()
+        DirectConnections.shared.localRouteChanged()
         if var record, record.lastLocalOrigin != origin {
             record.lastLocalOrigin = origin
             self.record = record
@@ -337,6 +338,7 @@ final class LocalRouteController {
         LocalRoute.publish(nil)
         activeLocalOrigin = nil
         BandwidthProbeScheduler.shared.localRouteChanged()
+        DirectConnections.shared.localRouteChanged()
     }
 
     private func reset() {
@@ -406,6 +408,7 @@ final class LocalRouteController {
     private func pathUpdated(allowsLocal: Bool, signature: String) {
         guard signature != pathSignature else { return }
         pathSignature = signature
+        DirectConnections.shared.networkChanged()
         pathChanged(allowsLocal: allowsLocal, settle: .milliseconds(500))
     }
 

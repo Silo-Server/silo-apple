@@ -1359,6 +1359,7 @@ struct VideoTrack: Codable, Identifiable, Hashable {
     let codec: String?
     let width: Int?
     let height: Int?
+    let interlaced: Bool?
     /// Server emits this as a string (e.g. "23.976"), not a number.
     let frameRate: String?
     let bitrate: Int?

@@ -68,6 +68,7 @@ final class AppRouter {
             // was open when the menu row was chosen. Any route change, even
             // to Home again under another account or profile, closes them.
             if addProfileRequest != nil { addProfileRequest = nil }
+            justOpenedAccount = nil
             #if os(tvOS)
             // Back reopens the closed profile only from the picker Switch
             // Profile opened. Any later route, including another account's
@@ -79,7 +80,7 @@ final class AppRouter {
                 // choose one, the profile flow starts at Change Account
                 // (spec §4.1, §4.2); otherwise a fresh picker for the open
                 // account, which may have just changed.
-                showsChangeAccountRoot = AuthService.shared.openAccount == nil || choosesAccountFirst
+                showsChangeAccountRoot = accountStores.auth.openAccount == nil || choosesAccountFirst
                 profileFlowRevision &+= 1
             } else if authState == .authenticated {
                 choosesAccountFirst = false
@@ -155,6 +156,12 @@ final class AppRouter {
     /// One sign-out, removal, or switch runs at a time; repeated taps
     /// can't queue another behind it.
     @ObservationIgnored var isSigningOut = false
+    /// An account switch is running and routes when it ends (`openAccount`).
+    @ObservationIgnored var isOpeningAccount = false
+    /// The account `openAccount` just opened, until its picker is left.
+    @ObservationIgnored var justOpenedAccount: AccountSelection?
+    /// The stores an account switch works on. Tests replace them.
+    @ObservationIgnored var accountStores = AccountSessions.Stores.live
     private var accountError: (message: String, origin: AccountAlertScene)?
     var accountActionError: String? {
         get { accountError?.message }
@@ -1029,6 +1036,14 @@ final class AppRouter {
         #endif
 
         recordPush(route)
+        #if os(tvOS)
+        // On the HD, the player can already be loading while the detail
+        // transition still blocks Play/Pause. Hand it focus immediately.
+        if case .tvDetailPlayer = route, AppleDecodeCapabilities.isAppleTVHD {
+            withoutStackCrossfade { path.append(route) }
+            return
+        }
+        #endif
         path.append(route)
     }
 
@@ -1530,6 +1545,13 @@ final class AppRouter {
     /// login screen so the user can re-enter credentials. If no server
     /// is active at all (e.g. all removed), fall back to server setup.
     func expiredSession() {
+        // The switch routes for this account itself, or already has.
+        guard !isOpeningAccount, !isRenewingAccountOnActiveServer else { return }
+        if let opened = justOpenedAccount,
+           accountStores.needsSignIn(opened.localAccountId, onServer: opened.serverId) {
+            showExpiredSignIn(account: opened.localAccountId, onServer: opened.serverId)
+            return
+        }
         sessionReturnPoint = currentReturnPoint()
         // The account stays saved with its downloads; it only has to sign
         // in again. Change Account offers it and the other saved accounts
@@ -1553,6 +1575,12 @@ final class AppRouter {
                 setAuthState(.needsLogin, reason: "sessionExpired")
             }
         }
+    }
+
+    /// Sign-in for a saved account on the active server is already showing.
+    private var isRenewingAccountOnActiveServer: Bool {
+        authState == .needsLogin && accountSignIn?.renewingAccountId != nil
+            && accountSignIn?.serverId == accountStores.registry.activeServerId
     }
 
     /// The open screens, if there is anything beyond Home to return to.

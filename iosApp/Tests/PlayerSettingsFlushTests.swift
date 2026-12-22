@@ -1064,7 +1064,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         let settings = harness.settings
         // The snapshot carries this device's own appearance, which only an
         // edit made while the device keeps its own appearance stores.
-        await settings.setSubtitleDeviceOverrideEnabled(true)
+        await settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
         // Store every synced key the way this device would have.
         settings.setQualityPreset(try XCTUnwrap(SiloQualityPresets.preset(id: "1080p-high")))
         settings.setAudioLanguage("ja")
@@ -1907,6 +1907,18 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(harness.settings.deviceChangedSettingCount, 0)
     }
 
+    func testDeinterlacingKeepsTheViewersChoiceAcrossLaunches() throws {
+        let harness = try PlayerSettingsHarness()
+        let initial = harness.settings.deinterlaceFieldRate
+        let choice: DeinterlaceFieldRatePreference = initial == .film ? .fullMotion : .film
+        harness.settings.setDeinterlaceFieldRate(choice)
+        let restored = PlayerSettings(defaults: harness.defaults)
+        XCTAssertEqual(restored.deinterlaceFieldRate, choice)
+        XCTAssertEqual(restored.deviceChangedSettingCount, 1)
+        restored.setDeinterlaceFieldRate(initial)
+        XCTAssertEqual(restored.deviceChangedSettingCount, 0)
+    }
+
     func testSubtitleAppearanceIsSentAsAnObjectWithItsCamelCaseKeys() async throws {
         let harness = try PlayerSettingsHarness()
         await harness.settings.refreshFromServer()
@@ -2198,7 +2210,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         )
 
         harness.transport.effective = []
-        await harness.settings.resetAllDeviceSettings()
+        await harness.settings.resetPlaybackDeviceOverrides()
 
         XCTAssertTrue(harness.transport.deletes().contains(.playbackAutoSkipRecap))
         XCTAssertFalse(harness.settings.autoSkipRecap)
@@ -2313,27 +2325,39 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitleAppearance.fontSize, SubtitleAppearance.default.fontSize)
     }
 
-    func testResetClearsEveryKeyThePlayerReadsAtTheDeviceScope() async throws {
+    func testResetClearsOnlyPlaybackKeysAtTheDeviceScope() async throws {
         let harness = try PlayerSettingsHarness()
 
-        await harness.settings.resetAllDeviceSettings()
+        await harness.settings.resetPlaybackDeviceOverrides()
 
-        // iPhone and iPad also clear the cellular pair this device can hold,
-        // and every platform clears buffering, brightness and Show Next Up Off.
-        let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
-        XCTAssertEqual(
-            Set(harness.transport.deletes()),
-            Set(
-                SettingKey.playerReadSettings
-                    + cellular
-                    + SettingKey.playerBufferingQualitySettings
-                    + SettingKey.playerSubtitleBrightnessSettings
-                    + SettingKey.playerNextUpSettings
-            )
-        )
+        // Playback reset is strictly scoped to Playback keys:
+        // subtitles, brightness, subtitle sync, playback speed, video gravity,
+        // orientation, and HDR/DV/SeekCache hardware settings stay untouched.
+        XCTAssertEqual(Set(harness.transport.deletes()), Set(SettingKey.playbackResetKeys))
     }
 
-    func testAnOldServerResetAppliesContractDefaultsAndDoesNotQueueDeletes() async throws {
+    func testOldServerResetLeavesANewerQualitySelectionAlone() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.settings.setIntroSkipMode(.always)
+        let gate = SettingsWriteGate()
+        await gate.block()
+        harness.transport.effectiveGate = gate
+        harness.transport.effectiveError = .serverUpgradeRequired
+        harness.transport.failNextDeletes(SettingKey.playbackResetKeys.count, with: .serverUpgradeRequired)
+        let reset = Task { await harness.settings.resetPlaybackDeviceOverrides() }
+        await gate.waitUntilEntered()
+        harness.transport.failNextWrites(1, with: .serverUpgradeRequired)
+        harness.settings.setQualityResolution("720p")
+        let expected = harness.settings.preferredQualityResolution
+        XCTAssertNotEqual(expected, "auto")
+        await gate.release()
+        await reset.value
+        XCTAssertEqual(harness.settings.preferredQualityResolution, expected)
+        XCTAssertTrue(harness.settings.deviceOverriddenKeys.contains(.playbackPreferredQuality))
+        XCTAssertEqual(harness.settings.introSkipMode, .ask)
+    }
+
+    func testAnOldServerResetAppliesPlaybackContractDefaultsAndPreservesSubtitlesAndHardware() async throws {
         let harness = try PlayerSettingsHarness()
         harness.settings.setQualityPreset(try XCTUnwrap(SiloQualityPresets.preset(id: "720p")))
         harness.settings.setIntroSkipMode(.always)
@@ -2343,19 +2367,18 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await harness.settings.setSubtitleAppearance(appearance)
         harness.transport.reset()
         harness.transport.failNextDeletes(
-            SettingKey.playerReadSettings.count,
+            SettingKey.playbackResetKeys.count,
             with: .serverUpgradeRequired
         )
         harness.transport.effectiveError = .serverUpgradeRequired
 
-        await harness.settings.resetAllDeviceSettings()
+        await harness.settings.resetPlaybackDeviceOverrides()
 
         XCTAssertEqual(harness.settings.preferredQualityResolution, "auto")
         XCTAssertNil(harness.settings.maxBitrateKbps)
         XCTAssertEqual(harness.settings.introSkipMode, .ask)
-        XCTAssertTrue(harness.settings.hdrEnabled)
-        XCTAssertEqual(harness.settings.subtitleAppearance, .default)
-        XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
+        XCTAssertFalse(harness.settings.hdrEnabled, "hardware settings stay untouched by Playback reset")
+        XCTAssertEqual(harness.settings.subtitleAppearance.fontSize, .xlarge, "subtitles stay untouched by Playback reset")
 
         let attemptedDeletes = harness.transport.deletes().count
         harness.transport.succeedFromNowOn()

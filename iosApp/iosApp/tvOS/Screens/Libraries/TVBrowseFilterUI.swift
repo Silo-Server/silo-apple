@@ -2,9 +2,11 @@
 import SwiftUI
 
 /// Which browse panel is open over the grid.
-enum TVBrowsePanel: Hashable {
+enum TVBrowsePanel: Hashable, Identifiable {
     case sort
     case filter
+
+    var id: Self { self }
 }
 
 // MARK: - Control row
@@ -115,10 +117,10 @@ struct TVBrowseSortPanel: View {
     let onSelect: (CatalogSortKey) -> Void
     let onClose: () -> Void
 
-    @Environment(\.resetFocus) private var resetFocus
     @Environment(\.locale) private var locale
     @Namespace private var sortFocusScope
     @FocusState private var focusedSort: CatalogSortKey?
+    @State private var listHeight: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -129,16 +131,16 @@ struct TVBrowseSortPanel: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 8)
 
-            // A series library lists up to 17 sorts, more than the screen
-            // holds: a long list scrolls as focus moves through it, and a
-            // short one keeps its own height.
-            ViewThatFits(in: .vertical) {
-                rows
+            // Keep a single set of buttons bound to focusedSort. Scroll the
+            // current key into reach even when it starts below the fold.
+            ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     rows
-                        // Room for the focused row's lift so it is not clipped.
                         .padding(.vertical, 8)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
                 }
+                .frame(maxHeight: listHeight)
+                .onAppear { proxy.scrollTo(current, anchor: .center) }
             }
         }
         .padding(14)
@@ -147,10 +149,9 @@ struct TVBrowseSortPanel: View {
         .frame(maxHeight: 720)
         .modifier(TVSkylinePanelChrome())
         .focusScope(sortFocusScope)
+        .defaultFocus($focusedSort, current, priority: .userInitiated)
         .focusSection()
         .onExitCommand(perform: onClose)
-        .onAppear { claimFocus() }
-        .onChange(of: current) { _, _ in claimFocus() }
     }
 
     private var rows: some View {
@@ -177,22 +178,9 @@ struct TVBrowseSortPanel: View {
                 }
                 .buttonStyle(TVBrowsePanelRowStyle())
                 .focused($focusedSort, equals: key)
+                .prefersDefaultFocus(key == current, in: sortFocusScope)
+                .id(key)
             }
-        }
-        // `claimFocus()` pulls focus into the panel as it opens, and this
-        // puts it on the current sort. Once the rows can sit in a scroll
-        // view, `prefersDefaultFocus` no longer does: focus went to the top
-        // bar instead.
-        .defaultFocus($focusedSort, current, priority: .userInitiated)
-    }
-
-    /// The current sort is always listed, so entry focus lands on it.
-    private func claimFocus() {
-        focusedSort = current
-        Task { @MainActor in
-            await Task.yield()
-            resetFocus(in: sortFocusScope)
-            focusedSort = current
         }
     }
 }
@@ -275,6 +263,7 @@ struct TVBrowseFilterPanel: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .defaultFocus($focusedTarget, defaultFocusTarget, priority: .userInitiated)
             }
         }
         .padding(22)
@@ -289,7 +278,6 @@ struct TVBrowseFilterPanel: View {
             }
         }
         .onChange(of: screen) { _, _ in claimFocus(defaultFocusTarget) }
-        .onAppear { claimFocus(defaultFocusTarget) }
     }
 
     // MARK: Header
@@ -493,8 +481,9 @@ struct TVBrowseFilterPanel: View {
     private func valueRow(for facet: CatalogFacet, option: (value: String, label: String)) -> some View {
         let isSelected = draft.isSelected(facet, value: option.value)
         return Button {
+            // The row stays mounted. Resetting the scope on every toggle
+            // moves focus back to All Filters on the HD.
             draft.toggle(facet, value: option.value)
-            claimFocus(.value(facet, option.value))
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")

@@ -51,7 +51,7 @@ struct TVSkylineSectionFeed: View {
     @State private var lastAppliedRequest = 0
     /// The row that owns card focus or its context-menu dismissal flow. Unlike
     /// the marquee preview, this is cleared when focus moves into chrome.
-    @State private var focusRestorationOwnerSectionId: String?
+    @State private var restorationOwner = TVRowRestoration.Owner()
     /// The row whose card last took focus. Unlike the restoration owner, it
     /// holds while the menu has focus, so the shell can tell where an Up
     /// that reached the bar came from. The body never reads it.
@@ -107,7 +107,7 @@ struct TVSkylineSectionFeed: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.browseLibraryId, marqueeModel.libraryId)
-        .preference(key: TVPageFocusBelowFirstRowKey.self, value: isFocusBelowFirstRow)
+        .modifier(TVSkylineRowPosition(isBelowFirstRow: $isFocusBelowFirstRow))
         .onAppear {
             marqueeModel.resume()
             seedMarqueeFromFirstItem()
@@ -117,7 +117,7 @@ struct TVSkylineSectionFeed: View {
         .onChange(of: focusRequest) { _, request in requestEntryFocus(request) }
         .onChange(of: isTopMenuFocused) { _, isFocused in
             if isFocused {
-                focusRestorationOwnerSectionId = nil
+                restorationOwner.sectionId = nil
             }
         }
         // Rows mount only after the async section load; a deferred entry
@@ -233,32 +233,22 @@ struct TVSkylineSectionFeed: View {
             onMoveUp: isFirstRow ? onTopMenuFocusRequest : nil,
             onItemFocus: { item in
                 noteCardFocus(in: section.id)
-                focusRestorationOwnerSectionId = section.id
+                restorationOwner.sectionId = section.id
                 previewFocusedItem(item, in: section)
             },
             // The marquee keeps the last card it previewed.
             onExploreAllFocus: {
                 noteCardFocus(in: section.id)
-                focusRestorationOwnerSectionId = section.id
+                restorationOwner.sectionId = section.id
             },
             onCollectionFocus: { card in
                 noteCardFocus(in: section.id)
-                focusRestorationOwnerSectionId = section.id
+                restorationOwner.sectionId = section.id
                 previewFocusedCollection(card, in: section)
             },
             cardWidth: SiloTheme.Skyline.denseCardWidth(for: SectionRow.layout(for: section)),
             cardVerticalPadding: SiloTheme.Skyline.rowBandCardVerticalPadding,
-            focusRestorationOwner: Binding(
-                get: { focusRestorationOwnerSectionId == section.id },
-                set: { ownsRestoration in
-                    // A row may reassert ownership while its context menu is
-                    // dismissing. Ignore false writes—the next real card focus,
-                    // top-menu focus, or row change remains authoritative.
-                    if ownsRestoration {
-                        focusRestorationOwnerSectionId = section.id
-                    }
-                }
-            )
+            focusRestorationOwner: TVRowRestoration(owner: restorationOwner, sectionId: section.id)
         )
         .transformEnvironment(\.watchPartyCardRemoval) { action in
             if section.sectionType != "watch_party_together", !section.isContinueWatchingSection { action = nil }
@@ -331,7 +321,7 @@ struct TVSkylineSectionFeed: View {
         guard !isTopMenuFocused,
               lastAppliedRequest == request,
               let firstSectionId = sections.first?.id else { return }
-        focusRestorationOwnerSectionId = firstSectionId
+        restorationOwner.sectionId = firstSectionId
         noteCardFocus(in: firstSectionId)
         contentFocusToken += 1
     }
@@ -340,11 +330,11 @@ struct TVSkylineSectionFeed: View {
     /// and Home then drops that row. Hand restoration to the row that took its
     /// place (or the one above, when it was last), so Back still lands on a card.
     private func handOffFocusRestoration(from oldIds: [String], to newIds: [String]) {
-        guard let ownerId = focusRestorationOwnerSectionId,
+        guard let ownerId = restorationOwner.sectionId,
               !newIds.contains(ownerId),
               let ownerIndex = oldIds.firstIndex(of: ownerId),
               !newIds.isEmpty else { return }
-        focusRestorationOwnerSectionId = newIds[min(ownerIndex, newIds.count - 1)]
+        restorationOwner.sectionId = newIds[min(ownerIndex, newIds.count - 1)]
     }
 
     private func previewFocusedItem(_ item: SectionItem, in section: ResolvedSection) {
@@ -517,6 +507,16 @@ private enum TVSkylineMarqueeSource {
     }
 }
 
+/// Crossing the first row only changes the shell's Up behavior. Keep the
+/// preference read out of the feed so it doesn't rebuild the visible cards.
+private struct TVSkylineRowPosition: ViewModifier {
+    @Binding var isBelowFirstRow: Bool
+
+    func body(content: Content) -> some View {
+        content.preference(key: TVPageFocusBelowFirstRowKey.self, value: isBelowFirstRow)
+    }
+}
+
 /// Cancel artwork work when a row leaves the viewport without removing its
 /// buttons from the native focus graph. Visibility changes only at the edge.
 private struct TVSkylineArtworkVisibility: ViewModifier {
@@ -527,18 +527,25 @@ private struct TVSkylineArtworkVisibility: ViewModifier {
     @State private var warmed: [CardArtwork] = []
 
     func body(content: Content) -> some View {
-        content
-            .environment(\.tvArtworkLoadingEnabled, isVisible)
-            .onScrollVisibilityChange(threshold: 0.01) { visible in
-                isVisible = visible
-                if visible {
-                    warmed = onVisible()
-                } else {
-                    // Cards already on screen keep their own requests.
-                    PosterImageCache.stopPrefetchingArtwork(warmed)
-                    warmed = []
+        if AppleDecodeCapabilities.isAppleTVHD {
+            // The lazy stack mounts nearby rows and LazyImage cancels at
+            // disappearance. Toggling the environment as each row crosses
+            // the viewport rebuilds all its images during the scroll.
+            content
+        } else {
+            content
+                .environment(\.tvArtworkLoadingEnabled, isVisible)
+                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                    isVisible = visible
+                    if visible {
+                        warmed = onVisible()
+                    } else {
+                        // Cards already on screen keep their own requests.
+                        PosterImageCache.stopPrefetchingArtwork(warmed)
+                        warmed = []
+                    }
                 }
-            }
+        }
     }
 }
 

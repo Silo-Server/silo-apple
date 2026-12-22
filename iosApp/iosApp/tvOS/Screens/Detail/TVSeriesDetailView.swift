@@ -49,6 +49,9 @@ struct TVSeriesDetailView: View {
     var itemCollections: CatalogItemCollections? = nil
     let seasons: [Season]
     let selectedSeason: Season?
+    /// The season the page opened on; a selection stranded outside every
+    /// season list returns to it.
+    let openingSeasonNumber: Int?
     let episodes: [EpisodeListItem]
     let episodeWindow: SeriesEpisodeWindow
     let carouselLoadFailed: Bool
@@ -103,9 +106,7 @@ struct TVSeriesDetailView: View {
     var synopsisStatus: DescriptionTranslationStatus? = nil
     /// True while the selected season's episode descriptions are translating.
     var isTranslatingEpisodes = false
-    /// Translate Description in the More menu; nil hides it. A More-menu
-    /// item keeps the action reachable without adding a focus stop to the
-    /// hero, whose synopsis is deliberately not focusable.
+    /// Translate Description in the More menu; nil hides it.
     var onTranslateDescription: (() -> Void)? = nil
     /// The viewer's rating of the series (never of an episode), 1...10, nil
     /// when unrated.
@@ -145,6 +146,9 @@ struct TVSeriesDetailView: View {
     @State private var supportingRailHandoffTarget: SupportingRail?
     @State private var seasonSelection = SeriesSeasonSelection()
     @State private var episodeScrollTarget: String?
+    /// The season row tab a rail marker hands focus to, with a count that
+    /// repeats the same request.
+    @State private var seasonRowFocusRequest: TVSeriesSeasonRow.FocusRequest?
     @State private var episodeScrollRequest = 0
     @State private var pageScroller = TVDetailPageScroller()
     @State private var uiCustomization = UICustomizationPreferences.shared
@@ -171,10 +175,12 @@ struct TVSeriesDetailView: View {
                         if let cast = detail.cast, !cast.isEmpty {
                             castSection(cast: cast)
                         }
-                        collectionsSection
-                        trailersSection
-                        similarSection
-                        detailsSection
+                        TVDetailSecondarySections(hasCast: detail.cast?.isEmpty == false) {
+                            collectionsSection
+                            trailersSection
+                            similarSection
+                            detailsSection
+                        }
                     }
                     .padding(.horizontal, TVDetailLayout.horizontalInset)
                     .padding(.bottom, TVDetailLayout.pageBottomPadding)
@@ -237,7 +243,11 @@ struct TVSeriesDetailView: View {
     // MARK: - Fixed series hero
 
     private var heroView: some View {
-        TVDetailHero(
+        let episode = heroEpisodeDescription
+        let stack = gapStackDescription
+        let overview = stack ?? episode?.inlineText ?? detail.overview
+        let status = episode == nil && heroGap == nil ? synopsisStatus : episode?.status
+        return TVDetailHero(
             // Show and Season browsing share one title identity. Episode
             // focus changes the bounded synopsis/metadata only, never the
             // logo or title block that determines the page geometry.
@@ -253,8 +263,15 @@ struct TVSeriesDetailView: View {
             sourceTokens: heroSourceTokens,
             ratingChip: DetailHeroMetadata.contentRatingChip(from: detail),
             overlayData: OverlayData.from(detail),
-            overview: heroOverview,
-            synopsisStatus: heroSynopsisStatus,
+            overview: overview,
+            synopsisStatus: status,
+            descriptionReader: stack == nil && (episode == nil || episode?.overview != nil) ? {
+                TVDescriptionView(
+                    detail: detail, status: synopsisStatus,
+                    runtime: episode?.runtime, episode: episode
+                )
+            } : nil,
+            isRatingEditing: isRatingEditing,
             factsLine: heroFactsLine,
             ratings: heroRatings,
             // The series' rating, also while an episode's facts are shown.
@@ -292,9 +309,7 @@ struct TVSeriesDetailView: View {
             metadataReservedHeight: 36,
             // Fits three 26-point synopsis lines plus line spacing.
             synopsisReservedHeight: 112,
-            // The rating editor must stay the only enabled control while it
-            // edits; an enabled tab above it would take focus and cancel the draft.
-            synopsisAccessory: heroPartTabs.map { AnyView($0.disabled(isRatingEditing)) },
+            synopsisAccessory: heroPartTabs.map { AnyView($0) },
             creditReservedHeight: 28,
             actionSpacing: 4,
             extendsBackdropFadeBelowHero: true,
@@ -308,7 +323,7 @@ struct TVSeriesDetailView: View {
     // MARK: - Multi-episode video
 
     /// The episodes a multi-episode video plays, when their descriptions
-    /// differ: the hero then offers a tab per episode under the synopsis.
+    /// differ. The hero shows one tab per episode above the synopsis.
     private var heroParts: [EpisodePart]? {
         displayedEpisode?.tabbedParts
     }
@@ -319,8 +334,7 @@ struct TVSeriesDetailView: View {
     }
 
     /// "E4", "E5". Moving focus onto a tab selects it, so the synopsis
-    /// follows focus like the episode row does; Up and Down reach the
-    /// action row as usual.
+    /// follows focus like the episode row does.
     private var heroPartTabs: TVHeroEpisodePartTabs? {
         guard heroGap == nil, let parts = heroParts, let selected = heroSelectedPart else { return nil }
         return TVHeroEpisodePartTabs(
@@ -339,72 +353,28 @@ struct TVSeriesDetailView: View {
         )
     }
 
-    /// The episode text the hero shows. The season's episode rows are what
-    /// an on-view translation refreshes, so they win over the focused
-    /// episode's playback detail, which is read once per focus.
-    ///
-    /// Spoiler protection keeps the episode title and drops its description
-    /// (the Series overview is never hidden). The playback detail may be a
-    /// cached copy; the refreshed episode list can know the episode has
-    /// started, so either source can reveal it.
-    private var heroEpisodeOverview: (text: String, machineTranslatedFields: [String]?)? {
+    /// Resolve the text once so the reader respects the same tab, translation
+    /// and spoiler policy as the preview. A gap has no playback detail.
+    private var heroEpisodeDescription: TVDescriptionEpisode? {
+        if let heroGap {
+            guard case .gap(let gap) = heroGap else { return nil }
+            return TVDescriptionEpisode(
+                episode: gap.episode,
+                hidesOverview: EpisodeSpoilerPreferences.shared.gapCardSettings.hidesOverviews,
+                locale: locale
+            )
+        }
+        guard let episode = displayedEpisode else { return nil }
         let spoilers = EpisodeSpoilerPreferences.shared.settings
-        let hidesOverview = [matchingPlaybackDetail?.userData, displayedEpisode?.userData]
+        // Either source can know the episode has started before the other.
+        let hidesOverview = [matchingPlaybackDetail?.userData, episode.userData]
             .allSatisfy { spoilers.hidesOverview(for: EpisodeWatchState($0)) }
-        if hidesOverview { return nil }
-        if let part = heroSelectedPart, part.contentId != displayedEpisode?.contentId {
-            // A later episode's tab: its description arrives with the row.
-            guard let overview = part.overview, !overview.isEmpty else { return nil }
-            return (overview, part.machineTranslatedFields)
-        }
-        if let episode = displayedEpisode, let overview = episode.overview, !overview.isEmpty {
-            return (overview, episode.machineTranslatedFields)
-        }
-        if let detail = matchingPlaybackDetail, let overview = detail.overview, !overview.isEmpty {
-            return (overview, detail.machineTranslatedFields)
-        }
-        return nil
-    }
-
-    private var heroSynopsisStatus: DescriptionTranslationStatus? {
-        if heroGap != nil { return nil }
-        guard displayedEpisode != nil else { return synopsisStatus }
-        guard let overview = heroEpisodeOverview else { return nil }
-        // A pending translation is known for the row's own (first episode's)
-        // description; a later episode's tab carries only its AI marker.
-        let showsLaterPart = heroSelectedPart.map { $0.contentId != displayedEpisode?.contentId } ?? false
-        return .resolve(
-            translating: !showsLaterPart && isTranslatingEpisodes
-                && displayedEpisode?.pendingTranslationLanguage?.isEmpty == false,
-            machineTranslatedFields: overview.machineTranslatedFields
+        return TVDescriptionEpisode(
+            episode: episode, part: heroSelectedPart,
+            playback: matchingPlaybackDetail, catalog: matchingCatalogDetail,
+            version: effectiveNextUpVersion, translating: isTranslatingEpisodes,
+            hidesOverview: hidesOverview, locale: locale
         )
-    }
-
-    private var heroOverview: String? {
-        if let heroGap { return gapHeroOverview(heroGap) }
-        guard displayedEpisode != nil else { return detail.overview }
-        // A multi-episode video with tabs names the chosen tab's episode;
-        // without tabs it shows its first episode's title, as a single
-        // episode does, playback detail's title first. That detail describes
-        // the first episode, so an untitled later tab reads "Episode 5".
-        let partTitle = heroSelectedPart.map { $0.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-        let laterPart = heroSelectedPart.flatMap { $0.contentId == displayedEpisode?.contentId ? nil : $0 }
-        let episodeTitle = partTitle.flatMap { $0.isEmpty ? nil : $0 }
-            ?? laterPart.map { AppLanguage.string(.detailEpisode(LocaleFormat.integer($0.episodeNumber, locale: locale)), locale: locale) }
-            ?? matchingPlaybackDetail?.title
-            ?? displayedEpisode?.title
-            ?? displayedEpisode.map { AppLanguage.string(.detailEpisode(LocaleFormat.integer($0.episodeNumber, locale: locale)), locale: locale) }
-        let overview = heroEpisodeOverview?.text
-        switch (episodeTitle, overview) {
-        case let (.some(title), .some(line)) where !title.isEmpty && !line.isEmpty:
-            return "\(title) · \(line)"
-        case let (.some(title), _):
-            return title
-        case let (_, .some(line)):
-            return line
-        default:
-            return nil
-        }
     }
 
     private var heroSourceTokens: [String] {
@@ -510,14 +480,16 @@ struct TVSeriesDetailView: View {
             primaryButtonWidth: 340,
             // A missing season that can't be requested gets no main button;
             // the next button takes its place.
-            showsPlayButton: heroGap == nil || gapAction != nil,
+            // A season the library has none of has nothing to play: the
+            // hero keeps Watchlist and More.
+            showsPlayButton: (heroGap == nil && !selectsUnavailableSeason) || gapAction != nil,
             playIcon: gapAction?.icon ?? "play.fill",
             playGapRequest: gapAction.map {
                 (episodeGaps.requestState(for: $0.gap), $0.gap.episode.seasonNumber)
             },
             isPlayDisabled: gapAction.map { !$0.button.keepsFocus } ?? false,
-            handlesPlayPauseCommand: heroGap == nil,
-            isPlaybackLoading: isLoadingEpisodes && playbackEpisode == nil,
+            handlesPlayPauseCommand: heroGap == nil && !selectsUnavailableSeason,
+            isPlaybackLoading: isLoadingEpisodes && playbackEpisode == nil && !selectsUnavailableSeason,
             allowsInitialPlayFocus: !userNavigated,
             tracksInitialFocusNavigation: true,
             rating: ratingInput,
@@ -566,21 +538,11 @@ struct TVSeriesDetailView: View {
         focusedGapId.flatMap { gapEntries[$0] }
     }
 
-    private func gapHeroOverview(_ entry: EpisodeGapEntry) -> String? {
-        switch entry {
-        case .gap(let gap):
-            let episode = gap.episode
-            let trimmed = episode.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let title = !trimmed.isEmpty
-                ? trimmed
-                : heroEpisodeName(episode.episodeNumber)
-            // Spoiler protection keeps the title and drops the description;
-            // a missing or upcoming episode is always unwatched.
-            guard !EpisodeSpoilerPreferences.shared.gapCardSettings.hidesOverviews,
-                  let overview = episode.overview, !overview.isEmpty else { return title }
-            return "\(AppLanguage.isolated(title)) · \(overview)"
+    private var gapStackDescription: String? {
+        switch heroGap {
         case .stack(let stack), .fold(let stack):
             return "\(stack.countText(locale: locale)) · \(stack.airedText(locale: locale))"
+        default: return nil
         }
     }
 
@@ -705,7 +667,8 @@ struct TVSeriesDetailView: View {
     // MARK: - Show / Season modes and episode carousel
 
     private var episodeExperience: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let gapMerge = railGapMerge
+        return VStack(alignment: .leading, spacing: 14) {
             if seasons.isEmpty {
                 HStack(spacing: 12) {
                     ForEach(0..<4) { _ in
@@ -719,15 +682,16 @@ struct TVSeriesDetailView: View {
                 .accessibilityHidden(!isLoadingEpisodes)
                 .accessibilityLabel(Text(.detailSeasonsLoading))
             } else {
-                modeRow
+                modeRow(gapMerge)
             }
-            episodeBody
-            if let hierarchyError, !episodeWindow.episodes.isEmpty {
-                HStack {
-                    Text(hierarchyError)
-                    Button(.commonRetry, action: retryHierarchy)
-                }
-                .font(.system(size: 18))
+            episodeBody(gapMerge)
+            // A failed library refresh with the rail still showing: its
+            // episodes, or a fileless season's gap cards (as on the phone).
+            // A fileless season with no cards shows it in the rail's place.
+            if let hierarchyError, !showsFilelessGapState(gapMerge),
+               !episodeWindow.episodes.isEmpty || selectedFilelessSeason != nil {
+                hierarchyErrorRow(hierarchyError)
+                    .focusSection()
             }
             if carouselLoadFailed {
                 Text(.detailEpisodesLoadMoreFailed)
@@ -735,33 +699,157 @@ struct TVSeriesDetailView: View {
                     .foregroundStyle(Color.siloSecondaryText)
             }
         }
+        // Here rather than on the rail, which a loading, failed or empty
+        // season replaces: day changes and returns to the app still reach
+        // the store, and the hero never keeps the previous season's card.
+        .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
+        .onChange(of: gapMerge.entries, initial: true) { _, entries in
+            gapEntries = entries
+        }
+        .onChange(of: selectedSeason?.contentId) { _, _ in
+            // A gap card that selected its own season keeps the header.
+            guard let focusedGapId,
+                  gapEntries[focusedGapId]?.leadingGap.episode.seasonNumber != selectedSeason?.seasonNumber
+            else { return }
+            self.focusedGapId = nil
+        }
+        .task(id: railGapSeasons) {
+            // Every season with episodes in the rail, the selected one
+            // first: the adjacent seasons' pages load ahead of focus,
+            // so their gaps sit in place before the viewer reaches them.
+            // A missing or upcoming season has only its gap cards to show.
+            // A superseded window starts no further reads; the one under
+            // way still finishes for a revisit.
+            for season in railGapSeasons {
+                if Task.isCancelled { return }
+                await episodeGaps.load(season)
+            }
+        }
+        .task(id: detail.contentId) {
+            // The series' missing and upcoming seasons, for the season row.
+            await episodeGaps.loadUnavailableSeasons(seriesId: detail.contentId, libraryId: libraryId)
+        }
+        .onChange(of: strandedSelectionFallback?.id, initial: true) { _, _ in
+            // A selection no list holds (its season left the library, or
+            // the settled list does not have it) returns to the season the
+            // page opened on.
+            guard let strandedSelectionFallback else { return }
+            activateSeason(strandedSelectionFallback)
+        }
     }
 
-    private var modeRow: some View {
-        TVSeriesSeasonRow(
-            tabs: SeriesEpisodeWindow.orderedSeasons(seasons).map { season in
-                TVSeriesSeasonRow.Tab(
-                    id: season.id,
-                    title: season.displayName(locale: locale),
-                    isWatched: season.userData?.played == true,
-                    canSetWatched: !isUpdatingWatched && season.episodeCount != 0
-                )
-            },
-            selectedId: selectedModeId,
-            scrollsToSelection: selectedSeason != nil,
-            handsDownToSupporting: episodeWindow.episodes.isEmpty && hierarchyError == nil,
-            onSelect: { id in
-                userNavigated = true
-                guard let season = seasons.first(where: { $0.id == id }) else { return }
-                activateSeason(season, explicitly: true)
-            },
+    private func modeRow(_ gapMerge: EpisodeGapMerge) -> some View {
+        let entries = episodeGaps.seasonPicker(SeriesEpisodeWindow.orderedSeasons(seasons))
+        return TVSeriesSeasonRow(
+            tabs: entries.map(seasonTab),
+            // A season inside a folded run shows (and takes focus) as the run.
+            selectedId: EpisodeGapRules.selectedEntryId(in: entries, seasonId: selectedSeason?.id) ?? selectedModeId,
+            scrollSelection: SeasonPickerScrollSelection(seasonId: selectedSeason?.id, entries: entries),
+            // A failed library refresh always shows a Retry below the
+            // row (in the rail's place, or under it), which Down reaches.
+            handsDownToSupporting: railIsEmpty(gapMerge) && hierarchyError == nil,
+            onSelect: selectPickerEntry,
             onToggleWatched: { id in
                 guard let season = seasons.first(where: { $0.id == id }) else { return }
                 setSeasonWatched(season)
             },
             onMoveDownPastEmptyEpisodes: focusSupportingRail,
-            onFocusChange: modeFocusChanged
+            onFocusChange: modeFocusChanged,
+            focusRequest: seasonRowFocusRequest
         )
+    }
+
+    /// A season row tab for a picker entry. Missing and upcoming seasons,
+    /// runs of missing seasons and their Fold entries carry their kind.
+    private func seasonTab(_ entry: SeasonPickerEntry) -> TVSeriesSeasonRow.Tab {
+        switch entry {
+        case .season(let season):
+            return TVSeriesSeasonRow.Tab(
+                id: season.id,
+                title: season.displayName(locale: locale),
+                isWatched: season.userData?.played == true,
+                canSetWatched: !isUpdatingWatched && season.episodeCount != 0
+            )
+        case .unavailable, .run, .fold:
+            guard let text = entry.gapPillText(locale: locale) else {
+                preconditionFailure("A missing, upcoming, run or Fold entry always has pill text")
+            }
+            var focusAfterSelect: String?
+            if case .fold(let run, atEnd: true) = entry {
+                // The end Fold entry goes away with the run: focus returns
+                // to the run's pill, which takes the first Fold entry's id.
+                focusAfterSelect = run.id
+            }
+            return TVSeriesSeasonRow.Tab(
+                id: entry.id, title: text.title, isWatched: false, canSetWatched: false,
+                gapKind: SeasonGapPillKind(entry), accessibilityLabel: text.accessibilityLabel,
+                date: text.date, focusAfterSelect: focusAfterSelect
+            )
+        }
+    }
+
+    /// Select on a rail marker: what its season row tab does, then focus
+    /// moves up to that tab (an unfolded run's leading Fold tab), as on
+    /// Android TV. Down from there comes back to the rail.
+    private func openSeasonMarker(_ marker: SeasonGapMarker) {
+        userNavigated = true
+        let opening = episodeGaps.openSeasonMarker(marker)
+        if opening.selectsSeason, let season = pickerSeason(opening.focusId) {
+            activateSeason(season, explicitly: true)
+        }
+        seasonRowFocusRequest = TVSeriesSeasonRow.FocusRequest(
+            id: opening.focusId, count: (seasonRowFocusRequest?.count ?? 0) + 1
+        )
+    }
+
+    /// Select on a season row tab: selects its season, or unfolds (folds)
+    /// its run.
+    private func selectPickerEntry(_ id: String) {
+        userNavigated = true
+        if let season = pickerSeason(id) {
+            activateSeason(season, explicitly: true)
+        } else {
+            episodeGaps.toggleSeasonRun(id)
+        }
+    }
+
+    /// The season a season row tab selects: a library season, or a missing
+    /// or upcoming one. Nil for a run's tab and its Fold entries.
+    private func pickerSeason(_ id: String) -> Season? {
+        if let season = seasons.first(where: { $0.id == id }) { return season }
+        return episodeGaps.unavailableSeasons.first { $0.contentId == id }.map(Season.init(unavailable:))
+    }
+
+    /// The selected season when the library has none of it: the rail shows
+    /// its episodes as gap cards alone.
+    private var selectedFilelessSeason: Season? {
+        selectsUnavailableSeason ? selectedSeason : nil
+    }
+
+    /// The selected season is not one of the library's: a missing or
+    /// upcoming season, or one that left the library. It offers nothing to
+    /// play.
+    private var selectsUnavailableSeason: Bool {
+        EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
+    }
+
+    /// Where the selected fileless season's gap read stands; nil for a
+    /// library season.
+    private var filelessGapRead: EpisodeGapsStore.GapRead? {
+        episodeGaps.filelessGapRead(library: seasons, selected: selectedSeason)
+    }
+
+    private var strandedSelectionFallback: Season? {
+        episodeGaps.strandedSelectionFallback(library: seasons, selected: selectedSeason, opening: openingSeasonNumber)
+    }
+
+    /// The rail has no card to move down to: Down from the season row goes
+    /// on to the supporting rails. A fileless season's rail is empty while
+    /// its read loads and when it has no cards; after a failed read, its
+    /// Retry takes focus instead.
+    private func railIsEmpty(_ gapMerge: EpisodeGapMerge) -> Bool {
+        guard selectedFilelessSeason != nil else { return episodeWindow.episodes.isEmpty }
+        return filelessGapRead != .failed && gapMerge.items.isEmpty
     }
 
     private func modeFocusChanged(_ focusedId: String?) {
@@ -789,6 +877,15 @@ struct TVSeriesDetailView: View {
     /// the rail below still lists that season's episodes.
     private var selectedModeId: String {
         selectedSeason?.id ?? noSeasonModeId
+    }
+
+    /// A failed library refresh's message and its Retry.
+    private func hierarchyErrorRow(_ message: String) -> some View {
+        HStack {
+            Text(message)
+            Button(.commonRetry, action: retryHierarchy)
+        }
+        .font(.system(size: 18))
     }
 
     private func retryHierarchy() {
@@ -848,13 +945,14 @@ struct TVSeriesDetailView: View {
         if explicitly || season.contentId != selectedSeason?.contentId {
             episodeGaps.resetUnfoldedRuns()
         }
-        // The rail moves to the season's first real episode, so the header
-        // leaves any gap card, even when the season stays the same.
+        // Clear the previous card from the header. A fileless season's
+        // first card is a scroll target only, never a playback selection.
         focusedGapId = nil
         onActivateEpisode(nil)
-        seasonSelection.select(season, load: onSelectSeason) { contentId in
+        let fileless = EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: season)
+        seasonSelection.select(season, filelessGaps: fileless ? episodeGaps : nil, load: onSelectSeason) { contentId in
             episodeScrollTarget = contentId
-            onActivateEpisode(contentId)
+            if !fileless { onActivateEpisode(contentId) }
             episodeScrollRequest &+= 1
         }
     }
@@ -872,7 +970,7 @@ struct TVSeriesDetailView: View {
             guard !Task.isCancelled,
                   focusRegion.focusedModeId == modeId else { return }
 
-            if let season = seasons.first(where: { $0.id == modeId }) {
+            if let season = pickerSeason(modeId) {
                 activateSeason(season)
             }
         }
@@ -880,10 +978,26 @@ struct TVSeriesDetailView: View {
 
     /// One lazy native focus row spans the loaded season window. Season
     /// chips scroll this row rather than mounting a second horizontal pager.
+    /// The rail's episodes with their gap cards, or a fileless season's
+    /// gap cards alone, with a marker where it skips missing seasons.
+    private var railGapMerge: EpisodeGapMerge {
+        episodeGaps.markingSkippedSeasons(
+            episodeGaps.merged(
+                episodeWindow.episodes,
+                spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings,
+                selectedSeasonId: selectedFilelessSeason?.contentId
+            ),
+            library: seasons,
+            seriesPoster: EpisodeGapImage(url: detail.posterUrl, thumbhash: detail.posterThumbhash)
+        )
+    }
+
     @ViewBuilder
-    private var episodeBody: some View {
+    private func episodeBody(_ gapMerge: EpisodeGapMerge) -> some View {
         let carouselEpisodes = episodeWindow.episodes
-        if let hierarchyError, carouselEpisodes.isEmpty {
+        // A fileless season's rail is its gap cards, read apart from the
+        // library: a failed library refresh leaves their states in place.
+        if let hierarchyError, carouselEpisodes.isEmpty, selectedFilelessSeason == nil {
             VStack(alignment: .leading, spacing: 18) {
                 Text(hierarchyError)
                     .font(.system(size: 22))
@@ -891,21 +1005,47 @@ struct TVSeriesDetailView: View {
             }
             .frame(maxWidth: .infinity, minHeight: episodeRailReservedHeight, alignment: .topLeading)
             .focusSection()
-        } else if isLoadingEpisodes && carouselEpisodes.isEmpty {
-            TVEpisodeRailPlaceholder(
-                cardWidth: SiloTheme.thumbnailCardWidth
-                    * uiCustomization.cardPresentation.posterSize.scale,
-                cardHeightRatio: SiloTheme.thumbnailCardHeight / SiloTheme.thumbnailCardWidth,
-                cardSpacing: 40
-            )
-            .frame(height: episodeRailReservedHeight)
-        } else if carouselEpisodes.isEmpty {
+        } else if let season = selectedFilelessSeason, showsFilelessGapState(gapMerge) {
+            // A fileless season with no cards: its read failed, is loading or
+            // found nothing. A failed library refresh puts its error and
+            // Retry first, inside the rail's reserved height: the season
+            // row's focus pins the page, so anything below that height can
+            // sit under the screen's edge, and Down lands here instead.
+            VStack(alignment: .leading, spacing: 18) {
+                if let hierarchyError {
+                    hierarchyErrorRow(hierarchyError)
+                }
+                if filelessGapRead == .failed {
+                    // The season's episodes could not be read: nothing was
+                    // kept, and Retry reads them again.
+                    Text(.detailErrorLoadEpisodes)
+                        .foregroundStyle(Color.siloSecondaryText)
+                    Button(.commonRetry) {
+                        Task { await episodeGaps.load(EpisodeGapsSeason(season: season, series: detail, libraryId: libraryId)) }
+                    }
+                } else if isLoadingEpisodes || filelessGapRead == .loading {
+                    // Gives way to the error row above it.
+                    railPlaceholder
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                        .clipped()
+                } else {
+                    Text(.detailEpisodesEmpty)
+                        .font(.system(size: 22))
+                        .foregroundStyle(Color.siloSecondaryText)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(height: episodeRailReservedHeight, alignment: .topLeading)
+            .focusSection()
+        } else if isLoadingEpisodes && gapMerge.items.isEmpty {
+            railPlaceholder
+                .frame(height: episodeRailReservedHeight)
+        } else if gapMerge.items.isEmpty {
             Text(.detailEpisodesEmpty)
                 .font(.system(size: 22))
                 .foregroundStyle(Color.siloSecondaryText)
                 .frame(maxWidth: .infinity, minHeight: episodeRailReservedHeight, alignment: .topLeading)
         } else {
-            let gapMerge = episodeGaps.merged(carouselEpisodes, spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings)
             SeasonSelectionReader(focus: focusRegion) { isSelectingSeason in
                 TVEpisodeRail(
                     episodes: gapMerge.items,
@@ -931,35 +1071,35 @@ struct TVSeriesDetailView: View {
                     onRequestPrevious: episodeWindow.previousSeason == nil ? nil : onLoadMoreEpisodes,
                     onRequestNext: episodeWindow.nextSeason == nil ? nil : onLoadMoreEpisodes,
                     gapEntries: gapMerge.entries,
-                    gaps: episodeGaps
+                    gaps: episodeGaps,
+                    seasonMarkers: gapMerge.seasonMarkers,
+                    onSelectSeasonMarker: openSeasonMarker
                 )
             }
-            .onChange(of: gapMerge.entries, initial: true) { _, entries in
-                gapEntries = entries
-            }
-            .task(id: railGapSeasons) {
-                // Every season with episodes in the rail, the selected one
-                // first: the adjacent seasons' pages load ahead of focus,
-                // so their gaps sit in place before the viewer reaches them.
-                for season in railGapSeasons { await episodeGaps.load(season) }
-            }
             .episodeGapRequestErrorAlert(episodeGaps)
-            .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
             .onChange(of: seasons.map(\.contentId)) { _, _ in
                 episodeGaps.resetUnfoldedRuns()
             }
             .onChange(of: carouselEpisodes, initial: true) { _, carouselEpisodes in
                 episodeGaps.listEpisodes(carouselEpisodes)
             }
-            .onChange(of: selectedSeason?.contentId) { _, _ in
-                // A gap card that selected its own season keeps the header.
-                guard let focusedGapId,
-                      gapEntries[focusedGapId]?.leadingGap.episode.seasonNumber != selectedSeason?.seasonNumber
-                else { return }
-                self.focusedGapId = nil
-            }
             .padding(.trailing, -TVDetailLayout.horizontalInset)
         }
+    }
+
+    private var railPlaceholder: some View {
+        TVEpisodeRailPlaceholder(
+            cardWidth: SiloTheme.thumbnailCardWidth
+                * uiCustomization.cardPresentation.posterSize.scale,
+            cardHeightRatio: SiloTheme.thumbnailCardHeight / SiloTheme.thumbnailCardWidth,
+            cardSpacing: 40
+        )
+    }
+
+    /// A fileless season's rail has no cards to show: its gap read failed,
+    /// is loading, or found none.
+    private func showsFilelessGapState(_ gapMerge: EpisodeGapMerge) -> Bool {
+        selectedFilelessSeason != nil && (filelessGapRead == .failed || gapMerge.items.isEmpty)
     }
 
     /// The gap inputs of each season with real episodes in the rail, the
@@ -967,6 +1107,7 @@ struct TVSeriesDetailView: View {
     private var railGapSeasons: [EpisodeGapsSeason] {
         let numbers = Set(episodeWindow.episodes.map(\.seasonNumber))
         let loaded = seasons.filter { numbers.contains($0.seasonNumber) || $0.contentId == selectedSeason?.contentId }
+            + (selectedFilelessSeason.map { [$0] } ?? [])
         let ordered = loaded.filter { $0.contentId == selectedSeason?.contentId }
             + loaded.filter { $0.contentId != selectedSeason?.contentId }
         return ordered.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }
@@ -1020,6 +1161,9 @@ struct TVSeriesDetailView: View {
             break
         }
 
+        // A season marker has no episode or season of its own to show: the
+        // hero keeps what it showed.
+        guard !contentId.hasPrefix(SeasonGapMarker.idPrefix) else { return }
         // A gap card has no episode to activate; the hero describes it
         // instead (see `heroGap`).
         let gap = gapEntries[contentId]
@@ -1066,7 +1210,7 @@ struct TVSeriesDetailView: View {
 
     /// The season on screen, when it has at least two episodes with files.
     private var shuffleSeason: Season? {
-        guard let selectedSeason,
+        guard let selectedSeason, !selectsUnavailableSeason,
               ShuffleFeatureStore.shared.supports(.season), !isLoadingEpisodes else { return nil }
         let playable = episodes.filter {
             $0.seasonNumber == selectedSeason.seasonNumber && !($0.files ?? []).isEmpty
@@ -1143,7 +1287,7 @@ struct TVSeriesDetailView: View {
                     systemImage: isSeriesWatched ? "checkmark.circle.fill" : "checkmark.circle",
                     isEnabled: !isUpdatingWatched
                 )
-                if let selectedSeason {
+                if let selectedSeason, !selectsUnavailableSeason {
                     let seasonWatchedItem = TVActionPopoverItem(
                         id: MoreAction.watched.rawValue,
                         title: AppLanguage.string(
@@ -1486,13 +1630,20 @@ private struct TVSeriesSeasonRow: View {
         let title: String
         let isWatched: Bool
         let canSetWatched: Bool
+        /// Set for a missing or upcoming season, a run of missing seasons
+        /// and its Fold entries.
+        var gapKind: SeasonGapPillKind? = nil
+        var accessibilityLabel: String? = nil
+        /// An upcoming season's premiere date, shown after its name.
+        var date: String? = nil
+        /// The tab that takes focus after this one is selected (and goes
+        /// away).
+        var focusAfterSelect: String? = nil
     }
 
     let tabs: [Tab]
     let selectedId: String
-    /// False while no season is selected; the row is then not scrolled to
-    /// the selection.
-    let scrollsToSelection: Bool
+    let scrollSelection: SeasonPickerScrollSelection
     /// True while the episode row has nothing focusable, so Down goes on to
     /// the supporting rails below the locked viewport.
     let handsDownToSupporting: Bool
@@ -1500,9 +1651,20 @@ private struct TVSeriesSeasonRow: View {
     let onToggleWatched: (String) -> Void
     let onMoveDownPastEmptyEpisodes: () -> Void
     let onFocusChange: (String?) -> Void
+    /// Moves focus to a tab from outside the row (a rail marker standing
+    /// for it was selected); a new count repeats it.
+    var focusRequest: FocusRequest? = nil
+
+    struct FocusRequest: Equatable {
+        let id: String
+        let count: Int
+    }
 
     @Namespace private var focusNamespace
     @FocusState private var focusedId: String?
+    /// The tab focus last rested on. A run or Fold tab selects no season,
+    /// so coming back to the row returns to it until the selection changes.
+    @State private var lastFocusedId: String?
     @State private var presentedFocusedId: String?
     @State private var focusAppearanceTask: Task<Void, Never>?
     @State private var hasPositioned = false
@@ -1513,26 +1675,30 @@ private struct TVSeriesSeasonRow: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(tabs) { tab in
-                        TVSeriesModeTab(
-                            title: tab.title,
-                            isSelected: selectedId == tab.id,
-                            rendersFocusedAppearance: presentedFocusedId == tab.id,
-                            action: { onSelect(tab.id) }
-                        )
+                        Group {
+                            if let kind = tab.gapKind {
+                                TVSeasonGapTab(
+                                    kind: kind,
+                                    title: tab.title,
+                                    date: tab.date,
+                                    isSelected: selectedId == tab.id,
+                                    rendersFocusedAppearance: presentedFocusedId == tab.id,
+                                    action: { select(tab, proxy: proxy) }
+                                )
+                                .accessibilityLabel(tab.accessibilityLabel ?? tab.title)
+                            } else {
+                                TVSeriesModeTab(
+                                    title: tab.title,
+                                    isSelected: selectedId == tab.id,
+                                    rendersFocusedAppearance: presentedFocusedId == tab.id,
+                                    action: { select(tab, proxy: proxy) }
+                                )
+                            }
+                        }
                         .id(tab.id)
                         .focused($focusedId, equals: tab.id)
                         .contextMenu {
-                            Button {
-                                onToggleWatched(tab.id)
-                            } label: {
-                                Label(
-                                    tab.isWatched
-                                        ? LocalizedStringResource.detailMoreMarkSeasonUnwatched
-                                        : .detailMoreMarkSeasonWatched,
-                                    systemImage: tab.isWatched ? "checkmark.circle.fill" : "checkmark.circle"
-                                )
-                            }
-                            .disabled(!tab.canSetWatched)
+                            if tab.gapKind == nil { watchedMenuItem(for: tab) }
                         }
                         // The episode row is entered natively and lands on its
                         // anchored card. Only a row with nothing focusable
@@ -1549,9 +1715,9 @@ private struct TVSeriesSeasonRow: View {
             .scrollClipDisabled()
             .focusScope(focusNamespace)
             .focusSection()
-            .defaultFocus($focusedId, selectedId, priority: .userInitiated)
+            .defaultFocus($focusedId, returnFocusId, priority: .userInitiated)
             .onAppear {
-                guard scrollsToSelection else { return }
+                guard scrollSelection.seasonId != nil else { return }
                 proxy.scrollTo(selectedId, anchor: .center)
                 hasPositioned = true
             }
@@ -1564,19 +1730,39 @@ private struct TVSeriesSeasonRow: View {
                     focusAppearanceTask = nil
                     presentedFocusedId = newId
                 }
-                guard scrollsToSelection else { return }
-                if hasPositioned {
+            }
+            .onChange(of: scrollSelection) { old, new in
+                // A new season, picked in this row or reached in the rail,
+                // is where the row returns. Unfolding the run that holds the
+                // selected season changes its entry, not the season.
+                if old.seasonId != new.seasonId { lastFocusedId = nil }
+                guard new.seasonId != nil else { return }
+                // Late entries can move the selection offscreen. Let the
+                // viewer keep browsing if focus has moved to another tab.
+                let changedSeason = old.seasonId != new.seasonId
+                guard changedSeason || focusedId == nil || focusedId == selectedId else { return }
+                if changedSeason && hasPositioned {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: SiloTheme.fastDuration)) {
-                        proxy.scrollTo(newId, anchor: .center)
+                        proxy.scrollTo(selectedId, anchor: .center)
                     }
                 } else {
-                    proxy.scrollTo(newId, anchor: .center)
+                    proxy.scrollTo(selectedId, anchor: .center)
                     hasPositioned = true
                 }
             }
             .onChange(of: focusedId) { _, id in
+                if let id { lastFocusedId = id }
                 updateFocusAppearance(for: id)
                 onFocusChange(id)
+            }
+            .onChange(of: focusRequest) { _, request in
+                guard let request else { return }
+                // The tab may be new (an unfolded run's Fold tab): hand it
+                // focus once the row has it.
+                DispatchQueue.main.async {
+                    proxy.scrollTo(request.id, anchor: .center)
+                    focusedId = request.id
+                }
             }
             .onDisappear {
                 focusAppearanceTask?.cancel()
@@ -1584,6 +1770,39 @@ private struct TVSeriesSeasonRow: View {
                 presentedFocusedId = nil
             }
         }
+    }
+
+    /// Where focus lands when it comes back to the row: the tab it left,
+    /// while that tab is still there, else the selected season.
+    private var returnFocusId: String {
+        guard let lastFocusedId, tabs.contains(where: { $0.id == lastFocusedId }) else { return selectedId }
+        return lastFocusedId
+    }
+
+    private func select(_ tab: Tab, proxy: ScrollViewProxy) {
+        onSelect(tab.id)
+        if let target = tab.focusAfterSelect {
+            // The tab goes away with this selection; once the row has its
+            // new tabs, bring the target into view and hand it focus.
+            DispatchQueue.main.async {
+                proxy.scrollTo(target, anchor: .center)
+                focusedId = target
+            }
+        }
+    }
+
+    private func watchedMenuItem(for tab: Tab) -> some View {
+        Button {
+            onToggleWatched(tab.id)
+        } label: {
+            Label(
+                tab.isWatched
+                    ? LocalizedStringResource.detailMoreMarkSeasonUnwatched
+                    : .detailMoreMarkSeasonWatched,
+                systemImage: tab.isWatched ? "checkmark.circle.fill" : "checkmark.circle"
+            )
+        }
+        .disabled(!tab.canSetWatched)
     }
 
     /// Own the row's focus paint in one place so rapid lateral input can show
@@ -1637,6 +1856,58 @@ struct TVSeriesModeTab: View {
     }
 }
 
+/// A season row tab for a missing or upcoming season, a run of missing
+/// seasons, or a Fold entry: the season tab's size and focus fill, in the
+/// gap pills' colours (amber, or white for upcoming).
+private struct TVSeasonGapTab: View {
+    let kind: SeasonGapPillKind
+    let title: String
+    let date: String?
+    let isSelected: Bool
+    let rendersFocusedAppearance: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            SeasonGapPillLabel(kind: kind, title: title, date: date, isFilled: rendersFocusedAppearance, iconSize: 20)
+                .font(.system(size: 22, weight: isSelected ? .semibold : .medium))
+                .padding(.horizontal, 24)
+                .frame(height: 52)
+        }
+        .buttonStyle(TVSeasonGapTabStyle(kind: kind, isSelected: isSelected, rendersFocusedAppearance: rendersFocusedAppearance))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct TVSeasonGapTabStyle: ButtonStyle {
+    let kind: SeasonGapPillKind
+    let isSelected: Bool
+    let rendersFocusedAppearance: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundColor(rendersFocusedAppearance ? .black : .white)
+            .background(
+                SeasonGapPillBackground(kind: kind, isFilled: rendersFocusedAppearance, lineWidth: 2)
+                    .overlay {
+                        // The selected season keeps a light fill, as library tabs do.
+                        if isSelected && !rendersFocusedAppearance {
+                            Capsule().fill(Color.white.opacity(0.15))
+                        }
+                    }
+            )
+            .shadow(
+                color: Color.black.opacity(rendersFocusedAppearance ? 0.28 : 0),
+                radius: rendersFocusedAppearance ? 10 : 0,
+                y: rendersFocusedAppearance ? 4 : 0
+            )
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .focusEffectDisabled()
+            .animation(.easeOut(duration: SiloTheme.fastDuration), value: rendersFocusedAppearance)
+            .animation(.easeOut(duration: SiloTheme.fastDuration), value: isSelected)
+    }
+}
+
 private struct TVSeriesModeTabStyle: ButtonStyle {
     let isSelected: Bool
     let rendersFocusedAppearance: Bool
@@ -1665,7 +1936,7 @@ private struct TVSeriesModeTabStyle: ButtonStyle {
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: isSelected)
     }
 }
-/// A multi-episode video's episode tabs in the Series hero, under its
+/// A multi-episode video's episode tabs in the Series hero, above its
 /// synopsis. Focus selects: the hero shows the focused tab's episode.
 struct TVHeroEpisodePartTabs: View {
     let parts: [EpisodePart]

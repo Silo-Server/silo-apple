@@ -85,6 +85,14 @@ Nuke and NukeUI
   License: MIT
   Source: https://github.com/kean/Nuke/tree/9e37a277bdb527bf3ae71156ded1423f495f5168
 
+Silo Direct
+  Revision: 59da316819d69d5604f9aa3537d8e168a5d11d9d (release 0.1.0, built from
+  4245db2a9ac7b8da4e2631b9e569c9b18c9aee4d)
+  License: BSD 3-Clause
+  Source: https://github.com/Silo-Server/silo-direct/tree/59da316819d69d5604f9aa3537d8e168a5d11d9d
+  SiloDirectC is a Go library. It links the Go runtime and the Go modules
+  whose licenses are in SiloDirect-Third-Party-Notices.txt.
+
 ThumbHash decoder
   Revision: a652ce6ed691242f459f468f0a8756cda3b90a82
   License: MIT

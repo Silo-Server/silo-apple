@@ -9,19 +9,77 @@ struct StreamRequest {
     /// access-token rotations. Never recapture a new owner during playback.
     let capturedAuth: CapturedOrdinaryRequestAuth?
     /// The local route `url` was moved to, if any (`LocalRoute`). `serverUrl`
-    /// stays the saved address: it owns the credentials and every subtitle
-    /// and font route.
+    /// stays the saved address and owns the credentials on both routes.
     var localRoute: LocalRoute? = nil
+    /// `url` is the Direct gateway's loopback URL for an opened plan
+    /// (``PlaybackGatewayURL``). The gateway sends the media authorization,
+    /// so the request carries no credential and no header, never takes the
+    /// Local route, and its URL is never logged or shown.
+    var isGateway = false
+
+    /// The request for a plan the Direct connections client routes through
+    /// its gateway. Nil unless `rawURL` has the gateway's exact shape.
+    static func gateway(
+        rawURL: String, serverURL: String, capturedAuth: CapturedOrdinaryRequestAuth?
+    ) -> StreamRequest? {
+        guard let url = PlaybackGatewayURL.admit(rawURL) else { return nil }
+        let normalizedServer = serverURL
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return StreamRequest(url: url, headers: [:], serverUrl: normalizedServer, capturedAuth: capturedAuth,
+                             isGateway: true)
+    }
 
     /// This request with its media moved to `route`'s local origin, when the
     /// route belongs to the credential owner's server and the media is on the
     /// saved origin. A proxy-node origin or a local file stays as it is.
     func routed(over route: LocalRoute?) -> StreamRequest {
-        guard let route, localRoute == nil,
+        guard let route, localRoute == nil, !isGateway,
               let owner = capturedAuth, owner.account.serverId == route.serverID,
               LocalRoute.origin(of: serverUrl) == route.savedOrigin,
               let local = route.localURL(for: url) else { return self }
         return StreamRequest(url: local, headers: headers, serverUrl: serverUrl, capturedAuth: capturedAuth, localRoute: route)
+    }
+
+    /// Keep a Local stream's subtitles and fonts on its route for the entire
+    /// load. Switching to Direct only keeps that load, including its registered
+    /// tracks and their credential scope (Silo rule 5). A proxy stream's
+    /// sidecars stay on the API server. Gateway plans name their sidecars
+    /// on the gateway itself.
+    struct SubtitleSource: Sendable, Equatable {
+        /// The saved address, which owns the credentials.
+        let serverURL: String
+        /// The Local route the requests take, if any.
+        let route: LocalRoute?
+        /// The plan plays through the Direct gateway, which serves its
+        /// subtitle files and font bundles too and takes no credentials.
+        var usesGateway = false
+
+        /// The address the requests' credentials are scoped to, as the
+        /// stream's are to the address the stream is on.
+        var origin: String { route?.localOrigin ?? serverURL }
+
+        /// A subtitle or font route the plan names, as it is fetched. For a
+        /// plan on the gateway, nothing but a gateway URL. For any other,
+        /// nothing but an API route of the saved address, which is all the
+        /// stream's own resolver accepts.
+        func resolve(_ raw: String) -> URL? {
+            if usesGateway { return PlaybackGatewayURL.admit(raw) }
+            return StreamRequest.resolve(
+                rawURL: raw, serverURL: serverURL, additionalHeaders: [:], accessToken: nil,
+                requiresHeaderAuthenticatedMedia: true
+            ).map { routed($0.url) }
+        }
+
+        /// `url`, a subtitle file or font bundle of the saved address, as it
+        /// is fetched.
+        func routed(_ url: URL) -> URL {
+            route?.localURL(for: url) ?? url
+        }
+    }
+
+    var subtitleSource: SubtitleSource {
+        SubtitleSource(serverURL: serverUrl, route: localRoute, usesGateway: isGateway)
     }
 
     /// Resolve the server's engine-neutral transport without allowing the

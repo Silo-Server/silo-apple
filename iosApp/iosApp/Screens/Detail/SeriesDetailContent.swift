@@ -18,6 +18,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     let itemCollections: CatalogItemCollections?
     let seasons: [Season]
     let selectedSeason: Season?
+    /// The season the page opened on; a selection stranded outside every
+    /// season list returns to it.
+    let openingSeasonNumber: Int?
     let episodes: [EpisodeListItem]
     let episodeFavoriteStates: [String: Bool]
     let episodeWatchlistStates: [String: Bool]
@@ -316,16 +319,20 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     private var duoCanvasActionStack: some View {
         #if os(iOS)
         VStack(alignment: .leading, spacing: 12) {
-            DuoCanvasPlayRow {
-                PhoneVideoPlayButton(title: playTitle, action: handlePrimaryPlayTap, fullWidth: false, progress: playProgress)
-                    .disabled(!canPlay)
-            } selectors: {
-                if isLoadingEpisodes || nextUpEpisode != nil {
-                    PhonePlaybackSelectorPill(
-                        selection: playbackSelection(for: effectiveNextUpVersion),
-                        isLoading: isLoadingEpisodes || isLoadingSelectedEpisodePlayback
-                            || (isProvisional && effectiveNextUpVersion == nil)
-                    )
+            // A season the library has none of has nothing to play, and
+            // Play must not fall back to another season's episode.
+            if !selectsUnavailableSeason {
+                DuoCanvasPlayRow {
+                    PhoneVideoPlayButton(title: playTitle, action: handlePrimaryPlayTap, fullWidth: false, progress: playProgress)
+                        .disabled(!canPlay)
+                } selectors: {
+                    if isLoadingEpisodes || nextUpEpisode != nil {
+                        PhonePlaybackSelectorPill(
+                            selection: playbackSelection(for: effectiveNextUpVersion),
+                            isLoading: isLoadingEpisodes || isLoadingSelectedEpisodePlayback
+                                || (isProvisional && effectiveNextUpVersion == nil)
+                        )
+                    }
                 }
             }
 
@@ -351,6 +358,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         DetailDuoToolbarRail(
             scrollState: scrollState,
             playTitle: playTitle,
+            offersPlay: !selectsUnavailableSeason,
             canPlay: canPlay,
             play: handlePrimaryPlayTap,
             ratingSlot: ratingSlot,
@@ -405,9 +413,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             ?? AppLanguage.string(isLoadingEpisodes ? .detailEpisodesLoading : .commonPlay, locale: locale)
     }
 
-    /// Play stays live while episodes load; the tap waits for them.
+    /// Play stays live while episodes load; the tap waits for them. A
+    /// season the library has none of offers no Play.
     private var canPlay: Bool {
-        nextUpEpisode != nil || isLoadingEpisodes
+        !selectsUnavailableSeason && (nextUpEpisode != nil || isLoadingEpisodes)
     }
 
     /// Shown while the series is auto-downloaded, under the actions.
@@ -423,7 +432,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             seriesId: seriesId,
             seriesTitle: detail.title,
             seasons: seasons,
-            selectedSeason: selectedSeason,
+            selectedSeason: librarySelectedSeason,
             episode: nextUpEpisode,
             episodeFileId: downloadEpisodeFileId,
             versions: watchDetail?.versions ?? [],
@@ -448,10 +457,18 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         }
     }
 
+    /// Reserved while the selected season's episode loads, so the hero
+    /// keeps its height. A season the library has none of has nothing to
+    /// play, so nothing is reserved: an empty band would stand where the
+    /// card was (the season pills keep their place, see
+    /// `DetailScrollAnchor`).
+    @ViewBuilder
     private var playbackSelectors: some View {
-        playbackSelectorSlot
-            .opacity(isLoadingEpisodes || nextUpEpisode != nil ? 1 : 0)
-            .accessibilityHidden(!isLoadingEpisodes && nextUpEpisode == nil)
+        if !selectsUnavailableSeason {
+            playbackSelectorSlot
+                .opacity(isLoadingEpisodes || nextUpEpisode != nil ? 1 : 0)
+                .accessibilityHidden(!isLoadingEpisodes && nextUpEpisode == nil)
+        }
     }
 
     private var actionToggles: [DetailActionToggle] {
@@ -472,8 +489,12 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     @ViewBuilder
     private var actionStack: some View {
         VStack(spacing: 14) {
-            PhoneVideoPlayButton(title: playTitle, action: handlePrimaryPlayTap, progress: playProgress)
-                .disabled(!canPlay)
+            // A season the library has none of has nothing to play, and
+            // Play must not fall back to another season's episode.
+            if !selectsUnavailableSeason {
+                PhoneVideoPlayButton(title: playTitle, action: handlePrimaryPlayTap, progress: playProgress)
+                    .disabled(!canPlay)
+            }
 
             PhoneLabeledActionRow(toggles: actionToggles) {
                 if DownloadManager.shared.selectedAccess == .usable {
@@ -583,11 +604,11 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         if canShuffleSeries || shuffleSeason != nil {
             Divider()
         }
-        if let episode = nextUpEpisode {
+        if !selectsUnavailableSeason, let episode = nextUpEpisode {
             WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload title and type (D44)
                 fileId: watchPartyFileId(for: episode), episode: episode)
         }
-        if let selectedSeason {
+        if let selectedSeason, !selectsUnavailableSeason {
             Button {
                 setSeasonWatched(selectedSeason, !(selectedSeason.userData?.played ?? false))
             } label: {
@@ -626,7 +647,8 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         NotInterestedMenuButton(isNotInterested: isNotInterested, action: onToggleNotInterested)
         #if os(iOS)
         MetadataManageMenu(target: .from(detail: detail, libraryId: metadataLibrary),
-                           season: selectedSeason, episode: nextUpEpisode, detail: detail)
+                           season: selectsUnavailableSeason ? nil : selectedSeason,
+                           episode: nextUpEpisode, detail: detail)
         #endif
     }
 
@@ -638,7 +660,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// The selected season, when it has at least two episodes with files.
     private var shuffleSeason: Season? {
         guard let selectedSeason, ShuffleFeatureStore.shared.supports(.season),
-              !isLoadingEpisodes else { return nil }
+              !isLoadingEpisodes, !selectsUnavailableSeason else { return nil }
         let playable = episodes.filter {
             $0.seasonNumber == selectedSeason.seasonNumber && !($0.files ?? []).isEmpty
         }
@@ -732,6 +754,25 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     private func handleEpisodeSelection(_ contentId: String) {
         pendingEpisodePlayRequest = nil
         onEpisodeTap(contentId)
+    }
+
+    /// The selected season is not one of the library's: a missing or
+    /// upcoming season, or one that left the library. Its rail is its gap
+    /// cards alone and it offers nothing to play.
+    private var selectsUnavailableSeason: Bool {
+        EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
+    }
+
+    /// The selected season when the library has it: downloads never offer
+    /// a missing or upcoming season, and fall back to the newest library one.
+    private var librarySelectedSeason: Season? {
+        selectsUnavailableSeason ? nil : selectedSeason
+    }
+
+    /// Where the selected fileless season's gap read stands; nil for a
+    /// library season.
+    private var filelessGapRead: EpisodeGapsStore.GapRead? {
+        episodeGaps.filelessGapRead(library: seasons, selected: selectedSeason)
     }
 
     /// Next-up episode for the series Play button: prefer one in
@@ -925,7 +966,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                     selected: selectedSeason,
                     onSelect: handleSeasonSelection,
                     onSetWatched: setSeasonWatched,
-                    isUpdatingWatched: isUpdatingWatched
+                    isUpdatingWatched: isUpdatingWatched,
+                    entries: episodeGaps.seasonPicker(seasons),
+                    onToggleRun: { episodeGaps.toggleSeasonRun($0) }
                 )
             }
 
@@ -955,11 +998,36 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                         Text(.detailEpisodesEmpty)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, SiloTheme.safePadding)
-                    } else if hierarchyError == nil || !episodes.isEmpty {
-                        let gapMerge = episodeGaps.merged(episodes, spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings)
+                    } else if filelessGapRead == .failed, let selectedSeason {
+                        // The season's episodes could not be read: nothing
+                        // was kept, and Retry reads them again.
+                        HStack {
+                            Text(.detailErrorLoadEpisodes)
+                            Button(.commonRetry) {
+                                // The read below runs only when the season
+                                // changes, so this is the one read again.
+                                Task {
+                                    await episodeGaps.load(EpisodeGapsSeason(
+                                        season: selectedSeason, series: detail, libraryId: libraryId
+                                    ))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, SiloTheme.safePadding)
+                    } else if hierarchyError == nil || !episodes.isEmpty || selectsUnavailableSeason {
+                        // A fileless season's rail is its gap cards, read
+                        // apart from the library: a failed library refresh
+                        // leaves them (and their loading state) in place.
+                        let gapMerge = episodeGaps.merged(
+                            episodes,
+                            spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings,
+                            // Only while outside the library: a season that
+                            // just gained a file loads its episodes instead.
+                            selectedSeasonId: selectsUnavailableSeason ? selectedSeason?.contentId : nil
+                        )
                         PhoneEpisodeCarousel(
                             episodes: gapMerge.items,
-                            isLoading: isLoadingEpisodes,
+                            isLoading: isLoadingEpisodes || filelessGapRead == .loading,
                             onSelect: handleEpisodeSelection,
                             onPlay: { contentId in
                                 guard let episode = episodes.first(where: {
@@ -979,12 +1047,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             gapEntries: gapMerge.entries,
                             gaps: episodeGaps
                         )
-                        .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }) {
-                            guard let selectedSeason else { return }
-                            await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail, libraryId: libraryId))
-                        }
                         .episodeGapRequestErrorAlert(episodeGaps)
-                        .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
                         .onChange(of: selectedSeason?.contentId) { _, _ in
                             // The rail shows one season: a new one starts folded.
                             episodeGaps.resetUnfoldedRuns()
@@ -994,11 +1057,35 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                         }
                     }
                 }
+                // On the rail's container, which stays while a failed read
+                // replaces the rail: coming back to a season whose read
+                // failed reads it again, and Retry's read is the only one.
+                // Day changes and returns to the app reach the store here too.
+                .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
+                .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }) {
+                    guard let selectedSeason else { return }
+                    await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail, libraryId: libraryId))
+                }
             }
             // On a split page, the sections start high enough to show the
             // episode titles under the thumbnails.
             .splitPaneLeadEnd()
         }
+        .task(id: detail.contentId) {
+            // The series' missing and upcoming seasons, for the season picker.
+            await episodeGaps.loadUnavailableSeasons(seriesId: detail.contentId, libraryId: libraryId)
+        }
+        .onChange(of: strandedSelectionFallback?.id, initial: true) { _, _ in
+            // A selection no list holds (its season left the library, or
+            // the settled list does not have it) returns to the season the
+            // page opened on.
+            guard let strandedSelectionFallback else { return }
+            handleSeasonSelection(strandedSelectionFallback)
+        }
+    }
+
+    private var strandedSelectionFallback: Season? {
+        episodeGaps.strandedSelectionFallback(library: seasons, selected: selectedSeason, opening: openingSeasonNumber)
     }
 
     private var episodeSectionTitle: String {

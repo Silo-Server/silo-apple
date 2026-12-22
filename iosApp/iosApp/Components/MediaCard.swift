@@ -39,6 +39,21 @@ func mediaCardAccessibilityLabel(
     return components.joined(separator: ", ")
 }
 
+/// The caption and VoiceOver use the same episode count, date and runtime.
+struct EpisodeRailMetadata {
+    let rangeCount: String?
+    let dateAndRuntime: String?
+
+    init(_ episode: EpisodeListItem, locale: Locale) {
+        rangeCount = episode.rangeCountText(locale: locale)
+        dateAndRuntime = EpisodeCardCaption.railMetadata(for: episode)
+    }
+
+    var spoken: String {
+        [rangeCount, dateAndRuntime].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
 /// What a screen reader reads for an episode card in a season rail: a
 /// multi-episode video reads its range, its first episode's title and its
 /// episode count ("Season 1, Episodes 4 to 5, Aliens of London (1), 2 episodes, …").
@@ -47,6 +62,7 @@ func episodeRailAccessibilityLabel(
     isCurrent: Bool,
     isPlayed: Bool,
     episodeLabels: String? = nil,
+    metadata: EpisodeRailMetadata? = nil,
     locale: Locale = AppLanguage.formattingLocale
 ) -> String {
     episodeRailAccessibilityLabel(
@@ -54,8 +70,7 @@ func episodeRailAccessibilityLabel(
         episodeNumber: episode.episodeNumber,
         episodeNumberEnd: episode.episodeNumberEnd,
         title: episode.title,
-        metadata: [episode.rangeCountText(locale: locale), EpisodeCardCaption.railMetadata(for: episode)]
-            .compactMap { $0 }.joined(separator: ", "),
+        metadata: (metadata ?? EpisodeRailMetadata(episode, locale: locale)).spoken,
         isCurrent: isCurrent,
         isPlayed: isPlayed,
         episodeLabels: episodeLabels,
@@ -400,19 +415,15 @@ struct MediaCard: View {
                 .episodeSpoilerBlur(hidesEpisodeStill)
                 .frame(width: cardWidth, height: cardHeight)
 
-            // Server / user-customized overlays (resolution, HDR, ratings, …)
-            // sit under the progress bar, and leave the top-right corner to
-            // the watch status below.
-            if let overlayData, overlayStore.enabled {
-                CardOverlays(
-                    data: overlayData,
-                    prefs: overlayStore.prefs,
-                    variant: .poster,
-                    images: overlayStore.images,
-                    hasProgressBar: (progress ?? 0) > 0
-                )
-                .frame(width: cardWidth, height: cardHeight)
-            }
+            CardOverlays(
+                data: overlayStore.enabled ? overlayData : nil,
+                played: isPlayed,
+                episodesLeft: personalState.episodesLeft(userState),
+                prefs: overlayStore.prefs,
+                images: overlayStore.images,
+                hasProgressBar: (progress ?? 0) > 0
+            )
+            .frame(width: cardWidth, height: cardHeight)
 
             if let boxSet {
                 BoxSetCardBadges(boxSet: boxSet)
@@ -422,13 +433,6 @@ struct MediaCard: View {
             if let progress, progress > 0 {
                 ProgressBar(value: progress, belowCornerLabel: boxSet != nil)
             }
-
-            // Shown whether or not badges are on.
-            CardWatchStatus(
-                played: isPlayed,
-                episodesLeft: personalState.episodesLeft(userState),
-                cardWidth: cardWidth
-            )
 
             #if !os(tvOS)
             DownloadedBadgeOverlay(contentId: contentId, padding: 6, clearsProgressBar: (progress ?? 0) > 0)

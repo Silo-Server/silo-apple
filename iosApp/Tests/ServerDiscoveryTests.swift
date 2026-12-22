@@ -90,6 +90,30 @@ final class ServerDiscoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testBareNameStillTriesOverlayHTTPSOriginAfterJellyfinCompatFirstCandidate() async {
+        let attempts = AttemptLog()
+        let router = AppRouter()
+        let viewModel = ServerSetupViewModel(
+            checkServer: { url in
+                await attempts.append(url)
+                if url == "https://media-box.tail1234.ts.net" {
+                    return APIv2SetupStatus(needsSetup: false)
+                }
+                throw APIv2Error.jellyfinCompatEndpoint
+            },
+            hasSession: { false },
+            resolveBareName: { name in name == "media-box" ? "https://media-box.tail1234.ts.net" : nil }
+        )
+        viewModel.host = "media-box"
+        await viewModel.connect(router: router)
+        let tried = await attempts.urls
+        XCTAssertEqual(tried, ["https://media-box", "https://media-box.tail1234.ts.net"])
+        XCTAssertNil(viewModel.error)
+        XCTAssertNil(viewModel.insecurePrompt)
+        XCTAssertEqual(router.authState, .needsLogin)
+    }
+
+    @MainActor
     func testFoundServerFailureStaysOffTheAddressField() async {
         let viewModel = ServerSetupViewModel(checkServer: { _ in throw URLError(.cannotConnectToHost) })
         let found = DiscoveredServer(serverId: "id", name: "Den", url: "https://silo.tail1234.ts.net", route: .overlay)
