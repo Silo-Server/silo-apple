@@ -349,12 +349,16 @@ struct SiloRemoteHold: Equatable {
     static let lease = 1.0
     /// A leader that takes longer is followed from wherever it lands.
     static let longest = 12.0
+    /// Its own seek may never land.
+    static let longestAtAll = 25.0
 
+    private let began: Double
     private var since: Double
     private let longest: Double
     private var renewed: Double
 
     init(at now: Double, longest: Double = Self.longest) {
+        began = now
         since = now
         renewed = now
         self.longest = longest
@@ -367,5 +371,7 @@ struct SiloRemoteHold: Equatable {
     }
 
     /// Playback has to go on.
-    func isOver(at now: Double) -> Bool { now - renewed > Self.lease || now - since > longest }
+    func isOver(at now: Double) -> Bool {
+        now - renewed > Self.lease || now - since > longest || now - began > Self.longestAtAll
+    }
 }

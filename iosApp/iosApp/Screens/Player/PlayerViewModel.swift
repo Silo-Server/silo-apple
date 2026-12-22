@@ -665,6 +665,18 @@ class PlayerViewModel {
             presentedRemoteSessionId != nil && currentRemoteSessionId == presentedRemoteSessionId && error == nil
     }
 
+    /// A reconnect stops playback for the time being. Nobody paused it.
+    var isMeantToPlay: Bool { isPlaying || isReconnecting && reconnectCycle.resume }
+    /// A call or unplugged headphones stopped playback, not the viewer.
+    var hasLostSound: Bool {
+        let controller = aetherPlaybackController
+        return controller.shouldPlayWhenReady && (controller.isAudioSessionInterrupted || controller.isOutputGone)
+    }
+    /// On its way to a picture that moves.
+    var isGettingReady: Bool {
+        isLoading || isReconnecting || isSeekPending || aetherPlaybackController.unlandedSeekID != nil
+    }
+
     var remotePlaybackSample: SiloRemoteSync {
         var sample = SiloRemoteSync()
         guard !isDisposed, !isWatchPartyPlayback, lastLoadRequest?.offlineDownloadId == nil else { return sample }

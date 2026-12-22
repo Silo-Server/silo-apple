@@ -236,10 +236,19 @@ final class SiloRemoteTimingTests: XCTestCase {
     /// The engine's own renderer. Every correction costs it a seek.
     func testAHoldDoesNotRunOutWhileItsOwnScreenLoads() {
         var hold = SiloRemoteHold(at: 0)
-        for now in stride(from: 0.0, through: 20, by: 0.5) { hold.renew(at: now, isLoading: true) }
-        XCTAssertFalse(hold.isOver(at: 20.5))
-        for now in stride(from: 20.5, through: 33, by: 0.5) { hold.renew(at: now) }
-        XCTAssertTrue(hold.isOver(at: 33), "the leader has its time from then on")
+        for now in stride(from: 0.0, through: 10, by: 0.5) { hold.renew(at: now, isLoading: true) }
+        for now in stride(from: 10.5, through: 21.5, by: 0.5) { hold.renew(at: now) }
+        XCTAssertFalse(hold.isOver(at: 21.5))
+        hold.renew(at: 22.5)
+        XCTAssertTrue(hold.isOver(at: 22.5), "the leader has its time from then on")
+    }
+
+    func testAHoldEndsWhenItsOwnSeekNeverLands() {
+        var hold = SiloRemoteHold(at: 0)
+        for now in stride(from: 0.0, through: 24.5, by: 0.5) { hold.renew(at: now, isLoading: true) }
+        XCTAssertFalse(hold.isOver(at: 24.9))
+        hold.renew(at: 25.5, isLoading: true)
+        XCTAssertTrue(hold.isOver(at: 25.5))
     }
 
     func testAScreenThatOnlyStartsItsParkedFrameGetsThereAndStaysThere() {

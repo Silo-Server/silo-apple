@@ -31,9 +31,8 @@ final class SiloRemoteDevices {
     @ObservationIgnored private var samples = SiloRemoteSamples()
     /// Where the picture stands, and since when.
     @ObservationIgnored private var standing: (position: Double, since: ContinuousClock.Instant)?
-    /// A player that stands still for this long tells the others that it is
-    /// paused. They no longer wait for it by then. Internal for tests.
-    @ObservationIgnored var longestStandstill = Duration.seconds(SiloRemoteHold.longest)
+    /// How long a load is worth a report every moment. Internal for tests.
+    @ObservationIgnored var longestLoad = Duration.seconds(SiloRemoteHold.longestAtAll)
     /// The server wants to know when a position was read.
     @ObservationIgnored private var datesPositions = false
     /// Ask and report several times a second for a moment, because playback
@@ -1079,7 +1078,7 @@ final class SiloRemoteDevices {
     private func sample(_ player: PlayerViewModel) -> (position: Double, at: Int64?) {
         let new = dated(player)
         guard let at = new.at else { return new }
-        let told = samples.next(.init(position: new.position, at: at, isPlaying: seemsToPlay(player)))
+        let told = samples.next(.init(position: new.position, at: at, isPlaying: countsAsPlaying(player)))
         return (told.position, told.at)
     }
 
@@ -1103,15 +1102,15 @@ final class SiloRemoteDevices {
         }
         if sample.position != nil {
             (sample.position, sample.sampledAtMs) = self.sample(player)
-            sample.paused = !seemsToPlay(player)
-            reported = (reportedValue(player), seemsToPlay(player), .now)
+            sample.paused = !countsAsPlaying(player)
+            reported = (reportedValue(player), countsAsPlaying(player), .now)
         }
         return sample
     }
 
     private func reportedValue(_ player: PlayerViewModel) -> Double {
         let position = position(of: player)
-        return seemsToPlay(player) ? position - serverNow : position
+        return countsAsPlaying(player) ? position - serverNow : position
     }
 
     private func position(of player: PlayerViewModel) -> Double {
@@ -1126,10 +1125,13 @@ final class SiloRemoteDevices {
         return .zero
     }
 
-    /// What others are told. A player can mean to play without getting
-    /// anywhere, and would have to correct its last report without end.
-    private func seemsToPlay(_ player: PlayerViewModel) -> Bool {
-        player.isPlaying && !player.hasReachedEndOfFile && standstill(of: player) < longestStandstill
+    /// What others are told. Nobody paused a player that loads, hangs or lost
+    /// its sound to a call, so whoever takes its film over has to play. A
+    /// group plays on without a follower in a call. Only a film that has ended
+    /// stands still for good.
+    private func countsAsPlaying(_ player: PlayerViewModel) -> Bool {
+        let follows = transportSource.map { $0.groupId != nil && $0.leader != true } == true
+        return (player.isMeantToPlay || player.hasLostSound && !follows) && !player.hasReachedEndOfFile
     }
 
     /// Says so when this screen is no longer where it told the others: a
@@ -1139,13 +1141,14 @@ final class SiloRemoteDevices {
         // Without a reading, as in a reload, only the timeline is left. That is
         // good enough to say that playback stands still.
         let tolerance = player.remoteReading == nil ? max(tolerance, 0.25) : tolerance
-        guard reported.isPlaying != seemsToPlay(player) || abs(reportedValue(player) - reported.value) > tolerance else { return }
-        let since = reported.at.duration(to: .now)
-        if standstill(of: player) < .seconds(3) {
+        guard reported.isPlaying != countsAsPlaying(player) || abs(reportedValue(player) - reported.value) > tolerance else { return }
+        let since = reported.at.duration(to: .now), stands = standstill(of: player)
+        if stands < .seconds(3) {
             // Others go by it once a second report agrees.
             if since > .milliseconds(200) { hurry(for: 0.7) }
-        } else if since > .milliseconds(700) {
-            // Just often enough. They take a second of silence for playback.
+        } else if since > .milliseconds(player.isGettingReady && stands < longestLoad ? 300 : 700) {
+            // Every half a second while it loads. After that just often
+            // enough: they take a second of silence for playback.
             reportNow()
         }
     }
@@ -1194,13 +1197,14 @@ final class SiloRemoteDevices {
     private func pace() -> Duration {
         let rest = Duration.milliseconds(500), soon = Duration.milliseconds(60)
         guard clock.isKnown, let player, playerOwner == client.tokenStore.ownerSnapshot else { return rest }
+        if !countsAsPlaying(player) { standing = nil }
         if let cue, let joining, cue.command == joining.id { return paceCue(joining, player) ? soon : rest }
         guard let own = transportSource, anchor.duration(to: .now) < .seconds(15) else { return rest }
         guard own.groupId != nil else {
             // Alone, a room that joins has to know of a stall. The server does
             // not follow other speeds, which would take a report every moment.
             if player.effectivePlaybackSpeed == 1 { correctReport(tolerance: 0.25) }
-            return rest
+            return standstill(of: player) > .zero ? .milliseconds(150) : rest
         }
         // Others follow this screen.
         guard own.leader != true || player.isHeldForOthers else {
@@ -1538,7 +1542,7 @@ final class SiloRemoteDevices {
             default: return failed
             }
             let at = stamp
-            if let at { samples.sent(.init(position: reached, at: at, isPlaying: seemsToPlay(player))) }
+            if let at { samples.sent(.init(position: reached, at: at, isPlaying: countsAsPlaying(player))) }
             return .init(commandId: command.id, result: "applied", position: reached, sampledAtMs: at, sessionId: session)
         } catch { return failed }
     }

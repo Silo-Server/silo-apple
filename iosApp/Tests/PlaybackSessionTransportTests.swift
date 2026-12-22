@@ -260,13 +260,13 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertTrue(h.stub.requests.isEmpty)
     }
 
-    private func preparedPlan() throws -> PreparedPlaybackV3 {
+    private func preparedPlan(output: String? = nil) throws -> PreparedPlaybackV3 {
         let data = Data(try fixture("playback_start_opaque_ids").utf8)
         let raw = try XCTUnwrap(JSONMemberSlice.value(of: "playback_plan", inObject: data))
         let plan = try APIv2Client.playbackPlan(from: raw)
         return PreparedPlaybackV3(
             playbackAttemptId: "attempt", planAttemptId: "plan", planAttemptKey: plan.planAttemptKey,
-            outputContextId: nil, serverFeatures: [PlaybackProtocolV3.headerAuthenticatedMediaFeature], plan: plan)
+            outputContextId: output, serverFeatures: [PlaybackProtocolV3.headerAuthenticatedMediaFeature], plan: plan)
     }
 
     func testPreparedMediaRefusesTheProfileThatReplacedItsOwner() async throws {
@@ -1069,6 +1069,23 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    /// Nothing changes, so the server holds every poll for as long as it may.
+    private func holdPolls(_ h: Harness, _ roster: String) {
+        let stub = h.stub
+        stub.reply(path: Self.remoteSync, .made {
+            let request = stub.requests.last { $0.path == Self.remoteSync }?.body.flatMap { try? Support.jsonObject($0) }
+            if let wait = request?["wait_ms"] as? Int { try? await Task.sleep(for: .milliseconds(wait)) }
+            return .json(roster.replacingOccurrences(
+                of: #""server_ms":100"#, with: #""server_ms":\#(Int(Date().timeIntervalSince1970 * 1_000))"#))
+        })
+    }
+
+    /// Whether each report so far said that this screen is paused.
+    private func pauseReports(_ h: Harness) throws -> [Bool] {
+        try h.stub.requests.filter { $0.path == Self.remoteSync }.map { try body($0) }
+            .filter { $0["position"] != nil }.map { $0["paused"] as? Bool == true }
+    }
+
     private func groupCommand(_ action: String, position: Double = 90) -> String {
         """
         {"id":"\(action)","action":"\(action)","operation_id":"\(action)","operation_action":"\(action)",
@@ -1374,14 +1391,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         router.authState = .authenticated
         h.stub.reply(path: "/api/v2/playback/capabilities", 200, Self.remoteCapabilities
             .replacingOccurrences(of: "\"playback_group_v1\"", with: "\"playback_group_v1\",\"remote_sample_time_v1\""))
-        let roster = groupRoster(1, own: #","group_id":"g","leader":true"#, lead: #","group_id":"g""#), stub = h.stub
-        h.stub.reply(path: Self.remoteSync, .made {
-            // Nothing changes, so the server holds the poll.
-            let request = stub.requests.last { $0.path == Self.remoteSync }?.body.flatMap { try? Support.jsonObject($0) }
-            if let wait = request?["wait_ms"] as? Int { try? await Task.sleep(for: .milliseconds(wait)) }
-            return .json(roster.replacingOccurrences(
-                of: #""server_ms":100"#, with: #""server_ms":\#(Int(Date().timeIntervalSince1970 * 1_000))"#))
-        })
+        holdPolls(h, groupRoster(1, own: #","group_id":"g","leader":true"#, lead: #","group_id":"g""#))
         devices.attach(model, start: nil)
         model.isPlaying = true
         model.currentTime = 700
@@ -1397,56 +1407,134 @@ final class PlaybackSessionTransportTests: XCTestCase {
         let reports = try h.stub.requests.dropFirst(before).filter { $0.path == Self.remoteSync }.map { try body($0) }
         XCTAssertTrue(reports.allSatisfy { $0["position"] as? Double == 700 && $0["paused"] as? Bool != true })
         let times = reports.compactMap { $0["sampled_at_ms"] as? Int }.reduce(into: [Int]()) { if $0.last != $1 { $0.append($1) } }
-        XCTAssertGreaterThanOrEqual(times.count, 3)
+        XCTAssertGreaterThanOrEqual(times.count, 6, "at least every 500 ms")
         for (last, next) in zip(times, times.dropFirst()) {
             XCTAssertGreaterThan(next - last, 50, "moments apart they would look like playback")
             XCTAssertLessThan(next - last, 1_000, "silence for a second counts as playing")
         }
     }
 
-    /// The end screen stays open, or a stream never comes back. The player does
-    /// not move and does not call that a pause.
-    @MainActor func testAPlayerThatStandsStillStopsReporting() async throws {
-        for (isGrouped, hasEnded) in [(true, false), (false, false), (true, true), (false, true)] {
-            let h = try await makeHarness()
-            let model = PlayerViewModel()
-            defer { model.cleanup() }
+    /// Moving away from a screen that hangs is what a viewer does then, and the
+    /// film has to play in the next room. Only the end screen stands still for
+    /// good. None of them may ask the server without end.
+    @MainActor func testAScreenThatLoadsOrHangsIsNotPausedAndAnEndedOneIsQuiet() async throws {
+        enum Kind: CaseIterable { case loads, loadsForLong, hangs, ended }
+        var screens: [(name: String, kind: Kind, h: Harness, before: Int)] = []
+        for (kind, isGrouped) in Kind.allCases.flatMap({ [($0, true), ($0, false)] }) {
+            let h = try await makeHarness(), model = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup() }
             try bindRemoteSession(to: model)
-            let devices = SiloRemoteDevices(client: h.api), router = AppRouter(), stub = h.stub
-            devices.longestStandstill = .seconds(4)
-            router.authState = .authenticated
-            h.stub.reply(path: "/api/v2/playback/capabilities", 200, Self.remoteCapabilities)
             let roster = isGrouped ? groupRoster(1, own: #","group_id":"g","leader":true"#, lead: #","group_id":"g""#)
                 : groupRoster(1, own: "", lead: "")
-            h.stub.reply(path: Self.remoteSync, .made {
-                let request = stub.requests.last { $0.path == Self.remoteSync }?.body.flatMap { try? Support.jsonObject($0) }
-                if let wait = request?["wait_ms"] as? Int { try? await Task.sleep(for: .milliseconds(wait)) }
-                return .json(roster.replacingOccurrences(
-                    of: #""server_ms":100"#, with: #""server_ms":\#(Int(Date().timeIntervalSince1970 * 1_000))"#))
-            })
-            devices.attach(model, start: nil)
+            let devices = try await startRemote(h, roster)
+            holdPolls(h, roster)
+            if kind == .loadsForLong { devices.longestLoad = .seconds(3) }
             model.isPlaying = true
-            model.hasReachedEndOfFile = hasEnded
+            model.isLoading = kind == .loads || kind == .loadsForLong
+            model.hasReachedEndOfFile = kind == .ended
             model.currentTime = 700
-            let run = Task { await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {}) }
-            func reports() throws -> [[String: Any]] {
-                try h.stub.requests.filter { $0.path == Self.remoteSync }.map { try body($0) }
+            devices.attach(model, start: nil)
+            screens.append(("\(kind) grouped \(isGrouped)", kind, h, 0))
+        }
+        // The first moments are brisk.
+        try await Task.sleep(for: .seconds(5.5))
+        for i in screens.indices { screens[i].before = try pauseReports(screens[i].h).count }
+        try await Task.sleep(for: .seconds(4))
+        for (name, kind, h, before) in screens {
+            let reports = try pauseReports(h), count = reports.count - before
+            switch kind {
+            case .loads: XCTAssertTrue((8...14).contains(count), "every half a second: \(name) \(count)")
+            case .loadsForLong, .hangs: XCTAssertTrue((4...6).contains(count), "never silent for a second: \(name) \(count)")
+            case .ended: XCTAssertLessThanOrEqual(count, 1, name)
             }
-            try await Task.sleep(for: .seconds(hasEnded ? 2.5 : 5.5))
-            let before = try reports()
-            XCTAssertEqual(before.last?["paused"] as? Bool, true, "grouped \(isGrouped) ended \(hasEnded)")
-            XCTAssertLessThan(before.count, hasEnded ? 12 : 24, "grouped \(isGrouped) ended \(hasEnded)")
-            try await Task.sleep(for: .seconds(3))
-            XCTAssertLessThanOrEqual(try reports().count - before.count, 1, "grouped \(isGrouped) ended \(hasEnded)")
-            // Playback that goes on is news at once.
-            if !hasEnded {
-                model.currentTime = 701
-                try await waitUntil("plays again") { (try? reports().last?["paused"] as? Bool) != true }
+        }
+        // Others gave up on it after 12 seconds. It is still not paused.
+        try await Task.sleep(for: .seconds(4))
+        for (name, kind, h, _) in screens { XCTAssertEqual(Set(try pauseReports(h)), [kind == .ended], name) }
+    }
+
+    /// Paused for minutes, a screen stands still for minutes. Play is news all the same.
+    @MainActor func testPlayAfterALongPauseIsReportedLikeAnyOther() async throws {
+        let h = try await makeHarness(), model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        let roster = groupRoster(1, own: #","group_id":"g","leader":true"#, lead: #","group_id":"g""#)
+        let devices = try await startRemote(h, roster)
+        holdPolls(h, roster)
+        model.isLoading = false
+        model.currentTime = 700
+        model.isPlaying = true
+        devices.attach(model, start: nil)
+        try await Task.sleep(for: .seconds(1))
+        model.isPlaying = false
+        try await Task.sleep(for: .seconds(3.5))
+        let before = try pauseReports(h).count
+        model.isPlaying = true
+        try await Task.sleep(for: .seconds(1.2))
+        let reports = try pauseReports(h).dropFirst(before)
+        XCTAssertEqual(Set(reports), [false])
+        XCTAssertGreaterThanOrEqual(reports.count, 4, "others go by it once a second report agrees")
+    }
+
+    #if os(iOS) || os(tvOS)
+    /// A film that moves to another room goes on there as the viewer left it.
+    /// The system stopping it here is no Pause.
+    @MainActor func testOnlyTheViewersPauseIsReportedAsOne() async throws {
+        let unplugged = [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue]
+        for way in ["headphones", "a reconnect", "another app's pause", "a call"] {
+            let h = try await makeHarness(), model = PlayerViewModel()
+            addTeardownBlock { @MainActor in
+                model.cleanup()
+                ConnectionMonitor.shared.noteServerResponded()
             }
-            run.cancel()
-            await devices.end()
+            try await loadPicture(in: model)
+            // Losing the headphones changes no plan.
+            try bindRemoteSession(to: model, plan: preparedPlan(output: ApplePlaybackV3Capabilities.snapshot().outputContextId))
+            let controller = model.aetherPlaybackController
+            let devices = try await startRemote(h, groupRoster(1, own: "", lead: ""))
+            var revision = 1
+            func say(own: String, lead: String) {
+                revision += 1
+                holdPolls(h, groupRoster(revision, own: own, lead: lead))
+            }
+            say(own: "", lead: "")
+            devices.attach(model, start: nil)
+            try await waitUntil("plays before \(way)") { (try? self.pauseReports(h).last) == false }
+            switch way {
+            case "a call":
+                interrupt(.began)
+                // On a device the system does this.
+                controller.engine.pause()
+            case "headphones":
+                NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: nil, userInfo: unplugged)
+                try await waitUntil("unplugged") { await MainActor.run { controller.isOutputGone } }
+                controller.engine.pause()
+            case "a reconnect":
+                model.duration = 1_000
+                ConnectionMonitor.shared.noteServerUnreachable()
+                model.handleEndOfFile()
+                XCTAssertTrue(model.isReconnecting)
+            default: controller.engine.pause()
+            }
+            try await waitUntil("stopped by \(way)") { await MainActor.run { !model.isPlaying } }
+            guard way != "another app's pause" else {
+                try await waitUntil("told") { (try? self.pauseReports(h).last) == true }
+                continue
+            }
+            let before = try pauseReports(h).count
+            try await waitUntil("told about \(way)") { ((try? self.pauseReports(h).count) ?? 0) >= before + 3 }
+            XCTAssertEqual(Set(try pauseReports(h)), [false], way)
+            guard way == "a call" else { continue }
+            // The others play on without it, unless they go by this screen.
+            say(own: #","group_id":"g""#, lead: #","group_id":"g","leader":true"#)
+            try await waitUntil("a follower") { (try? self.pauseReports(h).last) == true }
+            say(own: #","group_id":"g","leader":true"#, lead: #","group_id":"g""#)
+            try await waitUntil("the leader") { (try? self.pauseReports(h).last) == false }
+            controller.pause()
+            try await waitUntil("a Pause during the call") { (try? self.pauseReports(h).last) == true }
         }
     }
+    #endif
 
     /// Every answer takes 400 ms. A leader that loads reports all the time, and
     /// still has to hear what the others want.

@@ -147,6 +147,8 @@ final class AetherPlaybackController {
     /// A call or Siri has the sound. Unlike ``isAudioSessionInterrupted``, a
     /// Play does not end this.
     var isInterrupted = false
+    /// Headphones came off and stopped playback, until it is started again.
+    private(set) var isOutputGone = false
     /// The engine goes on after an interruption only if it played before. One
     /// that stood still for others was meant to play as well.
     private var goesOnAfterInterruption = false
@@ -544,6 +546,7 @@ final class AetherPlaybackController {
         goesOnAfterInterruption = false
         shouldPlayWhenReady = true
         isAudioSessionInterrupted = false
+        isOutputGone = false
         // `beginLoad` installs spec/epoch before `engine.load` returns, and
         // that window looks identical to a background teardown: route `.none`,
         // session not ready. Reloading here would start a second `engine.load`
@@ -597,6 +600,7 @@ final class AetherPlaybackController {
     func beginSyncTransport() -> UInt64 {
         shouldPlayWhenReady = true
         isAudioSessionInterrupted = false
+        isOutputGone = false
         transportIntentGeneration &+= 1
         transportRestoreTask?.cancel()
         transportRestoreTask = nil
@@ -1527,7 +1531,10 @@ final class AetherPlaybackController {
                 guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
                       gone.map(AetherSyncOutput.pauses(withoutPorts:)) ?? true else { return }
                 // It does not arrive on the main thread.
-                Task { @MainActor in self?.onSoundLost?(true) }
+                Task { @MainActor in
+                    self?.isOutputGone = true
+                    self?.onSoundLost?(true)
+                }
             }
             .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
