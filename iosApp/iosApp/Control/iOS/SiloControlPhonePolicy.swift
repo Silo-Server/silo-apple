@@ -549,6 +549,20 @@ struct SiloControlResumeTokens {
     }
 }
 
+extension SiloControlContextAction {
+    /// Nil for an action this build does not know.
+    var label: LocalizedStringResource? {
+        switch name {
+        case "skip_intro": .introSkipPillSkip
+        case "skip_recap": .markerSkipRecap
+        case "skip_credits": .markerSkipCredits
+        case "keep_watching": .upNextKeepWatching
+        case "play_next": .upNextPlayNow
+        default: nil
+        }
+    }
+}
+
 /// Receipt ids belong to one connection. A late refusal can undo only the
 /// matching request, and a consumed pill stays gone through queued TV ticks.
 struct SiloControlCommandTracker {
@@ -579,7 +593,13 @@ struct SiloControlCommandTracker {
         offered?.filter { !consumed.contains($0.id) }
     }
 
-    mutating func reconcile(_ actions: [SiloControlContextAction]?) -> [SiloControlContextAction]? {
+    /// Keeps one of each action this build knows. A TV offers two at a time,
+    /// and the remote draws a button for each.
+    mutating func reconcile(_ inbound: [SiloControlContextAction]?) -> [SiloControlContextAction]? {
+        let actions = inbound?.reduce(into: [SiloControlContextAction]()) { kept, action in
+            guard action.label != nil, !kept.contains(where: { $0.id == action.id || $0.name == action.name }) else { return }
+            kept.append(action)
+        }
         offered = actions
         consumed.formIntersection(actions?.map(\.id) ?? [])
         pending.removeAll { item in

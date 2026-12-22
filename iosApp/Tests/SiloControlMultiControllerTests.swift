@@ -543,7 +543,7 @@ extension SiloControlMultiControllerTests {
         XCTAssertNil(receipts["63"])
     }
 
-    func testDuplicateReplaysAtAnEmptyCommandBudgetOnlyForTheSameSession() {
+    func testDuplicateReplaysOnlyForTheSameSessionAndNeverHearsSomethingElse() {
         var receipts = SiloControlReceiptLog()
         var budget = Policy.CommandBudget()
         let now = Date()
@@ -554,8 +554,50 @@ extension SiloControlMultiControllerTests {
         receipts.record(receipt)
         for _ in 0..<Int(Policy.CommandBudget.burst) { _ = budget.allow(at: now) }
         XCTAssertEqual(receipts.admit(pause, receiptId: "known", session: "first", budget: &budget, at: now), .replay(receipt))
-        XCTAssertEqual(receipts.admit(pause, receiptId: "new", session: "first", budget: &budget, at: now), .rateLimited)
-        XCTAssertNotEqual(receipts.admit(pause, receiptId: "known", session: "next", budget: &budget, at: now), .replay(receipt))
+        XCTAssertEqual(receipts.admit(pause, receiptId: "known", session: "first", budget: &budget, at: now), .ignored)
+        let later = now.addingTimeInterval(5)
+        XCTAssertEqual(receipts.admit(pause, receiptId: "known", session: "first", budget: &budget, at: later), .replay(receipt))
+        XCTAssertNotEqual(receipts.admit(pause, receiptId: "known", session: "next", budget: &budget, at: later), .replay(receipt))
+    }
+
+    /// Whatever a phone sends, and however fast, the TV answers and stores
+    /// little. Every command in here gets there within ten seconds.
+    func testAFloodOfCommandsGetsFewAnswersAndLeavesLittleBehind() {
+        enum Flood: CaseIterable { case newIds, oneId, longIds, noIds }
+        let long = String(repeating: "x", count: 10_000)
+        for flood in Flood.allCases {
+            var receipts = SiloControlReceiptLog(), budget = Policy.CommandBudget()
+            var answers = 0, performed = 0, refusals = 0
+            let start = Date()
+            for n in 0..<10_000 {
+                let id: String? = switch flood {
+                case .newIds: UUID().uuidString
+                case .oneId: "same"
+                case .longIds: long + String(n)
+                case .noIds: nil
+                }
+                switch receipts.admit(.pause, receiptId: id, session: nil, budget: &budget,
+                                      at: start.addingTimeInterval(Double(n) / 1_000)) {
+                case .ignored: continue
+                case .perform:
+                    performed += 1
+                    if let id { receipts.record(.init(commandId: id, accepted: true)) }
+                case .rateLimited: refusals += 1
+                default: break
+                }
+                answers += 1
+            }
+            let within = Int(Policy.CommandBudget.burst + 10 * Policy.CommandBudget.perSecond)
+            XCTAssertLessThanOrEqual(answers, within + 10, "\(flood)")
+            XCTAssertLessThanOrEqual(refusals, 10, "\(flood)")
+            XCTAssertLessThanOrEqual(receipts.recent.count, 64, "\(flood)")
+            XCTAssertTrue(receipts.recent.allSatisfy { $0.commandId.utf8.count <= 64 }, "\(flood)")
+            switch flood {
+            case .newIds, .noIds: XCTAssertGreaterThanOrEqual(performed, within - 1, "\(flood)")
+            case .oneId: XCTAssertEqual(performed, 1)
+            case .longIds: XCTAssertEqual(performed, 0)
+            }
+        }
     }
 
     func testTaggedCommandAndReceiptKeepLANWireSpelling() throws {

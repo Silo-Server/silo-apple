@@ -559,6 +559,19 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         XCTAssertEqual(tracker.take(try XCTUnwrap(next.commandId))?.launchId, launch)
     }
 
+    /// The remote draws a button for each, whatever a TV sends.
+    func testAStateWithAThousandActionsLeavesOneOfEachKnownAction() {
+        var tracker = SiloControlCommandTracker()
+        let real = [SiloControlContextAction(id: "next", name: "play_next", remainingSeconds: 9),
+                    SiloControlContextAction(id: "keep", name: "keep_watching")]
+        XCTAssertEqual(tracker.reconcile(real), real)
+        let known = ["skip_intro", "skip_recap", "skip_credits", "keep_watching", "play_next"]
+        let flood = (0..<1_000).map { SiloControlContextAction(id: String($0), name: (known + ["unknown"])[$0 % 6]) }
+        XCTAssertEqual(tracker.reconcile(flood)?.map(\.name), known)
+        let sameId = known.map { SiloControlContextAction(id: "same", name: $0) }
+        XCTAssertEqual(tracker.reconcile(sameId), [sameId[0]])
+    }
+
     func testConsumedPillStaysHiddenThroughQueuedCountdownTicks() {
         var tracker = SiloControlCommandTracker()
         XCTAssertTrue(tracker.consume(action: "skip"))

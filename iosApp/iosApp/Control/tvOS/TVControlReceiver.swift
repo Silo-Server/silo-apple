@@ -44,7 +44,6 @@ final class TVControlReceiver {
         /// into the upcoming launch so the TV names the title immediately.
         var pendingOfferTitle: String?
         var commandBudget = SiloControlReceiverPolicy.CommandBudget()
-        var rateLimitNoticeAt: Date?
         var receipts = SiloControlReceiptLog()
         private var revision: Int64 = 0
         private var writingProgress = false
@@ -1144,8 +1143,14 @@ final class TVControlReceiver {
         case .replay(let prior):
             controller.session.enqueue(.commandReceipt(prior))
             return
+        case .ignored:
+            return
         case .rateLimited:
-            if receiptId != nil { reply("rate_limited", remember: false) } else { noteRateLimited(controller) }
+            Self.logger.info("control: rate-limiting a controller")
+            reply("rate_limited", message: "Too many commands. Slow down and try again.", remember: false) // i18n-ignore: sent to the phone, English (D44)
+            return
+        case .unusableId:
+            sendError(code: "command_failed", message: "The command ID is too long.", to: controller) // i18n-ignore: sent to the phone, English (D44)
             return
         case .playbackChanged:
             reply("command_failed", message: "Playback changed.", remember: false) // i18n-ignore: v2 LAN reply
@@ -1194,16 +1199,6 @@ final class TVControlReceiver {
         } catch {
             reply("command_failed", message: error.localizedDescription)
         }
-    }
-
-    /// Tells a controller over its command budget once a second at most;
-    /// replying to every dropped command would only add to the flood.
-    private func noteRateLimited(_ controller: Controller) {
-        let now = Date()
-        if let last = controller.rateLimitNoticeAt, now.timeIntervalSince(last) < 1 { return }
-        controller.rateLimitNoticeAt = now
-        Self.logger.info("control: rate-limiting a controller")
-        sendError(code: "rate_limited", message: "Too many commands. Slow down and try again.", to: controller) // i18n-ignore: sent to the phone, English (D44)
     }
 
     // MARK: - Teardown and authorization

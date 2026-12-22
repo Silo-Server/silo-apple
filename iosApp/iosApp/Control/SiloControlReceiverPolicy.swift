@@ -234,6 +234,7 @@ enum SiloControlReceiverPolicy {
 
         private var tokens = burst
         private var refilledAt: Date?
+        private var noticedAt: Date?
 
         mutating func allow(at now: Date = Date()) -> Bool {
             if let refilledAt {
@@ -243,6 +244,14 @@ enum SiloControlReceiverPolicy {
             refilledAt = now
             guard tokens >= 1 else { return false }
             tokens -= 1
+            return true
+        }
+
+        /// Whether a command over the budget gets an answer: once a second at
+        /// most. Replying to every dropped command would only add to the flood.
+        mutating func allowNotice(at now: Date = Date()) -> Bool {
+            if let noticedAt, now.timeIntervalSince(noticedAt) < 1 { return false }
+            noticedAt = now
             return true
         }
     }
@@ -357,7 +366,10 @@ struct SiloControlActionRoster {
 /// Each connection replays the first outcome of a tagged command only
 /// while the same playback session is mounted.
 struct SiloControlReceiptLog {
-    private var recent: [SiloControlCommandReceipt] = []
+    /// In bytes. Phones send a UUID.
+    static let longestId = 64
+
+    private(set) var recent: [SiloControlCommandReceipt] = []
     private var session: String?
 
     mutating func resetIfChanged(session: String?) {
@@ -372,14 +384,25 @@ struct SiloControlReceiptLog {
 
     enum Admission: Equatable {
         case perform, rateLimited, playbackChanged
+        /// Its ID is too long to store or to send back.
+        case unusableId
+        /// Over the budget, and so was one that got an answer just now.
+        case ignored
         case replay(SiloControlCommandReceipt)
     }
 
     mutating func admit(_ command: SiloControlCommand, receiptId: String?, session: String?,
                         budget: inout SiloControlReceiverPolicy.CommandBudget, at now: Date = Date()) -> Admission {
         resetIfChanged(session: session)
-        if command.targets(session: session), let receiptId, let prior = self[receiptId] { return .replay(prior) }
-        guard budget.allow(at: now) else { return .rateLimited }
+        // Every delivery counts, a repeated one too.
+        let isWithinBudget = budget.allow(at: now)
+        guard isWithinBudget || budget.allowNotice(at: now) else { return .ignored }
+        if let receiptId {
+            guard receiptId.utf8.count <= Self.longestId else { return .unusableId }
+            // Over the budget as well, a repeat hears what it heard at first.
+            if command.targets(session: session), let prior = self[receiptId] { return .replay(prior) }
+        }
+        guard isWithinBudget else { return .rateLimited }
         guard command.targets(session: session) else { return .playbackChanged }
         return .perform
     }

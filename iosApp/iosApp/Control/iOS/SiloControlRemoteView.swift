@@ -596,23 +596,12 @@ struct RemoteNowPlayingContent: View {
         .frame(maxWidth: maxWidth, maxHeight: maxHeight)
     }
 
-    private func actionLabel(_ action: SiloControlContextAction) -> LocalizedStringResource? {
-        switch action.name {
-        case "skip_intro": .introSkipPillSkip
-        case "skip_recap": .markerSkipRecap
-        case "skip_credits": .markerSkipCredits
-        case "keep_watching": .upNextKeepWatching
-        case "play_next": .upNextPlayNow
-        default: nil
-        }
-    }
-
     private var contextualActions: some View {
         let actions = isTransitioning ? [] : state?.contextActions ?? []
         return ZStack {
             HStack(spacing: 10) {
                 ForEach(actions) { action in
-                    if let label = actionLabel(action) {
+                    if let label = action.label {
                         Button {
                             onCommand(SiloControlCommand(name: .contextAction, value: action.id))
                         } label: {
