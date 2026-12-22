@@ -359,6 +359,30 @@ final class AuthService: @unchecked Sendable {
         }
     }
 
+    /// One-tap sign-in with a setup code (contract C1's session redeem). The
+    /// token pair is installed exactly as a password sign-in's.
+    func signInWithSetupCode(_ code: String) async throws {
+        try await signIn { [apiV2Client] expectedAccount in
+            try await apiV2Client.signInWithSetupCode(code, expectedAccount: expectedAccount)
+        }
+    }
+
+    /// Whether the active server signs in with setup codes, read without credentials.
+    func setupCodeCapability() async throws -> APIv2SetupCodeCapability {
+        guard let expectedAccount = await tokenStore.refreshAccountIdentity() else {
+            throw HTTPError.serverUrlNotConfigured
+        }
+        return try await apiV2Client.setupCodeCapability(expectedAccount: expectedAccount)
+    }
+
+    /// Whose setup code this is, without spending it.
+    func previewSetupCode(_ code: String, redeem: SetupCodeRedeem) async throws -> APIv2SetupCodePreview {
+        guard let expectedAccount = await tokenStore.refreshAccountIdentity() else {
+            throw HTTPError.serverUrlNotConfigured
+        }
+        return try await apiV2Client.previewSetupCode(code, redeem: redeem, expectedAccount: expectedAccount)
+    }
+
     /// A sign-in that answers a token pair for the active server, installed
     /// under the account identity captured before the request was sent.
     private func signIn(

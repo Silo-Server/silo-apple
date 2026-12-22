@@ -149,6 +149,8 @@ targets:
         embed: true
       - target: SiloDownloadsActivity
         embed: true
+      - target: SiloClip
+        embed: true
 
   # NOTE: tvOS-specific source files live under iosApp/tvOS/. They are guarded
   # by #if os(tvOS) so they compile out on the iOS target even though the
@@ -320,6 +322,45 @@ targets:
     dependencies:
       - sdk: UserNotifications.framework
 
+  # The iOS App Clip a Silo server's setup link opens before the app is
+  # installed. It checks the server and leaves it in the App Group for the
+  # app's first launch (Screens/Auth/SetupHandoff.swift), then offers the app
+  # through SKOverlay. Kept small: it compiles only the setup-link reader and its model.
+  SiloClip:
+    templates: [ShippableProduct]
+    type: application.on-demand-install-capable
+    platform: iOS
+    sources:
+      - path: AppClip
+        excludes:
+          - "*.entitlements"
+          - "Assets.xcassets/NOTICE"
+      - path: AppClip/Assets.xcassets/NOTICE
+        buildPhase: none
+      # AppClip/Localizable.xcstrings is generated with only the appClip.*
+      # keys: the app's whole catalog would push the Clip past Apple's size
+      # limit (docs/i18n.md). The Clip shares the iOS permission prompt text.
+      - path: InfoPlist/iOS/InfoPlist.xcstrings
+      - path: iosApp/Screens/Auth/ScanCode.swift
+      - path: iosApp/Screens/Auth/SetupHandoff.swift
+      - path: iosApp/Screens/Auth/ClipSetupModel.swift
+    # PRODUCT_BUNDLE_IDENTIFIER and CODE_SIGN_ENTITLEMENTS live in
+    # Signing/SiloClip.xcconfig; target settings would outrank Local.xcconfig.
+    configFiles:
+      Debug: Signing/SiloClip.xcconfig
+      Release: Signing/SiloClip.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: SiloClip
+        INFOPLIST_FILE: AppClip/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+    dependencies:
+      - sdk: StoreKit.framework
+
   # iOS WidgetKit extension hosting the downloads Live Activity: the
   # lock-screen / Dynamic Island progress card for active downloads. The
   # host app owns the activity lifecycle (DownloadLiveActivityController)
@@ -380,6 +421,8 @@ targets:
       - path: Tests/Fixtures/APIv2/SOURCE
         buildPhase: none
       - path: Tests/Fixtures/DiagnosticsContract/SOURCE
+        buildPhase: none
+      - path: Tests/Fixtures/ScanCode/SOURCE
         buildPhase: none
       - path: Tests/Fixtures/ASS/README.md
         buildPhase: none
@@ -482,6 +525,8 @@ targets:
         buildPhase: none
       - path: Tests/Fixtures/DiagnosticsContract/SOURCE
         buildPhase: none
+      - path: Tests/Fixtures/ScanCode/SOURCE
+        buildPhase: none
       - path: Tests/Fixtures/ASS/README.md
         buildPhase: none
       - path: Tests/Fixtures/ASS/generate-font.py
@@ -519,6 +564,25 @@ schemes:
       config: Debug
       targets:
         - SiloTests
+    archive:
+      config: Release
+    analyze:
+      config: Debug
+    profile:
+      config: Release
+  # The App Clip on its own. Xcode opens it with `_XCAppClipURL` as the
+  # invocation URL: turn the variable on and paste a real setup link (a
+  # fresh code from the web's Set up a phone or tablet panel).
+  SiloClip:
+    build:
+      targets:
+        SiloClip: all
+    run:
+      config: Debug
+      environmentVariables:
+        - variable: _XCAppClipURL
+          value: "https://example.com/setup?server=https%3A%2F%2Fyour-server#code=PASTE_CODE"
+          isEnabled: false
     archive:
       config: Release
     analyze:

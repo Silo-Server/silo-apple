@@ -7,6 +7,7 @@ git_url(ENV["MATCH_GIT_URL"])           # Private certs repo — never hardcoded
 type("appstore")
 app_identifier([
   "org.siloserver.silo",
+  "org.siloserver.silo.clip",
   "org.siloserver.silo.topshelf",
   "org.siloserver.silo.NotificationService",
   "org.siloserver.silo.DownloadsActivity",

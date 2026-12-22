@@ -15,6 +15,12 @@ struct LoginView: View {
     /// Counts failed password attempts so the fields shake on each one.
     @State private var passwordFailures = 0
     @State private var showsForgotPassword = false
+    /// One-tap sign-in with a setup code from the computer (D1).
+    @State private var setupCode = SetupCodeSignInModel()
+    @State private var showsCodeScanner = false
+    @State private var scannedCode: SetupInput?
+    /// Discovery has answered, so browser sign-in may start by itself.
+    @State private var optionsLoaded = false
     @FocusState private var focusedField: Field?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
@@ -28,6 +34,11 @@ struct LoginView: View {
         // Leaving mid-sign-in would let the finished sign-in pull the app
         // back from server setup, so going back waits until it settles.
         stage
+        .onAppear {
+            // Before discovery can show the fields or start browser sign-in:
+            // a code brought here is checked first.
+            setupCode.claim(serverURL: server.serverURL)
+        }
         .task {
             MarqueeScene.shared.focus = .account
             MarqueeScene.shared.personalTint = nil
@@ -37,14 +48,56 @@ struct LoginView: View {
             }
             await server.load()
         }
+        // The code is for an account already signed in here: switch to it
+        // once. Only an account that opens with a session the server accepts
+        // counts; anything else offers Continue with the code.
+        .onChange(of: setupCode.state) { _, state in
+            guard case .alreadySignedIn(let name, let accountId, let serverId) = state else { return }
+            Task {
+                var opened = false
+                do {
+                    opened = try await router.openAccount(accountId, onServer: serverId)
+                } catch {
+                    router.accountActionError = error.localizedDescription
+                }
+                if await setupCode.switchFinished(opened: opened) {
+                    router.showNotice(AppLanguage.string(.signInSetupCodeAlreadySignedIn(name)))
+                }
+            }
+        }
+        .task {
+            // Fetches the identity when it isn't known yet, so the check
+            // against the capability's server_id always runs.
+            let serverId = await AuthService.shared.verifiedIdentityOfActiveServer()
+            await setupCode.load(serverURL: server.serverURL, serverId: serverId)
+        }
+        // An attempt reached sign-in for this server after the screen came
+        // up (a launch's expiry route can put sign-in up first): take it.
+        .onChange(of: SetupAttempt.shared.readyForSignIn) { _, _ in
+            // A newer attempt replaces the one this screen had; the screen
+            // that already has the current one doesn't check it twice.
+            guard let ready = SetupAttempt.shared.forSignIn(server: server.serverURL),
+                  ready.id != setupCode.attemptID else { return }
+            setupCode.claim(serverURL: server.serverURL)
+            Task {
+                let serverId = await AuthService.shared.verifiedIdentityOfActiveServer()
+                await setupCode.load(serverURL: server.serverURL, serverId: serverId)
+            }
+        }
         .task {
             await viewModel.loadSignInOptions()
+            optionsLoaded = true
+        }
+        // Browser sign-in starts by itself only once discovery has answered
+        // and no setup code is being checked or offered.
+        .task(id: [optionsLoaded, setupCode.holdsBackAutoStart]) {
+            guard optionsLoaded, !setupCode.holdsBackAutoStart else { return }
             await viewModel.startRequestedSignIn(router: router)
         }
         .onChange(of: scenePhase) { _, phase in
             // Back from Settings or another app: read discovery again without
             // blanking the screen, so a failed first read recovers by itself.
-            guard phase == .active, !viewModel.isBusy, viewModel.discovery != .loading else { return }
+            guard phase == .active, !isBusy, viewModel.discovery != .loading else { return }
             Task { await viewModel.loadSignInOptions(showsLoading: false) }
         }
         .confirmationDialog(.signInDifferentAccount, isPresented: $choosesProviderForAccountSwitch,
@@ -57,12 +110,23 @@ struct LoginView: View {
         .navigationDestination(isPresented: $showsForgotPassword) {
             ForgotPasswordView(login: viewModel.username)
         }
+        #if os(iOS)
+        .sheet(isPresented: $showsCodeScanner, onDismiss: {
+            guard case .server(let address, let code?) = scannedCode else { return }
+            scannedCode = nil
+            Task {
+                await setupCode.scanned(code: code, server: address, currentServerURL: server.serverURL)
+            }
+        }) {
+            SetupCodeScannerSheet(requiresCode: true) { scannedCode = $0 }
+        }
+        #endif
     }
 
     @ViewBuilder
     private var stage: some View {
         #if os(iOS)
-        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: isBusy ? nil : { leave() }) {
             signInContent
         }
         .toolbar {
@@ -70,7 +134,7 @@ struct LoginView: View {
                 Button(action: leave) {
                     Label(backLabel, systemImage: "chevron.backward")
                 }
-                .disabled(viewModel.isBusy)
+                .disabled(isBusy)
                 .accessibilityLabel(backLabel)
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -84,13 +148,13 @@ struct LoginView: View {
         }
         .marqueeTransparentNavigation(showsNavigationBar: true)
         #else
-        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: isBusy ? nil : { leave() }) {
             MarqueeTopBar {
                 MarqueeIconButton(systemImage: "chevron.backward",
                                   accessibilityLabel: backLabel) {
                     leave()
                 }
-                .disabled(viewModel.isBusy)
+                .disabled(isBusy)
             } trailing: {
                 serverMenu
             }
@@ -125,6 +189,7 @@ struct LoginView: View {
     /// Change Account while other accounts or servers are saved; otherwise to
     /// server setup, as on a first sign-in (`AppRouter.leaveSignIn`).
     private func leave() {
+        SetupAttempt.shared.abandon(setupCode.attemptID)
         router.leaveSignIn()
     }
 
@@ -142,6 +207,9 @@ struct LoginView: View {
     private var serverOptions: some View {
         Section(server.hostLabel) {
             Button {
+                // Leaving this server leaves the attempt that led here, or
+                // setup would connect straight back to it.
+                SetupAttempt.shared.abandon(setupCode.attemptID)
                 router.leaveSignInForServerSetup()
             } label: {
                 Label(.signInUseDifferentServer, systemImage: "server.rack")
@@ -157,7 +225,7 @@ struct LoginView: View {
         }
         .menuStyle(.button)
         .buttonStyle(.marqueePressable)
-        .disabled(viewModel.isBusy)
+        .disabled(isBusy)
         .accessibilityLabel(.shellMarqueeServerChip(server.serverName))
     }
 
@@ -171,7 +239,7 @@ struct LoginView: View {
         } label: {
             Label(server.serverName, systemImage: "server.rack")
         }
-        .disabled(viewModel.isBusy)
+        .disabled(isBusy)
         .accessibilityLabel(.shellMarqueeServerChip(server.serverName))
     }
     #endif
@@ -184,66 +252,200 @@ struct LoginView: View {
             loadingSkeleton
         } else {
             VStack(spacing: 0) {
-                if !viewModel.networkProviders.isEmpty {
-                    networkButtons
-                    if let error = viewModel.networkSignInError {
-                        MarqueeErrorText(error.message)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 10)
-                            .accessibilityIdentifier("login.networkError")
-                    }
-                    if !viewModel.browserProviders.isEmpty || viewModel.showsPasswordForm {
-                        MarqueeLabeledDivider(text: AppLanguage.string(.signInDividerOr))
-                            .padding(.vertical, 18)
-                    }
-                }
+                setupCodeSection
 
-                if !viewModel.browserProviders.isEmpty {
-                    providerButtons
-                    if viewModel.offersAccountChoice {
-                        differentAccountButton
-                            .padding(.top, 6)
-                    }
+                // With a setup code offered, the screen is about continuing:
+                // the other ways to sign in wait for "Use a different account".
+                if !setupCode.hidesOtherSignIn {
+                    otherSignIn
                 }
+            }
+        }
+    }
 
-                if viewModel.offersNoSignIn {
-                    MarqueeErrorText(Self.noSignInText)
+    /// Network and browser sign-in, the password form and the footnote.
+    @ViewBuilder
+    private var otherSignIn: some View {
+        if !viewModel.networkProviders.isEmpty {
+            networkButtons
+            if let error = viewModel.networkSignInError {
+                MarqueeErrorText(error.message)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 10)
+                    .accessibilityIdentifier("login.networkError")
+            }
+            if !viewModel.browserProviders.isEmpty || viewModel.showsPasswordForm {
+                MarqueeLabeledDivider(text: AppLanguage.string(.signInDividerOr))
+                    .padding(.vertical, 18)
+            }
+        }
+
+        if !viewModel.browserProviders.isEmpty {
+            providerButtons
+            if viewModel.offersAccountChoice {
+                differentAccountButton
+                    .padding(.top, 6)
+            }
+        }
+
+        if viewModel.offersNoSignIn {
+            MarqueeErrorText(Self.noSignInText)
+        }
+
+        if viewModel.discovery == .failed {
+            discoveryFailedRow
+                .padding(.bottom, 14)
+        }
+
+        if viewModel.showsPasswordForm {
+            if !viewModel.browserProviders.isEmpty {
+                MarqueeLabeledDivider(text: AppLanguage.string(foldsPasswordForm ? LocalizedStringResource.signInDividerOr : .signInDividerOrPassword))
+                    .padding(.vertical, 18)
+            }
+            if foldsPasswordForm {
+                Button {
+                    withAnimation(SiloTheme.springAnimation) { expandsPasswordForm = true }
+                    focusedField = .username
+                } label: {
+                    Label(.tvSignInActionPassword, systemImage: "key")
                 }
-
-                if viewModel.discovery == .failed {
-                    discoveryFailedRow
-                        .padding(.bottom, 14)
-                }
-
-                if viewModel.showsPasswordForm {
-                    if !viewModel.browserProviders.isEmpty {
-                        MarqueeLabeledDivider(text: AppLanguage.string(foldsPasswordForm ? LocalizedStringResource.signInDividerOr : .signInDividerOrPassword))
-                            .padding(.vertical, 18)
-                    }
-                    if foldsPasswordForm {
-                        Button {
-                            withAnimation(SiloTheme.springAnimation) { expandsPasswordForm = true }
-                            focusedField = .username
-                        } label: {
-                            Label(.tvSignInActionPassword, systemImage: "key")
-                        }
-                        .buttonStyle(.marqueePlain)
-                        .disabled(viewModel.isBusy)
-                        // A provider's failure has no form to show it in.
-                        if let error = viewModel.error {
-                            MarqueeErrorText(error.message)
-                                .padding(.top, 14)
-                        }
-                    } else {
-                        passwordForm
-                    }
-                } else if let error = viewModel.error {
+                .buttonStyle(.marqueePlain)
+                .disabled(isBusy)
+                // A provider's failure has no form to show it in.
+                if let error = viewModel.error {
                     MarqueeErrorText(error.message)
                         .padding(.top, 14)
                 }
-
-                footnote
+            } else {
+                passwordForm
             }
+        } else if let error = viewModel.error {
+            MarqueeErrorText(error.message)
+                .padding(.top, 14)
+        }
+
+        footnote
+    }
+
+    // MARK: - Setup code (one-tap)
+
+    /// "Continue as Alex" when a setup code came with the server; "Scan the
+    /// code on your computer" when the server signs in with setup codes; and
+    /// why a code didn't work, above the normal sign-in, which stays below.
+    @ViewBuilder
+    private var setupCodeSection: some View {
+        switch setupCode.state {
+        case .checking, .alreadySignedIn:
+            ProgressView()
+                .frame(maxWidth: .infinity, minHeight: MarqueeMetrics.buttonHeight)
+                .padding(.bottom, 18)
+        case .offer(let name), .signingIn(let name):
+            let signingIn = setupCode.state == .signingIn(name: name)
+            VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(.signInSetupCodeSignedInOnWeb(name))
+                    // The address, not the name an admin typed: the real check
+                    // of where this signs in. Wraps rather than truncating.
+                    Text(.signInSetupCodeOnServer(SetupAddress.label(server.serverURL)))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("login.setupCode.server")
+                }
+                .font(.subheadline)
+                .foregroundStyle(Color.siloOnSurface.opacity(0.7))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    Task {
+                        let route = router.authState
+                        guard await setupCode.continueSignIn() else { return }
+                        // The person may have left this screen meanwhile.
+                        guard router.authState == route else { return }
+                        StartupContentPrefetcher.prefetchProfiles()
+                        router.skipsSingleProfilePicker = true
+                        router.showProfileSelection()
+                    }
+                } label: {
+                    Text(signingIn ? LocalizedStringResource.tvSignInFormSubmitting : .signInSetupCodeContinueAs(name))
+                }
+                .buttonStyle(.marquee(.primary, isLoading: signingIn))
+                .disabled(signingIn || isBusy)
+                if let notice = setupCode.notice {
+                    MarqueeErrorText(AppLanguage.string(Self.noticeText(notice)))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if setupCode.hidesOtherSignIn {
+                    Button(.signInSetupCodeDifferentAccount) {
+                        withAnimation(SiloTheme.springAnimation) { setupCode.useDifferentAccount() }
+                    }
+                    .buttonStyle(.marquee(.plain))
+                    .disabled(signingIn)
+                }
+            }
+            .padding(.bottom, 18)
+        case .tryLater(let rateLimited):
+            // Not a refusal: keep the code and let the person try again.
+            VStack(alignment: .leading, spacing: 12) {
+                MarqueeErrorText(AppLanguage.string(rateLimited ? .signInSetupCodeRateLimited : .signInSetupCodeUnavailable))
+                Button(.commonRetry) { Task { await setupCode.retry() } }
+                    .buttonStyle(.marquee(.glass))
+            }
+            .padding(.bottom, 18)
+        case .refused, .wrongServer, .failed:
+            VStack(alignment: .leading, spacing: 12) {
+                MarqueeErrorText(AppLanguage.string(setupCodeProblem))
+                scanCodeButton
+            }
+            .padding(.bottom, 18)
+        case .none:
+            if canScanCode {
+                scanCodeButton
+                    .padding(.bottom, 6)
+                if !viewModel.networkProviders.isEmpty || !viewModel.browserProviders.isEmpty || viewModel.showsPasswordForm {
+                    MarqueeLabeledDivider(text: AppLanguage.string(.signInDividerOr))
+                        .padding(.vertical, 12)
+                }
+            }
+        }
+    }
+
+    static func noticeText(_ notice: SetupCodeSignInModel.Notice) -> LocalizedStringResource {
+        switch notice {
+        case .failed: .signInSetupCodeFailed
+        case .tryLater: .signInSetupCodeUnavailable
+        case .rateLimited: .signInSetupCodeRateLimited
+        }
+    }
+
+    /// A password, provider or one-tap sign-in is under way: nothing else
+    /// may start, and the screen can't be left.
+    private var isBusy: Bool { viewModel.isBusy || setupCode.isSigningIn }
+
+    private var setupCodeProblem: LocalizedStringResource {
+        switch setupCode.state {
+        case .wrongServer: .signInSetupCodeWrongServer
+        case .refused: .signInSetupCodeExpired
+        default: .signInSetupCodeFailed
+        }
+    }
+
+    private var canScanCode: Bool {
+        #if os(iOS)
+        setupCode.offersScan && SetupCodeScannerSheet.isAvailable
+        #else
+        false
+        #endif
+    }
+
+    @ViewBuilder
+    private var scanCodeButton: some View {
+        if canScanCode {
+            Button {
+                showsCodeScanner = true
+            } label: {
+                Label(.signInSetupCodeScan, systemImage: "qrcode.viewfinder")
+            }
+            .buttonStyle(.marquee(.glass))
+            .disabled(isBusy)
         }
     }
 
@@ -281,7 +483,7 @@ struct LoginView: View {
                     }
                 }
                 .buttonStyle(.marquee(.primary, isLoading: inFlight))
-                .disabled(viewModel.isBusy)
+                .disabled(isBusy)
                 .accessibilityLabel(inFlight ? AppLanguage.string(.tvSignInFormSubmitting) : NetworkSignIn.accessibilityLabel(for: provider))
                 .accessibilityIdentifier("login.network.\(provider.id)")
             }
@@ -309,7 +511,7 @@ struct LoginView: View {
                     }
                 }
                 .buttonStyle(.marquee(isPrimary ? .primary : .glass, isLoading: inFlight))
-                .disabled(viewModel.isBusy)
+                .disabled(isBusy)
                 .accessibilityIdentifier("login.provider.\(provider.id)")
             }
         }
@@ -327,7 +529,7 @@ struct LoginView: View {
             }
         }
         .buttonStyle(.marqueePlain)
-        .disabled(viewModel.isBusy)
+        .disabled(isBusy)
         .accessibilityIdentifier("login.differentAccount")
     }
 
@@ -343,7 +545,7 @@ struct LoginView: View {
             .buttonStyle(.marqueePressable)
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(Color.siloOnSurface)
-            .disabled(viewModel.isBusy)
+            .disabled(isBusy)
             .accessibilityIdentifier("login.retryDiscovery")
         }
     }
@@ -394,7 +596,7 @@ struct LoginView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.top, 10)
                 .padding(.trailing, 4)
-                .disabled(viewModel.isBusy)
+                .disabled(isBusy)
                 .accessibilityIdentifier("login.forgotPassword")
             }
 
@@ -403,7 +605,7 @@ struct LoginView: View {
             }
             .buttonStyle(.marquee(.primary, isLoading: viewModel.isLoading))
             .keyboardShortcut(.defaultAction)
-            .disabled(viewModel.isBusy)
+            .disabled(isBusy)
             .padding(.top, 14)
         }
     }
@@ -430,7 +632,7 @@ struct LoginView: View {
     // MARK: - Actions
 
     private func signIn() {
-        guard !viewModel.isBusy else { return }
+        guard !isBusy else { return }
         focusedField = nil
         Task {
             if await !viewModel.login(router: router) { passwordFailures += 1 }
@@ -438,13 +640,13 @@ struct LoginView: View {
     }
 
     private func signInWithNetworkIdentity(_ provider: APIv2AuthProvider) {
-        guard !viewModel.isBusy else { return }
+        guard !isBusy else { return }
         focusedField = nil
         Task { await viewModel.signInWithNetworkIdentity(provider, router: router) }
     }
 
     private func signIn(with provider: APIv2AuthProvider, choosingAccount: Bool = false) {
-        guard !viewModel.isBusy else { return }
+        guard !isBusy else { return }
         focusedField = nil
         Task { await viewModel.signIn(with: provider, router: router, choosingAccount: choosingAccount) }
     }

@@ -68,8 +68,19 @@ final class AccountDirectory {
         accounts.first { $0.localAccountId == localAccountId }
     }
 
-    /// Whether any saved account can open a profile now.
-    var hasSignedInAccount: Bool { accounts.contains { !$0.needsSignIn } }
+    /// Whether any saved account can open a profile now: signed in, on a
+    /// server this device still knows. Change Account lists accounts by
+    /// saved server, so an account whose server is gone can't be chosen.
+    /// That happens after deleting and reinstalling the app on iOS: the
+    /// Keychain keeps the accounts, but the server list in UserDefaults goes.
+    var hasSignedInAccount: Bool {
+        Self.hasSignedInAccount(accounts) { ServerRegistry.shared.entry(with: $0) != nil }
+    }
+
+    static func hasSignedInAccount(_ accounts: [SavedAccountSummary],
+                                   knowsServer: (String) -> Bool) -> Bool {
+        accounts.contains { !$0.needsSignIn && knowsServer($0.serverId) }
+    }
 }
 
 extension UserProfile {

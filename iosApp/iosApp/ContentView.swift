@@ -139,6 +139,11 @@ struct ContentView: View {
         .environmentObject(overlayPrefs)
         .preferredColorScheme(.dark)
         .modifier(AccountRemovalConfirmationModifier(router: router))
+        #if !os(tvOS)
+        // Above the floating tab bar, which the safe area doesn't count.
+        .undoToast(router.notice.map { UndoToastContent(id: $0.id, message: $0.message, actionTitle: nil) },
+                   bottomInset: 64, onAction: {}, onTimeout: { router.clearNotice($0) })
+        #endif
         .modifier(AddProfileFromMenuModifier(router: router))
         #if !os(tvOS)
         .alert(LegacyDownloadStorage.noticeMessage, isPresented: Binding(
@@ -375,6 +380,13 @@ struct ContentView: View {
         .task {
             await maybeDebugAutoLogin()
         }
+        #endif
+        #if os(iOS)
+        // A fresh setup link wins: once launch has decided where to start,
+        // or when a link arrives while the app runs, go to server setup for
+        // it, even with other accounts saved.
+        .onChange(of: router.authState, initial: true) { _, _ in openSetupForFreshLink() }
+        .onChange(of: SetupAttempt.shared.arrivals) { _, _ in openSetupForFreshLink() }
         #endif
         .task(id: router.authState) {
             if router.authState != .authenticated {
@@ -1325,6 +1337,18 @@ struct ContentView: View {
         let hasLastStatus = suite.string(forKey: SharedStorage.topShelfLastStatusKey) != nil
         print("[TopShelfDiag] hasServerURL=\(hasServerURL) hasProfileID=\(hasProfileID) mirroredAccess=\(hasAccess) mirroredProfile=\(hasProfile)")
         print("[TopShelfDiag] lastRunAt=\(lastRun) hasLastStatus=\(hasLastStatus)")
+    }
+    #endif
+
+    /// A fresh setup link wins: once launch has decided where to start, or
+    /// when a link arrives while the app runs, go to server setup for it.
+    /// Release builds need it as much as Debug ones.
+    #if os(iOS)
+    private func openSetupForFreshLink() {
+        guard SetupAttempt.shared.opensSetup(authState: router.authState,
+                                             activeServer: ServerRegistry.shared.activeServerUrl) else { return }
+        SetupAttempt.shared.noteReopen()
+        router.resetToServerSetup()
     }
     #endif
 

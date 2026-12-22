@@ -14,6 +14,9 @@ enum SiloControlHandoffError: LocalizedError, Equatable {
     /// The TV is playing another profile's title. Resend the offer with
     /// `replaceConfirmed` once the user agrees.
     case replaceConfirmationRequired(SiloControlNowPlayingSummary?, message: String)
+    /// The server won't let this phone's session hand playback off (a
+    /// session opened with a setup code).
+    case sessionCantHandOff
 
     var errorDescription: String? {
         switch self {
@@ -31,6 +34,8 @@ enum SiloControlHandoffError: LocalizedError, Equatable {
             return AppLanguage.string(.castRemoteErrorLostTv)
         case .replaceConfirmationRequired(_, let message):
             return message
+        case .sessionCantHandOff:
+            return AppLanguage.string(.signInSetupCodeCantHandOff)
         }
     }
 }

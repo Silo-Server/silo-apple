@@ -38,9 +38,17 @@ class ServerSetupViewModel {
     /// The running connect, kept so `cancelConnect` can stop it.
     @ObservationIgnored private var connectTask: Task<Void, Never>?
     var showsAdvancedOptions: Bool = false
+    /// The address a setup code or paste named, while the field still holds
+    /// it unchanged. Continue then retries exactly that address.
+    @ObservationIgnored private var exactAddress: String?
     var isLoading: Bool = false
     /// A failure for the typed address; the address field shows it.
     private(set) var error: FormError?
+
+    /// Refuses something pasted before any connection, with this message.
+    func refuse(_ message: String) {
+        error = FormError(message)
+    }
     /// A failure connecting to a found server; shown beside the found list,
     /// not on the address field the person never used.
     private(set) var discoveryError: FormError?
@@ -67,9 +75,22 @@ class ServerSetupViewModel {
         category: "ServerSetup"
     )
 
+    /// The setup attempt (`SetupAttempt`) whose address the field holds, if
+    /// any. A connect reports to the attempt it was started for.
+    @ObservationIgnored private(set) var attemptID: String?
+    @ObservationIgnored private let attempts: SetupAttempt
+    /// A connect asked for while another ran: it starts once that one has
+    /// stopped, unless that one got through and the screen moved on.
+    @ObservationIgnored private var queuedConnect: (@MainActor () async -> Void)?
+    @ObservationIgnored private let activeServerURL: @MainActor () -> String
+    @ObservationIgnored private let activeServerID: @MainActor () -> String?
+
     init(
         checkServer: @escaping ServerCheck = { try await AuthService.shared.checkServer(url: $0) },
         hasSession: @escaping @Sendable () -> Bool = { AuthService.shared.isLoggedIn },
+        attempts: SetupAttempt = .shared,
+        activeServerURL: @escaping @MainActor () -> String = { ServerRegistry.shared.activeServerUrl },
+        activeServerID: @escaping @MainActor () -> String? = { ServerRegistry.shared.activeServerId },
         // Typed, so it may wait as long as any address probe: a cold or
         // relayed tailnet path can take longer than background discovery's limit.
         resolveBareName: @escaping BareNameResolver = {
@@ -78,15 +99,23 @@ class ServerSetupViewModel {
     ) {
         self.checkServer = checkServer
         self.hasSession = hasSession
+        self.attempts = attempts
+        self.activeServerURL = activeServerURL
+        self.activeServerID = activeServerID
         self.resolveBareName = resolveBareName
     }
 
-    /// Where a connect started: the address field, or a found server.
+    /// Where a connect started: the address field, a found server, or a
+    /// setup code.
     fileprivate enum Source: Equatable {
         /// `bareName` is a typed machine name whose overlay redirect is
         /// looked up once HTTPS fails, before plain HTTP is offered.
         case typed(bareName: String?)
         case discovered(DiscoveredServer.ID)
+        /// The exact address a link, or a scanned or pasted setup code,
+        /// named, for setup attempt `attempt` when there is one. Errors show
+        /// on the address field, which holds that address.
+        case scanned(attempt: String?)
     }
 
     /// Set when every secure address failed and the next one is plain HTTP.
@@ -107,7 +136,38 @@ class ServerSetupViewModel {
         connectTask = Task {
             await attempt()
             connectTask = nil
+            if let next = queuedConnect {
+                queuedConnect = nil
+                // A connect that got through keeps `isLoading` while the
+                // screen leaves; the app routes the newer link itself.
+                if !isLoading { begin(next) }
+            }
         }
+    }
+
+    /// After a connect got through, the screen keeps "Connecting…" while it
+    /// leaves. If it is shown again instead, that state is stale: clear it.
+    /// Returns whether it was.
+    @discardableResult
+    func settleAfterConnectLeft() -> Bool {
+        guard isLoading, connectTask == nil else { return false }
+        isLoading = false
+        submitted = nil
+        connectingServerID = nil
+        return true
+    }
+
+    private var hasQueuedConnect: Bool { queuedConnect != nil }
+
+    /// Starts `attempt` now, or, while another connect runs, stops that one
+    /// and starts `attempt` as soon as it has. The newest asked for wins.
+    func replaceConnect(_ attempt: @escaping @MainActor () async -> Void) {
+        guard connectTask != nil else {
+            begin(attempt)
+            return
+        }
+        queuedConnect = attempt
+        connectTask?.cancel()
     }
 
     /// Stops the running connect. It ends without an error, and the address,
@@ -115,6 +175,7 @@ class ServerSetupViewModel {
     /// ended, so the screen's ways back keep waiting for it. A server that
     /// has already answered still opens (see `AuthService.checkServer`).
     func cancelConnect() {
+        queuedConnect = nil
         connectTask?.cancel()
     }
 
@@ -125,6 +186,16 @@ class ServerSetupViewModel {
             error = FormError(AppLanguage.string(.setupErrorEmpty))
             return
         }
+        // Continue on a scanned or pasted address nobody has edited retries
+        // it as that exact address, with the same policy.
+        if let exact = exactAddress, host == exact, selectedScheme == .auto,
+           port.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            await connect(scanned: exact, attempt: attemptID, router: router)
+            return
+        }
+        exactAddress = nil
+        // Another address than the attempt's: the person chose it instead.
+        abandonAttempt()
 
         var candidates: [String]
         do {
@@ -155,9 +226,31 @@ class ServerSetupViewModel {
     /// typed address that falls back to HTTP.
     func connect(to server: DiscoveredServer, router: AppRouter) async {
         guard !isLoading else { return }
+        abandonAttempt()
         insecurePrompt = nil
         await run(candidates: [server.url], attempted: [], allowInsecure: false,
                   source: .discovered(server.id), router: router)
+    }
+
+    /// Connects to the address a setup code carried, shown in the address
+    /// field. The code names the server's exact address, so no other scheme
+    /// or port is tried, and plain HTTP still asks first: unlike a typed
+    /// `http://`, nobody chose it.
+    func connect(scanned address: String, attempt: String? = nil, router: AppRouter) async {
+        guard !isLoading else { return }
+        useRecent(address)
+        exactAddress = address
+        attemptID = attempt
+        insecurePrompt = nil
+        await run(candidates: [address], attempted: [], allowInsecure: false,
+                  source: .scanned(attempt: attempt), router: router)
+    }
+
+    /// The person left the attempt this screen was connecting to, or chose
+    /// another server: it ends here.
+    func abandonAttempt() {
+        attempts.abandon(attemptID)
+        attemptID = nil
     }
 
     /// Fills in a saved server's address. Its URL already names the scheme
@@ -207,6 +300,11 @@ class ServerSetupViewModel {
         insecurePrompt = nil
         if case .typed = source {
             error = FormError(AppLanguage.string(.setupErrorHttpsOnly))
+        }
+        // Declining plain HTTP for an attempt's address ends the attempt.
+        if case .scanned(let attempt?) = source {
+            attempts.abandon(attempt)
+            if attemptID == attempt { attemptID = nil }
         }
     }
 
@@ -284,6 +382,26 @@ class ServerSetupViewModel {
                 // The server is active now, even if a cancel arrived while it
                 // was being saved, so the app goes on to it.
                 connected = true
+                // The attempt hears where the server was saved: connecting
+                // may have saved a verified HTTPS address for an `http://`
+                // one, and sign-in there is where the attempt leads.
+                let signedIn = !status.needsSetup && hasSession()
+                var outcome: SetupAttempt.Connected?
+                if case .scanned(let attempt?) = source {
+                    let saved = activeServerURL()
+                    outcome = attempts.connected(id: attempt, saved: saved.isEmpty ? candidate : saved,
+                                                 signedIn: signedIn)
+                    // A newer attempt replaced this one and waits to start:
+                    // it decides where the app goes, not this one.
+                    if outcome == .stale, hasQueuedConnect {
+                        connected = false
+                        return
+                    }
+                    // A server that still needs setting up can't take a
+                    // sign-in yet: the attempt ends here, so leaving that
+                    // screen doesn't bring setup back for it.
+                    if status.needsSetup { attempts.finish(attempt) }
+                }
                 // This view is also pushed onto the login stack (Change
                 // Server, then Add Server) while `authState` is already
                 // `needsLogin`. Setting the same state is a no-op there, so
@@ -292,7 +410,17 @@ class ServerSetupViewModel {
                 router.popToRoot()
                 // A saved server that is still signed in goes straight to its
                 // profiles; only a server without a session needs sign-in.
-                if !status.needsSetup, hasSession() {
+                if signedIn {
+                    // A setup code for this server: sign-in decides. The
+                    // same person switches to their account; someone else
+                    // is offered "Continue as …" as another account.
+                    if outcome == .addAccount {
+                        if let serverId = activeServerID() {
+                            router.beginAddAccount(onServer: serverId, returningToChangeAccount: true)
+                            return
+                        }
+                        attempts.finish(attemptID)
+                    }
                     router.showProfileSelection()
                     return
                 }
@@ -335,7 +463,7 @@ class ServerSetupViewModel {
 
     private func fail(_ failure: FormError, source: Source) {
         switch source {
-        case .typed: error = failure
+        case .typed, .scanned: error = failure
         case .discovered: discoveryError = failure
         }
     }

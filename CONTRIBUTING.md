@@ -137,6 +137,13 @@ scheme on a tvOS simulator. The `SiloMac` scheme runs the Watch Party suite in
 development signing identity for its entitlements. Exercise visible changes
 in each affected app.
 
+The `SiloClip` scheme runs the iOS App Clip on its own. Xcode passes
+`_XCAppClipURL` to it as the invocation URL: in Edit Scheme → Run → Arguments,
+turn the variable on and replace its placeholder with a real setup link
+(`https://<link host>/setup?server=<server origin>#code=<code>`, with a fresh code
+from the web's Set up a phone or tablet panel). Then run the `Silo` scheme to
+check the app's first launch takes the handoff.
+
 ## Show visible changes
 
 Every pull request needs evidence. For changes with no visible effect, give

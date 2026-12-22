@@ -214,10 +214,16 @@ end
 # product here. The resulting IPA is NOT installable as-is — it is meant to be
 # re-signed by the end user with their own certificate via AltStore, Sideloadly,
 # SideStore, etc. before sideloading. See docs/release/sideloading.md.
-def package_unsigned_ipa(archive_path:, app_name:, output_dir:, output_ipa:)
+#
+# strip lists paths inside the app to leave out of the IPA. The iOS lane drops
+# AppClips/: the App Clip only opens from an App Clip invocation, which a
+# sideloaded build never gets, and its parent-app and App Group entitlements
+# would stop a free account from re-signing the IPA.
+def package_unsigned_ipa(archive_path:, app_name:, output_dir:, output_ipa:, strip: [])
   app_path = "#{archive_path}/Products/Applications/#{app_name}.app"
   UI.user_error!("Expected app not found at #{app_path}") unless File.exist?(app_path)
   validate_subtitle_packaging(app_path)
+  strip_commands = strip.map { |path| "rm -rf #{"Payload/#{app_name}.app/#{path}".shellescape}" }.join("\n")
 
   # zip must run from output_dir so the archive root is Payload/, not an
   # absolute path. Rebuild Payload/ from scratch each run for idempotency.
@@ -227,6 +233,7 @@ def package_unsigned_ipa(archive_path:, app_name:, output_dir:, output_ipa:)
     rm -rf Payload #{output_ipa.shellescape}
     mkdir Payload
     cp -R #{app_path.shellescape} Payload/
+    #{strip_commands}
     zip -qry #{output_ipa.shellescape} Payload
     rm -rf Payload
   SH
@@ -305,8 +312,10 @@ end
 #                        bundle ID, app first. Each needs its own App Store
 #                        profile: the bundle IDs differ, and so do the
 #                        entitlements declared on each App ID (the notification
-#                        service extension has its own App Group; the tvOS app
-#                        and Top Shelf both need App Group + Keychain Sharing).
+#                        service extension has its own App Group; the App Clip
+#                        has the App Group and names its parent app; the tvOS
+#                        app and Top Shelf both need App Group + Keychain
+#                        Sharing).
 #                        match, update_code_signing_settings and export_options
 #                        all see the targets in this order.
 TESTFLIGHT_PLATFORMS = {
@@ -320,6 +329,7 @@ TESTFLIGHT_PLATFORMS = {
     package:               :ipa,
     targets: {
       "Silo"                    => "org.siloserver.silo",
+      "SiloClip"                => "org.siloserver.silo.clip",
       "SiloNotificationService" => "org.siloserver.silo.NotificationService",
       "SiloDownloadsActivity"   => "org.siloserver.silo.DownloadsActivity",
     }.freeze,
@@ -698,8 +708,8 @@ platform :ios do
     api_key = setup_api_key
 
     # One read-write match per platform (iOS, tvOS, then macOS), covering every
-    # target testflight_release signs: iOS has the app plus the notification
-    # service and downloads Live Activity extensions; tvOS has the app plus Top
+    # target testflight_release signs: iOS has the app, its App Clip, and the
+    # notification service and downloads Live Activity extensions; tvOS has the app plus Top
     # Shelf; macOS has the app and the installer certificate for its .pkg.
     TESTFLIGHT_PLATFORMS.each_value do |config|
       match(
@@ -806,7 +816,8 @@ platform :ios do
       archive_path: archive_path,
       app_name:     "Silo",
       output_dir:   output_dir,
-      output_ipa:   "Silo-unsigned.ipa"
+      output_ipa:   "Silo-unsigned.ipa",
+      strip:        ["AppClips"]
     )
   end
 

@@ -697,6 +697,7 @@ final class SiloControlClient {
             try? await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: false, identity: identity,
                 expectedAccount: auth.account, expectedAuth: auth)
             handshake.endHandoff()
+            if SetupCodeSession.refusedApproval(error) { throw SiloControlHandoffError.sessionCantHandOff }
             throw error
         }
     }

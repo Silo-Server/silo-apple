@@ -1955,6 +1955,10 @@ actor HTTPClient {
         "/api/v2/auth/device/capability", "/api/v2/auth/oauth/complete",
         "/api/v2/system/setup", "/api/v2/auth/signup",
         "/api/v2/password-resets",
+        // One-tap sign-in with a setup code: public, like `login`, so another
+        // signed-in account's session never rides along or refreshes.
+        "/api/v2/auth/keys/capability", "/api/v2/auth/app-codes/preview",
+        "/api/v2/auth/app-codes/sign-in",
     ]
 
     /// Whether a 401 may refresh the session and re-send the request. Reads

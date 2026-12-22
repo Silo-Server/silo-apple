@@ -60,6 +60,11 @@ Both run locally with no credentials.
   installer. Users pair the Apple TV with a host (Mac + AltServer/Xcode, or a
   Linux box running atvloadly) over the network before installing, and the host
   must be reachable for refreshes.
+- **No App Clip.** The unsigned iOS IPA leaves out the embedded App Clip
+  (`AppClips/`). It only opens from an App Clip invocation, which a sideloaded
+  build never gets. Its parent-app and App Group entitlements would also stop a
+  free account from re-signing the IPA. A setup link opens in the browser
+  instead; scan or paste on first launch works as usual.
 - **tvOS Top Shelf extension.** It is embedded in `SiloTV.app` and archived
   automatically. Re-signers who cannot sign the extension (common on free
   accounts) can strip it before sideloading — the app installs without Top Shelf.

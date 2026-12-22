@@ -10,10 +10,22 @@ enum InsecureRedirect {
             && redirected.url?.scheme?.lowercased() != "https"
     }
 
+    /// The requests that carry a one-time setup code in their body. They
+    /// follow no redirect at all: a 307 or 308 would resend the code to
+    /// wherever it points, even another HTTPS site. A server behind a
+    /// reverse proxy keeps its path prefix, so these are matched by suffix.
+    static let setupCodePaths = ["/api/v2/auth/app-codes/preview", "/api/v2/auth/app-codes/sign-in"]
+
+    static func carriesSetupCode(_ request: URLRequest?) -> Bool {
+        guard let path = request?.url?.path else { return false }
+        return setupCodePaths.contains { path.hasSuffix($0) }
+    }
+
     /// The redirect to follow, or nil to stop and hand the caller the
     /// redirect response itself.
     static func allowed(_ redirected: URLRequest, for task: URLSessionTask) -> URLRequest? {
-        isDowngrade(from: task.currentRequest, to: redirected) ? nil : redirected
+        if carriesSetupCode(task.originalRequest) { return nil }
+        return isDowngrade(from: task.currentRequest, to: redirected) ? nil : redirected
     }
 }
 

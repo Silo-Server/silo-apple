@@ -22,12 +22,45 @@ final class LoginViewModel {
     var networkSignInError: FormError?
 
     private let auth: AuthService
+    /// The calls that sign in, so tests can stand in for the server.
+    struct SignInCalls {
+        var password: @MainActor (_ username: String, _ password: String) async throws -> Void
+        var network: @MainActor (APIv2AuthProvider) async throws -> Void
+        var browser: @MainActor (APIv2AuthProvider, _ selectAccount: Bool) async throws -> Void
 
-    init(auth: AuthService = .shared) {
+        static func live(_ auth: AuthService) -> SignInCalls {
+            SignInCalls(password: { try await auth.login(username: $0, password: $1) },
+                        network: { try await auth.signInWithNetworkIdentity($0) },
+                        browser: { provider, selectAccount in
+                            #if os(tvOS)
+                            // The TV signs in on a phone; it has no browser sign-in.
+                            _ = (provider, selectAccount)
+                            #else
+                            try await ExternalSignInService.live.signIn(with: provider, selectAccount: selectAccount)
+                            #endif
+                        })
+        }
+    }
+    private let calls: SignInCalls
+    private let attempts: SetupAttempt
+    /// The address this sign-in is for.
+    private let serverURL: @MainActor () -> String
+
+    init(auth: AuthService = .shared, calls: SignInCalls? = nil, attempts: SetupAttempt = .shared,
+         serverURL: (@MainActor () -> String)? = nil) {
         self.auth = auth
+        self.calls = calls ?? .live(auth)
+        self.attempts = attempts
+        self.serverURL = serverURL ?? { auth.serverUrl }
     }
 
     var signInOptions: SignInOptions? { discovery.options }
+
+    /// The setup attempt that leads to this sign-in when one starts (a link,
+    /// or a code scanned on this screen). Signing in another way finishes
+    /// it, and only it, so setup doesn't reopen for a code the person passed
+    /// over.
+    private var attemptLeadingHere: String? { attempts.forSignIn(server: serverURL())?.id }
 
     /// Whether the username and password form is offered: not while
     /// discovery is loading (an OIDC-only server must not flash it), and
@@ -129,9 +162,11 @@ final class LoginViewModel {
         error = nil
         networkSignInError = nil
         defer { isLoading = false }
+        let attempt = attemptLeadingHere
 
         do {
-            try await auth.login(username: username, password: password)
+            try await calls.password(username, password)
+            attempts.finish(attempt)
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
@@ -151,13 +186,15 @@ final class LoginViewModel {
     func signInWithNetworkIdentity(_ provider: APIv2AuthProvider, router: AppRouter) async -> Bool {
         guard !isBusy else { return false }
         let route = router.authState
+        let attempt = attemptLeadingHere
         providerInFlight = provider.id
         error = nil
         networkSignInError = nil
         defer { providerInFlight = nil }
         do {
-            try await auth.signInWithNetworkIdentity(provider)
+            try await calls.network(provider)
             guard router.authState == route else { return true }
+            attempts.finish(attempt)
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
@@ -179,13 +216,15 @@ final class LoginViewModel {
         let prompt = SelectAccountPrompt.shared
         let selectAccount = Self.asksToSelectAccount(options: signInOptions, choosingAccount: choosingAccount,
             afterSignOut: prompt.isRequested(serverId: serverId))
+        let attempt = attemptLeadingHere
         providerInFlight = provider.id
         error = nil
         networkSignInError = nil
         defer { providerInFlight = nil }
         do {
-            try await ExternalSignInService.live.signIn(with: provider, selectAccount: selectAccount)
+            try await calls.browser(provider, selectAccount)
             prompt.clear(serverId: serverId)
+            attempts.finish(attempt)
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()

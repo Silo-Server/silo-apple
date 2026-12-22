@@ -1,8 +1,9 @@
 import SwiftUI
 
 #if !os(tvOS)
-/// First screen when no server is configured: the address field over the
-/// brand light, recent servers below it, and protocol and port under
+/// First screen when no server is configured, over the brand light: Scan
+/// setup code (devices with a camera) and Paste, servers found nearby, recent
+/// servers, then the address field last, with protocol and port under
 /// "Advanced options". On iPhone the phone *is* the companion, so there is no
 /// pairing card here (it overlays from `ContentView` when a TV is nearby).
 struct ServerSetupView: View {
@@ -14,6 +15,12 @@ struct ServerSetupView: View {
     /// Whether Continue was pressed with the keyboard up. Recents stay hidden
     /// for that attempt so they don't pop in as the screen fades to sign-in.
     @State private var submittedWithKeyboard = false
+    @State private var showsScanner = false
+    /// What the scanner read. It connects once the sheet has gone, so the
+    /// connect's progress and any error show on this screen, not under the
+    /// closing sheet (a connect started in the scanner's callback was seen
+    /// to end with neither on iOS 27).
+    @State private var scannedInput: SetupInput?
 
     private enum Field: Hashable { case host, port }
 
@@ -41,26 +48,51 @@ struct ServerSetupView: View {
             discovery.start()
             // A TV sign-in link for a server this app lacks lands here with
             // that server's address filled in.
-            if let prefill = router.consumeServerSetupPrefill() { viewModel.host = prefill }
+            let prefill = router.consumeServerSetupPrefill()
+            if let prefill { viewModel.host = prefill }
+            takeAppClipHandoff(hasPrefill: prefill != nil)
         }
+        #if os(iOS)
+        // A setup link opened while this screen already shows.
+        .onChange(of: SetupAttempt.shared.arrivals) { _, _ in takeAppClipHandoff(hasPrefill: false) }
+        // The app left setup and came straight back for the link, and this
+        // screen stayed on from before: it is still showing the connect that
+        // got through. It settles and takes the link again; a new screen
+        // takes it in onAppear.
+        .onChange(of: SetupAttempt.shared.reopens) { _, _ in
+            guard viewModel.settleAfterConnectLeft() else { return }
+            takeAppClipHandoff(hasPrefill: false)
+        }
+        #endif
         .onDisappear {
             discovery.stop()
             viewModel.cancelConnect()
         }
         .keepsSubmittedServerInputs(viewModel)
+        #if os(iOS)
+        .sheet(isPresented: $showsScanner, onDismiss: {
+            if let input = scannedInput {
+                scannedInput = nil
+                use(input)
+            }
+        }) {
+            SetupCodeScannerSheet { scannedInput = $0 }
+        }
+        #endif
     }
 
     @ViewBuilder
     private var stage: some View {
         #if os(iOS)
         MarqueeStage(scrim: .bottom, frostStart: 0.30,
-                     onBack: router.canReturnToPicker && !viewModel.isLoading ? { router.returnToPicker() } : nil) {
+                     onBack: router.canReturnToPicker && !viewModel.isLoading ? { dropLink(); router.returnToPicker() } : nil) {
             setupContent
         }
         .toolbar {
             if router.canReturnToPicker {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
+                        dropLink()
                         router.returnToPicker()
                     } label: {
                         Label(.commonBack, systemImage: "chevron.backward")
@@ -78,6 +110,7 @@ struct ServerSetupView: View {
             if viewModel.isLoading {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        dropLink()
                         viewModel.cancelConnect()
                     } label: {
                         Label(.commonCancel, systemImage: "xmark")
@@ -88,10 +121,11 @@ struct ServerSetupView: View {
         .marqueeTransparentNavigation(showsNavigationBar: true)
         #else
         MarqueeStage(scrim: .bottom, frostStart: 0.30,
-                     onBack: router.canReturnToPicker && !viewModel.isLoading ? { router.returnToPicker() } : nil) {
+                     onBack: router.canReturnToPicker && !viewModel.isLoading ? { dropLink(); router.returnToPicker() } : nil) {
             MarqueeTopBar {
                 if router.canReturnToPicker {
                     MarqueeIconButton(systemImage: "chevron.backward", accessibilityLabel: AppLanguage.string(.commonBack)) {
+                        dropLink()
                         router.returnToPicker()
                     }
                     .disabled(viewModel.isLoading)
@@ -101,7 +135,7 @@ struct ServerSetupView: View {
             } trailing: {
                 // Back and swipe-back wait for a connect; this stops it.
                 if viewModel.isLoading {
-                    Button(.commonCancel) { viewModel.cancelConnect() }
+                    Button(.commonCancel) { dropLink(); viewModel.cancelConnect() }
                         .buttonStyle(.marquee(.plain, fullWidth: false))
                         // The label, not the button's padding, meets the column's edge.
                         .padding(.trailing, -MarqueeMetrics.buttonPadding)
@@ -116,37 +150,15 @@ struct ServerSetupView: View {
 
     @ViewBuilder
     private var setupContent: some View {
-        MarqueeHeadline(title: AppLanguage.string(.setupConnectHeadline), lead: AppLanguage.string(.setupBody))
+        MarqueeHeadline(title: AppLanguage.string(.setupConnectHeadline), lead: AppLanguage.string(leadText))
 
-        MarqueeTextField(
-            systemImage: "globe",
-            placeholder: AppLanguage.string(.setupPlaceholder),
-            text: $viewModel.host,
-            focus: $focusedField,
-            equals: .host,
-            content: .url,
-            showsClearButton: true,
-            isError: viewModel.error != nil,
-            // Not disabled while connecting: a disabled field drops the
-            // keyboard, which shifts the whole column mid-transition.
-            submitLabel: .go,
-            onSubmit: connect
-        )
-        .padding(.top, 20)
+        // Scan, paste and found servers come before typing. While the address
+        // field has the keyboard, the field and Continue need the room.
+        let showsPicks = focusedField == nil && !(viewModel.isLoading && submittedWithKeyboard)
+        if showsPicks {
+            scanAndPaste
+                .padding(.top, 20)
 
-        if let error = viewModel.error {
-            MarqueeErrorText(error.message)
-                .padding(.top, 10)
-                .padding(.leading, 4)
-        }
-
-        advancedOptions
-            .padding(.top, 12)
-
-        // Found servers and recents are for picking before typing; while
-        // the address field has the keyboard, the field and Continue need
-        // the room.
-        if focusedField == nil, !(viewModel.isLoading && submittedWithKeyboard) {
             DiscoveredServerList(
                 servers: discovery.servers,
                 isConnecting: viewModel.isLoading,
@@ -163,18 +175,43 @@ struct ServerSetupView: View {
                     .padding(.top, 10)
                     .padding(.leading, 4)
             }
+
+            if !recentServers.isEmpty {
+                Text(.setupRecent)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.siloOnSurface.opacity(0.62))
+                    .padding(.top, 22)
+                    .padding(.leading, 2)
+                    .padding(.bottom, 10)
+                recentList
+                    .disabled(viewModel.isLoading)
+            }
         }
 
-        if !recentServers.isEmpty, focusedField == nil, !(viewModel.isLoading && submittedWithKeyboard) {
-            Text(.setupRecent)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.siloOnSurface.opacity(0.62))
-                .padding(.top, 22)
-                .padding(.leading, 2)
-                .padding(.bottom, 10)
-            recentList
-                .disabled(viewModel.isLoading)
+        MarqueeTextField(
+            systemImage: "globe",
+            placeholder: AppLanguage.string(.setupPlaceholder),
+            text: $viewModel.host,
+            focus: $focusedField,
+            equals: .host,
+            content: .url,
+            showsClearButton: true,
+            isError: viewModel.error != nil,
+            // Not disabled while connecting: a disabled field drops the
+            // keyboard, which shifts the whole column mid-transition.
+            submitLabel: .go,
+            onSubmit: connect
+        )
+        .padding(.top, 22)
+
+        if let error = viewModel.error {
+            MarqueeErrorText(error.message)
+                .padding(.top, 10)
+                .padding(.leading, 4)
         }
+
+        advancedOptions
+            .padding(.top, 12)
 
         Button(action: connect) {
             Text(viewModel.isLoading ? LocalizedStringResource.setupConnecting : .setupContinue)
@@ -183,6 +220,103 @@ struct ServerSetupView: View {
         .disabled(viewModel.isLoading)
         .keyboardShortcut(.defaultAction)
         .padding(.top, 22)
+    }
+
+    private var canScan: Bool {
+        #if os(iOS)
+        SetupCodeScannerSheet.isAvailable
+        #else
+        false
+        #endif
+    }
+
+    private var leadText: LocalizedStringResource {
+        canScan ? .setupScanOrPasteBody : .setupBody
+    }
+
+    /// "Scan setup code" (devices with a camera) beside the system paste
+    /// control, which reads the clipboard only when pressed, so no paste
+    /// prompt shows. With Universal Clipboard, Copy address on a Mac pastes
+    /// here. Scan takes the rest of the row so it ends with the cards below.
+    private var scanAndPaste: some View {
+        HStack(spacing: 12) {
+            #if os(iOS)
+            if canScan {
+                Button {
+                    showsScanner = true
+                } label: {
+                    Label(.setupScanButton, systemImage: "qrcode.viewfinder")
+                }
+                .buttonStyle(.marquee(.glass))
+            }
+            MarqueePasteButton { text in use(SetupInput.pasted(text)) }
+                .fixedSize()
+                .opacity(viewModel.isLoading ? 0.45 : 1)
+            if !canScan { Spacer(minLength: 0) }
+            #else
+            PasteButton(payloadType: String.self) { strings in
+                guard let text = strings.first else { return }
+                Task { @MainActor in use(SetupInput.pasted(text)) }
+            }
+            .buttonBorderShape(.capsule)
+            .labelStyle(.titleAndIcon)
+            Spacer(minLength: 0)
+            #endif
+        }
+        .disabled(viewModel.isLoading)
+    }
+
+    /// After the App Clip, or a setup link opened in the app, connects to
+    /// the server the link named, so sign-in opens with that server filled
+    /// in and, when the link carried a code, offers "Continue as …". The
+    /// link wins even when other accounts are saved; Back still returns to
+    /// Change Account. A server that couldn't be reached is tried again
+    /// here; if it still fails, its address stays in the field with the
+    /// error. The link stays saved until sign-in for it finishes: a launch
+    /// that re-routes meanwhile (a late check of a server that's down)
+    /// brings setup back for it. Back or Cancel drops it, and it stops
+    /// reopening setup after ten minutes.
+    private func takeAppClipHandoff(hasPrefill: Bool) {
+        #if os(iOS)
+        guard let attempt = SetupAttempt.shared.takeForSetup(hasPrefill: hasPrefill) else { return }
+        // The newest attempt wins, even over a connect already running or
+        // one that got through while the screen stayed.
+        viewModel.settleAfterConnectLeft()
+        focusedField = nil
+        submittedWithKeyboard = false
+        viewModel.replaceConnect { [viewModel, router] in
+            await viewModel.connect(scanned: attempt.server, attempt: attempt.id, router: router)
+        }
+        #endif
+    }
+
+    /// Back or Cancel: the person is done with what setup was connecting to.
+    /// The running connect stops, and the attempt goes with it.
+    private func dropLink() {
+        viewModel.cancelConnect()
+        viewModel.abandonAttempt()
+    }
+
+    /// Connects to what a scan or paste gave, as if picked or typed.
+    private func use(_ input: SetupInput) {
+        guard !viewModel.isLoading else { return }
+        focusedField = nil
+        switch input {
+        case .server(let address, let appCode):
+            submittedWithKeyboard = false
+            // A code starts an attempt like a link's, so the sign-in screen
+            // offers "Continue as …" with it (one-tap, D1).
+            let attempt = appCode.flatMap { SetupAttempt.shared.startScanned(server: address, code: $0) }
+            if attempt == nil { viewModel.abandonAttempt() }
+            viewModel.begin { await viewModel.connect(scanned: address, attempt: attempt?.id, router: router) }
+        case .typed(let text):
+            viewModel.host = text
+            connect()
+        case .notSilo:
+            return
+        case .refusedLink:
+            viewModel.refuse(AppLanguage.string(.setupScanNotSilo))
+        }
     }
 
     /// The keyboard stays up while connecting: dismissing it would shift the

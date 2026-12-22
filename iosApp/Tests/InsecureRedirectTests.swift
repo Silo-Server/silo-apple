@@ -65,4 +65,27 @@ final class InsecureRedirectTests: XCTestCase {
 
         XCTAssertEqual(stub.requests.map(\.url), [plain, plainElsewhere])
     }
+
+    /// A request carrying a setup code follows no redirect, not even one
+    /// that stays on HTTPS: the second server must receive nothing.
+    func testASetupCodeIsNeverSentOnByARedirect() async {
+        let preview = URL(string: "https://insecure-redirect-tests.example/silo/api/v2/auth/app-codes/preview")!
+        let signIn = URL(string: "https://insecure-redirect-tests.example/api/v2/auth/app-codes/sign-in")!
+        let elsewhere = URL(string: "https://other.insecure-redirect-tests.example/collect")!
+        for url in [preview, signIn] {
+            let stub = StubURLProtocol.Handler()
+            stub.route({ $0.url == elsewhere }) { _ in .status(200) }
+            stub.route(StubURLProtocol.any) { _ in .init(status: 308, redirect: elsewhere) }
+            let session = apiSession(stub)
+            defer { session.invalidateAndCancel() }
+
+            var request = URLRequest(url: url, timeoutInterval: 3)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(#"{"code":"secret"}"#.utf8)
+            _ = try? await session.data(for: request)
+
+            XCTAssertEqual(stub.requests.map(\.url), [url], url.path)
+        }
+    }
 }

@@ -112,7 +112,8 @@ one() {
 allowed() {
   case $platform in
     web) one "$1" web/src/locales/ .json || [ "$1" = web/src/locales/keys.ts ] ;;
-    apple) [ "$1" = iosApp/iosApp/Localizable.xcstrings ] || one "$1" iosApp/InfoPlist/ /InfoPlist.xcstrings ;;
+    apple) [ "$1" = iosApp/iosApp/Localizable.xcstrings ] || [ "$1" = iosApp/AppClip/Localizable.xcstrings ] ||
+      one "$1" iosApp/InfoPlist/ /InfoPlist.xcstrings ;;
     android) [ "$1" = android-shared/silo-locales.properties ] || [ "$1" = android-shared/src/androidMain/res/values/strings_catalog.xml ] ||
       one "$1" android-shared/src/androidMain/res/values- /strings_catalog.xml ;;
     roku) [ "$1" = locale/languages.json ] || one "$1" locale/ /strings.json || one "$1" i18n-charsets/ .txt || [ "$1" = source/util/pluralRules.bs ] ;;

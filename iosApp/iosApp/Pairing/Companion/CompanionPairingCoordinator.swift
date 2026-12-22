@@ -640,6 +640,8 @@ final class CompanionPairingCoordinator {
         switch error {
         case APIv2Error.problem(let problem) where problem.identifier == "provider_unavailable":
             return ExternalSignInError.reasonText("provider_unavailable")
+        case let error where SetupCodeSession.refusedApproval(error):
+            return AppLanguage.string(.signInSetupCodeCantApprove)
         case APIv2Error.problem(let problem) where problem.status == 401:
             return AppLanguage.string(.pairingErrorSignInAgainOn(server.displayName, deviceModel))
         case APIv2Error.problem(let problem) where problem.status == 409:
