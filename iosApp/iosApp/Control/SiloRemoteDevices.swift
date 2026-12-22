@@ -691,6 +691,11 @@ final class SiloRemoteDevices {
         submit(next.request, via: api)
     }
 
+    /// What waits for the player that was here. Controls for other rooms stay.
+    private func dropOwnTransport() {
+        queuedTransport.removeAll { $0.request.sourceId == snapshot?.selfId }
+    }
+
     private func enqueue(_ request: SiloRemoteOperation, group: String?) {
         advanceSeeks()
         // Keep the last absolute seek and the last play/pause in input order.
@@ -723,7 +728,7 @@ final class SiloRemoteDevices {
     func attach(_ model: PlayerViewModel, start: SiloRemoteStart?) {
         if player !== model {
             player?.setRemoteGroupActive(false)
-            queuedTransport.removeAll()
+            dropOwnTransport()
         }
         player = model
         playerOwner = client.tokenStore.ownerSnapshot
@@ -759,7 +764,7 @@ final class SiloRemoteDevices {
 
     func detach(_ model: PlayerViewModel) {
         guard player === model else { return }
-        queuedTransport.removeAll()
+        dropOwnTransport()
         player = nil
         playerOwner = nil
         mountedStart = nil
@@ -849,12 +854,16 @@ final class SiloRemoteDevices {
                 reportNow()
             } catch {
                 guard epoch == generation else { return }
-                if transport?.request.id == request.id {
+                if let refused = transport, refused.request.id == request.id {
                     transport = nil
-                    queuedTransport.removeAll()
+                    // Whatever else was asked of that playback goes with it.
+                    queuedTransport.removeAll {
+                        $0.request.sourceId == request.sourceId || $0.group != nil && $0.group == refused.group
+                    }
                     settleHeldSeek()
                     // A move that is past its offer has no use for it.
                     if !rooms.isMoving { reportTransportFailure() }
+                    drainTransport()
                 } else if stopping?.id == request.id {
                     if Self.isConflict(error), ContinuousClock.now < stopsUntil { return stopAgain(request) }
                     stopping = nil

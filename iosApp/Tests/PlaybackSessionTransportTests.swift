@@ -812,6 +812,50 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try h.stub.requests.filter { $0.path == Self.remoteResponses }.compactMap { try body($0)["result"] as? String }
     }
 
+    /// The viewer seeks in one room, picks another one that plays something
+    /// else, and pauses there. Whatever becomes of the first, the Pause counts.
+    @MainActor func testAControlForAnotherRoomSurvivesWhatHappensToTheFirst() async throws {
+        /// Every control so far is done.
+        @Sendable func roster(done: [String]) -> String {
+            """
+            {"self_id":"a","revision":\(done.count + 1),"server_ms":100,"groups":[],"commands":[],"operations":[\(done.joined(separator: ","))],
+             "devices":[{"id":"a","name":"This device","platform":"ios"},
+              {"id":"den","name":"Den","platform":"tvos","session_id":"den","content_id":"one","file_id":"1","position":5,"paused":false},
+              {"id":"loft","name":"Loft","platform":"tvos","session_id":"loft","content_id":"two","file_id":"2","position":5,"paused":false}]}
+            """
+        }
+        for way in ["refused", "a player opens here", "a player closes here"] {
+            let h = try await makeHarness(), model = PlayerViewModel(), devices = try await startRemote(h, roster(done: [])), stub = h.stub
+            addTeardownBlock { @MainActor in model.cleanup() }
+            if way != "refused" { stub.reply(path: Self.remoteSync, .made {
+                .json(roster(done: stub.requests.filter { $0.path == Self.remoteOperations }
+                    .compactMap { $0.body.flatMap { try? Support.jsonObject($0) } }
+                    .map { #"{"id":"\#($0["id"] ?? "")","action":"\#($0["action"] ?? "")","status":"completed"}"# }))
+            }) }
+            func sent() throws -> [String] {
+                try stub.requests.filter { $0.path == Self.remoteOperations }.map { try body($0) }
+                    .map { "\($0["source_id"] ?? "") \($0["action"] ?? "")" }
+            }
+            let room = { id in try XCTUnwrap(devices.snapshot?.devices.first { $0.id == id }) }
+            if way == "a player closes here" { devices.attach(model, start: nil) }
+            if way == "refused" { h.stub.reply(path: Self.remoteOperations, 409, #"{"status":409,"title":"Changed"}"#) }
+            h.stub.hold(path: Self.remoteOperations)
+            devices.perform("seek", from: try room("den"), position: 90)
+            await h.stub.waitUntilHeld()
+            devices.perform("pause", from: try room("den"))
+            devices.perform("pause", from: try room("loft"))
+            switch way {
+            case "a player opens here": devices.attach(model, start: nil)
+            case "a player closes here": devices.detach(model)
+            default: break
+            }
+            h.stub.release()
+            try await waitUntil("the Pause after \(way)") { (try? sent().contains("loft pause")) == true }
+            // One playback that refused a control gets no more of them.
+            XCTAssertEqual(try sent().contains("den pause"), way != "refused", way)
+        }
+    }
+
     @MainActor func testRepeatedGroupSeeksBuildOnTheNewestRequestAndLetGoWhenItFails() async throws {
         let h = try await makeHarness()
         let model = PlayerViewModel()
