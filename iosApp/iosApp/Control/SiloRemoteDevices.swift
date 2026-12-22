@@ -190,6 +190,9 @@ final class SiloRemoteDevices {
     }
     /// Since it was locked or left, until its scene is active again.
     @ObservationIgnored private var isInBackground = false
+    /// How long a command waits for the viewer. The server changes no rooms of
+    /// the group meanwhile. Internal for tests.
+    @ObservationIgnored var longestAbsence = Duration.seconds(30)
     @ObservationIgnored weak var control: SiloControlClient?
     /// The TV this phone's Remote controlled when it sent each operation that
     /// takes playback off it.
@@ -1407,10 +1410,12 @@ final class SiloRemoteDevices {
 
     /// Under Control Center and the like nothing starts, and nobody could
     /// answer an invitation. A phone that could take it otherwise waits for its
-    /// viewer. The background still refuses at once.
+    /// viewer, but leaves enough time to answer, or for the player to open.
+    /// The background still refuses at once.
     /// - Returns: Whether the server still wants an answer.
-    private func waitForViewer(_ command: SiloRemoteCommand, until limit: ContinuousClock.Instant) async -> Bool {
+    private func waitForViewer(_ command: SiloRemoteCommand, before deadline: ContinuousClock.Instant) async -> Bool {
         #if os(iOS)
+        let limit = min(.now + longestAbsence, deadline - .seconds(20))
         while !sceneIsActive, !isInBackground, isFree, joining == nil, invite == nil, ContinuousClock.now < limit {
             try? await Task.sleep(for: .milliseconds(100))
             // Taken back, or replaced by a newer one.
@@ -1488,7 +1493,7 @@ final class SiloRemoteDevices {
             await waitForClosedPlayer()
         }
         if ["offer", "restore"].contains(command.action) {
-            guard await waitForViewer(command, until: deadline - .seconds(5)) else { return nil }
+            guard await waitForViewer(command, before: deadline) else { return nil }
         }
         switch command.action {
         case "offer":
@@ -1522,7 +1527,12 @@ final class SiloRemoteDevices {
             guard idle, var start = command.launch(selection: selection),
                   command.action == "start" ? accepted == command.operationId : yielded?.operation == command.operationId
             else { return failed }
-            let cue = cue(for: command, serverMs: serverMs, screens: screens)
+            // The others may have left during a wait. Nobody has played on then,
+            // and this screen starts where the command says.
+            let othersPlay = screens.isEmpty || snapshot?.devices.contains {
+                screens.contains($0.id) && $0.sessionId != nil && $0.contentId == command.contentId
+            } == true
+            let cue = othersPlay ? cue(for: command, serverMs: serverMs, screens: screens) : nil
             // Far enough ahead to be waiting when they get there.
             let position = cue.map { $0.line + serverNow + Self.startTime + 0.4 }
             if cue != nil {

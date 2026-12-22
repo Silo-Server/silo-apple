@@ -2556,7 +2556,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
     /// However else that wait ends, the server hears it once at the most, and
     /// in time to go on without this phone.
     @MainActor func testEveryOtherWayOutOfThatWait() async throws {
-        enum End: CaseIterable { case tooLate, background, pictureInPicture, takenBack, nextAgain }
+        enum End: CaseIterable { case tooLate, tooLong, background, pictureInPicture, takenBack, nextAgain }
         for end in End.allCases {
             let h = try await makeHarness()
             let (devices, scene) = try await openScene(h, groupRoster(1, own: ""))
@@ -2564,7 +2564,9 @@ final class PlaybackSessionTransportTests: XCTestCase {
             scene.enter(.inactive)
             let again = UUID().uuidString
             var command = restore(session)
-            let deadline = Date().addingTimeInterval(7)
+            XCTAssertEqual(devices.longestAbsence, .seconds(30))
+            if end == .tooLong { devices.longestAbsence = .seconds(1.5) }
+            let deadline = Date().addingTimeInterval(22)
             if end == .tooLate {
                 command = command.replacingOccurrences(
                     of: #""position":"#, with: #""expires_at_ms":\#(Int(deadline.timeIntervalSince1970 * 1_000)),"position":"#)
@@ -2576,9 +2578,9 @@ final class PlaybackSessionTransportTests: XCTestCase {
             XCTAssertEqual(try remoteResults(h), [], "\(end)")
             var answers: [String] = []
             switch end {
-            case .tooLate:
-                try await waitUntil("gives up") { (try? self.remoteResults(h)) == ["failed"] }
-                XCTAssertLessThan(Date(), deadline)
+            case .tooLate, .tooLong:
+                // Both after about two seconds, with 20 to spare.
+                try await waitUntil("gives up", timeout: .seconds(4)) { (try? self.remoteResults(h)) == ["failed"] }
                 answers = ["failed"]
             case .background:
                 scene.enter(.background)
@@ -2612,13 +2614,40 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    /// The TV stops while the phone waits. The next episode then begins where
+    /// the command says, not where the group would be by now.
+    @MainActor func testAPhoneThatIsLeftAloneMeanwhileStartsFromTheBeginning() async throws {
+        for stays in [true, false] {
+            let h = try await makeHarness()
+            let (devices, scene) = try await openScene(h, groupRoster(1, own: ""))
+            devices.yielded = ("next", false)
+            scene.enter(.inactive)
+            let line = Date()
+            h.stub.reply(path: Self.remoteSync, live(groupRoster(2, own: "", position: "LINE", commands: restore(session, position: 2)), since: line))
+            try await waitUntil("comes") { await MainActor.run { devices.snapshot?.commands.isEmpty == false } }
+            try await Task.sleep(for: .seconds(1))
+            if !stays {
+                let gone = groupRoster(3, own: "", commands: restore(session, position: 2))
+                    .replacingOccurrences(of: #""session_id":"tv","content_id":"title""#, with: #""session_id":"tv","content_id":"other""#)
+                h.stub.reply(path: Self.remoteSync, live(gone))
+                try await waitUntil("the TV stops") { await MainActor.run { devices.snapshot?.revision == 3 } }
+            }
+            scene.enter(.active)
+            try await waitUntil("opens") { await MainActor.run { scene.router.presentedPlayer != nil } }
+            let player = try XCTUnwrap(scene.router.presentedPlayer), position = try XCTUnwrap(player.resumePosition)
+            XCTAssertEqual(player.remoteStart?.joinsOthers, stays)
+            XCTAssertEqual(player.remoteStart?.paused, stays, "nobody would start it")
+            if stays { XCTAssertGreaterThan(position, 3) } else { XCTAssertEqual(position, 2) }
+        }
+    }
+
     /// An invitation waits as well, for as long as someone could still answer.
     @MainActor func testAnInvitationShowsOnceTheViewerIsBack() async throws {
         for comesBack in [true, false] {
             let h = try await makeHarness()
             let (devices, scene) = try await openScene(h, remoteSnapshot(1))
             scene.enter(.inactive)
-            let deadline = Date().addingTimeInterval(7)
+            let deadline = Date().addingTimeInterval(22)
             h.stub.reply(path: Self.remoteResponses, live(remoteSnapshot(3)))
             h.stub.reply(path: Self.remoteSync, live(remoteSnapshot(2, commands: """
             {"id":"offer","action":"offer","operation_id":"op","operation_action":"add","content_id":"title","file_id":"42",
@@ -2633,8 +2662,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
                 try await waitUntil("asks") { await MainActor.run { devices.invite != nil } }
                 XCTAssertEqual(try remoteResults(h), [])
             } else {
-                try await waitUntil("declined") { (try? self.remoteResults(h)) == ["declined"] }
-                XCTAssertLessThan(Date(), deadline)
+                try await waitUntil("declined", timeout: .seconds(4)) { (try? self.remoteResults(h)) == ["declined"] }
             }
         }
     }
