@@ -39,6 +39,9 @@ struct TVSettingsView: View {
     @Namespace private var detailFocusScope
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
+    // The pane controls already observe their model and focus bindings.
+    // Moving the caption or preferred focus needn't rebuild every control.
+    private let paneInputs = TVFocusInputs()
     private let appleTVUserContext = AppleTVUserContext.current
 
     var body: some View {
@@ -580,13 +583,16 @@ struct TVSettingsView: View {
 
             HStack(alignment: .top, spacing: 24) {
                 ScrollView(.vertical, showsIndicators: false) {
-                    TVSubtitleSettingsPane(
-                        viewModel: viewModel,
-                        previewRange: $subtitlePreviewRange,
-                        detailFocus: $detailFocus,
-                        presentPicker: presentPicker,
-                        presentResetConfirmation: presentSubtitleResetConfirm
-                    )
+                    TVFocusContent(inputs: paneInputs, context: locale) {
+                        TVSubtitleSettingsPane(
+                            viewModel: viewModel,
+                            previewRange: $subtitlePreviewRange,
+                            detailFocus: $detailFocus,
+                            presentPicker: presentPicker,
+                            presentResetConfirmation: presentSubtitleResetConfirm
+                        )
+                    }
+                    .equatable()
                     .padding(.bottom, 40)
                 }
                 .contentMargins(.horizontal, 24, for: .scrollContent)
@@ -657,13 +663,16 @@ struct TVSettingsView: View {
         case .appearance:
             TVAppearanceSettingsPane(detailFocus: $detailFocus)
         case .playback:
-            TVPlaybackSettingsPane(
-                viewModel: viewModel,
-                detailFocus: $detailFocus,
-                presentPicker: presentPicker,
-                presentAdvanced: presentPlaybackAdvanced,
-                presentResetConfirmation: presentPlaybackResetConfirm
-            )
+            TVFocusContent(inputs: paneInputs, context: locale) {
+                TVPlaybackSettingsPane(
+                    viewModel: viewModel,
+                    detailFocus: $detailFocus,
+                    presentPicker: presentPicker,
+                    presentAdvanced: presentPlaybackAdvanced,
+                    presentResetConfirmation: presentPlaybackResetConfirm
+                )
+            }
+            .equatable()
         case .subtitles:
             EmptyView()
         case .accountServer:
