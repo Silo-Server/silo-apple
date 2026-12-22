@@ -58,23 +58,34 @@ struct TVBackdropArtworkFadeMask: View {
 /// group limits destination-out blending to the artwork, so the wash
 /// beneath it remains visible. Both gradient ramps use normalized stops.
 struct TVBackdropFade: ViewModifier {
-    static let cachedCutout = ImageRenderer(
-        content: Color.black
-            .overlay { TVBackdropArtworkFadeMask().blendMode(.destinationOut) }
-            .compositingGroup()
-            .environment(\.layoutDirection, .leftToRight)
-            .frame(width: 320, height: 200)
-    ).cgImage
+    @Environment(\.layoutDirection) private var layoutDirection
+    var useCachedCutout = !AppleDecodeCapabilities.isAppleTVHD
 
-    var cutout: CGImage? = AppleDecodeCapabilities.isAppleTVHD ? nil : Self.cachedCutout
+    // The horizontal gradient mirrors in RTL on tvOS 27 but stays put on
+    // tvOS 26. Let SwiftUI draw each direction the same way as the live mask.
+    private static let leftToRightCutout = renderCutout(.leftToRight)
+    private static let rightToLeftCutout = renderCutout(.rightToLeft)
+
+    static func cachedCutout(for direction: LayoutDirection) -> CGImage? {
+        direction == .rightToLeft ? rightToLeftCutout : leftToRightCutout
+    }
+
+    private static func renderCutout(_ direction: LayoutDirection) -> CGImage? {
+        ImageRenderer(
+            content: Color.black
+                .overlay { TVBackdropArtworkFadeMask().blendMode(.destinationOut) }
+                .compositingGroup()
+                .environment(\.layoutDirection, direction)
+                .frame(width: 320, height: 200)
+        ).cgImage
+    }
 
     func body(content: Content) -> some View {
-        if let cutout {
+        if useCachedCutout, let cutout = Self.cachedCutout(for: layoutDirection) {
             content
                 .overlay {
                     Image(decorative: cutout, scale: 1)
                         .resizable()
-                        .flipsForRightToLeftLayoutDirection(true)
                         .blendMode(.destinationOut)
                         .accessibilityRepresentation { EmptyView() }
                 }

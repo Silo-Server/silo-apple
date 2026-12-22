@@ -7,8 +7,8 @@ import XCTest
 @MainActor
 final class TVArtworkRenderingTests: XCTestCase {
     func testReusableFadeCompositesTheArtworkPairInBothDirections() throws {
-        let cutout = try XCTUnwrap(TVBackdropFade.cachedCutout)
         for direction in [LayoutDirection.leftToRight, .rightToLeft] {
+            XCTAssertNotNil(TVBackdropFade.cachedCutout(for: direction))
             func pixels(_ view: some View) throws -> [UInt8] {
                 try rgba(view.background(Color.green).environment(\.layoutDirection, direction))
             }
@@ -25,8 +25,8 @@ final class TVArtworkRenderingTests: XCTestCase {
                 // one layer. The cached fade must isolate the artwork itself
                 // so destination-out never cuts through the wash beneath.
                 let live = try pixels(artwork.compositingGroup().mask { TVBackdropArtworkFadeMask() })
-                let cached = try pixels(artwork.modifier(TVBackdropFade(cutout: cutout)))
-                let fallback = try pixels(artwork.compositingGroup().modifier(TVBackdropFade(cutout: nil)))
+                let cached = try pixels(artwork.modifier(TVBackdropFade(useCachedCutout: true)))
+                let fallback = try pixels(artwork.compositingGroup().modifier(TVBackdropFade(useCachedCutout: false)))
                 XCTAssertEqual(live.count, cached.count)
                 XCTAssertLessThanOrEqual(maximumDifference(live, cached), 3, "\(direction)")
                 XCTAssertEqual(live.count, fallback.count)
