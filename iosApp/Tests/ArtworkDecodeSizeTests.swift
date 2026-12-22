@@ -126,4 +126,28 @@ final class ArtworkDecodeSizeTests: XCTestCase {
         XCTAssertNotNil(cache[backdrops[2]])
     }
 
+    /// The root hero asks for full-size decodes only, so a card's smaller
+    /// decode of the same backdrop is never stretched across it.
+    func testCachedVariantCanRefuseSmallerDecodes() throws {
+        let previous = ImagePipeline.shared
+        ImagePipeline.shared = ImagePipeline { $0.imageCache = ImageCache() }
+        defer { ImagePipeline.shared = previous }
+
+        let url = try XCTUnwrap(URL(string: "https://example.test/\(UUID().uuidString).jpg"))
+        let cardSize = CGSize(width: 360, height: 200)
+        let heroSize = CGSize(width: 1228.8, height: 756)
+        let heroPixels = try XCTUnwrap(PosterImageCache.decodePixelSize(forPointSize: heroSize, scale: 1.6))
+        let card = try XCTUnwrap(PosterImageCache.displayRequest(url: url, pointSize: cardSize, scale: 2))
+        let hero = try XCTUnwrap(PosterImageCache.displayRequest(url: url, pointSize: heroSize, scale: 1.6))
+        let cache = ImagePipeline.shared.cache
+        cache[card] = ImageContainer(image: UIImage())
+
+        XCTAssertEqual(PosterImageCache.cachedVariant(of: url, for: heroPixels)?.isSufficient, false)
+        XCTAssertNil(PosterImageCache.cachedVariant(of: url, for: heroPixels, allowsSmaller: false))
+
+        cache[hero] = ImageContainer(image: UIImage())
+        XCTAssertEqual(
+            PosterImageCache.cachedVariant(of: url, for: heroPixels, allowsSmaller: false)?.isSufficient, true
+        )
+    }
 }

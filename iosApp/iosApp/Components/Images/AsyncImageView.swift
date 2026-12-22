@@ -38,6 +38,11 @@ struct AsyncImageView: View {
     /// Caps the display scale the artwork is decoded at, for large artwork
     /// drawn where full resolution can't be seen (the tvOS hero backdrop).
     var maxDecodeScale: CGFloat? = nil
+    /// Whether a smaller decode of the artwork already in memory stands in
+    /// while the full one loads. Off for the tvOS root hero: a card's decode
+    /// stretched to about three times its size looks pixelated, where the
+    /// ThumbHash is a smooth blur.
+    var showsSmallerDecodeWhileLoading = true
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -232,7 +237,9 @@ struct AsyncImageView: View {
             return ResolvedArtwork()
         }
         let request = PosterImageCache.displayRequest(url: url, pointSize: pointSize, scale: decodeScale)
-        if let cached = PosterImageCache.cachedVariant(of: url, for: pixelSize) {
+        if let cached = PosterImageCache.cachedVariant(
+            of: url, for: pixelSize, allowsSmaller: showsSmallerDecodeWhileLoading
+        ) {
             return ResolvedArtwork(request: request, cached: cached)
         }
         // Another URL's decode is never enough: `url` still loads over it.

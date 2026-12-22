@@ -87,17 +87,20 @@ enum PosterImageCache {
 
     /// The best decode of `url` already in memory for drawing at `pixelSize`:
     /// the smallest one at least that large, else the largest smaller one.
-    /// `isSufficient` says whether it is at least `pixelSize`. A memory-cache
-    /// lookup per known size; cheap enough for a view body.
+    /// `isSufficient` says whether it is at least `pixelSize`; without
+    /// `allowsSmaller`, only such a decode is returned. A memory-cache lookup
+    /// per known size; cheap enough for a view body.
     static func cachedVariant(
         of url: URL,
-        for pixelSize: CGSize
+        for pixelSize: CGSize,
+        allowsSmaller: Bool = true
     ) -> (image: PlatformImage, isSufficient: Bool)? {
         // Resolve the cache identity once; only the decode size varies below.
         var request = ImageRequest(artwork: url)
         var best: (image: PlatformImage, area: CGFloat, isSufficient: Bool)?
         for size in ArtworkVariants.shared.sizes(forImageID: request.imageID) {
             let isSufficient = size.width >= pixelSize.width && size.height >= pixelSize.height
+            if !isSufficient, !allowsSmaller { continue }
             let area = size.width * size.height
             if let best, best.isSufficient, !isSufficient { continue }
             if let best, best.isSufficient == isSufficient,

@@ -236,8 +236,10 @@ struct TVRootHeroBackdrop: View {
     @ViewBuilder
     private var backdropImage: some View {
         GeometryReader { geometry in
+            // Not from the geometry: the first layout after launch can be
+            // about 200 pt wide, which would start a thumbnail-size decode.
             let artworkSize = TVBackdropArtworkLayout.artworkSize(
-                forViewportWidth: geometry.size.width
+                forViewportWidth: TVBackdropArtworkLayout.viewportWidth
             )
 
             // The mask wraps the crossfading pair rather than each image, so
@@ -250,7 +252,8 @@ struct TVRootHeroBackdrop: View {
                         thumbhash: artworkThumbhash,
                         targetSize: artworkSize,
                         contentMode: .fill,
-                        maxDecodeScale: TVBackdropArtworkLayout.maxDecodeScale
+                        maxDecodeScale: TVBackdropArtworkLayout.maxDecodeScale,
+                        showsSmallerDecodeWhileLoading: false
                     )
                     .id(artworkURL)
                     .transition(artworkTransition)
