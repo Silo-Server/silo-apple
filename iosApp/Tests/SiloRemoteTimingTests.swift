@@ -45,7 +45,7 @@ final class SiloRemoteTimingTests: XCTestCase {
             let position = player.at(now)
             var screen = SiloRemoteFollowing.Screen(
                 position: position, isRolling: player.offset != nil, isReady: now >= player.readyAt,
-                onHand: position - 1...position + player.buffered)
+                onHand: position - 1...position + player.buffered, rate: player.rate)
             if player.isFixed {
                 screen.isFixed = true
                 screen.onHand = position - 0.002...position + 0.002
@@ -59,6 +59,7 @@ final class SiloRemoteTimingTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(position, screen.position, "a player does not go back without a seek")
                 player.position = position
                 player.offset = nil
+                player.rate = 1
                 player.startsAt = when
                 player.starts.append(position)
             case .park(let position):
@@ -183,6 +184,26 @@ final class SiloRemoteTimingTests: XCTestCase {
         XCTAssertEqual(player.starts.count, 1)
     }
 
+    func testANudgeCutShortBySomethingElseStartsOver() {
+        var player = Player(position: 0, offset: 100 - start), following = SiloRemoteFollowing()
+        _ = follow(&player, &following, line: 100.3 - start, seconds: 1, phone: true)
+        XCTAssertGreaterThan(player.rate, 1)
+        // A Pause, a seek or a new leader puts the speed back to normal.
+        player.rate = 1
+        XCTAssertEqual(follow(&player, &following, line: 100.3 - start, seconds: 30, from: start + 1, phone: true), 0, accuracy: 0.02)
+        XCTAssertEqual(player.starts, [])
+    }
+
+    func testAHoldNeedsItsLeaderAndNeverLasts() {
+        var hold = SiloRemoteHold(at: 100)
+        XCTAssertFalse(hold.isOver(at: 100.9))
+        XCTAssertTrue(hold.isOver(at: 101.1), "nobody asked for it again")
+        for now in stride(from: 100.0, through: 111.5, by: 0.5) { hold.renew(at: now) }
+        XCTAssertFalse(hold.isOver(at: 111.9))
+        hold.renew(at: 112.5)
+        XCTAssertTrue(hold.isOver(at: 112.5), "the leader takes too long")
+    }
+
     /// The engine's own renderer. Every correction costs it a seek.
     func testAScreenThatOnlyStartsItsParkedFrameGetsThereAndStaysThere() {
         for (lateness, seeks) in [(0, 1), (0.03, 1), (0.08, 3)] {
@@ -205,9 +226,20 @@ final class SiloRemoteTimingTests: XCTestCase {
         // Loading video, answers take five times as long to arrive.
         for i in 10..<100 { clock.record(sent: Double(i), server: Double(i) + 5.02, received: Double(i) + 0.12) }
         XCTAssertEqual(clock.offset, 5, accuracy: 0.0001)
-        // This device's clock was set back by an hour.
-        clock.record(sent: -3_500, server: 105.02, received: -3_499.96)
-        XCTAssertEqual(clock.offset, 3_605, accuracy: 0.0001)
+        // Another server answers now, an hour behind.
+        clock.record(sent: 100, server: -3_494.98, received: 100.04)
+        XCTAssertEqual(clock.offset, -3_595, accuracy: 0.0001)
+    }
+
+    func testASlowConnectionIsNotAskedForTheTimeAgainAndAgain() {
+        var clock = SiloRemoteClock()
+        XCTAssertTrue(clock.isStale(at: 0))
+        clock.record(sent: 0, server: 7, received: 8)
+        XCTAssertFalse(clock.isStale(at: 9))
+        XCTAssertFalse(clock.isKnown, "too slow to tell")
+        clock.record(sent: 10, server: 16, received: 12)
+        XCTAssertEqual(clock.offset, 5, accuracy: 0.0001)
+        XCTAssertTrue(clock.isStale(at: 133))
     }
 
     func testTheNewestReportIsTheLineAndAMovingOneIsNotSteady() {

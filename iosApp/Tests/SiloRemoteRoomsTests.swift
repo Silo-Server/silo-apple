@@ -17,7 +17,9 @@ final class SiloRemoteRoomsTests: XCTestCase {
     /// Sends what is due, and describes it as "add bed" by operation.
     @discardableResult
     private func send(_ rooms: inout SiloRemoteRooms) -> [String: String] {
-        rooms.next().reduce(into: [:]) {
+        let sent = rooms.next()
+        for (id, _) in sent { rooms.taken(id) }
+        return sent.reduce(into: [:]) {
             $0[$1.change.action.rawValue + " " + $1.change.rooms.sorted().joined(separator: ",")] = $1.id
         }
     }
@@ -83,15 +85,70 @@ final class SiloRemoteRoomsTests: XCTestCase {
     func testOneRoomFailingEmptiesOnlyItsOwnCheck() throws {
         var rooms = picker()
         rooms.set(["phone", "den", "bed"], at: start)
-        let add = send(&rooms)["add bed,den"]
+        let adds = send(&rooms)
         rooms.toggle("attic", at: start)
         send(&rooms)
-        try finish(add, &rooms, playing: ["phone", "den"])
+        // It declines at once, while the others still load.
+        try finish(adds["add bed"], &rooms, playing: ["phone"])
         XCTAssertEqual(rooms.wanted, ["phone", "den", "attic"])
+        XCTAssertEqual(rooms.joining, ["den", "attic"])
         XCTAssertEqual(rooms.problems, ["bed": .didNotStart])
         rooms.toggle("bed", at: start)
         XCTAssertTrue(rooms.problems.isEmpty, "trying again clears it")
         XCTAssertEqual(Array(send(&rooms).keys), ["add bed"])
+    }
+
+    func testARoomIsTakenBackOnlyOnceTheServerKnowsOfIt() throws {
+        var rooms = picker()
+        rooms.toggle("den", at: start)
+        let add = try XCTUnwrap(rooms.next().first)
+        rooms.toggle("den", at: start)
+        XCTAssertTrue(rooms.next().isEmpty, "a remove that gets there first is refused, and the room plays")
+        rooms.taken(add.id)
+        XCTAssertEqual(Array(send(&rooms).keys), ["remove den"])
+    }
+
+    func testARoomThatCannotBeTakenBackStopsOnceItPlays() throws {
+        var rooms = picker()
+        rooms.toggle("den", at: start)
+        let add = send(&rooms)["add den"]
+        rooms.toggle("den", at: start)
+        rooms.refused(try XCTUnwrap(send(&rooms)["remove den"]), conflict: false, at: start)
+        XCTAssertTrue(send(&rooms).isEmpty, "the same answer again and again")
+        XCTAssertEqual(rooms.wanted, ["phone"])
+        try finish(add, &rooms, playing: ["phone", "den"])
+        XCTAssertEqual(Array(send(&rooms).keys), ["remove den"])
+    }
+
+    func testARoomThatLeavesWhileItJoinsIsNotAskedForAnything() {
+        var rooms = picker()
+        rooms.toggle("den", at: start)
+        send(&rooms)
+        rooms.toggle("den", at: start)
+        rooms.update(playing: ["phone"], reachable: ["phone", "bed"])
+        XCTAssertTrue(send(&rooms).isEmpty)
+    }
+
+    func testARoomThatWouldNotTurnOffSaysWhyWhileItPlaysOn() throws {
+        var rooms = picker(playing: ["phone", "den"])
+        rooms.toggle("den", at: start)
+        let remove = try XCTUnwrap(send(&rooms)["remove den"])
+        rooms.finished(remove, problem: .failed)
+        rooms.update(playing: ["phone", "den"], reachable: all)
+        XCTAssertEqual(rooms.wanted, ["phone", "den"])
+        XCTAssertEqual(rooms.problems, ["den": .failed])
+        // It stopped and started again since.
+        rooms.update(playing: ["phone"], reachable: all)
+        rooms.update(playing: ["phone", "den"], reachable: all)
+        XCTAssertTrue(rooms.problems.isEmpty)
+    }
+
+    func testARequestCutOffByAnotherAppIsSentAgain() {
+        var rooms = picker(playing: ["phone", "den"])
+        rooms.toggle("den", at: start)
+        XCTAssertEqual(rooms.next().map(\.change.action), [.remove])
+        rooms.resume(at: start + 100)
+        XCTAssertEqual(rooms.next().map(\.change.action), [.remove])
     }
 
     func testABusyRoomIsAskedForAgainUntilPatienceRunsOut() throws {
@@ -139,7 +196,7 @@ final class SiloRemoteRoomsTests: XCTestCase {
         var rooms = picker(playing: ["phone", "den"])
         rooms.set(["bed", "attic"], at: start)
         let add = send(&rooms)
-        XCTAssertEqual(Array(add.keys), ["add attic,bed"])
+        XCTAssertEqual(add.keys.sorted(), ["add attic", "add bed"])
         rooms.update(playing: ["phone", "den", "bed"], reachable: all)
         XCTAssertEqual(Array(send(&rooms).keys), ["remove den,phone"])
 
@@ -211,7 +268,8 @@ final class SiloRemoteRoomsTests: XCTestCase {
         var rooms = picker(playing: ["phone", "den"])
         rooms.setAll(tvs, leader: "den", at: start)
         XCTAssertEqual(rooms.wanted, all)
-        XCTAssertEqual(Array(send(&rooms).keys), ["add attic,bed"])
+        let adds = send(&rooms)
+        XCTAssertEqual(adds.keys.sorted(), ["add attic", "add bed"])
         rooms.setAll(tvs, leader: "den", at: start)
         XCTAssertEqual(rooms.wanted, ["phone", "den"])
         XCTAssertEqual(Array(send(&rooms).keys), ["remove attic,bed"])

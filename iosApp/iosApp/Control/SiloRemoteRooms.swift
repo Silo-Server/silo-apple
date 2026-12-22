@@ -15,6 +15,8 @@ struct SiloRemoteRooms: Equatable {
     struct Change: Equatable {
         let action: Action
         let rooms: Set<String>
+        /// The server knows of it. What takes it back must not get there first.
+        var isTaken = false
     }
 
     /// How long a room the server keeps refusing is asked for.
@@ -26,6 +28,7 @@ struct SiloRemoteRooms: Equatable {
     }
 
     private(set) var playing: Set<String> = []
+    private var reachable: Set<String> = []
     /// Sent and not settled, by operation.
     private(set) var changes: [String: Change] = [:]
     private(set) var problems: [String: Problem] = [:]
@@ -35,6 +38,9 @@ struct SiloRemoteRooms: Equatable {
     /// The account has no stream left for a room that takes over from others,
     /// so one of them has to give up its own first.
     private var needsStream = false
+    /// Rooms still starting that the server will not take back. They stop once
+    /// they play, if that is still wanted.
+    private var starting: Set<String> = []
 
     // MARK: What to show
 
@@ -103,8 +109,16 @@ struct SiloRemoteRooms: Equatable {
     /// Playback ends everywhere, or the viewer turned to another playback.
     mutating func reset() { self = SiloRemoteRooms() }
 
+    /// The device slept. What is wanted counts from now, and what may not have
+    /// reached the server is asked for again.
+    mutating func resume(at now: Date) {
+        wishes = wishes.mapValues { Wish(on: $0.on, since: now) }
+        changes = changes.filter(\.value.isTaken)
+    }
+
     private mutating func wish(_ room: String, on: Bool, at now: Date) {
         problems[room] = nil
+        starting.remove(room)
         wishes[room] = Wish(on: on, since: now)
         settle()
     }
@@ -113,12 +127,17 @@ struct SiloRemoteRooms: Equatable {
 
     /// The rooms playing together now, and every room that is reachable.
     mutating func update(playing: Set<String>, reachable: Set<String>) {
+        // A room that would not turn off plays on, and says why.
+        for room in playing.subtracting(self.playing) { problems[room] = nil }
         self.playing = playing
-        for room in playing { problems[room] = nil }
+        self.reachable = reachable
         wishes = wishes.filter { reachable.contains($0.key) }
         if playing.isEmpty, changes.isEmpty { wishes.removeAll() }
         settle()
     }
+
+    /// The server knows of `operation`.
+    mutating func taken(_ operation: String) { changes[operation]?.isTaken = true }
 
     /// `operation` has finished. Rooms it was to start that do not play did
     /// not make it. `cancelled` rooms were taken back, here or elsewhere.
@@ -145,8 +164,8 @@ struct SiloRemoteRooms: Equatable {
     mutating func refused(_ operation: String, conflict: Bool, at now: Date) {
         guard let change = changes.removeValue(forKey: operation) else { return }
         for room in change.rooms {
-            guard let wish = wishes[room] else { continue }
-            if !conflict || now.timeIntervalSince(wish.since) > Self.patience { fail(room, .failed) }
+            guard let wish = wishes[room], !conflict || now.timeIntervalSince(wish.since) > Self.patience else { continue }
+            if change.action == .remove, !playing.contains(room) { starting.insert(room) } else { fail(room, .failed) }
         }
         settle()
     }
@@ -165,6 +184,7 @@ struct SiloRemoteRooms: Equatable {
     private mutating func settle() {
         wishes = wishes.filter { playing.contains($0.key) != $0.value.on || isBusy($0.key) }
         if !playing.isDisjoint(with: wanted) || wanted.isEmpty { needsStream = false }
+        starting = starting.filter { isBusy($0) }
     }
 
     // MARK: What to send
@@ -187,21 +207,23 @@ struct SiloRemoteRooms: Equatable {
         var requests: [(id: String, change: Change)] = []
         let leaving = changes.values.filter { $0.action == .remove }.reduce(into: Set<String>()) { $0.formUnion($1.rooms) }
         // Unwanted before it even started. Its start is still to come.
-        let takenBack = joinsUnderWay.subtracting(wanted).subtracting(leaving)
+        let takenBack = joinsUnderWay.subtracting(wanted).subtracting(leaving).subtracting(starting).intersection(reachable)
         // A room to hand over to comes first. The others stop once it plays.
         let removed = playing.intersection(wanted).subtracting(leaving).isEmpty
             ? [] : playing.subtracting(wanted).filter { !isBusy($0) }
         let added = wanted.subtracting(playing).filter { !isBusy($0) }
         let movesNext = playing.count == 1 && wanted.count == 1 && wanted != playing && !added.isEmpty
-        for (action, rooms) in [(Action.remove, takenBack.union(removed)), (.add, movesNext ? [] : added)] where !rooms.isEmpty {
-            requests.append(send(action, rooms, operation()))
-        }
+        let gone = takenBack.union(removed)
+        if !gone.isEmpty { requests.append(send(.remove, gone, operation())) }
+        // One at a time: a room that declines should not have to wait for the
+        // slowest one to say so.
+        if !movesNext { for room in added.sorted() { requests.append(send(.add, [room], operation())) } }
         return requests
     }
 
     /// Rooms that an unfinished add or move still has to start.
     private var joinsUnderWay: Set<String> {
-        changes.values.filter { $0.action != .remove }.reduce(into: Set<String>()) { $0.formUnion($1.rooms) }
+        changes.values.filter { $0.action != .remove && $0.isTaken }.reduce(into: Set<String>()) { $0.formUnion($1.rooms) }
             .subtracting(playing)
     }
 

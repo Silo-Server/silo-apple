@@ -7,6 +7,11 @@ import Foundation
 /// slow ones, so a fast trip from minutes ago can be worth more: device clocks
 /// move apart by milliseconds in that time.
 struct SiloRemoteClock {
+    /// This device's side of it, in seconds. Unlike the time of day, nobody
+    /// can set this clock.
+    static var now: Double { origin.duration(to: .now) / .seconds(1) }
+    private static let origin = ContinuousClock.now
+
     private struct Sample {
         let offset: Double
         let trip: Double
@@ -16,28 +21,33 @@ struct SiloRemoteClock {
     /// What two clocks may drift apart in a second.
     private static let skew = 0.00005
     private static let lifetime = 600.0
+    /// An answer that took longer says too little about when it was given.
+    private static let longestTrip = 3.0
 
     private var samples: [Sample] = []
+    private var askedAt: Double?
 
     var isKnown: Bool { !samples.isEmpty }
     private(set) var offset = 0.0
 
-    /// Nothing measured the clock for a while. A poll that waits does not.
-    func isStale(at now: Double) -> Bool { samples.map(\.at).max().map { now - $0 > 120 } ?? true }
+    /// Nothing measured the clock for a while. A poll that waits does not. One
+    /// answer is enough, however slow: asking again would not be faster.
+    func isStale(at now: Double) -> Bool { askedAt.map { now - $0 > 120 } ?? true }
 
     /// - Parameter server: The server's clock while it answered.
     mutating func record(sent: Double, server: Double, received: Double) {
+        askedAt = received
         let trip = max(0, received - sent)
-        guard trip.isFinite, trip <= 1 else { return }
+        guard trip <= Self.longestTrip else { return }
         let sample = Sample(offset: server - (sent + received) / 2, trip: trip, at: received)
         func doubt(_ sample: Sample) -> Double { sample.trip / 2 + abs(received - sample.at) * Self.skew }
         // Neither can be wrong by more than half its trip. If they disagree by
-        // more, this device's clock was set.
+        // more, the server's clock was set, or another server answers.
         if let best = samples.min(by: { doubt($0) < doubt($1) }),
            abs(sample.offset - best.offset) > doubt(sample) + doubt(best) + 0.05 {
             samples.removeAll()
         }
-        samples.removeAll { received - $0.at > Self.lifetime || $0.at > received + 1 }
+        samples.removeAll { received - $0.at > Self.lifetime }
         samples.append(sample)
         if samples.count > 40, let worst = samples.indices.max(by: { doubt(samples[$0]) < doubt(samples[$1]) }) {
             samples.remove(at: worst)
@@ -99,6 +109,8 @@ struct SiloRemoteFollowing {
         /// It starts the frame it is parked on and no other, so it needs a
         /// seek for every correction. The engine's own renderer does.
         var isFixed = false
+        /// Its speed now. A Pause, a seek or leaving the group ends a nudge.
+        var rate = 1.0
     }
 
     enum Step: Equatable {
@@ -138,7 +150,6 @@ struct SiloRemoteFollowing {
     private var nextFix = -Double.infinity
     private var misses = 0
     private var isFresh = false
-    private(set) var rate = 1.0
 
     /// The screen is on the line, or getting there on its own.
     private(set) var isSettled = false
@@ -168,7 +179,6 @@ struct SiloRemoteFollowing {
         nextFix = -.infinity
         misses = 0
         isSettled = false
-        rate = 1
     }
 
     /// Someone else started this screen.
@@ -179,7 +189,6 @@ struct SiloRemoteFollowing {
         isFresh = true
         misses = 0
         isSettled = false
-        rate = 1
     }
 
     /// - Parameters:
@@ -192,7 +201,7 @@ struct SiloRemoteFollowing {
         let leader = now + line
         // Near the end nothing is left to be in step for.
         guard duration <= 0 || leader < duration - 2 else {
-            return screen.isRolling ? ease(to: 1) : starts(at: screen.position, when: now + screen.lead, corrects: false)
+            return screen.isRolling ? ease(screen, to: 1) : starts(at: screen.position, when: now + screen.lead, corrects: false)
         }
         if let parkedAt {
             seekTime = min(15, max(0.1, (seekTime + (now - parkedAt)) / 2, (now - parkedAt)))
@@ -203,12 +212,12 @@ struct SiloRemoteFollowing {
         let drift = leader - screen.position
         if now > startsAt + 5 { isFresh = false }
         let tolerated = isFresh && !screen.isFixed ? Self.freshTolerance : Self.tolerance[min(misses, Self.tolerance.count - 1)]
-        if correctsByRate, abs(drift) <= Self.rateBand { return nudge(drift) }
+        if correctsByRate, abs(drift) <= Self.rateBand { return nudge(screen, drift) }
         if abs(drift) <= tolerated {
             isSettled = !isFresh || now >= nextFix
             // One that always lands late would otherwise stop again and again.
             if now > nextFix, abs(drift) <= Self.tolerance[0] { misses = 0 }
-            return ease(to: 1)
+            return ease(screen, to: 1)
         }
         guard now >= nextFix, leaderLine.isSteady else { return .wait }
         isSettled = false
@@ -250,14 +259,12 @@ struct SiloRemoteFollowing {
         nextFix = when + (corrects || misses > 0 ? min(60, 4 * pow(2, Double(misses))) : 1)
         if corrects, !isFresh { misses += 1 }
         isFresh = !corrects
-        rate = 1
         return .start(position: position, when: when)
     }
 
     private mutating func park(for leader: Double, screen: Screen, duration: Double, at now: Double) -> Step {
         parkedAt = now
         short = nil
-        rate = 1
         let target = cue(leader: leader, lead: screen.lead)
         // Parking past the end would finish the title here first.
         return .park(duration > 0 ? min(target, max(leader, duration - 1)) : target)
@@ -265,21 +272,41 @@ struct SiloRemoteFollowing {
 
     /// One steady rate until the drift is gone. Changing the rate costs a few
     /// milliseconds each time, always backwards.
-    private mutating func nudge(_ drift: Double) -> Step {
-        if rate == 1 {
+    private mutating func nudge(_ screen: Screen, _ drift: Double) -> Step {
+        if screen.rate == 1 {
             isSettled = abs(drift) <= Self.rateStart
             if isSettled { misses = 0 }
             guard !isSettled else { return .wait }
             let change = min(0.04, max(0.005, abs(drift) / 6))
-            return ease(to: 1 + (drift > 0 ? change : -change))
+            return ease(screen, to: 1 + (drift > 0 ? change : -change))
         }
-        let isDone = rate > 1 ? drift <= -0.005 : drift >= -0.012
-        return isDone ? ease(to: 1) : .wait
+        let isDone = screen.rate > 1 ? drift <= -0.005 : drift >= -0.012
+        return isDone ? ease(screen, to: 1) : .wait
     }
 
-    private mutating func ease(to rate: Double) -> Step {
-        guard self.rate != rate else { return .wait }
-        self.rate = rate
-        return .rate(rate)
+    private func ease(_ screen: Screen, to rate: Double) -> Step { screen.rate == rate ? .wait : .rate(rate) }
+}
+
+/// A screen that stands on a frame until its leader gets there.
+///
+/// Whoever parks it has to ask for that again and again. Only its leader's
+/// arrival starts it, so one that lost its leader, its group or the server, or
+/// that others now follow, would stand there for good.
+struct SiloRemoteHold: Equatable {
+    static let lease = 1.0
+    /// A leader that takes longer is followed from wherever it lands.
+    static let longest = 12.0
+
+    private let since: Double
+    private var renewed: Double
+
+    init(at now: Double) {
+        since = now
+        renewed = now
     }
+
+    mutating func renew(at now: Double) { renewed = now }
+
+    /// Playback has to go on.
+    func isOver(at now: Double) -> Bool { now - renewed > Self.lease || now - since > Self.longest }
 }

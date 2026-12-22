@@ -131,13 +131,18 @@ final class AetherPlaybackController {
     var itemClock = AetherItemClock()
     var preparedStop: SyncStop?
     var isStopPrepared = false
-    /// How long the engine's own renderer takes from Play to the first frame
-    /// that moves. It hardly varies.
-    var rendererStartDelay = 0.25
+    /// How long a Play takes to move the picture. The engine's own renderer
+    /// hardly varies.
+    var rendererPlayDelay = 0.25
+    var playerPlayDelay = 0.1
+    var timedStarts = AetherTimedStarts()
     /// Where that renderer stands still, and since when.
     var rendererStop: (time: Double, since: Double)?
     /// The system stopped playback: headphones came off, or a call came in.
     var onSystemPause: (() -> Void)?
+    /// A call or Siri has the sound. Unlike ``isAudioSessionInterrupted``, a
+    /// Play does not end this.
+    var isInterrupted = false
     /// The headers Aether holds for the active direct-play source, and which
     /// resolver answer installed them, so answers land in the order asked.
     private(set) var appliedRequestHeaders: [String: String] = [:]
@@ -324,7 +329,7 @@ final class AetherPlaybackController {
     private var lastExternalPlaybackSupport = false
     /// Whether the picture is on an AirPlay receiver rather than this
     /// display; read by the macOS display-sleep rule.
-    private var isExternalPlaybackActive = false
+    private(set) var isExternalPlaybackActive = false
     #if os(macOS)
     /// Holds the display and the system awake while video plays on this
     /// Mac. The native route's AVPlayer was observed playing an on-screen
@@ -588,6 +593,15 @@ final class AetherPlaybackController {
     }
 
     func isCurrentTransport(_ intent: UInt64) -> Bool { intent == transportIntentGeneration }
+
+    /// Stops the picture without giving up the intent to play. No earlier
+    /// start or Play may move it again.
+    func holdForSync() {
+        transportIntentGeneration &+= 1
+        transportRestoreTask?.cancel()
+        transportRestoreTask = nil
+        engine.pause()
+    }
 
     /// The session behind an active load is gone and only a reload can bring
     /// it back — the state a backgrounded app returns to once Aether has run
@@ -1500,7 +1514,8 @@ final class AetherPlaybackController {
             .sink { [weak self] notification in
                 guard let self else { return }
                 let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-                if raw == AVAudioSession.InterruptionType.began.rawValue {
+                isInterrupted = raw == AVAudioSession.InterruptionType.began.rawValue
+                if isInterrupted {
                     isAudioSessionInterrupted = true
                     onSystemPause?()
                 } else if let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,

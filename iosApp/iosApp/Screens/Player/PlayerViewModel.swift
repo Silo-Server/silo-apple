@@ -492,6 +492,7 @@ class PlayerViewModel {
         if !active { releaseWatchPartyHeldSeek() }
         remoteGroupActive = active
         groupCorrectionRate = 1
+        if !active { releaseHold() }
         endAligning()
         if active { isHoldFastForwarding = false }
         guard !isDisposed, !isWatchPartyPlayback else { return }
@@ -503,17 +504,33 @@ class PlayerViewModel {
     /// This screen stops to get in step with others. That is not a Pause, so
     /// nothing shows it.
     @ObservationIgnored private var aligning: Task<Void, Never>?
+    /// It stands on a frame until ``startRemote(at:in:)``.
+    @ObservationIgnored private var hold: SiloRemoteHold?
 
-    private func align(for seconds: Double) {
-        aligning?.cancel()
+    var isHeldForOthers: Bool { hold != nil }
+    /// A call or Siri has the sound.
+    var isInterrupted: Bool { aetherPlaybackController.isInterrupted }
+
+    /// Says that there still is a leader to wait for.
+    func keepHold() { hold?.renew(at: SiloRemoteClock.now) }
+
+    private func align(_ body: @escaping @MainActor (PlayerViewModel) async -> Void) {
+        endAligning()
         isPlaying = true
         aetherPlaybackController.onSystemPause = { [weak self] in self?.stopAligning() }
         aligning = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled, let self, !self.isDisposed else { return }
-            self.aligning = nil
-            self.isPlaying = self.aetherPlaybackController.engine.state == .playing
+            guard let self else { return }
+            await body(self)
         }
+    }
+
+    /// The one way out of a hold besides a start or a Pause: whatever took the
+    /// leader away, playback goes on from this frame.
+    private func releaseHold() {
+        guard hold != nil else { return }
+        endAligning()
+        guard !isDisposed else { return }
+        aetherPlaybackController.play()
     }
 
     /// The system paused playback in the middle of that. The start that was
@@ -528,6 +545,7 @@ class PlayerViewModel {
     private func endAligning() {
         aligning?.cancel()
         aligning = nil
+        hold = nil
     }
 
     /// Where playback is this instant, not at the engine's last tick.
@@ -541,21 +559,37 @@ class PlayerViewModel {
         guard !isWatchPartyPlayback, remoteSessionReady, currentTransportHasShownFrame, !hasReachedEndOfFile,
               let reading = remoteReading, let onHand = aetherPlaybackController.syncOnHand else { return nil }
         let isReady = !isReconnecting && !isScrubbing && seekReplanTask == nil && !isPreparingProtocolV3Replacement
-            && aetherPlaybackController.syncPrepared()
+            && !isInterrupted && aetherPlaybackController.syncPrepared()
         return .init(position: reading.position, isRolling: reading.isRolling, isReady: isReady, onHand: onHand,
-                     lead: aetherPlaybackController.syncLead, isFixed: aetherPlaybackController.syncStartsOnlyParkedFrame)
+                     lead: aetherPlaybackController.syncLead, isFixed: aetherPlaybackController.syncStartsOnlyParkedFrame,
+                     rate: groupCorrectionRate)
     }
 
     /// Starts `position` in `delay` seconds.
     func startRemote(at position: Double, in delay: Double) {
         groupCorrectionRate = 1
-        align(for: max(0, delay) + 0.6)
+        align { model in
+            try? await Task.sleep(for: .seconds(max(0, delay) + 0.6))
+            guard !Task.isCancelled, !model.isDisposed else { return }
+            model.aligning = nil
+            model.isPlaying = model.aetherPlaybackController.engine.state == .playing
+        }
+        // Otherwise the engine goes on at the speed it last played, such as
+        // that of a nudge or the viewer's own.
+        aetherPlaybackController.setSpeed(1)
         aetherPlaybackController.start(at: position, host: AetherPlaybackController.hostNow + delay)
     }
 
-    /// Stops and seeks to a frame to start later.
+    /// Stops and seeks to a frame to start later. Whoever does this calls
+    /// ``keepHold()`` for as long as a leader is on its way there.
     func parkRemote(at position: Double) {
-        align(for: 12)
+        align { model in
+            while !Task.isCancelled, let hold = model.hold, !hold.isOver(at: SiloRemoteClock.now) {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            if !Task.isCancelled { model.releaseHold() }
+        }
+        hold = SiloRemoteHold(at: SiloRemoteClock.now)
         setRemoteRate(1)
         aetherPlaybackController.holdForSync()
         _ = commitSeek(to: position, source: Self.groupCorrection, roomCommand: true)
@@ -565,6 +599,8 @@ class PlayerViewModel {
         endAligning()
         setRemoteRate(1)
         aetherPlaybackController.pause()
+        // A parked engine already stood still and has nothing to tell.
+        isPlaying = false
         // Get ready for the group's next Play now, not when it comes.
         _ = aetherPlaybackController.syncPrepared()
     }
@@ -572,8 +608,10 @@ class PlayerViewModel {
     func setRemoteRate(_ rate: Double) {
         guard groupCorrectionRate != rate else { return }
         groupCorrectionRate = rate
-        if aetherPlaybackController.engine.state == .playing {
-            aetherPlaybackController.setSpeed(rate == 1 ? effectivePlaybackSpeed : rate)
+        switch aetherPlaybackController.engine.state {
+        // Standing still, the engine keeps the speed for its next Play.
+        case .playing, .paused, .seeking: aetherPlaybackController.setSpeed(rate == 1 ? effectivePlaybackSpeed : rate)
+        default: break
         }
     }
 
