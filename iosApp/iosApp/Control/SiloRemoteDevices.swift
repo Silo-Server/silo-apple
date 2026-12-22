@@ -67,6 +67,12 @@ final class SiloRemoteDevices {
     /// Internal for tests.
     @ObservationIgnored var longestCue = 10.0
 
+    /// How long a screen that joins has the connection first. Internal for
+    /// tests.
+    @ObservationIgnored var joiningTime = Duration.seconds(30)
+    @ObservationIgnored private var leavesLineUntil = ContinuousClock.now
+    @ObservationIgnored private var companions = 0
+
     /// A play, pause or seek for `group`, or for one screen on its own.
     struct Transport {
         let request: SiloRemoteOperation
@@ -1052,6 +1058,7 @@ final class SiloRemoteDevices {
         drainTransport()
         settleHeldSeek()
         syncGroup()
+        leaveLineToOthers(result)
         trackLeader(result)
         if let invite, !result.commands.contains(where: { $0.id == invite.id }) { self.invite = nil }
         if let joining, !result.commands.contains(where: { $0.id == joining.id }) {
@@ -1260,6 +1267,7 @@ final class SiloRemoteDevices {
     /// One look at how this screen keeps up. Returns when to look again.
     private func pace() -> Duration {
         let rest = Duration.milliseconds(500), soon = Duration.milliseconds(60)
+        player?.setReadAhead(limited: ContinuousClock.now < leavesLineUntil)
         guard clock.isKnown, let player, playerOwner == client.tokenStore.ownerSnapshot else { return rest }
         if !countsAsPlaying(player) { standing = nil }
         if let cue, let joining, cue.command == joining.id { return paceCue(joining, player) ? soon : rest }
@@ -1384,6 +1392,16 @@ final class SiloRemoteDevices {
 
     private static func learnSetupTime(_ took: Double) {
         UserDefaults.standard.set(setupTime * 0.5 + min(5, max(0.5, took)) * 0.5, forKey: setupTimeKey)
+    }
+
+    /// Other screens may share this one's connection, so with minutes in hand
+    /// it reads no further while one joins, and for as long as that takes to
+    /// get ahead.
+    private func leaveLineToOthers(_ result: SiloRemoteSnapshot) {
+        let own = result.local, others = own.map { result.participants($0).count - 1 } ?? 0
+        let addsOne = own?.id == source?.id && !rooms.joining.isEmpty
+        if addsOne || others > companions { leavesLineUntil = .now + joiningTime }
+        companions = others
     }
 
     /// A screen that joins others while they play loads ahead of them.

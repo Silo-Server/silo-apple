@@ -1880,6 +1880,26 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, in: unknown, at: 8), 100 + SiloRemoteAim.margin)
     }
 
+    /// Two screens on one line. The one with minutes in hand reads no further
+    /// until the new one has some of its own, and then goes on.
+    @MainActor func testAScreenLeavesTheLineToOneThatJoins() async throws {
+        let h = try await makeHarness()
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        let engine = model.aetherPlaybackController.engine
+        let devices = try await startRemote(h, groupRoster(1, own: "", lead: ""))
+        devices.joiningTime = .seconds(1)
+        devices.attach(model, start: nil)
+        try await waitUntil("plays alone") { await MainActor.run { devices.snapshot?.local != nil } }
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(engine.readAheadLimitSeconds)
+        h.stub.reply(path: Self.remoteSync, 200, groupRoster(2))
+        try await waitUntil("leaves the line") { await MainActor.run { engine.readAheadLimitSeconds != nil } }
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(engine.readAheadLimitSeconds), 20, "its own film must not stop for that")
+        try await waitUntil("reads on") { await MainActor.run { engine.readAheadLimitSeconds == nil } }
+    }
+
     /// A timed Play waits for its moment. Someone presses Pause just then.
     @MainActor func testAPauseBeforeATimedPlayStartsIsForTheWholeGroup() async throws {
         let h = try await makeHarness()
