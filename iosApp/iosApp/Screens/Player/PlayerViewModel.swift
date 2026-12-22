@@ -637,6 +637,7 @@ class PlayerViewModel {
     }
 
     func pauseRemote() {
+        noteViewerTransportCommand(play: false)
         endAligning()
         setRemoteRate(1)
         aetherPlaybackController.pause()
@@ -1543,6 +1544,8 @@ class PlayerViewModel {
     /// The replan in flight only reports a subtitle switch the player
     /// already made on the running stream (`keepsPlaying`).
     private var protocolV3ReplanIsReport = false
+    /// Runs before each replan asks the server. Internal for tests.
+    @ObservationIgnored var replanWillAsk: (@MainActor () async throws -> Void)?
     /// A replan in flight that may replace the running transport. A subtitle
     /// report keeps it, unless its answer turns the report into a load.
     private var isPreparingProtocolV3Replacement: Bool {
@@ -3914,6 +3917,7 @@ class PlayerViewModel {
             }
             defer { finishReplan() }
             do {
+                try await self.replanWillAsk?()
                 guard let prepared = try await self.sessionBridge.replanProtocolV3(
                     watchDetail: watchDetail,
                     position: position,
@@ -8682,7 +8686,8 @@ class PlayerViewModel {
     }
     #endif
 
-    private func noteViewerTransportCommand(play: Bool) {
+    /// The group's Play and Pause count as well. Getting in step does not.
+    func noteViewerTransportCommand(play: Bool) {
         viewerTransportCommand = (viewerTransportCommand.count &+ 1, play)
         #if os(tvOS)
         if isAwaitingFirstFrame {
@@ -9457,6 +9462,7 @@ class PlayerViewModel {
             presentedRemoteSessionId = sessionId
             activeAetherLoadEpoch = aetherPlaybackController.activeLoadEpoch
             startedAetherLoadEpoch = activeAetherLoadEpoch
+            viewingHasPlayed = true
         }
         if let plan {
             committedProtocolV3LoadEpoch = activeAetherLoadEpoch

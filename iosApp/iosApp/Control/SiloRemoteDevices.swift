@@ -1226,6 +1226,8 @@ final class SiloRemoteDevices {
         if player.isPlaying {
             joinedStandingStill = false
         } else if joinedStandingStill, lead.paused != true {
+            // It paused with its leader, and goes on with it.
+            player.noteViewerTransportCommand(play: true)
             player.holdRemote()
         } else {
             return rest
@@ -1515,6 +1517,8 @@ final class SiloRemoteDevices {
         do {
             switch command.action {
             case "play":
+                // A replan that fails while this waits goes by it as well.
+                player.noteViewerTransportCommand(play: true)
                 // Every screen starts the same frame at the same instant.
                 if isGrouped, when > 0, clock.isKnown, let position = command.position,
                    let started = await startTogether(position, when: when, on: player) {

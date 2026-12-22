@@ -1223,14 +1223,71 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("opens") { await MainActor.run { router.presentedPlayer != nil } }
         try await waitUntil("found its leader") { await MainActor.run { devices.snapshot?.serverMs ?? 0 > 0 && devices.followsAnyone } }
         say(2, paused: true, position: "2.5", commands: restore(session, position: 2))
+        let commands = model.viewerTransportCommandCount
         devices.attach(model, start: router.presentedPlayer?.remoteStart)
         devices.playerChanged(model)
         try await waitUntil("joined") { (try? self.remoteResults(h)) == ["started"] }
         XCTAssertFalse(model.isPlaying)
         XCTAssertEqual(try XCTUnwrap(model.remoteReading?.position), 2.5, accuracy: 0.2)
+        XCTAssertFalse(model.playIntent(since: commands, fallback: true), "nor does a new stream play")
         say(4, paused: false, position: "LINE")
         try await waitUntil("goes on") { await MainActor.run { model.remoteReading?.isRolling == true } }
         XCTAssertTrue(model.isPlaying)
+        XCTAssertTrue(model.playIntent(since: commands, fallback: false))
+    }
+
+    /// A replan that gets no answer reconnects, and then plays or not as the
+    /// viewer last wanted. For a screen in a group, the group says that.
+    @MainActor func testTheGroupsLastCommandHoldsWhenAReplanFails() async throws {
+        for (commands, plays) in [([], true), (["pause"], false), (["pause", "play"], true)] {
+            let h = try await makeHarness(), model = PlayerViewModel()
+            addTeardownBlock { @MainActor in model.cleanup() }
+            try await loadPicture(in: model)
+            var prepared = try preparedPlan()
+            prepared.route = PlaybackPlanRoute(id: UUID(), planID: prepared.plan.planId, usesGateway: true,
+                                               mediaTransport: .direct, requiresHTTP11: false)
+            try bindRemoteSession(to: model, plan: prepared)
+            let devices = try await startRemote(h, groupRoster(0))
+            devices.attach(model, start: nil)
+            try await waitUntil("follows") { await MainActor.run { devices.followsAnyone } }
+            var hasFailed = false
+            model.replanWillAsk = {
+                while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
+                throw URLError(.timedOut)
+            }
+            model.handleDirectPlanAction(.replan, planID: prepared.plan.planId)
+            for (i, command) in commands.enumerated() {
+                let paused = command == "pause", at = Int(Date().timeIntervalSince1970 * 1_000) + 400
+                let json = groupCommand(command, position: 2.5)
+                    .replacingOccurrences(of: #""position""#, with: #""execute_at_ms":\#(at),"position""#)
+                h.stub.reply(path: Self.remoteResponses, live(groupRoster(2 * i + 2, paused: paused, position: "2.5")))
+                h.stub.reply(path: Self.remoteSync, live(groupRoster(2 * i + 1, paused: paused, position: "2.5", commands: json)))
+                try await waitUntil(command) { (try? self.remoteResults(h)) == Array(repeating: "applied", count: i + 1) }
+            }
+            hasFailed = true
+            try await waitUntil("reconnects") { await MainActor.run { model.isReconnecting } }
+            XCTAssertEqual(model.isMeantToPlay, plays, "\(commands)")
+        }
+    }
+
+    /// The timeline compares the count to see whether anyone pressed something.
+    @MainActor func testGettingInStepIsNoCommand() async throws {
+        let h = try await makeHarness(), model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        let devices = try await startRemote(h, groupRoster(0))
+        let commands = model.viewerTransportCommandCount
+        // The leader is two seconds ahead.
+        let began = Date().addingTimeInterval(-(try XCTUnwrap(model.remoteReading?.position)))
+        h.stub.reply(path: Self.remoteSync, live(groupRoster(1, position: "LINE"), since: began))
+        devices.attach(model, start: nil)
+        try await waitUntil("in step") {
+            await MainActor.run {
+                guard let reading = model.remoteReading, reading.isRolling, !model.isHeldForOthers else { return false }
+                return abs(reading.position - 2 - Date().timeIntervalSince(began)) < 0.3
+            }
+        }
+        XCTAssertEqual(model.viewerTransportCommandCount, commands)
     }
 
     /// "Play on all TVs" from a phone. This TV is the slowest. While it loads,
