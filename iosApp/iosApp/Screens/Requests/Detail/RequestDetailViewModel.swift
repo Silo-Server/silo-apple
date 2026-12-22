@@ -44,6 +44,14 @@ private struct ActionLock {
     }
 }
 
+/// A cancel sent without a usable answer.
+private struct CancelInDoubt {
+    let id = UUID()
+    /// Another cancel or a settings change for the request is refused while
+    /// this is set.
+    var isHeld = true
+}
+
 @Observable
 @MainActor
 final class RequestDetailViewModel {
@@ -60,10 +68,9 @@ final class RequestDetailViewModel {
     private(set) var record: MediaRequest?
     var isCancelling: Bool { cancelLock.isHeld }
     private var cancelLock = ActionLock()
-    /// A cancel was sent without a usable answer. Cancel is
-    /// `non_retryable`, so it stays hidden until a successful read of the
-    /// user's requests shows the result.
-    var isCancelUnconfirmed: Bool { unconfirmedCancelText != nil }
+    /// A cancel was sent without a usable answer, and no read of the user's
+    /// requests has shown the result yet.
+    var isCancelUnconfirmed: Bool { !cancelsInDoubt.isEmpty }
     var isLoading = false
     var error: ErrorState?
     var isSubmitting: Bool { submissionLock.isHeld }
@@ -73,17 +80,16 @@ final class RequestDetailViewModel {
     private var mutationError: String?
     private var titleRefreshError: String?
     var actionErrorMessage: String? {
-        if let error = unconfirmedCancelText ?? titleRefreshError { return error }
-        // Another action's error must not hide a submission still in doubt.
-        let messages = [mutationError, unconfirmedSubmissionMessage].compactMap { $0 }
+        let unconfirmedCancel = isCancelUnconfirmed ? RequestErrorCopy.unconfirmedCancelMessage : nil
+        if unconfirmedCancel == nil, let titleRefreshError { return titleRefreshError }
+        // Another action's error and a write still in doubt must not hide
+        // each other.
+        let messages = [mutationError, unconfirmedCancel, unconfirmedSubmissionMessage].compactMap { $0 }
         return messages.isEmpty ? nil : messages.joined(separator: "\n")
     }
     var unconfirmedSubmissionMessage: String? {
         isSubmissionUnconfirmed ? RequestErrorCopy.unconfirmedSubmitMessage : nil
     }
-    /// The unconfirmed-cancel notice as it was shown, cleared once a read
-    /// settles the cancel.
-    private var unconfirmedCancelText: String?
     /// Bumped when the server accepts a new request, for the success haptic.
     private(set) var submittedCount = 0
     /// A follow or unfollow is in flight. The button stays enabled and
@@ -109,9 +115,11 @@ final class RequestDetailViewModel {
     /// and stays listed until the user's own requests settle it.
     private var unconfirmedSubmissions: [UnconfirmedSubmission] = []
     var isSubmissionUnconfirmed: Bool { !unconfirmedSubmissions.isEmpty }
-    /// Requests whose cancel was sent without a usable answer, until a read of
-    /// the user's own requests shows whether it landed.
-    private var cancelsInDoubt: Set<String> = []
+    /// Cancels sent without a usable answer, by request. Cancel is
+    /// `non_retryable`: each holds its own request for a limited time, and
+    /// stays listed until a read of the user's own requests shows whether it
+    /// landed.
+    private var cancelsInDoubt: [String: CancelInDoubt] = [:]
     private let submissionHold: Duration
     /// Every request in the last complete `/requests/mine` read this page
     /// made, so a request that turns up later can be told apart.
@@ -269,7 +277,7 @@ final class RequestDetailViewModel {
 
     /// Cancel is offered on the page while the request is still pending.
     var canCancel: Bool {
-        guard !managesSelections, let record, !isCancelling, !isCancelUnconfirmed else { return false }
+        guard !managesSelections, let record, !isCancelling, !isCancelHeld(record.id) else { return false }
         return record.canWithdraw(profileId: AuthService.shared.profileId, selectionsSupported: managesSelections)
     }
 
@@ -669,12 +677,11 @@ final class RequestDetailViewModel {
         // Older servers leave the profile off the record.
         unconfirmedSubmissions.removeAll { $0.isSettled(by: titleRecords, requiresProfile: managesSelections) }
         needsOwnRecordRefresh = false
-        // The list now shows what the held cancel did.
-        unconfirmedCancelText = nil
         record = cache.ownRecord(key)
         let active = Set(titleRecords.filter { $0.outcome == .active }.map(\.id))
-        let cancelLanded = !cancelsInDoubt.isSubset(of: active)
-        cancelsInDoubt = []
+        // The list now shows what each cancel in doubt did.
+        let cancelLanded = !active.isSuperset(of: cancelsInDoubt.keys)
+        cancelsInDoubt = [:]
         return cancelLanded || unconfirmedSubmissions.count < inDoubt
     }
 
@@ -687,13 +694,13 @@ final class RequestDetailViewModel {
         do {
             let updated = try await api.cancelRequest(id: record.id)
             guard ownerIsCurrent else { return }
+            cancelsInDoubt[record.id] = nil
             applyOwnAnswer(updated, coversTitle: false)
             await loadAfterSelectionChange { cancelLock.release(lock) }
         } catch where RequestMutationFailure.isUncertain(error) {
-            // Never resend: hold Cancel until a fresh read shows the result.
+            // Never resend: hold Cancel and let a fresh read show the result.
             // Follow confirmations cannot settle an unrelated cancellation.
-            unconfirmedCancelText = RequestErrorCopy.unconfirmedCancelMessage
-            cancelsInDoubt.insert(record.id)
+            holdCancel(record.id)
             if !RequestMutationFailure.isOwnerChanged(error) {
                 await loadAfterSelectionChange { cancelLock.release(lock) }
             }
@@ -703,13 +710,26 @@ final class RequestDetailViewModel {
     }
 
     /// A copy whose cancel is in doubt offers no action until the user's own
-    /// list settles it.
+    /// list settles it or the hold ends.
     func canCancel(_ selection: RequestSelection) -> Bool {
-        selection.canCancel && !cancelsInDoubt.contains(selection.id)
+        selection.canCancel && !isCancelHeld(selection.id)
+    }
+
+    private func isCancelHeld(_ id: String) -> Bool { cancelsInDoubt[id]?.isHeld == true }
+
+    private func holdCancel(_ id: String) {
+        let cancel = CancelInDoubt()
+        cancelsInDoubt[id] = cancel
+        Task { [weak self, submissionHold] in
+            try? await Task.sleep(for: submissionHold)
+            // A later cancel of the same request has its own hold.
+            guard let self, cancelsInDoubt[id]?.id == cancel.id else { return }
+            cancelsInDoubt[id]?.isHeld = false
+        }
     }
 
     func canEdit(_ request: MediaRequest) -> Bool {
-        features.optionsSupported && !cancelsInDoubt.contains(request.id)
+        features.optionsSupported && !isCancelHeld(request.id)
             && request.status == .pending && request.outcome == .active
             && (request.targets ?? []).isEmpty && request.hasRequestingProfile
             && request.requestedByProfileId == AuthService.shared.profileId
@@ -733,15 +753,19 @@ final class RequestDetailViewModel {
             if current.requestedByViewer {
                 let updated = try await api.cancelRequest(id: current.id, selection: true)
                 guard ownerIsCurrent else { return }
+                cancelsInDoubt[current.id] = nil
                 applyOwnAnswer(updated, coversTitle: false)
             } else {
                 try await api.followRequestSelection(id: current.id, following: !current.following)
                 followToggledCount += 1
             }
         } catch {
-            mutationError = RequestErrorCopy.message(for: error)
+            if current.requestedByViewer, RequestMutationFailure.isUncertain(error) {
+                holdCancel(current.id)
+            } else {
+                mutationError = RequestErrorCopy.message(for: error)
+            }
             if RequestMutationFailure.isOwnerChanged(error) { offer = nil; return }
-            if current.requestedByViewer, RequestMutationFailure.isUncertain(error) { cancelsInDoubt.insert(current.id) }
         }
         offer = nil
         await loadAfterSelectionChange { submissionLock.release(lock) }

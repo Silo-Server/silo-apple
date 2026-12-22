@@ -1107,6 +1107,100 @@ final class RequestsV2Tests: XCTestCase {
         }
     }
 
+    /// The user's own list keeps failing after the cancel's answer was lost.
+    @MainActor
+    private func loseCancel(_ model: RequestDetailViewModel, path: String, _ cancel: () async -> Void) async {
+        stub.sequence(path: Self.minePath,
+                      Array(repeating: .failure(URLError(.notConnectedToInternet)), count: 20))
+        stub.sequence(path: path, [.failure(URLError(.networkConnectionLost))])
+        await cancel()
+        XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedCancelMessage)
+    }
+
+    @MainActor
+    func testALostCancelOfACopyHoldsItForALimitedTime() async throws {
+        let (model, _, _, _) = try await twoCopiesModel(submissionHold: .seconds(2))
+        let path = "/api/v2/requests/selections/copy-hd/cancel"
+        let copy = try XCTUnwrap(model.titleRecords.first { $0.id == "copy-hd" })
+        let selection = try XCTUnwrap(model.offer?.selections?.first)
+        await loseCancel(model, path: path) { await model.changeSelection(selection) }
+        XCTAssertFalse(model.canCancel(selection))
+        XCTAssertFalse(model.canEdit(copy))
+
+        await expectEventually("the hold never ended") { await model.canCancel(selection) }
+        XCTAssertTrue(model.canEdit(copy))
+        await model.load()
+        XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedCancelMessage, "time alone settles nothing")
+        XCTAssertEqual(writes, [path], "never resent by itself")
+
+        stub.sequence(path: path, [.json(409, #"{"type":"https://siloserver.org/problems/conflict","title":"Conflict","status":409,"detail":"Already sent."}"#)])
+        await model.changeSelection(selection)
+        XCTAssertEqual(writes, [path, path])
+        let messages = try XCTUnwrap(model.actionErrorMessage).components(separatedBy: "\n")
+        XCTAssertEqual(messages.count, 2, "the new error shows beside the notice")
+        XCTAssertEqual(messages.last, RequestErrorCopy.unconfirmedCancelMessage)
+    }
+
+    @MainActor
+    func testAnEarlierHoldCannotReleaseALaterCancelOfTheSameCopy() async throws {
+        let (model, _, _, _) = try await twoCopiesModel(submissionHold: .seconds(3))
+        let path = "/api/v2/requests/selections/copy-hd/cancel"
+        let selection = try XCTUnwrap(model.offer?.selections?.first)
+        await loseCancel(model, path: path) { await model.changeSelection(selection) }
+        let firstHeld = ContinuousClock.now
+        stub.sequence(path: Self.minePath, [])
+        await model.load()
+        XCTAssertTrue(model.canCancel(selection), "the list still shows it active")
+
+        try await Task.sleep(until: firstHeld + .seconds(1.5))
+        let secondSent = ContinuousClock.now
+        await loseCancel(model, path: path) { await model.changeSelection(selection) }
+        await expectEventually("the second hold never ended") { await model.canCancel(selection) }
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - secondSent, .seconds(3))
+    }
+
+    @MainActor
+    func testTheListClearsTheNoticeOfALostCancelOfACopy() async throws {
+        let (model, _, _, _) = try await twoCopiesModel()
+        let selection = try XCTUnwrap(model.offer?.selections?.first)
+        await loseCancel(model, path: "/api/v2/requests/selections/copy-hd/cancel") {
+            await model.changeSelection(selection)
+        }
+        XCTAssertTrue(model.isCancelUnconfirmed)
+        stub.sequence(path: Self.minePath, [])
+        stub.reply(path: Self.minePath, 200,
+                   Self.list(Self.ownRecord("copy-hd", outcome: "cancelled"), Self.ownRecord("copy-4k")))
+        await model.load()
+        XCTAssertFalse(model.isCancelUnconfirmed)
+        XCTAssertNil(model.actionErrorMessage)
+    }
+
+    @MainActor
+    func testALostCancelOnAnOlderServersPageHoldsItForALimitedTime() async throws {
+        let defaults = SharedDefaults.shared
+        let savedProfile = defaults.string(forKey: SharedStorage.profileIdKey)
+        defaults.set("profile-one", forKey: SharedStorage.profileIdKey)
+        addTeardownBlock { @MainActor in
+            defaults.set(savedProfile, forKey: SharedStorage.profileIdKey)
+            RequestsEventBus.shared.reset()
+        }
+        let (model, _) = try await followModel(
+            detail: Self.detail(showing: "copy-hd", status: "pending"), mine: Self.list(Self.ownRecord("copy-hd")),
+            submissionHold: .seconds(2))
+        stub.reply(path: Self.titlePath, 200, Self.detail(showing: "copy-hd", status: "pending"))
+        let path = "/api/v2/requests/copy-hd/cancel"
+        await loseCancel(model, path: path) { await model.cancel() }
+        XCTAssertFalse(model.canCancel)
+        await expectEventually("the hold never ended") { await model.canCancel }
+        XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedCancelMessage, "time alone settles nothing")
+        XCTAssertEqual(writes, [path], "never resent by itself")
+        stub.sequence(path: Self.minePath, [])
+        stub.reply(path: Self.minePath, 200, Self.list(Self.ownRecord("copy-hd")))
+        await model.load()
+        XCTAssertNil(model.actionErrorMessage)
+        XCTAssertTrue(model.canCancel)
+    }
+
     @MainActor
     func testAPrefetchRestoresAWithheldTitle() async throws {
         let (_, _, _, tokens) = try await twoCopiesModel()
@@ -2217,7 +2311,8 @@ final class RequestsV2Tests: XCTestCase {
     private func followModel(status: String = RequestsV2Tests.statusWithFollow,
                              detail: String = RequestsV2Tests.requestedByOther(),
                              cache: RequestDetailCache? = nil,
-                             mine: String = #"{"items":[],"page":{"has_more":false}}"#)
+                             mine: String = #"{"items":[],"page":{"has_more":false}}"#,
+                             submissionHold: Duration = .seconds(60))
         async throws -> (RequestDetailViewModel, RequestsFeatureStore) {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
@@ -2227,7 +2322,7 @@ final class RequestsV2Tests: XCTestCase {
         let features = RequestsFeatureStore(api: api)
         await features.refresh()
         let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
-            cache: cache ?? RequestDetailCache(), features: features)
+            cache: cache ?? RequestDetailCache(), features: features, submissionHold: submissionHold)
         await model.load()
         stub.reset()
         return (model, features)

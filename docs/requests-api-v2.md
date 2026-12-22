@@ -43,13 +43,15 @@ The page takes the returned record at once, and its buttons and the options shee
 |---|---|---|
 | Definite success | 201 create, 200 cancel with a readable record | Apply and publish the record, then re-read the detail or list. |
 | Definite failure | Never sent (no connection, DNS or TLS failure), no selected profile, or any problem response | Show the error once. The user may try again. |
-| Uncertain | Connection lost or timed out after sending, an unexpected 2xx, an unreadable 2xx body | Never resend. Hold the action and re-read. A held cancel hides its menu item until a successful re-read. A create or settings save follows the rules below. |
+| Uncertain | Connection lost or timed out after sending, an unexpected 2xx, an unreadable 2xx body | Never resend. Hold the action and re-read. In My Requests a held cancel hides its menu item until a successful re-read. A create, a settings save or a cancel on the detail page follows the rules below. |
 | Uncertain, owner changed | The account, credential owner or profile changed after the call captured its owner (`APIv2RequestsError.outcomeUnknownOwnerChanged`) | Never resend and hold as above, but skip the re-read: it would run under the new owner. The banner tells the user to check My Requests. |
 
 An unconfirmed create or settings save (`UnconfirmedSubmission`) holds only its own selection: the same request for a save, the same version with overlapping seasons for a create. Everything else on the title can still be requested, followed or cancelled. The hold lasts at most 60 seconds, then the user may send that selection again. The notice stays until the user does so or a complete `/requests/mine` read settles it:
 
 - A save is settled when its request shows the sent settings, or is no longer pending.
 - A create is settled by a record that a complete read before the submission did not list, made by the same profile, with the same version, seasons and settings. A create that named no seasons is matched against the aired, incomplete seasons the title listed when it was sent, which is what the server asks for. If the title's answer cannot tell which those are, no record settles it. Servers without selection support may omit the profile.
+
+An unconfirmed cancel on the detail page holds Settings and Cancel for its own request, also for at most 60 seconds, and is never sent again on its own. Its notice stays until a complete `/requests/mine` read, or the server's answer to another cancel of that request, settles it.
 
 The detail CTA shows "Not confirmed yet" only while the automatic plan it would send is held.
 
