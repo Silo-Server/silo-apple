@@ -367,4 +367,33 @@ final class SetupCodeSignInTests: XCTestCase {
         XCTAssertTrue(api.signIns.isEmpty)
     }
 
+
+    /// "Scan the code on your computer" needs a server that makes setup
+    /// codes as well as accepting them; a first-step server only accepts
+    /// them. A code brought by link, the App Clip, paste or scan still works
+    /// wherever `setup_code_sign_in` is true. A missing `setup_codes` is false.
+    func testTheScanButtonNeedsBothFlagsButACodeNeedsOnlySignIn() async {
+        let cases: [(signIn: Bool?, codes: Bool?, scan: Bool, offer: Bool)] = [
+            (true, true, true, true),
+            (true, false, false, true),
+            (true, nil, false, true),
+            (false, true, false, false),
+            (false, false, false, false),
+        ]
+        for c in cases {
+            let label = "sign_in \(String(describing: c.signIn)), codes \(String(describing: c.codes))"
+            let withoutCode = FakeAPI()
+            withoutCode.capability = APIv2SetupCodeCapability(setupCodeSignIn: c.signIn, setupCodes: c.codes, serverId: "server-1")
+            let plain = model(withoutCode, holding: nil)
+            await plain.load(serverURL: server, serverId: "server-1")
+            XCTAssertEqual(plain.offersScan, c.scan, label)
+
+            let withCode = FakeAPI()
+            withCode.capability = withoutCode.capability
+            let linked = model(withCode)
+            await linked.load(serverURL: server, serverId: "server-1")
+            XCTAssertEqual(linked.state == .offer(name: "Alex"), c.offer, label)
+            XCTAssertEqual(linked.offersScan, c.scan, label)
+        }
+    }
 }
