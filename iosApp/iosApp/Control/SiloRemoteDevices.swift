@@ -70,8 +70,14 @@ final class SiloRemoteDevices {
     /// How long a screen that joins has the connection first. Internal for
     /// tests.
     @ObservationIgnored var joiningTime = Duration.seconds(30)
+    /// What a screen keeps for itself then. It has to outlast a line that
+    /// drops out for a moment.
+    private static let leastReadAhead = 30.0
+    /// What each of several screens may have in hand.
+    private static let sharedReadAhead = 60.0
     @ObservationIgnored private var leavesLineUntil = ContinuousClock.now
-    @ObservationIgnored private var companions = 0
+    /// How many others played along at last, or nil if this screen did not.
+    @ObservationIgnored private var companions: Int?
 
     /// A play, pause or seek for `group`, or for one screen on its own.
     struct Transport {
@@ -596,7 +602,7 @@ final class SiloRemoteDevices {
         pacer = Task { [weak self] in
             while !Task.isCancelled, let pause = self?.pace() { try? await Task.sleep(for: pause, tolerance: .milliseconds(5)) }
             // Nobody looks at the limit from here on.
-            self?.player?.setReadAhead(limited: false)
+            self?.player?.limitReadAhead(to: nil)
         }
         while !Task.isCancelled, epoch == generation {
             do {
@@ -1060,7 +1066,7 @@ final class SiloRemoteDevices {
         drainTransport()
         settleHeldSeek()
         syncGroup()
-        leaveLineToOthers(result)
+        shareLine(result)
         trackLeader(result)
         if let invite, !result.commands.contains(where: { $0.id == invite.id }) { self.invite = nil }
         if let joining, !result.commands.contains(where: { $0.id == joining.id }) {
@@ -1270,7 +1276,7 @@ final class SiloRemoteDevices {
     /// One look at how this screen keeps up. Returns when to look again.
     private func pace() -> Duration {
         let rest = Duration.milliseconds(500), soon = Duration.milliseconds(60)
-        player?.setReadAhead(limited: ContinuousClock.now < leavesLineUntil)
+        player?.limitReadAhead(to: readAheadLimit)
         guard clock.isKnown, let player, playerOwner == client.tokenStore.ownerSnapshot else { return rest }
         if !countsAsPlaying(player) { standing = nil }
         if let cue, let joining, cue.command == joining.id { return paceCue(joining, player) ? soon : rest }
@@ -1400,14 +1406,22 @@ final class SiloRemoteDevices {
         UserDefaults.standard.set(setupTime * 0.5 + min(5, max(0.5, took)) * 0.5, forKey: setupTimeKey)
     }
 
-    /// Other screens may share this one's connection, so with minutes in hand
-    /// it reads no further while one joins, and for as long as that takes to
-    /// get ahead.
-    private func leaveLineToOthers(_ result: SiloRemoteSnapshot) {
-        let own = result.local, others = own.map { result.participants($0).count - 1 } ?? 0
-        let addsOne = own?.id == source?.id && !rooms.joining.isEmpty
-        if addsOne || others > companions { leavesLineUntil = .now + joiningTime }
+    /// Other screens may share this one's connection. So while they play
+    /// together none reads far ahead: one with minutes in hand would keep the
+    /// line from one that runs dry. For one that joins, it leaves even more.
+    private func shareLine(_ result: SiloRemoteSnapshot) {
+        guard let own = result.local, own.sessionId != nil else { return companions = nil }
+        let others = result.participants(own).count - 1
+        let addsOne = own.id == source?.id && !rooms.joining.isEmpty
+        // Not for the one that joins: it needs all it can get.
+        if addsOne || others > companions ?? others { leavesLineUntil = .now + joiningTime }
         companions = others
+    }
+
+    /// In seconds. Nil reads on as usual.
+    private var readAheadLimit: Double? {
+        if ContinuousClock.now < leavesLineUntil { return Self.leastReadAhead }
+        return (companions ?? 0) > 0 ? Self.sharedReadAhead : nil
     }
 
     /// A screen that joins others while they play loads ahead of them.

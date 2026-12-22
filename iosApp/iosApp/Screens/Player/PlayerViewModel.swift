@@ -634,12 +634,9 @@ class PlayerViewModel {
         aetherPlaybackController.holdForSync()
     }
 
-    /// What a screen keeps ahead when it leaves the connection to others. It
-    /// has to outlast a line that drops out for a moment.
-    private static let safeReadAhead = 30.0
-
-    func setReadAhead(limited: Bool) {
-        aetherPlaybackController.engine.readAheadLimitSeconds = limited && !isWatchPartyPlayback ? Self.safeReadAhead : nil
+    /// How far ahead of the picture it loads, in seconds.
+    func limitReadAhead(to seconds: Double?) {
+        aetherPlaybackController.engine.readAheadLimitSeconds = isWatchPartyPlayback ? nil : seconds
     }
 
     /// The group's seek, on a screen that waits for nobody.

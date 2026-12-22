@@ -1893,8 +1893,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(ahead("2160p"), SiloRemoteAim.furthest - 2, accuracy: 0.001, "all of it, on a line that is too slow")
     }
 
-    /// Two screens on one line. The one with minutes in hand reads no further
-    /// until the new one has some of its own, and then goes on.
+    /// Two screens on one line. The one with minutes in hand leaves it to the
+    /// new one at first, and shares it for as long as they play together.
     @MainActor func testAScreenLeavesTheLineToOneThatJoins() async throws {
         let h = try await makeHarness()
         let model = PlayerViewModel()
@@ -1909,8 +1909,30 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertNil(engine.readAheadLimitSeconds)
         h.stub.reply(path: Self.remoteSync, 200, groupRoster(2))
         try await waitUntil("leaves the line") { await MainActor.run { engine.readAheadLimitSeconds != nil } }
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(engine.readAheadLimitSeconds), 20, "its own film must not stop for that")
+        let first = try XCTUnwrap(engine.readAheadLimitSeconds)
+        XCTAssertGreaterThanOrEqual(first, 20, "its own film must not stop for that")
+        try await waitUntil("shares it") { await MainActor.run { engine.readAheadLimitSeconds ?? 0 > first } }
+        h.stub.reply(path: Self.remoteSync, 200, groupRoster(3, own: "", lead: ""))
         try await waitUntil("reads on") { await MainActor.run { engine.readAheadLimitSeconds == nil } }
+    }
+
+    /// The one that joins needs the line most. It is no reason to leave it to
+    /// the others that they are there already.
+    @MainActor func testAScreenThatJoinsOnlySharesTheLine() async throws {
+        let h = try await makeHarness()
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        let engine = model.aetherPlaybackController.engine
+        let waiting = groupRoster(1, own: "").replacingOccurrences(
+            of: #""session_id":"\#(session)","content_id":"title","file_id":"42","#, with: "")
+        let devices = try await startRemote(h, waiting)
+        devices.attach(model, start: nil)
+        try await waitUntil("waits") { await MainActor.run { devices.snapshot?.local != nil } }
+        XCTAssertNil(devices.snapshot?.local?.sessionId)
+        h.stub.reply(path: Self.remoteSync, 200, groupRoster(2))
+        try await waitUntil("joined") { await MainActor.run { engine.readAheadLimitSeconds != nil } }
+        XCTAssertGreaterThan(try XCTUnwrap(engine.readAheadLimitSeconds), 30)
     }
 
     /// A timed Play waits for its moment. Someone presses Pause just then.
