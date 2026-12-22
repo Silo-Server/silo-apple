@@ -9,6 +9,8 @@ import XCTest
 final class SiloControlFollowTests: XCTestCase {
     private static let moved = "moved-session"
     private let serverId = "follow-test-\(UUID().uuidString.lowercased())"
+    /// The server, where a TV's sign-in is looked up and approved.
+    private var server: LoopbackHTTPListener!
 
     override func setUp() async throws {
         _ = await SessionBootstrap.shared.localResolution(applyingAwayTimeout: false)
@@ -18,8 +20,15 @@ final class SiloControlFollowTests: XCTestCase {
             if let prior, ServerRegistry.shared.entry(with: prior) != nil { _ = await ServerRegistry.shared.switchTo(serverId: prior) }
             _ = await ServerRegistry.shared.remove(serverId: serverId)
         }
+        // Answers the lookup and the decision.
+        server = try LoopbackHTTPListener(status: 200, body: Data("""
+        {"status":"approved","user_code":"4821-7730","match_code":"MATCH","device_name":"TV","device_platform":"tvos",
+         "ip_address_hint":"","client_purpose":"remote_playback","temporary":true}
+        """.utf8), headers: ["Content-Type": "application/json"])
+        let port = try await server.start()
+        addTeardownBlock { [server] in server?.stop() }
         XCTAssertNotNil(ServerRegistry.shared.addOrUpdate(
-            ServerEntry(id: serverId, url: "https://\(serverId).example", fetchedName: "Follow", lastUsedAt: Date())))
+            ServerEntry(id: serverId, url: "http://127.0.0.1:\(port)", fetchedName: "Follow", lastUsedAt: Date())))
         let switched = await ServerRegistry.shared.switchTo(serverId: serverId)
         XCTAssertTrue(switched)
         _ = await TokenStore.shared.saveTokens(accessToken: "access", refreshToken: "refresh")
@@ -58,6 +67,7 @@ final class SiloControlFollowTests: XCTestCase {
             await client.follow(to: other.target, playing: Self.moved)
             XCTAssertEqual(client.activeTarget?.id, "other", name)
             try await waitUntil("back after \(name)") { client.activeTarget?.id == "old" && client.hasActiveSession }
+            XCTAssertEqual(client.activeTarget?.isFollowed, false, "the viewer picked that one")
             try await expectPlay(from: client, reaches: old, not: other, name)
             client.disconnect()
         }
@@ -108,6 +118,111 @@ final class SiloControlFollowTests: XCTestCase {
         client.disconnect()
     }
 
+    /// It named the playback, which is no proof of anything. A real one is
+    /// signed in already, so it never asks.
+    func testATVThatWasOnlyFollowedIsNeverSignedIn() async throws {
+        for way in ["right after", "after a reconnect", "in the app opened again"] {
+            var (client, _) = try await controlled()
+            let other = try await FakeTV.start("other", serverId: serverId, signIn: .asks) { tv, session in
+                session.enqueue(tv.state(Self.moved))
+            }
+            await client.follow(to: other.target, playing: Self.moved)
+            XCTAssertEqual(client.activeTarget?.isFollowed, true, way)
+            switch way {
+            case "after a reconnect":
+                // Any sooner, the remote would go back to the TV before.
+                try await Task.sleep(for: .seconds(5.2))
+                await other.drop()
+                try await waitUntil("reconnected") { other.connections == 2 && client.hasActiveSession && !client.isReconnecting }
+            case "in the app opened again":
+                client = SiloControlClient()
+                client.browser.found = [other.target]
+                client.attemptAutoResumeIfIdle()
+                try await waitUntil("resumed") { client.state?.sessionId == Self.moved && !client.isAutoResuming }
+            default: break
+            }
+            await client.launchOnEngagedTV(request)
+            let offer = try XCTUnwrap(other.offers.last, way)
+            XCTAssertNil(offer.resumeToken, way)
+            XCTAssertNil(offer.profileName, way)
+            XCTAssertNil(offer.serverEndpoints, way)
+            XCTAssertNil(offer.title, way)
+            XCTAssertEqual(signIns, [], way)
+            XCTAssertFalse(other.received.contains(where: \.isApprovalOrLaunch), way)
+            XCTAssertEqual(client.errorMessage, SiloControlHandoffError.invalidResponse.errorDescription, way)
+            XCTAssertTrue(client.isShowingRemoteControl, "with its way to choose a TV: \(way)")
+            client.disconnect()
+        }
+    }
+
+    func testATVTheViewerPicksIsSignedInAsBefore() async throws {
+        let (client, old) = try await controlled()
+        let other = try await FakeTV.start("other", serverId: serverId, signIn: .asks) { tv, session in
+            session.enqueue(tv.state(Self.moved))
+        }
+        await client.follow(to: other.target, playing: Self.moved)
+        // From the list, while the remote is already there by itself.
+        await client.play(on: other.target, request: request)
+        XCTAssertEqual(other.connections, 2, "not over the connection it followed on")
+        XCTAssertEqual(client.activeTarget?.isFollowed, false)
+        XCTAssertEqual(signIns.count, 2, "looked up and approved: \(signIns)")
+        try await waitUntil("plays") { other.received.contains { if case .launch = $0 { true } else { false } } }
+
+        // The token it got then stays with the phone when it is followed.
+        try await waitUntil("started") { client.pendingLaunch == nil }
+        await client.connect(to: old.target)
+        await client.follow(to: other.target, playing: Self.moved)
+        XCTAssertEqual(client.activeTarget?.isFollowed, true)
+        await client.launchOnEngagedTV(request)
+        XCTAssertEqual(other.offers.count, 2)
+        XCTAssertNil(other.offers.last?.resumeToken)
+        XCTAssertEqual(signIns.count, 2, "none for the second")
+        await client.play(on: other.target, request: request)
+        XCTAssertEqual(other.offers.last?.resumeToken, "token-1")
+        client.disconnect()
+    }
+
+    func testATVThatWasFollowedAndIsSignedInPlaysAtOnce() async throws {
+        let (client, _) = try await controlled()
+        let other = try await FakeTV.start("other", serverId: serverId, signIn: .isSignedIn) { tv, session in
+            session.enqueue(tv.state(Self.moved))
+        }
+        await client.follow(to: other.target, playing: Self.moved)
+        await client.launchOnEngagedTV(request)
+        try await waitUntil("plays") { other.received.contains { if case .launch = $0 { true } else { false } } }
+        XCTAssertNil(client.errorMessage)
+        XCTAssertNil(client.pendingReplace)
+        XCTAssertEqual(signIns, [])
+        try await waitUntil("started") { client.pendingLaunch == nil }
+        // It sent a token, which nobody asked for.
+        await client.play(on: other.target, request: request)
+        XCTAssertNil(other.offers.last?.resumeToken)
+        client.disconnect()
+    }
+
+    /// Anything can advertise the ID of a TV that is out of reach.
+    func testAReconnectOnlyDialsTheTVItLost() async throws {
+        let (client, old) = try await controlled()
+        let impostor = try await FakeTV.start("old", serverId: serverId) { tv, session in session.enqueue(tv.state("before")) }
+        client.browser.found = [impostor.target]
+        await old.vanish()
+        try await waitUntil("reconnects") { client.isReconnecting }
+        // The first attempt takes six seconds, and the second comes one later.
+        for _ in 0..<90 {
+            client.browser.found = [impostor.target]
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(impostor.connections, 0)
+        client.disconnect()
+    }
+
+    private let request = SiloControlPlaybackRequest(
+        contentId: "title", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil,
+        startFromBeginning: true, resumePosition: nil)
+
+    /// What the phone asked the server about signing a TV in.
+    private var signIns: [String] { server.requestLines().filter { $0.contains("/auth/device") } }
+
     /// A phone that controls the TV "old", which plays something.
     private func controlled() async throws -> (SiloControlClient, FakeTV) {
         let client = SiloControlClient()
@@ -122,11 +237,7 @@ final class SiloControlFollowTests: XCTestCase {
     /// greetings.
     private func expectPlay(from client: SiloControlClient, reaches tv: FakeTV, not other: FakeTV, _ name: String) async throws {
         XCTAssertEqual(remembered, tv.id, name)
-        let play = Task {
-            await client.launchOnEngagedTV(SiloControlPlaybackRequest(
-                contentId: "title", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil,
-                startFromBeginning: true, resumePosition: nil))
-        }
+        let play = Task { [request] in await client.launchOnEngagedTV(request) }
         defer { play.cancel() }
         try await waitUntil("\(name): the offer") { tv.received.contains { if case .handoffOffer = $0 { true } else { false } } }
         XCTAssertFalse(other.received.contains(where: \.isMoreThanAHello), name)
@@ -154,23 +265,41 @@ private extension SiloControlMessage {
         default: true
         }
     }
+
+    var isApprovalOrLaunch: Bool {
+        switch self {
+        case .handoffApproved, .launch: true
+        default: false
+        }
+    }
 }
 
 /// A listener on the loopback interface that speaks a TV's side.
 @MainActor
 private final class FakeTV {
     typealias Answer = @MainActor (FakeTV, SiloControlSession) async -> Void
+    /// What it says to an offer: that it has the profile already, or that it
+    /// needs a sign-in, and is ready once that is approved.
+    enum SignIn { case isSignedIn, asks }
 
     let id: String
     let target: SiloControlTarget
     private(set) var received: [SiloControlMessage] = []
     private(set) var connections = 0
+    private var sessions: [SiloControlSession] = []
     private let listener: NWListener
+    private let signIn: SignIn?
     private let answer: Answer
 
-    private init(id: String, serverId: String, listener: NWListener, port: NWEndpoint.Port, answer: @escaping Answer) {
+    var offers: [SiloControlHandoffOffer] {
+        received.compactMap { if case .handoffOffer(let offer) = $0 { offer } else { nil } }
+    }
+
+    private init(id: String, serverId: String, listener: NWListener, port: NWEndpoint.Port, signIn: SignIn?,
+                 answer: @escaping Answer) {
         self.id = id
         self.listener = listener
+        self.signIn = signIn
         self.answer = answer
         target = SiloControlTarget(id: id, name: id, endpoint: .hostPort(host: "127.0.0.1", port: port), serverId: serverId,
                                    serverName: nil, protocolVersion: 2, isPlaying: true)
@@ -179,7 +308,7 @@ private final class FakeTV {
     deinit { listener.cancel() }
 
     /// `answer` runs once the phone has said hello.
-    static func start(_ id: String, serverId: String, answer: @escaping Answer) async throws -> FakeTV {
+    static func start(_ id: String, serverId: String, signIn: SignIn? = nil, answer: @escaping Answer) async throws -> FakeTV {
         let parameters = SiloControlSession.tlsParameters()
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: parameters)
@@ -196,14 +325,30 @@ private final class FakeTV {
             }
             listener.start(queue: .main)
         }
-        let tv = FakeTV(id: id, serverId: serverId, listener: listener, port: port, answer: answer)
+        let tv = FakeTV(id: id, serverId: serverId, listener: listener, port: port, signIn: signIn, answer: answer)
         Task { [weak tv] in for await connection in incoming { tv?.accept(connection) } }
         return tv
     }
 
-    func state(_ session: String?) -> SiloControlMessage {
+    /// The connection breaks. The TV is still there.
+    func drop() async {
+        for session in sessions { await session.close() }
+    }
+
+    func vanish() async {
+        listener.cancel()
+        await drop()
+    }
+
+    private func ready(for offer: SiloControlHandoffOffer, reused: Bool) -> SiloControlMessage {
+        .handoffReady(SiloControlHandoffReady(
+            requestId: offer.requestId, serverId: offer.serverId, profileId: offer.profileId,
+            sessionExpiresAt: "2099-01-01T00:00:00Z", reused: reused, resumeToken: "token-\(offers.count)"))
+    }
+
+    func state(_ session: String?, content: String = "playing") -> SiloControlMessage {
         .state(SiloControlPlaybackState(
-            contentId: session == nil ? nil : "playing", sessionId: session, title: "Playing", subtitle: nil, isPlaying: true,
+            contentId: session == nil ? nil : content, sessionId: session, title: "Playing", subtitle: nil, isPlaying: true,
             isLoading: false, isBuffering: false, currentTime: 10, duration: 100, audioTracks: [], subtitleTracks: [],
             selectedAudioTrackId: nil, selectedSubtitleTrackId: nil, qualityOptions: [], activeQualityId: "auto",
             isQualitySwitching: false, playbackSpeed: 1, videoGravity: "fit", hdrEnabled: false, supportsVideoGravity: true,
@@ -213,18 +358,28 @@ private final class FakeTV {
     private func accept(_ connection: NWConnection) {
         connections += 1
         let session = SiloControlSession(connection: connection)
+        sessions.append(session)
         Task {
             let inbound = await session.open()
             session.enqueue(.hello(SiloControlHello(
                 role: .tv, deviceName: id, deviceId: id, serverId: target.serverId, serverName: nil,
                 supportedVersions: SiloControlProtocol.supportedVersions,
-                features: [SiloControlFeature.multiController, SiloControlFeature.presence])))
+                features: [SiloControlFeature.multiController, SiloControlFeature.presence, SiloControlFeature.handoffApproved,
+                           SiloControlFeature.resumeToken])))
             do {
                 for try await message in inbound {
                     received.append(message)
                     switch message {
                     case .hello: Task { await answer(self, session) }
                     case .ping: session.enqueue(.pong)
+                    case .handoffOffer(let offer) where signIn == .isSignedIn || signIn != nil && offer.resumeToken != nil:
+                        session.enqueue(ready(for: offer, reused: true))
+                    case .handoffOffer(let offer) where signIn == .asks:
+                        session.enqueue(.handoffChallenge(SiloControlHandoffChallenge(
+                            requestId: offer.requestId, userCode: "4821-7730", matchCode: "MATCH", expiresAt: "2099-01-01T00:00:00Z")))
+                    case .launch(let launch): session.enqueue(state("launched", content: launch.playback.contentId))
+                    case .handoffApproved:
+                        if let offer = offers.last { session.enqueue(ready(for: offer, reused: false)) }
                     default: break
                     }
                 }

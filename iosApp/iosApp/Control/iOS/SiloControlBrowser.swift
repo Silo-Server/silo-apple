@@ -19,6 +19,11 @@ struct SiloControlTarget: Identifiable, Equatable {
     var transport: SiloControlTransport = .tls
     /// With `.sealed`, the ID of the Roku's current pairing key (TXT `kid`).
     var keyId: String? = nil
+    /// The remote went there by itself, along with playback that moved. The
+    /// viewer never chose this TV, so the phone does not sign it in. A real one
+    /// is signed in already, or playback could not have moved there. Only
+    /// picking it ends this.
+    var isFollowed = false
 
     /// Keep the room name local to the picker, out of saved connection records.
     var pickerTitle: String {
@@ -73,7 +78,8 @@ struct SiloControlTarget: Identifiable, Equatable {
 @Observable
 final class SiloControlBrowser {
     private let changes = SiloControlChangeSignal()
-    private(set) var found: [SiloControlTarget] = [] {
+    /// Set from outside only by tests.
+    var found: [SiloControlTarget] = [] {
         didSet { changes.notify() }
     }
 

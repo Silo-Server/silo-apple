@@ -23,6 +23,8 @@ private struct PersistedControlTarget: Codable {
     var serverIdentity: String? = nil
     /// Nil for targets saved before Rokus could be controlled: all TLS.
     var transport: SiloControlTransport? = nil
+    /// `SiloControlTarget.isFollowed`. Nil for one the viewer picked.
+    var isFollowed: Bool? = nil
 }
 
 @MainActor
@@ -268,7 +270,8 @@ final class SiloControlClient {
             errorMessage = AppLanguage.string(.castRemoteErrorChooseServer)
             return false
         }
-        let target = pairingKeys.pinned(target)
+        var target = pairingKeys.pinned(target)
+        if origin == .user { target.isFollowed = false }
         let targetsActiveServer = target.targetsActiveServer
         guard targetsActiveServer || (allowCrossServer && !target.transport.isRoku && target.protocolVersion >= 2) else {
             errorMessage = AppLanguage.string(.castRemoteErrorDifferentServer)
@@ -292,7 +295,9 @@ final class SiloControlClient {
             sessionIsAutoResumed = true
         }
 
-        if activeTarget?.id == target.id, session != nil {
+        // Picked by the viewer, a TV the remote went to by itself is dialed
+        // anew: that connection was never their choice.
+        if activeTarget?.id == target.id, session != nil, activeTarget?.isFollowed == target.isFollowed {
             errorMessage = nil
             return true
         }
@@ -397,11 +402,12 @@ final class SiloControlClient {
         await follow(to: found, playing: session)
     }
 
-    /// What a TV says about itself on the network proves nothing, so `target`
-    /// is asked first, over a connection of its own. Only the server and the TV
-    /// that took the playback know `session`. Until it names that, the TV in
-    /// control, the remembered one and a reconnect all stay as they are.
-    /// Internal for tests.
+    /// Another TV can have the same name, so `target` is asked first, over a
+    /// connection of its own. Until it names `session`, the TV in control, the
+    /// remembered one and a reconnect all stay as they are. That is no proof:
+    /// the TV tells `session` to every phone on its server. So the remote may
+    /// go there, but the phone does not sign that TV in
+    /// (`SiloControlTarget.isFollowed`). Internal for tests.
     func follow(to target: SiloControlTarget, playing session: String) async {
         guard let previous = activeTarget else { return }
         let choices = viewerChoices, target = pairingKeys.pinned(target)
@@ -462,6 +468,8 @@ final class SiloControlClient {
         self.connectionId = connectionId
         handshake = SiloControlHandshake()
         isHandshakeComplete = true
+        var target = target
+        target.isFollowed = true
         activeTarget = target
         lastTarget = target
         state = nil
@@ -762,14 +770,17 @@ final class SiloControlClient {
             try ensureActiveIdentity(serverId: server.id, profileId: profileId)
         }
 
-        let tvId = activeTarget?.id
+        // A TV the viewer did not pick gets nothing it could use elsewhere, and
+        // only what it needs to answer that it is signed in already.
+        let isFollowed = activeTarget?.isFollowed == true
+        let tvId = isFollowed ? nil : activeTarget?.id
         let resumeToken = tvId.flatMap { resumeTokens.token(tvId: $0, serverId: server.id, profileId: profileId) }
         let preferFastOffer = activeTarget?.targetsActiveServer == true || resumeToken != nil
         // The deployment's other addresses let a TV that can't reach the
         // phone's URL still prepare the profile. Served from our warm cache
         // when fresh; otherwise bounded so a slow read never stalls launching
         // on a same-server or already-handed-off TV.
-        async let endpointsFetch = offeredEndpoints(for: server, fast: preferFastOffer)
+        async let endpointsFetch = isFollowed ? nil : offeredEndpoints(for: server, fast: preferFastOffer)
         let titleDetail: ItemDetail? = ResponseCache.shared.get(CacheKey.itemDetail(contentId))
         guard let version = try await handshake.negotiatedVersion(within: Self.helloWait), version >= 2 else {
             throw SiloControlHandoffError.updateRequired
@@ -798,10 +809,10 @@ final class SiloControlClient {
             requestId: requestId,
             serverId: server.id,
             serverURL: server.url,
-            serverName: server.displayName,
+            serverName: isFollowed ? nil : server.displayName,
             profileId: profileId,
-            profileName: profileName,
-            title: title,
+            profileName: isFollowed ? nil : profileName,
+            title: isFollowed ? nil : title,
             serverIdentity: server.verifiedServerId,
             serverEndpoints: endpoints,
             resumeToken: resumeToken,
@@ -822,6 +833,8 @@ final class SiloControlClient {
             remember(ready)
             return ready
         case .challenge(let issued):
+            // It needs a sign-in, and the viewer has to pick it for that.
+            guard !isFollowed else { throw SiloControlHandoffError.invalidResponse }
             challenge = issued
         }
         do {
@@ -1082,7 +1095,8 @@ final class SiloControlClient {
             isPlaying: true,
             serverIdentity: server.verifiedServerId,
             transport: target.transport,
-            keyId: target.keyId
+            keyId: target.keyId,
+            isFollowed: target.isFollowed
         )
         activeTarget = effective
         lastTarget = effective
@@ -1309,10 +1323,11 @@ final class SiloControlClient {
                 }
             }
             guard let browser = self?.browser,
-                  let match = await browser.playingTarget(id: persisted.id, transport: persisted.transport, within: .seconds(4)),
+                  var match = await browser.playingTarget(id: persisted.id, transport: persisted.transport, within: .seconds(4)),
                   let self, !Task.isCancelled, self.session == nil, self.autoResumeGeneration == generation else { return }
 
             Self.logger.info("control: auto-resume probe found playing TV")
+            match.isFollowed = persisted.isFollowed == true
             self.isAutoResuming = true
             guard await self.connect(to: match, origin: .autoResume) else {
                 self.isAutoResuming = false
@@ -1527,18 +1542,12 @@ final class SiloControlClient {
         reconnectTask?.cancel()
         reconnectTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            self.browser.start()
             for attempt in 1...Self.maxReconnectAttempts {
                 if attempt > 1 {
                     try? await Task.sleep(for: .seconds(Double(attempt - 1)))   // backoff 1,2,3,4s
                 }
                 if Task.isCancelled { return }
-                // Where it was first. Only a TV that is gone from there is
-                // looked for by what is advertised now.
-                let current = attempt == 1 ? target : self.browser.found.first {
-                    $0.id == target.id && $0.transport == target.transport && $0.targetsActiveServer
-                } ?? target
-                if await self.connect(to: current, origin: .reconnect), self.session != nil {
+                if await self.connect(to: target, origin: .reconnect), self.session != nil {
                     self.isReconnecting = false
                     self.reconnectTask = nil
                     return
@@ -1691,7 +1700,8 @@ final class SiloControlClient {
             serverId: target.serverId,
             serverName: target.serverName,
             serverIdentity: target.serverIdentity,
-            transport: target.transport
+            transport: target.transport,
+            isFollowed: target.isFollowed ? true : nil
         )
         guard let data = try? JSONEncoder().encode(value) else { return }
         UserDefaults.standard.set(data, forKey: Self.persistedTargetKey)
