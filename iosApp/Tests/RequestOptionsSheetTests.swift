@@ -244,7 +244,12 @@ final class RequestOptionsSheetTests: XCTestCase {
         let model = try await loadedModel()
         let window = show(model)
         func focused() -> UIFocusItem? { UIFocusSystem.focusSystem(for: window)?.focusedItem }
-        let landed = try await wait { focused() != nil }
+        // A scene has one focused item across its windows, and the host app's
+        // own controls would compete with the sheet for it.
+        let others = window.windowScene?.windows.filter { $0 !== window && !$0.isHidden } ?? []
+        others.forEach { $0.isHidden = true }
+        addTeardownBlock { @MainActor in others.forEach { $0.isHidden = false } }
+        let landed = try await wait { focused().map(window.contains) == true }
         XCTAssertTrue(landed)
         let before = try XCTUnwrap(focused())
         stub.reply(path: "/api/v2/requests/selections/one/cancel", 500, "{}")
