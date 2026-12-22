@@ -43,12 +43,11 @@ struct TVCatalogGrid: View {
     @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
     @Environment(AppRouter.self) private var router
 
-    /// Changes whenever the parent rebuilds this grid; see `TVFocusReuse`.
-    private let revision = UUID()
+    private let cardInputs = TVFocusInputs()
 
-    /// What `card(for:at:columnCount:)` reads besides the focused card.
-    private struct CardInputs: Equatable {
-        let revision: UUID
+    /// Values `card(for:at:columnCount:)` reads that can change without a
+    /// new grid from the parent.
+    private struct CardContext: Equatable {
         let columnCount: Int
         let locale: Locale
         let playbackLibraryId: Int?
@@ -79,9 +78,9 @@ struct TVCatalogGrid: View {
             rowSpacing: rowSpacing,
             onRowVisibilityChange: onRowVisibilityChange
         ) { index, item in
-            TVFocusReuse(
-                inputs: CardInputs(
-                    revision: revision,
+            TVFocusContent(
+                inputs: cardInputs,
+                context: CardContext(
                     columnCount: count,
                     locale: locale,
                     playbackLibraryId: playbackLibraryId,

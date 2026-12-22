@@ -46,7 +46,7 @@ actionable item can be a real focus target.
   consistent with the platform (scale, lift, highlight).
 - Keep the focused subtree mounted and structurally stable while moving focus.
 - A row or grid that binds its cards to one `@FocusState` runs its body on
-  every move. Wrap each card in `TVFocusReuse`, as `MediaRow` and
+  every move. Wrap each card in `TVFocusContent`, as `MediaRow` and
   `TVCatalogGrid` do, so only the cards losing and gaining focus are rebuilt.
   Pass it everything else the card reads from the row.
 - Attach `onMoveCommand` only at intentional boundaries, and never as the only

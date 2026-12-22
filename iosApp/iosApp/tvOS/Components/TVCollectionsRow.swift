@@ -37,13 +37,12 @@ struct TVCollectionsRow: View {
     /// A library page's Movies or Shows filter, kept by the collections it opens.
     @Environment(\.browseMediaScope) private var mediaScope
 
-    /// Changes whenever the parent rebuilds this row; see `TVFocusReuse`.
-    private let revision = UUID()
+    private let cardInputs = TVFocusInputs()
 
-    /// What a card reads from the row besides the focused card.
-    private struct CardInputs: Equatable {
-        let revision: UUID
-        let mediaScope: LibraryVideoScope?
+    /// A card can still be on screen when the library scope changes.
+    private struct CardDestination: Equatable {
+        let router: ObjectIdentifier
+        let scope: LibraryVideoScope?
     }
 
     /// The focused card's `rowKey`.
@@ -108,8 +107,9 @@ struct TVCollectionsRow: View {
             // count line, and centring would drop its poster below the others.
             LazyHStack(alignment: .top, spacing: 40) {
                 ForEach(cards, id: \.rowKey) { card in
-                    TVFocusReuse(
-                        inputs: CardInputs(revision: revision, mediaScope: mediaScope),
+                    TVFocusContent(
+                        inputs: cardInputs,
+                        context: CardDestination(router: ObjectIdentifier(router), scope: mediaScope),
                         isFocused: focusedKey == card.rowKey
                     ) {
                         TVCollectionPosterCard(

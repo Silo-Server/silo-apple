@@ -124,8 +124,7 @@ struct MediaRow: View {
     @FocusState private var focusedItemId: String?
     #if os(tvOS)
     @Environment(\.displayScale) private var displayScale
-    /// Changes whenever the parent rebuilds this row; see `TVFocusReuse`.
-    private let revision = UUID()
+    private let cardInputs = TVFocusInputs()
 
     /// Each focus token is applied once. Tracked so the claim works on a
     /// freshly-mounted row too (the Skyline section pager swaps the row's
@@ -423,14 +422,6 @@ struct MediaRow: View {
     }
     #endif
 
-    #if os(tvOS)
-    /// What `mediaCard(for:)` reads besides the focused card.
-    private struct CardInputs: Equatable {
-        let revision: UUID
-        let locale: Locale
-    }
-    #endif
-
     // MARK: - Header
 
     private var header: some View {
@@ -490,8 +481,9 @@ struct MediaRow: View {
             LazyHStack(alignment: HorizontalMediaRailLayout.cardAlignment, spacing: cardSpacing) {
                 ForEach(items) { item in
                     #if os(tvOS)
-                    TVFocusReuse(
-                        inputs: CardInputs(revision: revision, locale: locale),
+                    TVFocusContent(
+                        inputs: cardInputs,
+                        context: locale,
                         isFocused: focusedItemId == item.contentId
                     ) {
                         mediaCard(for: item)
@@ -870,7 +862,7 @@ struct TVRowRestorationObserver: ViewModifier {
 }
 
 /// Reports the card that takes focus. The row's body still runs on every
-/// move; `TVFocusReuse` keeps that from rebuilding its cards.
+/// move; `TVFocusContent` keeps that from rebuilding its cards.
 struct TVRowFocusObserver: ViewModifier {
     let focusedItemId: FocusState<String?>.Binding
     let onItemFocus: (String) -> Void
