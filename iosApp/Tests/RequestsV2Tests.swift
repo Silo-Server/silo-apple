@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 @testable import Silo
@@ -510,6 +511,23 @@ final class RequestsV2Tests: XCTestCase {
         await model.changeSelection(try XCTUnwrap(model.offer?.selections?.last))
         XCTAssertEqual(writes.last, "/api/v2/requests/selections/copy-4k/cancel")
         XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedSubmitMessage, "the save is still in doubt")
+    }
+
+    /// The failed read asks every open page to read again, as `RequestDetailView` does.
+    @MainActor
+    func testALostSaveStaysReportedWhileTheTitleCannotBeRead() async throws {
+        let (model, _, _, _) = try await twoCopiesModel()
+        for path in ["detail/movie/949", "mine"] {
+            stub.sequence(path: "/api/v2/requests/" + path, Array(repeating: .failure(URLError(.notConnectedToInternet)), count: 4))
+        }
+        var again: Task<Void, Never>?
+        let page = RequestsEventBus.shared.titleRefresh.sink { again = model.refreshTitle($0) }
+        defer { page.cancel() }
+
+        await loseSave(model)
+        await (try XCTUnwrap(again)).value
+        XCTAssertEqual(model.primaryAction, .retry)
+        XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedSubmitMessage)
     }
 
     @MainActor
