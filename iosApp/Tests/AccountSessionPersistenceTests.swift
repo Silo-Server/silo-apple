@@ -824,6 +824,58 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertTrue(current.durable)
     }
 
+    /// The server already revoked the session, so the requests a sign-out
+    /// sends first are refused, and so is their refresh.
+    @MainActor
+    func testSignOutCompletesWhenTheServerRefusesTheLoginMeanwhile() async throws {
+        let client = LockedClient()
+        let h = try await lifecycleHarness(unregisterPush: { _ in
+            _ = try? await client.value?.requestData(method: "GET", path: "/api/v2/account/me")
+        })
+        client.value = h.http
+        defer { _ = try? h.accounts.removeServer("server") }
+        let original = try XCTUnwrap(h.accounts.accounts(onServer: "server").first)
+        let other = try h.accounts.saveSignIn(
+            serverId: "server", origin: "https://session.example", serverUserId: "34", username: "other",
+            accessToken: "other", refreshToken: "other-refresh", replacingOtherAccounts: false).account
+        h.stub.reply(401, "{}")
+
+        let result = await h.auth.signOut(expecting: original)
+
+        XCTAssertTrue(h.stub.requestedPaths.contains(HTTPClient.refreshPath))
+        XCTAssertEqual(result.outcome, .completed)
+        XCTAssertEqual(result.localAccountId, original.localAccountId)
+        XCTAssertEqual(try h.accounts.accounts(onServer: "server"), [other])
+        let access = await h.store.getAccessToken()
+        XCTAssertNil(access, "The other account isn't opened by itself")
+    }
+
+    /// The refusal can also land while the account's local data is deleted.
+    @MainActor
+    func testSignOutCompletesForALoginRefusedDuringLocalCleanup() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("server") }
+        let original = try XCTUnwrap(h.accounts.accounts(onServer: "server").first)
+        h.stub.reply(401, "{}")
+        _ = try? await h.http.requestData(method: "GET", path: "/api/v2/account/me")
+        let loaded = await h.store.loadedAccountId(onServer: "server")
+        XCTAssertNil(loaded)
+
+        let result = await h.store.signOutInactiveAccount(original)
+
+        XCTAssertTrue(result.durable)
+        XCTAssertTrue(try h.accounts.accounts(onServer: "server").isEmpty)
+    }
+
+    private final class LockedClient: @unchecked Sendable {
+        private let lock = NSLock()
+        private var client: HTTPClient?
+        var value: HTTPClient? {
+            get { lock.withLock { client } }
+            set { lock.withLock { client = newValue } }
+        }
+    }
+
     func testDelayedSignOutCannotRemoveANewerLoginToTheSameAccount() async throws {
         let (store, keys, defaults, accounts) = try await harness()
         defer { _ = try? accounts.removeServer("server") }

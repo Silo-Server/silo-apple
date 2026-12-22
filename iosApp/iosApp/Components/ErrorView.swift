@@ -22,6 +22,9 @@ struct ErrorView: View {
     /// leaving native vertical navigation intact between secondary buttons.
     var onMoveUpFromPrimary: (() -> Void)? = nil
     @FocusState private var isPrimaryFocused: Bool
+    /// Hit testing alone leaves these buttons focusable behind an open
+    /// top-bar menu, so they would keep focus from it.
+    @Environment(\.isTVPageBehindMenu) private var isBehindMenu
     #endif
 
     @Environment(AppRouter.self) private var router
@@ -45,6 +48,7 @@ struct ErrorView: View {
                 .padding(.horizontal, SiloTheme.largePadding)
 
             actionCluster
+                .disabled(isBehindMenu)
                 .padding(.top, SiloTheme.smallPadding)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
