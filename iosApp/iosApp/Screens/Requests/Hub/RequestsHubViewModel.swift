@@ -159,10 +159,11 @@ final class RequestsHubViewModel {
 
     /// Bus consumer: patch every visible surface in place after a mutation
     /// anywhere in the app (detail submit, My Requests cancel, …).
-    func applyRequestUpdate(_ record: MediaRequest) {
+    func applyRequestUpdate(_ update: RequestRecordUpdate) {
+        let record = update.record
         // A late answer for a request removed since must not bring it back.
         guard !removedRequestIds.contains(record.id) else { return }
-        updateCards { $0.applyRequestUpdate(record) }
+        updateCards { $0.applyRequestUpdate(update) }
         if let index = myRequests.firstIndex(where: { $0.id == record.id }) {
             if record.outcome == .cancelled {
                 myRequests.remove(at: index)

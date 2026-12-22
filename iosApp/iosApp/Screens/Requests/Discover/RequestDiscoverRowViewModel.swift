@@ -66,8 +66,8 @@ final class RequestDiscoverRowViewModel {
     }
 
     /// A request made anywhere in the app shows on this row's cards too.
-    func applyRequestUpdate(_ record: MediaRequest) {
-        results.applyRequestUpdate(record)
+    func applyRequestUpdate(_ update: RequestRecordUpdate) {
+        results.applyRequestUpdate(update)
     }
 
     func applyTitleState(_ update: RequestTitleStateUpdate) {

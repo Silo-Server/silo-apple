@@ -125,9 +125,11 @@ final class RequestDetailCache {
         return newest
     }
 
-    func storeOwnRecord(_ record: MediaRequest) {
+    func storeOwnRecord(_ record: MediaRequest, coversTitle: Bool = true) {
         let key = Key(mediaType: record.mediaType, tmdbId: record.tmdbId)
         changedAt[key] = .now
+        // Another request still speaks for the title.
+        if !coversTitle, let current = ownRecords[key], current.id != record.id { return }
         invalidated.remove(key)
         if record.outcome == .cancelled {
             ownRecords.removeValue(forKey: key)

@@ -51,7 +51,7 @@ private struct PhoneMyRequestsView: View {
             await viewModel.load()
         }
         .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
-            if let update { viewModel.applyRequestUpdate(update) }
+            if let update { viewModel.applyRequestUpdate(update.record) }
         }
         // A removal in another window drops the row here too.
         .onChange(of: RequestsEventBus.shared.lastRemoval) { _, removed in

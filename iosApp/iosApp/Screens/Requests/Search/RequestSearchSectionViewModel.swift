@@ -87,8 +87,8 @@ final class RequestSearchSectionViewModel {
     }
 
     /// Bus consumer: flip ribbons in place after a create elsewhere.
-    func applyRequestUpdate(_ record: MediaRequest) {
-        results.applyRequestUpdate(record)
+    func applyRequestUpdate(_ update: RequestRecordUpdate) {
+        results.applyRequestUpdate(update)
     }
 
     func applyTitleState(_ update: RequestTitleStateUpdate) {

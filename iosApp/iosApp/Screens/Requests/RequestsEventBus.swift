@@ -15,7 +15,7 @@ final class RequestsEventBus {
     // A rail needs every record change, including two titles updated
     // before SwiftUI renders the next frame.
     let recordChanges = PassthroughSubject<(record: MediaRequest, removed: Bool), Never>()
-    private(set) var lastUpdate: MediaRequest?
+    private(set) var lastUpdate: RequestRecordUpdate?
     /// The most recent follow toggle. Kept apart from `lastUpdate`: no
     /// record of the user's own changed, only their state on the title.
     private(set) var lastTitleState: RequestTitleStateUpdate?
@@ -37,9 +37,10 @@ final class RequestsEventBus {
     /// `lastUpdate`: the record no longer exists, so lists drop it.
     private(set) var lastRemoval: MediaRequest?
 
-    func publish(_ request: MediaRequest) {
-        RequestDetailCache.shared.storeOwnRecord(request)
-        lastUpdate = request
+    /// Pass `coversTitle: false` when only one of a title's requests changed.
+    func publish(_ request: MediaRequest, coversTitle: Bool = true) {
+        RequestDetailCache.shared.storeOwnRecord(request, coversTitle: coversTitle)
+        lastUpdate = RequestRecordUpdate(record: request, coversTitle: coversTitle)
         recordChanges.send((request, false))
     }
 
@@ -87,6 +88,23 @@ final class RequestsEventBus {
         RequestDetailCache.shared.applyTitleState(update)
         lastTitleState = update
         titleChanges.send(update)
+    }
+
+    /// Reads a title's state after one of its requests changed and tells every
+    /// card. A failed read leaves the state unknown. Nothing is sent or
+    /// published once another owner acts.
+    func refreshTitleState(_ key: RequestDetailCache.Key, api: SiloAPI, owner: CredentialOwnerSnapshot) async {
+        guard api.ownerSnapshot == owner else { return }
+        let lookup = beginTitleLookup(key)
+        defer { finishTitleLookup(lookup) }
+        let fresh = try? await api.requestsDetail(mediaType: key.mediaType, tmdbId: key.tmdbId)
+        guard api.ownerSnapshot == owner, isTitleLookupCurrent(lookup) else { return }
+        guard let fresh else {
+            requestTitleRefresh(key)
+            return
+        }
+        publishTitleState(RequestTitleStateUpdate(
+            mediaType: key.mediaType, tmdbId: key.tmdbId, request: fresh.request, startedAt: lookup.startedAt))
     }
 
     /// Sign-out / profile switch: don't leak one account's last mutation

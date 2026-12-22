@@ -65,6 +65,13 @@ struct RequestSettings: Encodable {
     let optionsOffer: String?
     let options: [String: String]?
     let intent: RequestIntent?
+    /// What the picked values read as, the only form in which a saved request
+    /// shows them. Never sent.
+    var choices: [SavedRequestOption] = []
+
+    private enum CodingKeys: CodingKey {
+        case optionsOffer, options, intent
+    }
 }
 
 struct RequestCopyProfile: Decodable {
@@ -136,17 +143,21 @@ struct RequestOffer: Decodable {
         let offer = selection?.offer ?? self.offer
         guard picks.keys.allSatisfy({ key in options.contains { $0.key == key } }) else { return nil }
         var values: [String: String] = [:]
+        var choices: [SavedRequestOption] = []
         for field in options {
             guard let value = picks[field.key] ?? field.default, !value.isEmpty,
-                  field.choices.contains(where: { $0.value == value }) else { return nil }
+                  let choice = field.choices.first(where: { $0.value == value }) else { return nil }
             values[field.key] = value
+            choices.append(SavedRequestOption(version: field.version, destination: field.destination,
+                                              label: field.label, valueLabel: choice.label))
         }
         if offer.isEmpty {
             guard options.isEmpty else { return nil }
             return RequestSettings(optionsOffer: nil, options: nil, intent: nil)
         }
         return RequestSettings(optionsOffer: offer, options: values,
-            intent: selection.map { RequestIntent(selection: $0.version, offer: $0.offer) })
+            intent: selection.map { RequestIntent(selection: $0.version, offer: $0.offer) },
+            choices: choices)
     }
 }
 

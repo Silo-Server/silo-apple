@@ -67,7 +67,7 @@ struct RequestDetailView: View {
         }
         .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
             if let update {
-                viewModel.applyRequestUpdate(update)
+                viewModel.applyRequestUpdate(update.record)
             }
         }
         .onReceive(RequestsEventBus.shared.titleRefresh) { key in

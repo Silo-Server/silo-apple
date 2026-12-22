@@ -27,7 +27,7 @@ With `request_options_supported`, `request_versions_supported` or `request_selec
 
 When `season_requests_supported` is present, series requests can name seasons. Upgrade previews supply eligible seasons per version. A named set replaces the preview with an offer for the same comma-separated `seasons` sent in the create body. Changing the scope discards its settings. Validation failures refresh the choices and need a new confirmation.
 
-The initiating profile can read and replace settings on unsent pending work with `GET` and `POST /api/v2/requests/{id}/options`. The update requires 200 and never replays automatically. Selection follow and unfollow use `PUT` and `DELETE /api/v2/requests/selections/{id}/follow` and require 204. The selection's own flags decide who can follow or cancel. Selection cancellation uses `POST /api/v2/requests/selections/{id}/cancel`, requires 200 and never replays. In My Requests, a queued record must have `can_withdraw_prepared` to offer cancellation.
+The initiating profile can read and replace settings on unsent pending work with `GET` and `POST /api/v2/requests/{id}/options`. The update requires 200 and never replays automatically. Selection follow and unfollow use `PUT` and `DELETE /api/v2/requests/selections/{id}/follow` and require 204. The selection's own flags decide who can follow or cancel. Selection cancellation uses `POST /api/v2/requests/selections/{id}/cancel`, requires 200 and never replays. Its record describes one request, so cards take the title's state from a detail read made after the change. If that read fails, the title's cached state is withheld until a later read answers. In My Requests, a queued record must have `can_withdraw_prepared` to offer cancellation.
 
 ## Create and cancel
 
@@ -37,7 +37,7 @@ The initiating profile can read and replace settings on unsent pending work with
 |---|---|---|
 | Definite success | 201 create, 200 cancel with a readable record | Publish the record, then re-read the detail or list. |
 | Definite failure | Never sent (no connection, DNS or TLS failure), no selected profile, or any problem response | Show the error once. The user may try again. |
-| Uncertain | Connection lost or timed out after sending, an unexpected 2xx, an unreadable 2xx body | Never resend. Hold the action (the detail CTA shows "Not confirmed yet"; a held cancel hides its menu item) and re-read. A successful re-read releases the hold. |
+| Uncertain | Connection lost or timed out after sending, an unexpected 2xx, an unreadable 2xx body | Never resend. Hold the action (the detail CTA shows "Not confirmed yet"; a held cancel hides its menu item) and re-read. A successful re-read releases the hold. A settings save stays held until `/requests/mine` shows the sent settings on that request. |
 | Uncertain, owner changed | The account, credential owner or profile changed after the call captured its owner (`APIv2RequestsError.outcomeUnknownOwnerChanged`) | Never resend and hold as above, but skip the re-read: it would run under the new owner. The banner tells the user to check My Requests. |
 
 The transport raises the same identity error just before sending and after a response arrives, so the client cannot tell whether a mutation interrupted by an owner change reached the server. It treats every such case as uncertain. Reads keep the ordinary `HTTPError.authorityChanged`.

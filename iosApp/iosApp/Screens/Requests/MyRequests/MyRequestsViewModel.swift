@@ -35,9 +35,11 @@ final class MyRequestsViewModel {
     private var reloadTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
     private let api: SiloAPI
+    private let features: RequestsFeatureStore
 
-    init(api: SiloAPI = .shared) {
+    init(api: SiloAPI = .shared, features: RequestsFeatureStore? = nil) {
         self.api = api
+        self.features = features ?? .shared
     }
 
     var isEmpty: Bool {
@@ -90,7 +92,7 @@ final class MyRequestsViewModel {
     /// Whether the row may offer remove: the server supports it, the request
     /// failed and delivered nothing, and `canAct` holds.
     func canRemove(_ request: MediaRequest) -> Bool {
-        RequestsFeatureStore.shared.removeFailedSupported && request.isRemovable && canAct(request)
+        features.removeFailedSupported && request.isRemovable && canAct(request)
     }
 
     /// No action is running (another would be refused without a word) and
@@ -111,12 +113,20 @@ final class MyRequestsViewModel {
     func cancel(_ request: MediaRequest, refresh: (() async -> Bool)? = nil) async {
         guard canCancel(request), let token = begin(request) else { return }
         defer { release(token) }
+        let owner = api.ownerSnapshot
         do {
             // Profileless requests belong to the account, so only the request endpoint accepts them.
-            let selection = request.hasRequestingProfile && RequestsFeatureStore.shared.selectionsSupported
+            let selection = request.hasRequestingProfile && features.selectionsSupported
             let updated = try await api.cancelRequest(id: request.id, selection: selection)
-            RequestsEventBus.shared.publish(updated)
+            guard api.ownerSnapshot == owner else { return }
+            let bus = RequestsEventBus.shared
+            let isOneOfSeveral = features.selectionsSupported
+            bus.publish(updated, coversTitle: !isOneOfSeveral)
             if refresh == nil { await load() }
+            guard isOneOfSeveral else { return }
+            release(token)
+            await bus.refreshTitleState(
+                .init(mediaType: request.mediaType, tmdbId: request.tmdbId), api: api, owner: owner)
         } catch where RequestMutationFailure.isUncertain(error) {
             await hold(request, token: token, after: error, refresh: refresh, message: RequestErrorCopy.unconfirmedCancelMessage)
         } catch {

@@ -41,7 +41,12 @@ extension RequestState {
 extension Array where Element == RequestMediaResult {
     /// A mutation changes only the matching titles' request state, never
     /// their library availability or artwork.
-    mutating func applyRequestUpdate(_ record: MediaRequest) {
+    ///
+    /// One of several requests says nothing about the title, whose own state
+    /// follows as a `RequestTitleStateUpdate`.
+    mutating func applyRequestUpdate(_ update: RequestRecordUpdate) {
+        guard update.coversTitle else { return }
+        let record = update.record
         patchRequest(RequestState(from: record), mediaType: record.mediaType, tmdbId: record.tmdbId)
     }
 
@@ -58,6 +63,13 @@ extension Array where Element == RequestMediaResult {
             self[index].request = state
         }
     }
+}
+
+/// A request record of the user's own changed.
+struct RequestRecordUpdate: Equatable {
+    let record: MediaRequest
+    /// False when the title can have other requests, for example a second copy.
+    var coversTitle = true
 }
 
 /// A title's request state for the viewer changed without a request record

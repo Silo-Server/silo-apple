@@ -79,7 +79,12 @@ final class RequestDetailViewModel {
     /// `non_retryable`, so the CTA stays held until a fresh detail read
     /// shows whether the request exists.
     private(set) var isSubmissionUnconfirmed = false
-    private var unconfirmedEditID: String?
+    /// The settings sent by an edit whose outcome is unknown. Only a record
+    /// that shows them settles it.
+    private var unconfirmedEdit: (id: String, choices: Set<SavedRequestOption>)?
+    /// One of the title's requests changed. The next detail read tells every
+    /// card what the title shows now.
+    private var publishesNextRead = false
 
     private(set) var titleRecords: [MediaRequest] = []
     private(set) var offerRevision = 0
@@ -469,6 +474,11 @@ final class RequestDetailViewModel {
                         startedAt: startedAt))
                 }
             }
+            if publishesNextRead {
+                publishesNextRead = false
+                RequestsEventBus.shared.publishTitleState(RequestTitleStateUpdate(
+                    mediaType: mediaType, tmdbId: tmdbId, request: fresh.request, startedAt: startedAt))
+            }
             // The user's records follow the title; a failed read keeps the
             // previous value, so a slow list never blocks the page.
             if features.offersSupported && (fresh.request.requestable || managesSelections) {
@@ -504,7 +514,7 @@ final class RequestDetailViewModel {
                 }
             }
             // A title read can settle a create. Only the edited record shows its saved choices.
-            if isSubmissionUnconfirmed && unconfirmedEditID == nil {
+            if isSubmissionUnconfirmed && unconfirmedEdit == nil {
                 isSubmissionUnconfirmed = false
                 mutationError = nil
             }
@@ -549,8 +559,9 @@ final class RequestDetailViewModel {
         let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
         guard cache.hasCurrentOwnRecords(for: key) else { return }
         titleRecords = mine.filter { $0.mediaType == mediaType && $0.tmdbId == tmdbId }
-        if let unconfirmedEditID, titleRecords.contains(where: { $0.id == unconfirmedEditID }) {
-            self.unconfirmedEditID = nil
+        if let edit = unconfirmedEdit, let saved = titleRecords.first(where: { $0.id == edit.id })?.options,
+           edit.choices.isSubset(of: saved) {
+            unconfirmedEdit = nil
         }
         needsOwnRecordRefresh = false
         // The list now shows what the held cancel did.
@@ -561,10 +572,12 @@ final class RequestDetailViewModel {
     func cancel() async {
         guard let record, canCancel else { return }
         isCancelling = true
+        defer { isCancelling = false }
         followErrorIntent = nil
         mutationError = nil
         do {
             let updated = try await api.cancelRequest(id: record.id)
+            guard ownerIsCurrent else { return }
             RequestsEventBus.shared.publish(updated)
             await load()
         } catch where RequestMutationFailure.isUncertain(error) {
@@ -575,7 +588,6 @@ final class RequestDetailViewModel {
         } catch {
             mutationError = RequestErrorCopy.message(for: error)
         }
-        isCancelling = false
     }
 
     func canEdit(_ request: MediaRequest) -> Bool {
@@ -601,7 +613,8 @@ final class RequestDetailViewModel {
         do {
             if current.requestedByViewer {
                 let updated = try await api.cancelRequest(id: current.id, selection: true)
-                RequestsEventBus.shared.publish(updated)
+                guard ownerIsCurrent else { return }
+                RequestsEventBus.shared.publish(updated, coversTitle: false)
             } else {
                 try await api.followRequestSelection(id: current.id, following: !current.following)
                 followToggledCount += 1
@@ -611,11 +624,17 @@ final class RequestDetailViewModel {
             if RequestMutationFailure.isOwnerChanged(error) { offer = nil; return }
         }
         offer = nil
+        await loadAfterSelectionChange()
+    }
+
+    /// The changed request says nothing about the title's others, so only a
+    /// read made after the change may update the cards.
+    private func loadAfterSelectionChange() async {
+        publishesNextRead = true
         await load()
-        if let detail {
-            RequestsEventBus.shared.publishTitleState(
-                RequestTitleStateUpdate(mediaType: mediaType, tmdbId: tmdbId, request: detail.request))
-        }
+        guard publishesNextRead, ownerIsCurrent else { return }
+        // Withhold the old state until a later read answers.
+        RequestsEventBus.shared.requestTitleRefresh(.init(mediaType: mediaType, tmdbId: tmdbId))
     }
 
     /// The main movie action submits validated automatic defaults in one tap.
@@ -649,7 +668,8 @@ final class RequestDetailViewModel {
             } else {
                 record = try await api.createRequest(input)
             }
-            RequestsEventBus.shared.publish(record)
+            guard ownerIsCurrent else { return }
+            RequestsEventBus.shared.publish(record, coversTitle: editing == nil)
             staleOptions = false
             requireVersion = false
             showsOptions = false
@@ -657,13 +677,13 @@ final class RequestDetailViewModel {
             submittedCount += 1
             // Re-fetch so `request` reflects authoritative server state
             // (id, status, quota effects) rather than a local guess.
-            await load()
+            if editing == nil { await load() } else { await loadAfterSelectionChange() }
         } catch where RequestMutationFailure.isUncertain(error) {
             // Never resend: hold the CTA and let a fresh read show whether
             // the server created the request.
             showsOptions = false
             offer = nil
-            unconfirmedEditID = editing
+            unconfirmedEdit = editing.map { ($0, Set(settings?.choices ?? [])) }
             isSubmissionUnconfirmed = true
             isSubmitting = false
             // A read under a replaced owner says nothing about this create.

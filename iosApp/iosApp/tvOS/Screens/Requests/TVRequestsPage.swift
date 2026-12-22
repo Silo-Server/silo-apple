@@ -62,7 +62,7 @@ struct TVRequestsPage: View {
             // Only the model this page shows; the others stay unread.
             switch mode {
             case .hub: hub.applyRequestUpdate(update)
-            case .mine: mine.applyRequestUpdate(update)
+            case .mine: mine.applyRequestUpdate(update.record)
             }
         }
         .onChange(of: RequestsEventBus.shared.lastRemoval) { _, removed in
