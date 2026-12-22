@@ -1,5 +1,6 @@
 #if os(iOS)
 import Network
+import SwiftUI
 import XCTest
 @testable import Silo
 
@@ -213,6 +214,46 @@ final class SiloControlFollowTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertEqual(impostor.connections, 0)
+        client.disconnect()
+    }
+
+    /// The slider in the rooms picker, dragged for three seconds at the rate of
+    /// the display. A TV drops what comes faster than it allows.
+    func testAVolumeDragInThePickerStaysBelowTheLimitAndEndsOnItsLastValue() async throws {
+        let (client, tv) = try await controlled()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 200))
+        window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        window.rootViewController = UIHostingController(rootView: SiloRemoteVolume(control: client))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func find(_ view: UIView) -> UISlider? { view as? UISlider ?? view.subviews.lazy.compactMap(find).first }
+        try await waitUntil("shows") { window.layoutIfNeeded(); return find(window) != nil }
+        let slider = try XCTUnwrap(find(window))
+        var levels: [Double] { tv.received.compactMap { if case .control(let command) = $0 { command.volume } else { nil } } }
+
+        // Without a finger on it, SwiftUI takes every change for a whole gesture.
+        let isTracking = try XCTUnwrap(class_getInstanceMethod(UISlider.self, #selector(getter: UIControl.isTracking)))
+        let real = method_getImplementation(isTracking)
+        let touched: @convention(block) (UIControl) -> Bool = { _ in true }
+        method_setImplementation(isTracking, imp_implementationWithBlock(touched))
+        defer { method_setImplementation(isTracking, real) }
+
+        let began = ContinuousClock.now
+        for change in 1...180 {
+            try await Task.sleep(until: began + .seconds(Double(change) / 60), clock: .continuous)
+            slider.value = change == 180 ? 0.25 : 1 - Float(change) / 360
+            slider.sendActions(for: .valueChanged)
+        }
+        XCTAssertGreaterThan(levels.count, 10, "the TV follows the thumb")
+        // The finger lifts, and the picker closes at once.
+        method_setImplementation(isTracking, real)
+        slider.sendActions(for: .valueChanged)
+        window.rootViewController = nil
+        let took = began.duration(to: .now) / .seconds(1)
+        try await waitUntil("the last value") { levels.last.map { abs($0 - 0.25) < 0.001 } == true }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertLessThan(Double(levels.count), took * SiloControlReceiverPolicy.CommandBudget.perSecond)
+        XCTAssertEqual(try XCTUnwrap(levels.last), 0.25, accuracy: 0.001)
         client.disconnect()
     }
 

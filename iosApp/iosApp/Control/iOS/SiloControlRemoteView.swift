@@ -399,7 +399,7 @@ struct RemoteNowPlayingContent: View {
     @State private var scrubPreview: Double?
     @State private var scrubSettleTask: Task<Void, Never>?
     @State private var volumePreview: Double?
-    @State private var volumeCommit: Task<Void, Never>?
+    @State private var volumePacer = RemoteVolumePacer()
 
     /// True while connecting, handing off, or loading the first frame of a
     /// newly chosen item on the TV.
@@ -944,36 +944,23 @@ struct RemoteNowPlayingContent: View {
     private func clearInputPreviews() {
         scrubSettleTask?.cancel()
         scrubPreview = nil
-        volumeCommit?.cancel()
-        volumeCommit = nil
+        volumePacer.cancel()
         volumePreview = nil
     }
 
-    /// Limit LAN writes while the thumb moves. The outstanding write also
-    /// commits an interrupted gesture where SwiftUI omits the touch-up.
     private func previewVolume(_ value: Double) {
         guard !isTransitioning else { return }
         volumePreview = value
-        guard volumeCommit == nil else { return }
-        volumeCommit = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(90))
-            guard !Task.isCancelled else { return }
-            commitVolume()
+        volumePacer.move(to: value) {
+            volumePreview = nil
+            onSetVolume($0)
         }
-    }
-
-    private func commitVolume() {
-        volumeCommit?.cancel()
-        volumeCommit = nil
-        guard let volume = volumePreview else { return }
-        volumePreview = nil
-        onSetVolume(volume)
     }
 
     private func volumeSlider(fullWidth: Bool) -> some View {
         HStack(spacing: 14) {
             Button {
-                commitVolume()
+                volumePacer.flush()
                 onSetMuted(!isMuted)
             } label: {
                 Image(systemName: isMuted || volumeLevel <= 0.001
@@ -989,7 +976,7 @@ struct RemoteNowPlayingContent: View {
                     set: { previewVolume($0) }
                 ),
                 in: 0...1,
-                onEditingChanged: { if !$0 { commitVolume() } }
+                onEditingChanged: { if !$0 { volumePacer.flush() } }
             )
             .tint(Color.siloOnSurface)
             .accessibilityLabel(Text(.remoteVolume))

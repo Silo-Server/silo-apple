@@ -351,14 +351,17 @@ struct SiloRemoteOtherPlaybackRow: View {
 struct SiloRemoteVolume: View {
     let control: SiloControlClient
     @State private var dragged: Double?
+    @State private var pacer = RemoteVolumePacer()
 
     var body: some View {
         let isMuted = control.state?.isMuted ?? false
         let level = dragged ?? (isMuted ? 0 : control.state?.volume ?? 1)
         HStack(spacing: 10) {
             Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.fill")
-            Slider(value: Binding(get: { level }, set: { dragged = $0; control.setVolume($0) }), in: 0...1) { editing in
-                if !editing { dragged = nil }
+            Slider(value: Binding(get: { level }, set: { drag(to: $0) }), in: 0...1) { editing in
+                guard !editing else { return }
+                pacer.flush()
+                dragged = nil
             }
             .tint(Color.siloOnSurface)
             .modifier(SiloRemoteQuietSlider())
@@ -368,6 +371,12 @@ struct SiloRemoteVolume: View {
         }
         .font(.footnote)
         .foregroundStyle(Color.siloSecondaryText)
+        .onDisappear { pacer.cancel() }
+    }
+
+    private func drag(to level: Double) {
+        dragged = level
+        pacer.move(to: level) { control.setVolume($0) }
     }
 }
 
