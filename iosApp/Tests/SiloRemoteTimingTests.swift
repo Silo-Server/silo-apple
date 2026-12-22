@@ -312,6 +312,21 @@ final class SiloRemoteTimingTests: XCTestCase {
         XCTAssertTrue(line.isSteady)
     }
 
+    func testALeaderWithAnUnsteadyClockStillPlays() {
+        var line = SiloRemoteLine()
+        for i in 0..<10 { line.add(i.isMultiple(of: 2) ? 10 : 9.92, at: Double(i) * 0.25) }
+        XCTAssertFalse(line.add(10, at: 2.5), "nothing to ask about")
+        XCTAssertTrue(line.isSteady)
+        // One that loads never gets ahead of an earlier report.
+        for i in 0..<10 {
+            line.add(10 - Double(i) * 0.25, at: 3 + Double(i) * 0.25)
+            XCTAssertEqual(line.isSteady, i == 0)
+        }
+        // Too far ahead for a clock: it was sent somewhere else.
+        line.add(12, at: 6)
+        XCTAssertFalse(line.isSteady)
+    }
+
     /// Followers see when a report arrives, not when it was read.
     func testALoadingLeaderCannotLookLikeOneThatPlaysByReportingTwiceInARow() {
         var samples = SiloRemoteSamples(), line = SiloRemoteLine()

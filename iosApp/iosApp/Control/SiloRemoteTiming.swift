@@ -68,6 +68,9 @@ struct SiloRemoteLine: Equatable {
     /// The server moves a report on as if the screen played, until it sends
     /// another. Only after this long is that as good as a second one.
     static let silence = 1.0
+    /// One that loads only falls further behind. This much ahead of where it
+    /// was, a leader plays, and its clock is unsteady.
+    static let unsteady = 0.2
 
     /// What the newest report says. Reports are dated, so none is better.
     private(set) var offset: Double?
@@ -87,13 +90,14 @@ struct SiloRemoteLine: Equatable {
         let last = self.offset
         latest = now
         self.offset = offset
+        let isAhead = last != nil && planned == nil && (0...Self.unsteady).contains(offset - reference) && now >= since + Self.apart
         let isFirstReport = planned.map { offset < $0 - 0.002 } ?? false
         if isFirstReport { planned = nil }
         guard let last, !isFirstReport, abs(offset - reference) <= Self.jump else {
             reference = offset
             since = now
-            isConfirmed = false
-            return true
+            isConfirmed = isAhead
+            return !isAhead
         }
         if planned == nil, abs(offset - last) > 0.000_01, now >= since + Self.apart { isConfirmed = true }
         return false
