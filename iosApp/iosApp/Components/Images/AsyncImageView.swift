@@ -79,6 +79,13 @@ struct AsyncImageView: View {
         let resolved = resolveArtwork(drawnAt: pointSize)
         if let cached = resolved.cached, cached.isSufficient {
             artworkImage(cached.image, frame: frame)
+                #if os(tvOS)
+                .transformPreference(TVOpaqueArtworkKey.self) { value in
+                    guard let alpha = cached.image.cgImage?.alphaInfo,
+                          alpha == .none || alpha == .noneSkipFirst || alpha == .noneSkipLast else { return }
+                    value = url
+                }
+                #endif
                 #if DEBUG
                 .onAppear { DetailLoadTrace.artworkShown(url: url, request: resolved.request, isFullSize: true) }
                 #endif
@@ -302,6 +309,16 @@ private extension View {
 }
 
 #if os(tvOS)
+/// Only a full-size, opaque still can cast a fixed rectangular shadow.
+/// Placeholders, in-flight fades and smaller fallback images use the live one.
+struct TVOpaqueArtworkKey: PreferenceKey {
+    static let defaultValue: String? = nil
+
+    static func reduce(value: inout String?, nextValue: () -> String?) {
+        value = value ?? nextValue()
+    }
+}
+
 extension EnvironmentValues {
     /// Focusable rows stay mounted offscreen. Their image requests can still
     /// be cancelled independently when the row leaves the vertical viewport.

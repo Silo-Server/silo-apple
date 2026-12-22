@@ -389,7 +389,7 @@ struct EpisodeThumbCard: View {
         } else {
             let focused = focusedItemId.map { $0.wrappedValue == item.contentId } ?? standaloneFocused
             withMenu(button
-                .shadow(color: .black.opacity(focused ? 0.5 : 0.2), radius: focused ? 20 : 8, y: focused ? 10 : 4)
+                .modifier(TVStillShadow(focused: focused, url: hidesStill ? nil : Self.imageURL(for: item)))
                 .animation(.easeOut(duration: SiloTheme.fastDuration), value: focused))
         }
     }
@@ -428,3 +428,71 @@ struct EpisodeThumbCard: View {
         }
     }
 }
+
+#if os(tvOS)
+/// The image and its cache entry can have different lifetimes. Follow the
+/// artwork actually on screen, even if it is evicted while the row is mounted.
+private struct TVStillShadow: ViewModifier {
+    let focused: Bool
+    let url: String?
+    @State private var opaqueURL: String?
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(TVThumbnailShadow(focus: focused ? 1 : 0, opaque: url != nil && opaqueURL == url))
+            .onPreferenceChange(TVOpaqueArtworkKey.self) { opaqueURL = $0 }
+    }
+}
+
+/// Use the original shadow throughout the lift and return. At rest an opaque
+/// still has a fixed outline, so scrolling can reuse one shadow without
+/// compositing the whole button and its overlays again on every frame.
+struct TVThumbnailShadow: ViewModifier, Animatable {
+    var focus: Double
+    let opaque: Bool
+
+    nonisolated var animatableData: Double {
+        get { focus }
+        set { focus = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let shadow = opaque && focus == 0 ? Self.restingShadow : nil
+        content
+            .shadow(
+                color: .black.opacity(shadow == nil ? 0.2 + 0.3 * focus : 0),
+                radius: 8 + 12 * focus,
+                y: 4 + 6 * focus
+            )
+            .background {
+                if let shadow {
+                    shadow
+                        .padding(-Self.padding)
+                        .allowsHitTesting(false)
+                        .accessibilityRepresentation { EmptyView() }
+                }
+            }
+    }
+
+    private static let padding: CGFloat = 40
+
+    static let restingShadow: Image? = {
+        // Leave room for the blur outside the card and stretch only the
+        // straight sections, keeping the continuous corners intact.
+        let side: CGFloat = 128
+        let edge = padding + side / 2 - SiloTheme.stillCornerRadius
+        let canvas = Canvas { context, size in
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: padding, dy: padding)
+            let shape = RoundedRectangle(cornerRadius: SiloTheme.stillCornerRadius, style: .continuous)
+            context.addFilter(.shadow(color: .black.opacity(0.2), radius: 8, y: 4, options: .shadowOnly))
+            context.fill(shape.path(in: rect), with: .color(.black))
+        }
+        let extent = side + 2 * padding
+        let renderer = ImageRenderer(content: canvas.frame(width: extent, height: extent))
+        renderer.scale = 2
+        guard let image = renderer.cgImage else { return nil }
+        return Image(decorative: image, scale: renderer.scale)
+            .resizable(capInsets: EdgeInsets(top: edge, leading: edge, bottom: edge, trailing: edge))
+    }()
+}
+#endif
