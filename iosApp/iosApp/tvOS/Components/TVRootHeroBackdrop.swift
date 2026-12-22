@@ -54,6 +54,37 @@ struct TVBackdropArtworkFadeMask: View {
     }
 }
 
+/// Reuse one inverse alpha mask for both images in the crossfade. The
+/// group limits destination-out blending to the artwork, so the wash
+/// beneath it remains visible. Both gradient ramps use normalized stops.
+struct TVBackdropFade: ViewModifier {
+    static let cachedCutout = ImageRenderer(
+        content: Color.black
+            .overlay { TVBackdropArtworkFadeMask().blendMode(.destinationOut) }
+            .compositingGroup()
+            .environment(\.layoutDirection, .leftToRight)
+            .frame(width: 320, height: 200)
+    ).cgImage
+
+    var cutout: CGImage? = AppleDecodeCapabilities.isAppleTVHD ? nil : Self.cachedCutout
+
+    func body(content: Content) -> some View {
+        if let cutout {
+            content
+                .overlay {
+                    Image(decorative: cutout, scale: 1)
+                        .resizable()
+                        .flipsForRightToLeftLayoutDirection(true)
+                        .blendMode(.destinationOut)
+                        .accessibilityRepresentation { EmptyView() }
+                }
+                .compositingGroup()
+        } else {
+            content.mask { TVBackdropArtworkFadeMask() }
+        }
+    }
+}
+
 /// Item details' wash around the art: the accent glows up from the bottom
 /// edge under the right half of the rows, stopping below where the art ends
 /// so it never tints the artwork, and the shadow tone pools in the
@@ -244,7 +275,7 @@ struct TVRootHeroBackdrop: View {
             }
             .frame(width: artworkSize.width, height: artworkSize.height)
             .clipped()
-            .mask { TVBackdropArtworkFadeMask() }
+            .modifier(TVBackdropFade())
             // Anchor the art block to the screen's top-right corner; the
             // mask keeps only that corner opaque, so the corner reads as
             // fully painted with no gap and the art dissolves inward.
