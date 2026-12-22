@@ -71,6 +71,13 @@ final class DirectConnections {
         /// choice is kept.
         var connectionPath: @MainActor (AccountSelection) -> DirectConnectionPath
         var saveConnectionPath: @MainActor (DirectConnectionPath, AccountSelection) -> Void
+        /// What a speed test measured on both paths over a network, by
+        /// ``BandwidthProbeNetwork/key``, and where a new one is kept.
+        var routeComparison: @MainActor (AccountSelection, _ network: String) -> DirectRouteComparison? = { _, _ in nil }
+        var saveRouteComparison: @MainActor (DirectRouteComparison, AccountSelection, _ network: String) -> Void
+            = { _, _, _ in }
+        /// The network in use, by the same key.
+        var network: @MainActor () -> String = { "" }
         /// Whether the Local route to the server `ServerEntry.id` names is in
         /// use now.
         var localRouteActive: @MainActor (_ registryServerID: String) -> Bool
@@ -124,9 +131,9 @@ final class DirectConnections {
     /// must join its task before discarding the credentials it uses.
     private var withdrawals: [(pair: DirectConnectionsCoordinator.Pair, task: Task<Void, Never>)] = []
 
-    /// Rises when the Connection path the screens show may have changed: a
-    /// new choice was kept, or another account came into use. The choice
-    /// lives in the defaults, which nothing observes.
+    /// Rises when the Connection path the player asks for may have changed: a
+    /// new choice was kept, or another account came into use. Nothing
+    /// observes the store that holds it.
     private var pathRevision = 0
     /// The account in use at the last capability read.
     private var lastAccountInUse: AccountSelection?
@@ -314,7 +321,8 @@ final class DirectConnections {
             startPathWait: environment.startPathWait,
             engineRenewal: environment.engineRenewal,
             appIsActive: environment.appIsActive,
-            appIsInBackground: environment.appIsInBackground)
+            appIsInBackground: environment.appIsInBackground,
+            regularIsMuchFaster: { [weak self] in self?.regularIsMuchFaster(for: pair.account) ?? false })
         coordinator = made
         Self.logger.info("client created")
         return made
@@ -354,13 +362,6 @@ final class DirectConnections {
     }
 
     // MARK: - Connection path
-
-    /// Whether the settings screens offer the Connection path choice: the
-    /// server offers Direct to the account in use, or the account is set to
-    /// Direct only on this device, so it can always be set back.
-    var offersConnectionPath: Bool {
-        coordinator?.isOffered == true || connectionPath == .directOnly
-    }
 
     /// The Connection path of the account in use on this device: the choice
     /// kept for it, whether or not it has a client.
@@ -436,6 +437,30 @@ final class DirectConnections {
         coordinator(serving: owner)?.measuresDirectSpeed ?? false
     }
 
+    /// Whether an automatic test as `owner` should measure both paths: the
+    /// account has a direct path now, or with `waitsForPath` shortly, and no
+    /// comparison of `network` stands.
+    func needsRouteComparison(for owner: CapturedOrdinaryRequestAuth, network: String,
+                              waitsForPath: Bool) async -> Bool {
+        guard let coordinator = coordinator(serving: owner),
+              environment.routeComparison(coordinator.pair.account, network) == nil else { return false }
+        return await coordinator.hasDirectPathToMeasure(waits: waitsForPath)
+    }
+
+    /// Whether the last comparison on the network in use found the regular
+    /// path much faster for `account`.
+    private func regularIsMuchFaster(for account: AccountSelection) -> Bool {
+        environment.routeComparison(account, environment.network())?.prefersRegular == true
+    }
+
+    /// Keeps what a test as `owner` measured on both paths over `network`.
+    func record(_ comparison: DirectRouteComparison, network: String, for owner: CapturedOrdinaryRequestAuth) {
+        guard let coordinator = coordinator(serving: owner) else { return }
+        environment.saveRouteComparison(comparison, coordinator.pair.account, network)
+        Self.logger.notice(
+            "routes compared: \(comparison.prefersRegular ? "regular is much faster" : "direct", privacy: .public)")
+    }
+
     /// Whether the account in use has a direct path to measure.
     var measuresDirectSpeed: Bool { coordinator?.measuresDirectSpeed ?? false }
 
@@ -489,7 +514,12 @@ final class DirectConnections {
         guard !choice.isFixed else { return .unspecified }
         guard playsOnlyDirect(owner) else {
             // On the Local route nothing takes the direct path.
+            // Neither does a start on a network where the regular one is
+            // much faster.
             guard choice == .advised, !environment.localRouteActive(owner.account.serverId),
+                  let localAccountID = owner.account.localAccountId,
+                  !regularIsMuchFaster(
+                    for: AccountSelection(serverId: owner.account.serverId, localAccountId: localAccountID)),
                   awaitsFirstRead(owner) else { return .unspecified }
             await waitForClient(serving: owner, readsAgain: false)
             guard !Task.isCancelled, let coordinator = coordinator(serving: owner) else { return .unspecified }
@@ -777,6 +807,9 @@ extension DirectConnections.Environment {
         },
         connectionPath: { DirectConnectionPathStore().path(for: $0) },
         saveConnectionPath: { DirectConnectionPathStore().set($0, for: $1) },
+        routeComparison: { DirectRouteComparisonStore().comparison(for: $0, network: $1) },
+        saveRouteComparison: { DirectRouteComparisonStore().set($0, for: $1, network: $2) },
+        network: { BandwidthProbeScheduler.shared.network.key },
         localRouteActive: { LocalRoute.active?.serverID == $0 },
         startPathWait: liveStartPathWait,
         engineRenewal: liveEngineRenewal,

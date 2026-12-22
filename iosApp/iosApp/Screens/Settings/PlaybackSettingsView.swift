@@ -113,16 +113,11 @@ struct PlaybackSettingsView: View {
                 learnedLimitRow(limit)
             }
 
-            if viewModel.showsConnectionPath {
-                TheatreGlassDivider()
-                connectionPathRow
-            }
-
             if viewModel.showsConnectionGroup {
                 TheatreGlassDivider()
                 connectionSpeedRow
 
-                // After a Test speed that measured the direct path too.
+                // After a test that measured the direct path too.
                 if viewModel.directSpeedLine(at: Date()) != nil {
                     TheatreGlassDivider()
                     directSpeedRow
@@ -136,7 +131,7 @@ struct PlaybackSettingsView: View {
         if let error = viewModel.learnedLimitResetError {
             lines.append(AppLanguage.string(error, locale: locale))
         }
-        if viewModel.showsConnectionPath, viewModel.directDeviceLimitReached {
+        if viewModel.directDeviceLimitReached {
             lines.append(AppLanguage.string(SettingsViewModel.directDeviceLimitMessage, locale: locale))
         }
         if let message = viewModel.connectionSpeedMessage {
@@ -158,25 +153,6 @@ struct PlaybackSettingsView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
-    }
-
-    /// How this device's media reaches it, where the server offers Direct
-    /// connections. The device's own choice and no profile's, so it has no
-    /// "Use profile setting" and is never Custom.
-    private var connectionPathRow: some View {
-        TheatreGlassPickerRow(
-            title: SettingsViewModel.connectionPathTitle,
-            subtitle: SettingsViewModel.connectionPathDescription,
-            value: viewModel.connectionPath.label,
-            options: DirectConnectionPath.allCases.map { SettingsChoice(id: $0.rawValue, label: $0.label) },
-            selection: Binding(
-                get: { viewModel.connectionPath.rawValue },
-                set: { value in
-                    guard let path = DirectConnectionPath(rawValue: value) else { return }
-                    viewModel.selectConnectionPath(path)
-                }
-            )
-        )
     }
 
     private var connectionSpeedRow: some View {

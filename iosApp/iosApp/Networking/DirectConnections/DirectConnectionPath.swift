@@ -1,58 +1,46 @@
 import Foundation
+import os
 import SiloDirect
 
-/// The Connection path setting (`playback.connection_path` in the server's
-/// settings manifest, where it is client-local). Automatic lets each start
-/// take the path the server plans for it. Direct only refuses every remote
-/// path but the direct one; the Local route still counts.
-enum DirectConnectionPath: String, CaseIterable, Sendable {
+/// How an account's media may reach this device. Every account is Automatic:
+/// a start takes the direct path when there is one, unless the regular path
+/// measured much faster (``DirectRouteComparison``). No screen offers a
+/// choice. Direct only refuses every remote path but the direct one; the
+/// Local route still counts. It is for debug builds and tests.
+enum DirectConnectionPath: String, Sendable {
     case automatic
     case directOnly = "direct_only"
-
-    /// The setting's choices as the settings screens label them.
-    var label: LocalizedStringResource {
-        switch self {
-        case .automatic: .settingsManifestPlaybackConnectionPathOptionAutomatic
-        case .directOnly: .settingsManifestPlaybackConnectionPathOptionDirectOnly
-        }
-    }
 
     var engineValue: SiloDirect.ConnectionPath {
         self == .directOnly ? .directOnly : .automatic
     }
 }
 
-/// Where the Connection path is kept: on this device, per saved account. It
-/// is not a profile's setting. The device enrolls with it, so one that
-/// changed with the profile would enroll the device again at every switch.
-///
-/// The key is one of the account's local keys
-/// (``AccountScopedKeyAdoption``), so the choice moves with the account when
-/// two saved servers are merged and goes when the account is removed.
+/// The accounts' Connection paths while the app runs. Nothing is saved, and
+/// a "Direct only" an earlier build saved is not read: that account plays as
+/// every other does.
 struct DirectConnectionPathStore {
-    var defaults: SharedDefaults = .shared
+    private static let choices = OSAllocatedUnfairLock<[String: DirectConnectionPath]>(initialState: [:])
 
     func path(for account: AccountSelection) -> DirectConnectionPath {
-        defaults.string(forKey: Self.key(for: account)).flatMap(DirectConnectionPath.init(rawValue:)) ?? .automatic
+        Self.choices.withLock { $0[Self.key(for: account)] } ?? Self.initial
     }
 
-    /// Automatic is the absence of a choice, so it stores nothing.
     func set(_ path: DirectConnectionPath, for account: AccountSelection) {
-        if path == .automatic {
-            defaults.removeObject(forKey: Self.key(for: account))
-        } else {
-            defaults.set(path.rawValue, forKey: Self.key(for: account))
-        }
+        Self.choices.withLock { $0[Self.key(for: account)] = path }
     }
 
-    /// The account's key for the setting. It names no profile: every
-    /// profile of the account shares the choice. It names no client either,
-    /// so the choice is read for an account that has none.
-    static func key(for account: AccountSelection) -> String {
-        AccountScopedKeyAdoption.key(
-            "silo.directConnections.connectionPath", serverId: account.serverId,
-            localAccountId: account.localAccountId, profileId: allProfiles)
+    private static func key(for account: AccountSelection) -> String {
+        "\(account.serverId)/\(account.localAccountId)"
     }
 
-    private static let allProfiles = "account"
+    /// The path of an account that nothing set one for. A debug build
+    /// launched with `-debugDirectOnly` starts every account on Direct only,
+    /// to prove that a play needs no regular path.
+    private static var initial: DirectConnectionPath {
+        #if DEBUG
+        if CommandLine.arguments.contains("-debugDirectOnly") { return .directOnly }
+        #endif
+        return .automatic
+    }
 }

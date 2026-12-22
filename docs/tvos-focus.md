@@ -231,6 +231,8 @@ while bar focus rests on one of them (`isPageBehindMenu`), so before the preview
 opens a Down click has no native target and the tab's move handler opens and
 enters the menu. A swipe fires no move handler; it enters once the preview is
 up. Home, Calendar, and Search have no menu and Down goes to the page.
+Turning off hit testing does not stop every control from holding focus, so page
+placeholders and `ErrorView` also step aside on `isTVPageBehindMenu`.
 
 Implementation details may use booleans, but the state machine above is the
 contract. In entered mode, it should be impossible for the bar to accept focus

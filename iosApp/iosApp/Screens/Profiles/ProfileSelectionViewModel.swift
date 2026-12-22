@@ -180,6 +180,7 @@ class ProfileSelectionViewModel {
         }
         guard let current = profiles.first(where: { $0.id == profile.id }),
               current.hasPin == profile.hasPin else { throw ProfileTransitionError.identityChanged }
+        let picker = router.profileFlowRevision
         try await auth.selectProfile(
             profileId: profile.id,
             pin: pin,
@@ -189,12 +190,14 @@ class ProfileSelectionViewModel {
         // Identity is committed at this point, so reveal Home immediately.
         // Optional settings and content warm-up must never hold the profile
         // card on screen behind a slow server request.
+        guard router.canOpenHome(fromPicker: picker) else { return }
         router.resetToHome()
         StartupContentPrefetcher.prefetchAuthenticatedContent()
         Task { await PlayerSettings.shared.refreshFromServer() }
         #else
         StartupContentPrefetcher.prefetchAuthenticatedContent()
         await PlayerSettings.shared.refreshFromServer()
+        guard router.canOpenHome(fromPicker: picker) else { return }
         #if os(tvOS)
         if launchPreferences.isRememberOfferPending {
             rememberOffer = profile

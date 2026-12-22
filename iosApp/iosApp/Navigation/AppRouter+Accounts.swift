@@ -392,25 +392,76 @@ extension AppRouter {
 
     /// Makes another saved account the active one on its server (switching
     /// server first when needed) and shows its picker, which waits for a
-    /// choice; a single profile without a PIN opens directly.
+    /// choice; a single profile without a PIN opens directly. An account
+    /// whose login the server refuses goes to its sign-in instead.
+    ///
+    /// The switch closes the open profile, so the main screens never stay up
+    /// after it, whichever way it ends. They stay only when it fails before
+    /// anything changed.
     func openAccount(_ localAccountId: String, onServer serverId: String) async throws {
         guard !isSigningOut else { throw CancellationError() }
         isSigningOut = true
+        isOpeningAccount = true
         accountActionError = nil
-        defer { isSigningOut = false }
-        try await AccountSessions.switchTo(account: localAccountId, onServer: serverId)
+        defer {
+            isSigningOut = false
+            isOpeningAccount = false
+        }
+        let previousScope = accountStores.auth.scope
+        let hadOpenAccount = accountStores.auth.openAccount != nil
+        do {
+            try await AccountSessions.switchTo(account: localAccountId, onServer: serverId, using: accountStores)
+        } catch AccountSwitchError.signInRequired {
+            showExpiredSignIn(account: localAccountId, onServer: serverId)
+            return
+        } catch {
+            if hadOpenAccount, accountStores.auth.openAccount == nil {
+                routeWithoutSignedInAccount()
+            } else if accountStores.auth.scope != previousScope {
+                choosesAccountFirst = true
+                withoutStackCrossfade { resetAfterServerResolution(to: .needsProfile) }
+            }
+            throw error
+        }
         MarqueeScene.shared.showActiveServer()
         recordScreenBreadcrumb(target: "profileSelection", action: "changeAccount")
         choosesAccountFirst = false
         skipsSingleProfilePicker = true
         pickerRequestedByPerson = false
-        // The server can refuse the account's session during the switch.
-        // It then waits to sign in again, and routes as an expiry does.
-        guard AuthService.shared.openAccount != nil else {
+        guard accountStores.auth.openAccount != nil else {
             routeWithoutSignedInAccount()
             return
         }
         withoutStackCrossfade { resetAfterServerResolution(to: .needsProfile) }
+        // The picker's first request can be the one the server refuses.
+        justOpenedAccount = AccountSelection(serverId: serverId, localAccountId: localAccountId)
+    }
+
+    /// Whether a profile chosen on `picker` (`profileFlowRevision`) may open
+    /// Home. A profile without a PIN opens without asking the server, so the
+    /// first request after it can be the one that finds the login refused.
+    /// The expiry may have routed already, and Home must not replace that;
+    /// when it hasn't, it routes here.
+    func canOpenHome(fromPicker picker: Int) -> Bool {
+        guard authState == .needsProfile, profileFlowRevision == picker else { return false }
+        guard accountStores.auth.openAccount != nil else {
+            expiredSession()
+            return false
+        }
+        return true
+    }
+
+    /// Sign-in for an account the person chose whose login the server
+    /// refused, saying so. Back returns to Change Account.
+    func showExpiredSignIn(account localAccountId: String, onServer serverId: String) {
+        recordScreenBreadcrumb(target: "login", action: "sessionExpired")
+        let account = try? accountStores.accounts.account(localAccountId, onServer: serverId)
+        withoutStackCrossfade {
+            resetAfterServerResolution(to: .needsLogin)
+            accountSignIn = AccountSignInRequest(serverId: serverId, username: account?.username,
+                                                 renewingAccountId: localAccountId, returnsToChangeAccount: true)
+            loginNotice = .sessionExpired
+        }
     }
 
     // MARK: - Sign-in

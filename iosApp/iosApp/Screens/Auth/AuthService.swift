@@ -155,11 +155,14 @@ final class AuthService: @unchecked Sendable {
     /// use none until that one is chosen (spec §4.4).
     var openAccount: Account? {
         guard let account = activeAccount,
-              AccountScope.current?.localAccountId == account.localAccountId else { return nil }
+              scope?.localAccountId == account.localAccountId else { return nil }
         return account
     }
 
     var hasProfile: Bool { profileId != nil }
+
+    /// The server, account and profile selected now.
+    var scope: AccountScope? { AccountScope.current(defaults: defaults) }
 
     // MARK: - Server Check
 
@@ -1105,7 +1108,9 @@ final class AuthService: @unchecked Sendable {
         }
         // A replacement may have held the lease ahead of us.
         if sameLogin() { await httpClient.cancelInFlightRequests() }
-        guard !Task.isCancelled, sameLogin(), await tokenStore.refreshAccountIdentity() == account else {
+        // The withdrawals above are this login's last requests. The server
+        // may answer them by refusing it, which is no reason to keep it.
+        guard !Task.isCancelled, sameLogin(), await tokenStore.stillHolds(account) else {
             await httpClient.endIdentityTransition(lease)
             if let serverID { await restorePush(serverID) }
             return refused
