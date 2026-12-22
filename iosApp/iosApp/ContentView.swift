@@ -364,10 +364,21 @@ struct ContentView: View {
         let profile: ConfigurationKey
         let enabled: Bool
 
-        init(profile: ConfigurationKey, phase: ScenePhase, showingSplash: Bool, pictureInPicture: Bool) {
+        init(profile: ConfigurationKey, phase: ScenePhase, isReturning: Bool, hasPlayer: Bool, showingSplash: Bool,
+             pictureInPicture: Bool) {
             self.profile = profile
+            // Playback goes on under Control Center, a banner, the app switcher
+            // or a system dialog, which make the scene inactive. It is inactive
+            // on the way back from the background as well, but would decline an
+            // invitation that waits there.
+            var isOnScreen = phase == .active || phase == .inactive && !isReturning
+            #if os(tvOS)
+            // A TV is inactive under its screen saver too. Nobody should send a
+            // film there.
+            if phase == .inactive, !hasPlayer { isOnScreen = false }
+            #endif
             // Keep the same polling task while AVKit takes over the playing session.
-            enabled = profile.signedIn && !profile.switching && !showingSplash && (phase == .active || pictureInPicture)
+            enabled = profile.signedIn && !profile.switching && !showingSplash && (isOnScreen || pictureInPicture)
         }
     }
 
@@ -377,8 +388,9 @@ struct ContentView: View {
         #else
         let engaged = false
         #endif
-        return RemoteActivity(profile: configurationKey, phase: scenePhase,
-                              showingSplash: isShowingStartupSplash, pictureInPicture: engaged)
+        return RemoteActivity(profile: configurationKey, phase: scenePhase, isReturning: isReturningFromBackground,
+                              hasPlayer: router.presentedPlayer != nil, showingSplash: isShowingStartupSplash,
+                              pictureInPicture: engaged)
     }
 
     private var remoteEventContent: some View {

@@ -168,7 +168,14 @@ final class SiloRemoteDevices {
     @ObservationIgnored private var preparePresentation: () -> Void = {}
     @ObservationIgnored var screen = SiloRemoteScreen()
     #if os(iOS)
-    @ObservationIgnored var sceneIsActive = false
+    /// Only then may this phone take playback, and does anyone read a message.
+    /// Under Control Center and the like it goes on without either.
+    @ObservationIgnored var sceneIsActive = false {
+        didSet {
+            guard sceneIsActive != oldValue else { return }
+            if sceneIsActive { reportOwedProblems() } else { keepUnreadProblems() }
+        }
+    }
     @ObservationIgnored weak var control: SiloControlClient?
     /// The TV this phone's Remote controlled when it sent each operation that
     /// takes playback off it.
@@ -382,8 +389,7 @@ final class SiloRemoteDevices {
     /// The picker says it in the row. With the picker closed it takes a
     /// message, which names the rooms.
     private func reportProblems(since before: [String: SiloRemoteRooms.Problem]) {
-        // Off the screen nobody would see it.
-        guard lingering == nil else {
+        guard isWatched else {
             owesProblems = true
             return
         }
@@ -398,8 +404,22 @@ final class SiloRemoteDevices {
         }
     }
 
+    /// Someone looks at the app and would see a message.
+    private var isWatched: Bool {
+        #if os(iOS)
+        guard sceneIsActive else { return false }
+        #endif
+        return lingering == nil
+    }
+
+    /// It may go before anyone could read it, as on the way through the app
+    /// switcher.
+    private func keepUnreadProblems() {
+        if failure != nil, !rooms.problems.isEmpty { owesProblems = true }
+    }
+
     private func reportOwedProblems() {
-        guard owesProblems, lingering == nil, snapshot != nil else { return }
+        guard owesProblems, isWatched, snapshot != nil else { return }
         owesProblems = false
         reportProblems(since: [:])
     }
@@ -495,15 +515,13 @@ final class SiloRemoteDevices {
         }
     }
 
-    /// The app left the screen, for another one, the lock screen or Control
-    /// Center. Or the viewer left the profile, which takes its wishes along.
+    /// The app left the screen, for another one or the lock screen. Or the
+    /// viewer left the profile, which takes its wishes along.
     private func leaveScreen(_ left: Int) async {
         let isSameProfile = if let profile { await client.tokenStore.isCurrentProfileSelection(profile) } else { false }
         guard left == visit else { return }
         guard isSameProfile else { return end() }
-        // It may have gone before anyone could read it, as on the way through
-        // the app switcher.
-        if failure != nil, !rooms.problems.isEmpty { owesProblems = true }
+        keepUnreadProblems()
         guard isChangingRooms else { return suspend() }
         background = UIApplication.shared.beginBackgroundTask(withName: "SiloRemoteRooms") { [weak self] in
             MainActor.assumeIsolated { self?.suspend() }

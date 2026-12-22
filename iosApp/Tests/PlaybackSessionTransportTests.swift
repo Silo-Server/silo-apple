@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Silo
 
@@ -755,6 +756,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
     {"revision":"1","state":"available","allowed":true,"protocol_versions":[3],
      "features":["remote_devices_v1","playback_move_v1","playback_group_v1"]}
     """
+    private static let capabilities = "/api/v2/playback/capabilities"
     private static let remoteSync = "/api/v2/playback/remote/sync"
     private static let remoteOperations = "/api/v2/playback/remote/operations"
     private static let remoteResponses = "/api/v2/playback/remote/responses"
@@ -2350,7 +2352,123 @@ final class PlaybackSessionTransportTests: XCTestCase {
         run.cancel()
     }
 
+    /// Runs Remote the way the app does, as its scene changes.
+    @MainActor private final class RemoteScene {
+        let devices: SiloRemoteDevices, router: AppRouter
+        private var run: Task<Void, Never>?
+        private var activity: ContentView.RemoteActivity?
+        private var isReturning = false
+
+        init(_ devices: SiloRemoteDevices, _ router: AppRouter) {
+            self.devices = devices
+            self.router = router
+        }
+
+        func enter(_ phase: ScenePhase, hasPlayer: Bool = true) {
+            #if os(iOS)
+            devices.sceneIsActive = phase == .active
+            if phase == .background { devices.enteredBackground() }
+            #endif
+            if phase != .inactive { isReturning = phase == .background }
+            let profile = ContentView.ConfigurationKey(signedIn: true, server: "server", profile: "one", generation: 1, switching: false)
+            let new = ContentView.RemoteActivity(profile: profile, phase: phase, isReturning: isReturning, hasPlayer: hasPlayer,
+                                                 showingSplash: false, pictureInPicture: false)
+            guard new != activity else { return }
+            activity = new
+            run?.cancel()
+            run = new.enabled ? Task { [devices, router] in
+                await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {})
+            } : nil
+        }
+    }
+
+    @MainActor private func openScene(_ h: Harness, _ roster: String) async throws -> (SiloRemoteDevices, RemoteScene) {
+        let router = AppRouter(), devices = SiloRemoteDevices(client: h.api)
+        router.authState = .authenticated
+        devices.screen = SiloRemoteScreen(isCovered: { _, _ in false }, uncover: { _ in })
+        h.stub.reply(path: Self.capabilities, 200, Self.remoteCapabilities)
+        for path in [Self.remoteOperations, Self.remoteResponses] { h.stub.reply(path: path, 200, roster) }
+        holdPolls(h, roster)
+        let scene = RemoteScene(devices, router)
+        addTeardownBlock { @MainActor in
+            scene.enter(.background)
+            await devices.end()
+        }
+        scene.enter(.active)
+        try await waitUntil("first snapshot") { await MainActor.run { devices.snapshot != nil } }
+        return (devices, scene)
+    }
+
+    /// Control Center lies over the app, and the film plays on. What is pressed
+    /// there is for the group.
+    @MainActor func testAPauseUnderControlCenterGoesToTheGroup() async throws {
+        let h = try await makeHarness(), model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        let (devices, scene) = try await openScene(h, groupRoster(1))
+        devices.attach(model, start: nil)
+        model.isPlaying = true
+        func asked() -> Int { h.stub.requests.filter { $0.path == Self.capabilities }.count }
+        XCTAssertEqual(asked(), 1)
+
+        scene.enter(.inactive)
+        try await Task.sleep(for: .milliseconds(300))
+        try model.applySiloControlCommand(.init(name: .pause))
+        try await waitUntil("the group hears of it") {
+            (try? h.stub.requests.last { $0.path == Self.remoteOperations }.map { try self.body($0)["action"] as? String }) == "pause"
+        }
+        XCTAssertTrue(model.isPlaying, "it pauses with the others")
+        for phase in [ScenePhase.active, .inactive, .active] { scene.enter(phase) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(asked(), 1, "still the same session")
+
+        scene.enter(.background)
+        try await waitUntil("it ends") { await MainActor.run { devices.snapshot == nil } }
+        scene.enter(.inactive)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(devices.snapshot, "not back yet")
+        scene.enter(.active)
+        try await waitUntil("back") { await MainActor.run { devices.snapshot != nil } }
+        XCTAssertEqual(asked(), 2)
+    }
+
+    #if os(tvOS)
+    /// The screen saver makes the app inactive too, and nothing should start
+    /// under it.
+    @MainActor func testAnIdleTVLeavesAsItBecomesInactive() async throws {
+        let h = try await makeHarness()
+        let (devices, scene) = try await openScene(h, remoteSnapshot(1))
+        scene.enter(.inactive, hasPlayer: false)
+        try await waitUntil("left") { await MainActor.run { devices.snapshot == nil } }
+        scene.enter(.active, hasPlayer: false)
+        try await waitUntil("back") { await MainActor.run { devices.snapshot != nil } }
+    }
+    #endif
+
     #if os(iOS)
+    /// Under Control Center nobody can answer an invitation or read a message,
+    /// and a change of rooms goes on.
+    @MainActor func testUnderControlCenterThePhoneTakesNothingAndLosesNothing() async throws {
+        let h = try await makeHarness()
+        let (devices, scene) = try await openScene(h, remoteSnapshot(1))
+        devices.toggle("a")
+        let add = try XCTUnwrap(devices.rooms.changes.first?.key)
+        scene.enter(.inactive)
+        XCTAssertEqual(devices.rooms.changes.keys.first, add)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, commands: """
+        {"id":"offer","action":"offer","operation_id":"\(add)","operation_action":"add","content_id":"title","file_id":"42","position":0}
+        """, operations: #"{"id":"\#(add)","action":"add","status":"pending"}"#))
+        try await waitUntil("declined") { (try? self.remoteResults(h)) == ["declined"] }
+        XCTAssertNil(devices.invite)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(3, operations: """
+        {"id":"\(add)","action":"add","status":"failed","reason":"declined","skipped":["This device"]}
+        """))
+        try await waitUntil("over") { await MainActor.run { devices.rooms.changes.isEmpty } }
+        XCTAssertNil(devices.failure, "nobody would read it")
+        scene.enter(.active)
+        try await waitUntil("says why") { await MainActor.run { devices.failure?.message.contains("This device") == true } }
+    }
+
     /// Added in its own picker and locked before it could start. Sound must not
     /// come from a pocket, and the viewer hears why once they look again.
     @MainActor func testALockedPhoneDoesNotStartAndSaysSoLater() async throws {
