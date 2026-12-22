@@ -7,6 +7,8 @@ struct SiloRemoteStart: Equatable, Sendable {
     let selection: UUID
     var paused: Bool
     let subtitleIndex: Int?
+    /// It loads ahead of the screens it joins and holds its first frame.
+    var joinsOthers = false
 }
 
 struct SiloRemoteDevice: Decodable, Identifiable, Equatable, Sendable {
@@ -26,6 +28,10 @@ struct SiloRemoteDevice: Decodable, Identifiable, Equatable, Sendable {
     var symbol: String {
         if isTV { return "tv" }
         return name.localizedCaseInsensitiveContains("ipad") ? "ipad" : "iphone"
+    }
+
+    func plays(_ command: SiloRemoteCommand) -> Bool {
+        sessionId != nil && contentId == command.contentId && fileId == command.fileId
     }
 
     func projected(after elapsed: TimeInterval) -> Double {
@@ -89,13 +95,27 @@ struct SiloRemoteSnapshot: Decodable, Sendable {
         if let selection, let current = devices.first(where: { $0.id == selection.id }),
            !current.isIdle || current.groupId != nil { return current }
         if selection == nil, let preferredSession { return devices.first { $0.sessionId == preferredSession } }
-        let active = sources
-        guard active.count == 1, let candidate = active.first else { return nil }
-        guard let selection else { return candidate }
-        guard selection.destinations.contains(candidate.id),
-              let content = selection.contentId, candidate.contentId == content,
-              let file = selection.fileId, candidate.fileId == file else { return nil }
-        return candidate
+        var active = sources
+        if let selection {
+            // Other screens may play something else in the meantime.
+            guard let content = selection.contentId, let file = selection.fileId else { return nil }
+            active.removeAll { !selection.destinations.contains($0.id) || $0.contentId != content || $0.fileId != file }
+        }
+        return active.count == 1 ? active.first : nil
+    }
+
+    /// The screens a start joins. The command does not name their group, and
+    /// another one can play the same file. The server wrote both in the same
+    /// moment, so the right one is where the command is.
+    /// - Parameter position: What the command says, moved on to this snapshot.
+    func joined(by command: SiloRemoteCommand, at position: Double) -> Set<String> {
+        func away(_ device: SiloRemoteDevice) -> Double { abs((device.position ?? .infinity) - position) }
+        let near = sources.filter {
+            $0.id != selfId && $0.plays(command) && ($0.paused == true) == (command.paused == true) && away($0) < 5
+        }
+        let named = near.filter { participants($0).contains { $0.name == command.sourceName } }
+        let source = (named.isEmpty ? near : named).min { away($0) < away($1) }
+        return Set(source.map(participants)?.map(\.id) ?? [])
     }
 
     func participants(_ source: SiloRemoteDevice) -> [SiloRemoteDevice] {
@@ -120,6 +140,12 @@ struct SiloRemoteCommand: Decodable, Identifiable, Equatable, Sendable {
     let executeAtMs: Int64?
     let expiresAtMs: Int64?
     let sourceName: String?
+
+    /// Where this sends every screen, as its position minus the server's clock.
+    var line: Double? {
+        guard let position, let executeAtMs else { return nil }
+        return position - Double(executeAtMs) / 1_000
+    }
 
     /// Track ordinals only have meaning on the file that issued them.
     func track(_ id: String?, kind: String) -> Int? {

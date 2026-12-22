@@ -30,7 +30,7 @@ final class SiloRemoteTimingTests: XCTestCase {
     private func follow(_ player: inout Player, _ following: inout SiloRemoteFollowing, line: Double = 0, seconds: Double,
                         from: Double? = nil, duration: Double = 5_000, phone: Bool = false,
                         leader: ((Double) -> Double)? = nil) -> Double {
-        var now = from ?? start, reports = SiloRemoteLine(), nextReport = now
+        var now = from ?? start, reports = SiloRemoteLine(), nextReport = now, sent = 0
         let leader = leader ?? { $0 + line }
         let end = now + seconds
         while now < end {
@@ -40,7 +40,8 @@ final class SiloRemoteTimingTests: XCTestCase {
             }
             if now >= nextReport {
                 // No two reports are quite the same.
-                reports.add(leader(now) - now + (Int(now * 100).isMultiple(of: 2) ? 0.0001 : 0), at: now)
+                sent += 1
+                reports.add(leader(now) - now + (sent.isMultiple(of: 2) ? 0.0001 : 0), at: now)
                 nextReport += 0.24
             }
             let position = player.at(now)
@@ -85,6 +86,21 @@ final class SiloRemoteTimingTests: XCTestCase {
         XCTAssertEqual(drift, 0, accuracy: 0.001)
         XCTAssertEqual(player.starts.count, 1, "an early start needs a visible stop to put right")
         XCTAssertEqual(player.parks, [])
+    }
+
+    /// Telling a leader that plays from one that loads takes two reports. A
+    /// screen that parked for a group seek must be in time for its frame,
+    /// however those fall.
+    func testAScreenIsInTimeForItsFrameAfterAGroupSeek() {
+        for delay in stride(from: 1.0, to: 1.24, by: 0.04) {
+            let frame = 100 + SiloRemoteFollowing.groupMargin(isFixed: false)
+            var player = Player(position: frame), following = SiloRemoteFollowing()
+            following.cued()
+            let start = start
+            let drift = follow(&player, &following, seconds: 4) { 100 + max(0, $0 - start - delay) }
+            XCTAssertEqual(player.starts, [frame], "\(delay)")
+            XCTAssertEqual(drift, 0, accuracy: 0.001)
+        }
     }
 
     func testAJoiningScreenStartsItsFrameAsTheLeaderReachesIt() {
@@ -292,6 +308,27 @@ final class SiloRemoteTimingTests: XCTestCase {
         line.add(report(700.15, at: 51_050), at: 51.05)
         XCTAssertFalse(line.isSteady)
         line.add(report(700.2503, at: 51_150), at: 51.15)
+        XCTAssertTrue(line.isSteady)
+    }
+
+    /// Until a leader answers a seek, the server shows where it sent it.
+    func testWhereALeaderWasSentIsNoReport() throws {
+        let seek = try HTTPClient.makeJSONDecoder().decode(SiloRemoteCommand.self, from: Data("""
+        {"id":"s","operation_id":"o","action":"seek","position":700,"execute_at_ms":50000}
+        """.utf8))
+        XCTAssertEqual(seek.line, 650)
+        var line = SiloRemoteLine()
+        line.reset(planned: seek.line)
+        // Shown a little early once, and then as planned.
+        for (offset, now) in [(650.004, 50), (650, 50.25)] { line.add(offset, at: now) }
+        // It stood there at 50.03, and that took a while to arrive.
+        XCTAssertTrue(line.add(649.97, at: 50.4), "its first word")
+        XCTAssertFalse(line.isSteady)
+        line.add(649.7, at: 50.7)
+        XCTAssertFalse(line.isSteady, "it still loads")
+        // Once it plays, one more report is enough, as after any other move.
+        line.add(649.2, at: 50.9)
+        line.add(649.2004, at: 51.1)
         XCTAssertTrue(line.isSteady)
     }
 

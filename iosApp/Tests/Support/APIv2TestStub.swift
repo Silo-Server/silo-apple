@@ -15,8 +15,8 @@ final class APIv2TestStub: @unchecked Sendable {
     enum Reply: Sendable {
         case response(StubURLProtocol.Response)
         case failure(URLError)
-        /// Made as the request arrives, for an answer that tells the time.
-        case made(@Sendable () -> StubURLProtocol.Response)
+        /// Made for each request, for an answer that tells the time or takes some.
+        case made(@Sendable () async -> StubURLProtocol.Response)
 
         /// A JSON body; problem+json for error statuses, the way the server
         /// answers.
@@ -74,7 +74,7 @@ final class APIv2TestStub: @unchecked Sendable {
             switch reply {
             case .response(let response): return response
             case .failure(let error): throw error
-            case .made(let make): return make()
+            case .made(let make): return await make()
             }
         }
     }

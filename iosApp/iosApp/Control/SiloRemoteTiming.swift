@@ -76,6 +76,9 @@ struct SiloRemoteLine: Equatable {
     private var since = 0.0
     private var latest = 0.0
     private var isConfirmed = false
+    /// Where a seek sent the leader. The server shows this like a report until
+    /// the leader has answered. No leader gets there any sooner.
+    private var planned: Double?
 
     /// - Returns: whether playback moved, so that the next report matters.
     @discardableResult
@@ -84,20 +87,25 @@ struct SiloRemoteLine: Equatable {
         let last = self.offset
         latest = now
         self.offset = offset
-        guard let last, abs(offset - reference) <= Self.jump else {
+        let isFirstReport = planned.map { offset < $0 - 0.002 } ?? false
+        if isFirstReport { planned = nil }
+        guard let last, !isFirstReport, abs(offset - reference) <= Self.jump else {
             reference = offset
             since = now
             isConfirmed = false
             return true
         }
-        if abs(offset - last) > 0.000_01, now >= since + Self.apart { isConfirmed = true }
+        if planned == nil, abs(offset - last) > 0.000_01, now >= since + Self.apart { isConfirmed = true }
         return false
     }
 
     /// The leader plays on, so its line is worth a start.
     var isSteady: Bool { offset != nil && (isConfirmed || latest >= since + Self.silence) }
 
-    mutating func reset() { self = SiloRemoteLine() }
+    mutating func reset(planned: Double? = nil) {
+        self = SiloRemoteLine()
+        self.planned = planned
+    }
 }
 
 /// What a screen tells the others about where it is.

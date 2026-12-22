@@ -74,7 +74,7 @@ struct AetherSyncOutput {
     /// Whether playback stops once the sound can no longer go to `ports`. A
     /// TV's HDMI output also goes and comes back as the display changes mode.
     static func pauses(withoutPorts ports: [AVAudioSession.Port]) -> Bool {
-        ports.contains { [.headphones, .bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .airPlay, .usbAudio].contains($0) }
+        ports.contains { ![.HDMI, .builtInSpeaker, .builtInReceiver].contains($0) }
     }
     #endif
 }

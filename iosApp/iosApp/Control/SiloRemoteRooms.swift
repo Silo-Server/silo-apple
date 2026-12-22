@@ -132,6 +132,7 @@ struct SiloRemoteRooms: Equatable {
         self.playing = playing
         self.reachable = reachable
         wishes = wishes.filter { reachable.contains($0.key) }
+        playOnIfNothingIsLeft()
         if playing.isEmpty, changes.isEmpty { wishes.removeAll() }
         settle()
     }
@@ -173,7 +174,11 @@ struct SiloRemoteRooms: Equatable {
     private mutating func fail(_ room: String, _ problem: Problem?) {
         wishes[room] = nil
         problems[room] = problem
-        // The rooms it was to replace play on.
+        playOnIfNothingIsLeft()
+    }
+
+    /// Rooms that were to be replaced play on when nothing replaces them.
+    private mutating func playOnIfNothingIsLeft() {
         if wanted.isEmpty { wishes = wishes.filter { $0.value.on || isBusy($0.key) } }
     }
 
@@ -198,7 +203,7 @@ struct SiloRemoteRooms: Equatable {
             guard changes.isEmpty, let next = wanted.min() else { return [] }
             // A move hands the stream over, from one room to one other.
             guard playing.count > 1 else { return [send(.move, [next], operation())] }
-            return [send(.remove, Set(playing.sorted().dropFirst()), operation())]
+            return playing.sorted().dropFirst().map { send(.remove, [$0], operation()) }
         }
         // One room gives way to one other: a single stream, handed over.
         if changes.isEmpty, playing.count == 1, wanted.count == 1, wanted != playing {
@@ -213,10 +218,9 @@ struct SiloRemoteRooms: Equatable {
             ? [] : playing.subtracting(wanted).filter { !isBusy($0) }
         let added = wanted.subtracting(playing).filter { !isBusy($0) }
         let movesNext = playing.count == 1 && wanted.count == 1 && wanted != playing && !added.isEmpty
-        let gone = takenBack.union(removed)
-        if !gone.isEmpty { requests.append(send(.remove, gone, operation())) }
-        // One at a time: a room that declines should not have to wait for the
-        // slowest one to say so.
+        // One at a time: a room that is busy or declines must not hold up the
+        // others.
+        for room in takenBack.union(removed).sorted() { requests.append(send(.remove, [room], operation())) }
         if !movesNext { for room in added.sorted() { requests.append(send(.add, [room], operation())) } }
         return requests
     }

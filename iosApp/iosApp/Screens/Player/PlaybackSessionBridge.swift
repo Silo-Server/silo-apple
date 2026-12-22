@@ -1173,10 +1173,8 @@ actor PlaybackSessionBridge {
             selectedVersion: selectedVersion,
             allowNearEndResume: allowNearEndResume
         )
-        // A room that joins others loads ahead of them, which must not be
-        // past the end. It has to have something left to start.
-        if remoteStart != nil, let position = effectiveStartPosition, let duration = selectedVersion.duration, duration > 0 {
-            effectiveStartPosition = min(position, max(0, duration - 5))
+        if let remoteStart, let position = effectiveStartPosition {
+            effectiveStartPosition = Self.startPosition(position, for: remoteStart, duration: selectedVersion.duration)
         }
         logger.info(
             "Selected version fileId=\(selectedVersion.fileId, privacy: .public) source=\(String(describing: start.source), privacy: .public) resolution=\(selectedVersion.resolution ?? "unknown", privacy: .public) codec=\(selectedVersion.codecVideo ?? "unknown", privacy: .public) bitrate=\(selectedVersion.bitrate ?? 0)"
@@ -2624,6 +2622,14 @@ actor PlaybackSessionBridge {
             fallbackReason: reason,
             diagnostics: ["error_cause": String(message.prefix(512))]
         )
+    }
+
+    /// A room that joins others loads ahead of them, which must not be past the
+    /// end. It has to have something left to start. A move starts exactly where
+    /// the other screen stopped.
+    static func startPosition(_ position: Double, for start: SiloRemoteStart, duration: Double?) -> Double {
+        guard start.joinsOthers, let duration, duration > 0 else { return position }
+        return min(position, max(0, duration - 5))
     }
 
     private func resolvedStartPosition(

@@ -191,6 +191,28 @@ final class SiloRemoteRoomsTests: XCTestCase {
         XCTAssertTrue(send(&rooms).isEmpty)
     }
 
+    /// The room to move to is switched off before it gets there.
+    func testARoomThatVanishesWhileItTakesOverLeavesTheOldOnePlaying() throws {
+        var rooms = picker()
+        rooms.set(["den"], at: start)
+        let move = send(&rooms)["move den"]
+        rooms.update(playing: ["phone"], reachable: ["phone", "bed"])
+        rooms.finished(try XCTUnwrap(move), problem: .didNotStart)
+        XCTAssertEqual(rooms.wanted, ["phone"])
+        XCTAssertTrue(rooms.isSettled)
+    }
+
+    /// One room is busy with something else. The other stops at once.
+    func testRoomsTurnOffWithoutWaitingForEachOther() throws {
+        var rooms = picker(playing: ["phone", "den", "bed"])
+        rooms.set(["phone"], at: start)
+        let sent = send(&rooms)
+        XCTAssertEqual(sent.keys.sorted(), ["remove bed", "remove den"])
+        rooms.refused(try XCTUnwrap(sent["remove bed"]), conflict: true, at: start)
+        try finish(sent["remove den"], &rooms, playing: ["phone", "bed"])
+        XCTAssertEqual(Array(send(&rooms).keys), ["remove bed"], "only that one is asked again")
+    }
+
     /// The server refuses to stop the last playing room while others only join.
     func testRoomsThatGiveWayPlayOnUntilTheNewOneDoes() throws {
         var rooms = picker(playing: ["phone", "den"])
@@ -198,7 +220,7 @@ final class SiloRemoteRoomsTests: XCTestCase {
         let add = send(&rooms)
         XCTAssertEqual(add.keys.sorted(), ["add attic", "add bed"])
         rooms.update(playing: ["phone", "den", "bed"], reachable: all)
-        XCTAssertEqual(Array(send(&rooms).keys), ["remove den,phone"])
+        XCTAssertEqual(send(&rooms).keys.sorted(), ["remove den", "remove phone"])
 
         // Neither makes it: the rooms from before stay on.
         rooms = picker(playing: ["phone", "den"])
@@ -272,7 +294,7 @@ final class SiloRemoteRoomsTests: XCTestCase {
         XCTAssertEqual(adds.keys.sorted(), ["add attic", "add bed"])
         rooms.setAll(tvs, leader: "den", at: start)
         XCTAssertEqual(rooms.wanted, ["phone", "den"])
-        XCTAssertEqual(Array(send(&rooms).keys), ["remove attic,bed"])
+        XCTAssertEqual(send(&rooms).keys.sorted(), ["remove attic", "remove bed"])
 
         rooms = picker(playing: tvs)
         rooms.setAll(tvs, leader: "bed", at: start)

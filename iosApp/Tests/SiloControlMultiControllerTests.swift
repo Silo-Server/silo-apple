@@ -606,7 +606,14 @@ extension SiloControlMultiControllerTests {
         XCTAssertNil(roster(moved).selectedDevice(ready.selection(for: a, pending: stop), preferredSession: nil))
         XCTAssertNil(roster(device("c", "new")).selectedDevice(moving, preferredSession: nil))
         XCTAssertNil(roster(device("b", "new", file: "43")).selectedDevice(moving, preferredSession: nil))
-        XCTAssertNil(roster(moved, device("c", "second")).selectedDevice(moving, preferredSession: nil))
+        // Another TV plays something else, or the same title for itself.
+        for busy in [other, device("c", "second")] {
+            let c = SiloRemoteDevice(id: "c", name: "c", platform: "tvos", sessionId: "c", contentId: busy.contentId,
+                                     fileId: busy.fileId, position: nil, paused: nil, groupId: nil, leader: nil)
+            XCTAssertEqual(roster(idle, moved, c).selectedDevice(moving, preferredSession: nil)?.id, "b")
+            XCTAssertNil(roster(idle, device("b", nil), c).selectedDevice(moving, preferredSession: nil), "still on its way")
+            XCTAssertNil(roster(idle, moved, c).selectedDevice(nil, preferredSession: nil), "the viewer chooses")
+        }
         // An existing independent session is not a move, even on the exact same file.
         XCTAssertNil(roster(moved).selectedDevice(roster(a, moved).selection(for: a), preferredSession: nil))
 
@@ -614,6 +621,29 @@ extension SiloControlMultiControllerTests {
         XCTAssertEqual(group.selectedDevice(previous, preferredSession: nil)?.id, "a")
         let member = group.selection(for: group.devices[0])
         XCTAssertEqual(roster(idle, moved).selectedDevice(member, preferredSession: nil)?.id, "b")
+    }
+
+    /// The command does not say which group it is for.
+    func testAStartJoinsTheScreensItWasWrittenFor() throws {
+        func device(_ id: String, _ position: Double, paused: Bool = false, group: String? = nil, leader: Bool? = nil,
+                    file: String = "42") -> SiloRemoteDevice {
+            SiloRemoteDevice(id: id, name: id, platform: "tvos", sessionId: id, contentId: "movie", fileId: file,
+                             position: position, paused: paused, groupId: group, leader: leader)
+        }
+        func joined(_ devices: SiloRemoteDevice..., source: String? = nil) throws -> Set<String> {
+            let command = try HTTPClient.makeJSONDecoder().decode(SiloRemoteCommand.self, from: Data("""
+            {"id":"c","operation_id":"o","operation_action":"add","action":"start","content_id":"movie","file_id":"42",
+             "position":100\(source.map { #","source_name":"\#($0)""# } ?? "")}
+            """.utf8))
+            return SiloRemoteSnapshot(selfId: "a", revision: 1, serverMs: 1, devices: devices, groups: [], commands: [], operations: [])
+                .joined(by: command, at: 103)
+        }
+        let group = [device("b", 103, group: "g", leader: true), device("c", 103, group: "g", leader: false)]
+        // Where the command was, but paused and no part of it.
+        XCTAssertEqual(try joined(device("d", 100, paused: true), group[0], group[1]), ["b", "c"])
+        XCTAssertEqual(try joined(device("d", 103), group[0], group[1], source: "c"), ["b", "c"], "the name breaks a tie")
+        XCTAssertEqual(try joined(device("d", 900), device("e", 104), source: "d"), ["e"], "and does nothing else")
+        XCTAssertEqual(try joined(device("d", 103, file: "43"), device("e", 200)), [])
     }
 
     func testMovePinsAttemptPositionAndTracksToOneFile() throws {

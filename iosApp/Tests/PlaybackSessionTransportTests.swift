@@ -1203,16 +1203,133 @@ final class PlaybackSessionTransportTests: XCTestCase {
             h.stub.reply(path: Self.remoteResponses, live(groupRoster(revision + 1, paused: paused, position: position)))
         }
         devices.yielded = ("next", false)
-        say(1, paused: true, position: "2.5", commands: restore(session))
+        say(1, paused: false, position: "LINE", commands: restore(session, position: 2))
         try await waitUntil("opens") { await MainActor.run { router.presentedPlayer != nil } }
+        try await waitUntil("found its leader") { await MainActor.run { devices.snapshot?.serverMs ?? 0 > 0 && devices.followsAnyone } }
+        say(2, paused: true, position: "2.5", commands: restore(session, position: 2))
         devices.attach(model, start: router.presentedPlayer?.remoteStart)
         devices.playerChanged(model)
         try await waitUntil("joined") { (try? self.remoteResults(h)) == ["started"] }
         XCTAssertFalse(model.isPlaying)
         XCTAssertEqual(try XCTUnwrap(model.remoteReading?.position), 2.5, accuracy: 0.2)
-        say(3, paused: false, position: "LINE")
+        say(4, paused: false, position: "LINE")
         try await waitUntil("goes on") { await MainActor.run { model.remoteReading?.isRolling == true } }
         XCTAssertTrue(model.isPlaying)
+    }
+
+    /// Someone else has the same title on pause. This screen joins others that
+    /// it cannot see yet, and goes by what the command says.
+    @MainActor func testAScreenDoesNotJoinAnotherGroupsPause() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter(), model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        model.aetherPlaybackController.pause()
+        let devices = try await startRemote(h, groupRoster(0), router: router)
+        devices.yielded = ("next", false)
+        h.stub.reply(path: Self.remoteSync, live(groupRoster(1, paused: true, position: "2.5", commands: restore(session, position: 2))))
+        h.stub.reply(path: Self.remoteResponses, live(groupRoster(2, paused: true, position: "2.5")))
+        try await waitUntil("opens") { await MainActor.run { router.presentedPlayer != nil } }
+        devices.attach(model, start: router.presentedPlayer?.remoteStart)
+        devices.playerChanged(model)
+        try await waitUntil("joined") { (try? self.remoteResults(h)) == ["started"] }
+        XCTAssertEqual(model.remoteReading?.isRolling, true)
+    }
+
+    /// A leader that loads for seconds, without a picture to read a position
+    /// from, has to say so all the time. Others take its silence for playback.
+    @MainActor func testALeaderThatLoadsKeepsReporting() async throws {
+        let h = try await makeHarness()
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        let devices = SiloRemoteDevices(client: h.api), router = AppRouter()
+        router.authState = .authenticated
+        h.stub.reply(path: "/api/v2/playback/capabilities", 200, Self.remoteCapabilities
+            .replacingOccurrences(of: "\"playback_group_v1\"", with: "\"playback_group_v1\",\"remote_sample_time_v1\""))
+        let roster = groupRoster(1, own: #","group_id":"g","leader":true"#, lead: #","group_id":"g""#), stub = h.stub
+        h.stub.reply(path: Self.remoteSync, .made {
+            // Nothing changes, so the server holds the poll.
+            let request = stub.requests.last { $0.path == Self.remoteSync }?.body.flatMap { try? Support.jsonObject($0) }
+            if let wait = request?["wait_ms"] as? Int { try? await Task.sleep(for: .milliseconds(wait)) }
+            return .json(roster.replacingOccurrences(
+                of: #""server_ms":100"#, with: #""server_ms":\#(Int(Date().timeIntervalSince1970 * 1_000))"#))
+        })
+        devices.attach(model, start: nil)
+        model.isPlaying = true
+        model.currentTime = 700
+        let run = Task { await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {}) }
+        addTeardownBlock {
+            run.cancel()
+            await devices.end()
+        }
+        // The first moments are brisk anyway.
+        try await Task.sleep(for: .seconds(3))
+        let before = h.stub.requests.count
+        try await Task.sleep(for: .seconds(3))
+        let reports = try h.stub.requests.dropFirst(before).filter { $0.path == Self.remoteSync }.map { try body($0) }
+        XCTAssertTrue(reports.allSatisfy { $0["position"] as? Double == 700 && $0["paused"] as? Bool != true })
+        let times = reports.compactMap { $0["sampled_at_ms"] as? Int }.reduce(into: [Int]()) { if $0.last != $1 { $0.append($1) } }
+        XCTAssertGreaterThanOrEqual(times.count, 5)
+        for (last, next) in zip(times, times.dropFirst()) {
+            XCTAssertGreaterThan(next - last, 50, "moments apart they would look like playback")
+            XCTAssertLessThan(next - last, 1_000, "silence for a second counts as playing")
+        }
+    }
+
+    /// The next file lists its tracks a moment after it is chosen. Until then
+    /// the old numbers would name other tracks in it.
+    @MainActor func testAReportNamesNoTrackOfAnotherFile() throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        func track(_ id: Int64, _ kind: PlayerTrack.Kind) -> PlayerTrack {
+            PlayerTrack(trackId: id, kind: kind, title: nil, lang: "en", codec: "aac", audioChannelCount: 2, bitrate: nil,
+                        isDefault: false, isForced: false, isHearingImpaired: false, isExternal: kind == .sub,
+                        isSelected: true, ffIndex: 1, srcId: 1)
+        }
+        model.audioTracks = [track(1, .audio)]
+        model.subtitleTracks = [track(2, .sub)]
+        model.selectedAudioId = 1
+        model.selectedSubtitleId = 2
+        XCTAssertEqual(model.remotePlaybackSample.audioTrackId, "file:42:audio:1")
+        XCTAssertEqual(model.remotePlaybackSample.subtitleTrackId, "file:42:subtitle:1")
+        model.adoptReplannedVersion(try HTTPClient.makeJSONDecoder().decode(FileVersion.self, from: Data(#"{"file_id":43}"#.utf8)))
+        XCTAssertNil(model.remotePlaybackSample.audioTrackId)
+        XCTAssertNil(model.remotePlaybackSample.subtitleTrackId)
+        XCTAssertEqual(model.remotePlaybackSample.subtitlesOff, false, "subtitles are still on")
+        model.audioTracks = [track(1, .audio)]
+        XCTAssertEqual(model.remotePlaybackSample.audioTrackId, "file:43:audio:1")
+    }
+
+    /// A room that joins needs something left to start. A move does not.
+    func testOnlyAJoiningScreenKeepsAwayFromTheEnd() {
+        var start = SiloRemoteStart(attemptId: "a", selection: UUID(), paused: true, subtitleIndex: nil)
+        XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, duration: 100), 98)
+        start.joinsOthers = true
+        XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, duration: 100), 95)
+        XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, duration: nil), 98)
+    }
+
+    /// A timed Play waits for its moment. Someone presses Pause just then.
+    @MainActor func testAPauseBeforeATimedPlayStartsIsForTheWholeGroup() async throws {
+        let h = try await makeHarness()
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        let devices = try await startRemote(h, groupRoster(0))
+        devices.attach(model, start: nil)
+        let when = Date().addingTimeInterval(1.2)
+        let play = groupCommand("play").replacingOccurrences(
+            of: #""position""#, with: #""execute_at_ms":\#(Int(when.timeIntervalSince1970 * 1_000)),"position""#)
+        h.stub.reply(path: Self.remoteResponses, live(groupRoster(2, paused: true)))
+        h.stub.reply(path: Self.remoteSync, live(groupRoster(1, paused: true, commands: play)))
+        try await Task.sleep(for: .seconds(when.timeIntervalSinceNow - 0.22))
+        XCTAssertEqual(try remoteResults(h), [], "it still waits")
+        try model.applySiloControlCommand(.init(name: .pause))
+        XCTAssertEqual(devices.transport?.request.action, "pause")
+        try await waitUntil("answered") { (try? self.remoteResults(h)) == ["applied"] }
+        XCTAssertFalse(model.aetherPlaybackController.shouldPlayWhenReady, "it did not start after all")
     }
 
     /// Settings come from the server now and then, also while a phone plays a
@@ -1297,8 +1414,12 @@ final class PlaybackSessionTransportTests: XCTestCase {
             XCTAssertEqual(output.name, name)
         }
         XCTAssertFalse(AetherSyncOutput(player: AirPlayVideo(), ports: [.airPlay]).takesTimedStarts)
-        XCTAssertTrue(AetherSyncOutput.pauses(withoutPorts: [.headphones]))
-        XCTAssertFalse(AetherSyncOutput.pauses(withoutPorts: [.HDMI]), "a TV that changes its display mode plays on")
+        for port in [AVAudioSession.Port.headphones, .bluetoothA2DP, .airPlay, .usbAudio, .carAudio, .lineOut] {
+            XCTAssertTrue(AetherSyncOutput.pauses(withoutPorts: [port]), port.rawValue)
+        }
+        for port in [AVAudioSession.Port.HDMI, .builtInSpeaker, .builtInReceiver] {
+            XCTAssertFalse(AetherSyncOutput.pauses(withoutPorts: [port]), "a TV that changes its display mode plays on")
+        }
     }
 
     /// The group's seek, or this screen's own correction, may have to wait for
@@ -1554,10 +1675,10 @@ final class PlaybackSessionTransportTests: XCTestCase {
         return model
     }
 
-    private func restore(_ attempt: String) -> String {
+    private func restore(_ attempt: String, position: Double = 0) -> String {
         """
         {"id":"\(attempt)","action":"restore","operation_id":"next","operation_action":"next","content_id":"title",
-         "file_id":"42","playback_attempt_id":"\(attempt)","position":0}
+         "file_id":"42","playback_attempt_id":"\(attempt)","position":\(position)}
         """
     }
 
@@ -1610,6 +1731,60 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertNotNil(devices.failure, "the viewer sees why it closed")
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertEqual(try remoteResults(h), [])
+    }
+
+    /// A page that will not go away keeps the next player from opening. That
+    /// failure has to wait for the stream of the one before, too.
+    @MainActor func testAStartThatCannotOpenFailsOnlyOnceTheEarlierStreamIsFree() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter()
+        let devices = try await startRemote(h, remoteSnapshot(1), router: router)
+        let stopped = StubURLProtocol.Gate()
+        devices.waitForRelease = { _ in await stopped.wait(); return true }
+        let first = try await openRestore(h, devices, router, revision: 2, attempt: UUID().uuidString)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(3))
+        try await waitUntil("closed") { await MainActor.run { router.presentedPlayer == nil && devices.joining == nil } }
+        devices.detach(first)
+        devices.screen.isCovered = { _, _ in true }
+        devices.yielded = ("next", false)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(4, commands: restore(UUID().uuidString)))
+        try await waitUntil("tries") { await MainActor.run { devices.joining != nil } }
+        try await waitUntil("gives up") { await MainActor.run { devices.joining == nil } }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(try remoteResults(h), [], "the source would start beside it")
+        await stopped.open()
+        try await waitUntil("failed") { (try? self.remoteResults(h).first) == "failed" }
+    }
+
+    /// The app left the screen while a start loaded, and comes back to the same
+    /// command. It no longer knows that it accepted it.
+    @MainActor func testAStartSeenAgainAfterLeavingFailsOnlyOnceItsStreamIsFree() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter(), devices = SiloRemoteDevices(client: h.api)
+        router.authState = .authenticated
+        #if os(iOS)
+        devices.sceneIsActive = true
+        #endif
+        devices.screen = SiloRemoteScreen(isCovered: { _, _ in false }, uncover: { _ in })
+        let stopped = StubURLProtocol.Gate()
+        devices.waitForRelease = { _ in await stopped.wait(); return true }
+        h.stub.reply(path: "/api/v2/playback/capabilities", 200, Self.remoteCapabilities)
+        for path in [Self.remoteSync, Self.remoteResponses] { h.stub.reply(path: path, 200, remoteSnapshot(1)) }
+        func show() -> Task<Void, Never> { Task { await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {}) } }
+        var run = show()
+        addTeardownBlock { await devices.end() }
+        try await waitUntil("first snapshot") { await MainActor.run { devices.snapshot != nil } }
+        let model = try await openRestore(h, devices, router, revision: 2, attempt: UUID().uuidString)
+        run.cancel()
+        try await waitUntil("left") { await MainActor.run { devices.snapshot == nil && router.presentedPlayer == nil } }
+        devices.detach(model)
+        run = show()
+        try await waitUntil("sees it again") { await MainActor.run { devices.snapshot?.commands.isEmpty == false } }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(try remoteResults(h), [], "the source would start beside it")
+        await stopped.open()
+        try await waitUntil("failed") { (try? self.remoteResults(h).first) == "failed" }
+        run.cancel()
     }
 
     #if os(iOS)

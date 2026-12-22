@@ -666,11 +666,13 @@ class PlayerViewModel {
         sample.sessionId = currentRemoteSessionId
         sample.position = max(0, progressReportPosition)
         sample.paused = !isPlaying
-        if let audio = audioTracks.first(where: { $0.trackId == selectedAudioId }),
+        // A track number of one file means another track in the next. Without
+        // one, a screen that takes over picks by the profile's preferences.
+        if audioTracksFileId == file, let audio = audioTracks.first(where: { $0.trackId == selectedAudioId }),
            let index = audioSelectionIndex(for: audio), index >= 0 {
             sample.audioTrackId = "file:\(file):audio:\(index)"
         }
-        if let subtitle = subtitleTracks.first(where: { $0.trackId == selectedSubtitleId }),
+        if subtitleTracksFileId == file, let subtitle = subtitleTracks.first(where: { $0.trackId == selectedSubtitleId }),
            let index = serverCombinedSubtitleIndex(for: subtitle), index >= 0 {
             sample.subtitleTrackId = "file:\(file):subtitle:\(index)"
         }
@@ -843,8 +845,13 @@ class PlayerViewModel {
     /// that file's tracks are published.
     @ObservationIgnored private var audioTracksFileId: Int?
     var subtitleTracks: [PlayerTrack] = [] {
-        didSet { updateSubtitleSyncActiveTrack() }
+        didSet {
+            subtitleTracksFileId = currentSelectedVersion?.fileId
+            updateSubtitleSyncActiveTrack()
+        }
     }
+    /// The file `subtitleTracks` lists, as for audio.
+    @ObservationIgnored private var subtitleTracksFileId: Int?
     /// Realtime AI cues stay in Silo's product layer because Aether 6.34 does
     /// not expose a host cue-injection API. The presentation overlay merges
     /// these normalized source-time cues with Aether's decoded cue arrays.
@@ -7496,13 +7503,15 @@ class PlayerViewModel {
                 self.applyMarkerTimeline(PlayerMarkerTimeline(version: prepared.selectedVersion))
                 self.onSiloControlStateChange?()
 
-                let playsWhenReady = !self.isWatchPartyPlayback
-                    && (self.freshLoadPlayIntent ?? reconnectResume ?? true)
+                // Read again after every wait: Pause may come at any time.
+                @MainActor func playsWhenReady() -> Bool {
+                    !self.isWatchPartyPlayback && (self.freshLoadPlayIntent ?? reconnectResume ?? true)
+                }
                 // A Remote start whose Direct plan cannot be opened. As a
                 // failed load, it is replanned onto the regular path, and
                 // that load reads the intent this one never recorded.
                 if prepared.protocolV3?.directPlanNotRunnable == true {
-                    if playsWhenReady {
+                    if playsWhenReady() {
                         self.aetherPlaybackController.playWhenReplacementLoads()
                     } else {
                         self.aetherPlaybackController.pause()
@@ -7527,7 +7536,7 @@ class PlayerViewModel {
                     prepared: prepared,
                     streamRequest: streamRequest,
                     expectedStreamLoadGeneration: currentStreamLoadGeneration,
-                    shouldPlayWhenReady: playsWhenReady
+                    shouldPlayWhenReady: playsWhenReady()
                 )
                 // Seeks made while the reconnect's start was out, or while
                 // this load prepared or loaded, are applied once it is
