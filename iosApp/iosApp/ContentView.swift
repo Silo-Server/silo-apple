@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 #if os(iOS) || os(tvOS)
 import UIKit
 #elseif os(macOS)
@@ -395,6 +396,10 @@ struct ContentView: View {
         // it, even with other accounts saved.
         .onChange(of: router.authState, initial: true) { _, _ in openSetupForFreshLink() }
         .onChange(of: SetupAttempt.shared.arrivals) { _, _ in openSetupForFreshLink() }
+        .onAppear {
+            // The incoming-link log says where the app was, never the link.
+            IncomingLinks.shared.describeState = { [router] in String(describing: router.authState) }
+        }
         #endif
         .task(id: router.authState) {
             if router.authState != .authenticated {
@@ -1338,9 +1343,18 @@ struct ContentView: View {
     /// when a link arrives while the app runs, go to server setup for it.
     /// Release builds need it as much as Debug ones.
     #if os(iOS)
+    private static let linkLogger = Logger(subsystem: "org.siloserver.silo", category: "IncomingLink")
+
     private func openSetupForFreshLink() {
-        guard SetupAttempt.shared.opensSetup(authState: router.authState,
-                                             activeServer: ServerRegistry.shared.activeServerUrl) else { return }
+        let opens = SetupAttempt.shared.opensSetup(authState: router.authState,
+                                                   activeServer: ServerRegistry.shared.activeServerUrl)
+        if SetupAttempt.shared.current != nil {
+            Self.linkLogger.notice("""
+                Setup attempt waiting in \(String(describing: router.authState), privacy: .public); \
+                opens setup: \(opens, privacy: .public)
+                """)
+        }
+        guard opens else { return }
         SetupAttempt.shared.noteReopen()
         router.resetToServerSetup()
     }
