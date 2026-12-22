@@ -224,6 +224,11 @@ final class TVControlReceiver {
                 type: SiloControlProtocol.serviceType,
                 txtRecord: txt
             )
+            // Remote's roster names this TV the same way.
+            listener.serviceRegistrationUpdateHandler = { change in
+                guard case .add(.service(let name, _, _, _)) = change else { return }
+                SiloRemoteRoomName.registered(name)
+            }
             listener.newConnectionHandler = { [weak self] connection in
                 Task { @MainActor in
                     await self?.accept(connection)

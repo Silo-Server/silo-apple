@@ -139,8 +139,39 @@ struct SiloRemoteCommand: Decodable, Identifiable, Equatable, Sendable {
     }
 }
 
+/// What Remote calls this device. Without an entitlement `UIDevice.name` is
+/// "Apple TV" on every TV, but Bonjour registers this app's service under the
+/// name its owner gave the TV.
+enum SiloRemoteRoomName {
+    private static let key = "silo.remote.roomName"
+
+    static var current: String { resolve(device: AppleDeviceIdentity.current.name, stored: stored) }
+
+    /// The last name Bonjour gave out, for the time before it answers again.
+    private static var stored: String? { UserDefaults.standard.string(forKey: key) }
+
+    static func registered(_ name: String) {
+        let next = keep(stored, registered: name)
+        if next != stored { UserDefaults.standard.set(next, forKey: key) }
+    }
+
+    static func resolve(device: String, stored: String?) -> String {
+        guard device == "Apple TV", let stored, !stored.isEmpty else { return device }
+        return stored
+    }
+
+    /// Advertising again can collide with this TV's own last registration,
+    /// which Bonjour settles with a number. That is not a new name.
+    static func keep(_ stored: String?, registered: String) -> String? {
+        let name = registered.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return stored }
+        if let stored, name.hasPrefix(stored), name.dropFirst(stored.count).wholeMatch(of: /\ \(\d+\)/) != nil { return stored }
+        return String(name.prefix(80))
+    }
+}
+
 struct SiloRemoteSync: Encodable, Sendable {
-    var name = AppleDeviceIdentity.current.name
+    var name = SiloRemoteRoomName.current
     var platform = AppleDeviceIdentity.current.platform.lowercased()
     var sessionId: String?
     var contentId: String?
