@@ -194,6 +194,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
         /// The profile acting now.
         var currentOwner = EpisodeGapGroupingTests.owner("profile-a")
         var checkingOwner: (() async -> Void)?
+        /// What a title read answers, or its failure.
+        var readTitle: () async throws -> RequestState = { throw CancellationError() }
         /// What a POST does once recorded.
         var create: (CreateRequestInput) async throws -> MediaRequest = { _ in throw CancellationError() }
 
@@ -359,7 +361,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
                     return $0.sameCredentialIdentity(as: server.currentOwner)
                 },
                 setFollowing: { try await server.setFollowing($0, $1, $2, for: $3) },
-                titleState: { _ in server.titleState }
+                titleState: { _ in server.titleState },
+                readTitleState: { _ in try await server.readTitle() }
             ),
             requests: requests, requestIdentity: requestIdentity
         )
@@ -1256,6 +1259,79 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertFalse(store.concerns(try Self.record()))
         XCTAssertTrue(store.concerns(try Self.record(status: "approved")))
         XCTAssertTrue(store.concernsRemoval(try Self.record()))
+    }
+
+    /// With several requests per title, a season's own record does not speak
+    /// for the title. The answer reaches the cards without reading this
+    /// page's seasons again.
+    func testARequestedSeasonLeavesTheTitleStateToATitleRead() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        addTeardownBlock { @MainActor in bus.reset() }
+        for (selections, answers) in [(true, true), (true, false), (false, true)] {
+            bus.reset()
+            let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+            var titleReads = 0
+            server.create = { _ in
+                server.answers["season-1"] = Self.requested(1)
+                return try Self.record()
+            }
+            server.readTitle = {
+                titleReads += 1
+                guard answers else { throw URLError(.timedOut) }
+                var state = server.followAnswer
+                state.following = false
+                return state
+            }
+            let features = RequestsFeatureStore(probe: {
+                RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true,
+                                      requestSelectionsSupported: selections, missingSeasonsRequestable: true)
+            })
+            let store = requestsStore(server, features: features)
+            await load(store, "season-1")
+            var withheld = 0
+            let listener = bus.titleStateWithheld.sink { _ in withheld += 1 }
+            defer { listener.cancel() }
+            await store.request(try gap("s1e2", in: store))
+            for _ in 0..<50 { await Task.yield() }
+            XCTAssertEqual(bus.lastUpdate?.coversTitle, !selections)
+            XCTAssertEqual(titleReads, selections ? 1 : 0)
+            XCTAssertEqual(bus.lastTitleState?.request?.requestId, selections && answers ? "request-1" : nil)
+            XCTAssertEqual(withheld, selections && !answers ? 1 : 0)
+            XCTAssertEqual(server.reads, ["season-1", "season-1"], "once to open, once after the request")
+            XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .requested)
+        }
+    }
+
+    /// The reply is lost and the title is read before the create lands: the
+    /// season shows it first, so the cards need one more title read.
+    func testALostSeasonRequestOnlyTheSeasonConfirmsReadsTheTitleOnceMore() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        addTeardownBlock { @MainActor in bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.create = { _ in
+            server.answers["season-1"] = Self.requested(1)
+            throw URLError(.networkConnectionLost)
+        }
+        var titleReads = 0
+        server.readTitle = {
+            titleReads += 1
+            guard titleReads > 1 else {
+                return RequestState(status: nil, state: nil, requestable: true, reason: nil, requestId: nil)
+            }
+            return server.followAnswer
+        }
+        let features = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true,
+                                  requestSelectionsSupported: true, missingSeasonsRequestable: true)
+        })
+        let store = requestsStore(server, features: features)
+        await load(store, "season-1")
+        await store.request(try gap("s1e2", in: store))
+        XCTAssertEqual(titleReads, 2)
+        XCTAssertEqual(bus.lastTitleState?.request?.requestId, "request-1")
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .requested)
     }
 
     /// A Series page opened from a library reads the season's gaps and

@@ -237,6 +237,7 @@ struct TVMovieDetailView: View {
     // MARK: - More menu
 
     private enum MoreAction: String {
+        case requestOptions
         case watchParty, favorite, watched, translate, notInterested
     }
 
@@ -267,6 +268,13 @@ struct TVMovieDetailView: View {
                         systemImage: isFavorite ? "heart.fill" : "heart"
                     ),
                 ]
+                if detail.requestOptionsRoute != nil {
+                    items.append(TVActionPopoverItem(
+                        id: MoreAction.requestOptions.rawValue,
+                        title: AppLanguage.string(RequestOptionsView.title, locale: locale),
+                        systemImage: "slider.horizontal.3"
+                    ))
+                }
                 items.append(TVAddToCollectionMenu.item(model: collectionsModel, locale: locale))
                 if WatchPartyEntry.isAvailable {
                     items.append(TVActionPopoverItem(
@@ -305,6 +313,8 @@ struct TVMovieDetailView: View {
             onSelect: { item in
                 if TVAddToCollectionMenu.handle(item, model: collectionsModel) { return }
                 switch MoreAction(rawValue: item.id) {
+                case .requestOptions:
+                    if let route = detail.requestOptionsRoute { partyRouter.navigate(to: route) }
                 case .watchParty:
                     WatchPartyEntry.open(contentId: detail.contentId, title: detail.title, type: detail.type,
                         fileId: watchPartyFileId, libraryId: partyLibraryId,

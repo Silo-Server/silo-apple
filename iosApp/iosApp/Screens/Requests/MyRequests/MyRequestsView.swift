@@ -51,7 +51,7 @@ private struct PhoneMyRequestsView: View {
             await viewModel.load()
         }
         .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
-            if let update { viewModel.applyRequestUpdate(update) }
+            if let update { viewModel.applyRequestUpdate(update.record) }
         }
         // A removal in another window drops the row here too.
         .onChange(of: RequestsEventBus.shared.lastRemoval) { _, removed in
@@ -158,6 +158,7 @@ private struct PhoneMyRequestsView: View {
                                 } label: {
                                     Label(.requestsRowSwipeCancel, systemImage: "xmark")
                                 }
+                                .accessibilityLabel(RequestRowCopy.action(.requestsActionCancel, on: record))
                             }
                             if viewModel.canRemove(record) {
                                 Button(role: .destructive) {
@@ -165,6 +166,7 @@ private struct PhoneMyRequestsView: View {
                                 } label: {
                                     Label(.requestsRowRemove, systemImage: "trash")
                                 }
+                                .accessibilityLabel(RequestRowCopy.action(.requestsRowRemoveRequest, on: record))
                             }
                         }
                         .contextMenu {
@@ -172,14 +174,14 @@ private struct PhoneMyRequestsView: View {
                                 Button(role: .destructive) {
                                     Task { await viewModel.cancel(record) }
                                 } label: {
-                                    Label(.requestsActionCancel, systemImage: "xmark.circle")
+                                    Label(RequestRowCopy.action(.requestsActionCancel, on: record), systemImage: "xmark.circle")
                                 }
                             }
                             if viewModel.canRemove(record) {
                                 Button(role: .destructive) {
                                     pendingRemoval = record
                                 } label: {
-                                    Label(.requestsRowRemoveRequest, systemImage: "trash")
+                                    Label(RequestRowCopy.action(.requestsRowRemoveRequest, on: record), systemImage: "trash")
                                 }
                             }
                         }
@@ -246,7 +248,7 @@ struct MyRequestRow: View {
                         Text(RequestRowCopy.meta(record, progress: progress))
                             .font(.caption)
                             .foregroundColor(.siloSecondaryText)
-                            .lineLimit(1)
+                            .lineLimit(3)
                             .padding(.top, 2)
                         RequestStageTrack(progress: progress)
                             .padding(.top, 9)
@@ -347,15 +349,35 @@ extension View {
 
 /// Row copy shared by the phone list and the tvOS marquee.
 enum RequestRowCopy {
-    /// "Movie · Requested Sep 24", or "Movie · Added Sep 13" once it landed.
-    static func meta(_ record: MediaRequest, progress: RequestProgress) -> String {
+    /// The version and seasons that tell a title's requests apart, such as
+    /// "4K · Season 2". Nil on servers that take one request per title, when
+    /// the record names neither.
+    @MainActor static func copy(_ record: MediaRequest) -> String? {
+        let namesVersion = record.requestedVersion != nil || record.resultLabels?.isEmpty == false
+            || RequestsFeatureStore.shared.selectionsSupported
+        let parts = [
+            namesVersion ? RequestVersionLabel.text(record.requestedVersion, includes: record.includedVersions,
+                                                    results: record.resultLabels) : nil,
+            RequestSeasonSummary.text(for: record.seasons, locale: AppLanguage.formattingLocale),
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// "Cancel Request · 4K · Season 2".
+    @MainActor static func action(_ title: LocalizedStringResource, on record: MediaRequest) -> String {
+        [AppLanguage.string(title), copy(record)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// "Movie · Requested Sep 24 · 4K", or "Movie · Added Sep 13 · 4K" once
+    /// it landed.
+    @MainActor static func meta(_ record: MediaRequest, progress: RequestProgress) -> String {
         let kind = record.mediaType.displayName
         if progress.display == .inLibrary, let completed = record.completedAt {
             let added = AppLanguage.string(.requestsAddedOn(completed.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.formattingLocale))))
-            return "\(kind) · \(added)"
+            return [kind, added, copy(record)].compactMap { $0 }.joined(separator: " · ")
         }
         let requested = AppLanguage.string(.requestsRequestedOn(record.createdAt.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.formattingLocale))))
-        return "\(kind) · \(requested)"
+        return [kind, requested, copy(record)].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The status line under the stage track: the long label, plus the

@@ -28,6 +28,9 @@ final class MyRequestsViewModel {
     /// Bumped by every list read and by a removal, so only the newest read
     /// installs its answer: an older one could bring back a removed row.
     private var listGeneration = 0
+    /// The answer to this model's own last cancel: its echo on the bus is no
+    /// reason to read the list again.
+    private var ownAnswer: MediaRequest?
 
     private var hasLoaded = false
     /// In-flight bus-triggered reload; cancelled and replaced on the next
@@ -35,9 +38,11 @@ final class MyRequestsViewModel {
     private var reloadTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
     private let api: SiloAPI
+    private let features: RequestsFeatureStore
 
-    init(api: SiloAPI = .shared) {
+    init(api: SiloAPI = .shared, features: RequestsFeatureStore? = nil) {
         self.api = api
+        self.features = features ?? .shared
     }
 
     var isEmpty: Bool {
@@ -84,13 +89,14 @@ final class MyRequestsViewModel {
     /// Whether the row may offer cancel: the request can still be withdrawn,
     /// and `canAct` holds.
     func canCancel(_ request: MediaRequest) -> Bool {
-        RequestDisplayState(record: request).isCancelable && canAct(request)
+        request.canWithdraw(
+            profileId: AuthService.shared.profileId, selectionsSupported: features.selectionsSupported) && canAct(request)
     }
 
     /// Whether the row may offer remove: the server supports it, the request
     /// failed and delivered nothing, and `canAct` holds.
     func canRemove(_ request: MediaRequest) -> Bool {
-        RequestsFeatureStore.shared.removeFailedSupported && request.isRemovable && canAct(request)
+        features.removeFailedSupported && request.isRemovable && canAct(request)
     }
 
     /// No action is running (another would be refused without a word) and
@@ -109,17 +115,29 @@ final class MyRequestsViewModel {
     /// whether the read succeeded. The bus patches that list on success, so
     /// it runs only to settle an uncertain cancel.
     func cancel(_ request: MediaRequest, refresh: (() async -> Bool)? = nil) async {
-        guard let token = begin(request) else { return }
+        guard canCancel(request), let token = begin(request) else { return }
         defer { release(token) }
+        let owner = api.ownerSnapshot
         do {
-            let updated = try await api.cancelRequest(id: request.id)
-            RequestsEventBus.shared.publish(updated)
+            // Profileless requests belong to the account, so only the request endpoint accepts them.
+            let selection = request.hasRequestingProfile && features.selectionsSupported
+            let updated = try await api.cancelRequest(id: request.id, selection: selection)
+            guard api.ownerSnapshot == owner else { return }
+            ownAnswer = updated
+            buckets = MyRequestsBucket.bucket(buckets.flatMap(\.requests).map { $0.id == updated.id ? updated : $0 })
+            RequestsEventBus.shared.publish(updated, coversTitle: false)
+            // The other rows need not wait for the whole list.
+            release(token)
             if refresh == nil { await load() }
         } catch where RequestMutationFailure.isUncertain(error) {
             await hold(request, token: token, after: error, refresh: refresh, message: RequestErrorCopy.unconfirmedCancelMessage)
+            if RequestMutationFailure.isOwnerChanged(error) { return }
         } catch {
             actionErrorMessage = RequestErrorCopy.message(for: error)
+            return
         }
+        await RequestsEventBus.shared.refreshTitleState(
+            .init(mediaType: request.mediaType, tmdbId: request.tmdbId), api: api, owner: owner)
     }
 
     /// Removes one of the user's failed requests that delivered nothing
@@ -228,7 +246,7 @@ final class MyRequestsViewModel {
     /// is mounted — the list is short, so a full refetch is the simplest
     /// correct response.
     func applyRequestUpdate(_ record: MediaRequest) {
-        guard actingId == nil else { return }
+        guard actingId == nil, record != ownAnswer else { return }
         reloadTask?.cancel()
         reloadTask = Task { await load() }
     }

@@ -41,11 +41,13 @@ final class RequestDiscoverRowViewModel {
             // A page of titles already shown gives the grid no new last card
             // to scroll to, so read on until one adds something.
             while true {
+                let startedAt = ContinuousClock.now
                 let section = try await api.requestsDiscoverRow(key: key, page: requested)
                 nextPage = RequestDiscoverPaging.nextPage(after: section, requested: requested)
                 if !section.title.isEmpty { title = section.title }
                 // Charts shift between pages, so a title can come twice.
-                let fresh = section.results.filter { seen.insert($0.id).inserted }
+                var fresh = section.results.filter { seen.insert($0.id).inserted }
+                RequestsEventBus.shared.reconcile(&fresh, readStartedAt: startedAt)
                 results += fresh
                 guard fresh.isEmpty, let next = nextPage else { break }
                 requested = next
@@ -66,11 +68,15 @@ final class RequestDiscoverRowViewModel {
     }
 
     /// A request made anywhere in the app shows on this row's cards too.
-    func applyRequestUpdate(_ record: MediaRequest) {
-        results.applyRequestUpdate(record)
+    func applyRequestUpdate(_ update: RequestRecordUpdate) {
+        results.applyRequestUpdate(update)
     }
 
     func applyTitleState(_ update: RequestTitleStateUpdate) {
         results.applyTitleState(update)
+    }
+
+    func withholdTitleState(_ key: RequestDetailCache.Key) {
+        results.withholdTitleState(key)
     }
 }

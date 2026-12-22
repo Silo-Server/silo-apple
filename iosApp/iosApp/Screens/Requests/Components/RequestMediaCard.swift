@@ -19,6 +19,8 @@ struct RequestMediaCard: View {
     /// Whether the status is the caption (own requests) or a poster badge
     /// (discovery).
     let showsStatusInCaption: Bool
+    /// Which of the title's requests this card is, for own requests.
+    var selectionLabel: String? = nil
     let onTap: () -> Void
     #if os(tvOS)
     /// Page-level focus state, when a Skyline page seeds and observes focus
@@ -46,6 +48,7 @@ struct RequestMediaCard: View {
         self.posterPath = record.posterPath
         self.progress = RequestProgress(record: record)
         self.showsStatusInCaption = true
+        self.selectionLabel = RequestRowCopy.copy(record)
         self.onTap = onTap
     }
 
@@ -64,10 +67,11 @@ struct RequestMediaCard: View {
         return copy
     }
 
-    private var accessibilityTitle: String {
+    var accessibilityTitle: String {
         var label = title
         if let year, year > 0 { label += ", " + LocaleFormat.integer(year, locale: locale) }
         if let progress { label += ", \(progress.shortLabel)" }
+        if let selectionLabel { label += ", \(selectionLabel)" }
         return label
     }
 
@@ -168,6 +172,16 @@ struct RequestMediaCard: View {
     private var metadata: some View {
         if showsStatusInCaption, let progress {
             RequestStatusLabel(progress: progress)
+            if let selectionLabel {
+                Text(selectionLabel)
+                    #if os(tvOS)
+                    .font(.siloPosterMetadata)
+                    #else
+                    .font(.siloCardMetadata)
+                    #endif
+                    .foregroundStyle(Color.siloSecondaryText)
+                    .lineLimit(2)
+            }
         } else if let year, year > 0 {
             Text(LocaleFormat.integer(year, locale: locale))
                 #if os(tvOS)

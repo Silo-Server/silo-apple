@@ -44,9 +44,8 @@ private struct PhoneRequestDiscoverRowView: View {
         .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
             if let update { viewModel.applyRequestUpdate(update) }
         }
-        .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
-            if let update { viewModel.applyTitleState(update) }
-        }
+        .onReceive(RequestsEventBus.shared.titleStateWithheld) { viewModel.withholdTitleState($0) }
+        .onReceive(RequestsEventBus.shared.titleChanges) { viewModel.applyTitleState($0) }
     }
 
     @ViewBuilder

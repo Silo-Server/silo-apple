@@ -1,9 +1,56 @@
-#if os(iOS)
+#if !os(macOS)
 import Darwin
 import SwiftUI
 import UIKit
 import XCTest
 @testable import Silo
+
+/// The accessibility tree of a view hosted in a unit test.
+@MainActor
+enum HostedAccessibility {
+    /// SwiftUI only builds its accessibility tree once the app's
+    /// accessibility runtime is on, which a plain unit-test host may not have
+    /// done yet. This is the switch the AccessibilitySnapshot library flips.
+    static let setAccessibilityRuntimeEnabled: (@convention(c) (Bool) -> Void)? = {
+        guard let handle = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
+              let symbol = dlsym(handle, "_AXSApplicationAccessibilitySetEnabled") else { return nil }
+        typealias SetEnabled = @convention(c) (Bool) -> Void
+        return unsafeBitCast(symbol, to: SetEnabled.self)
+    }()
+
+    static func labelledNodes(_ root: NSObject) -> [(label: String, node: NSObject)] {
+        var labels: [(label: String, node: NSObject)] = []
+        var stack: [NSObject] = [root]
+        var visited = Set<ObjectIdentifier>()
+        while let node = stack.popLast() {
+            guard visited.insert(ObjectIdentifier(node)).inserted else { continue }
+            // Asking for the count first makes a SwiftUI host build its tree;
+            // reading `accessibilityElements` alone can come back empty.
+            let count = node.accessibilityElementCount()
+            if let label = node.accessibilityLabel, !label.isEmpty {
+                labels.append((label, node))
+            }
+            if let elements = node.automationElements as? [NSObject] {
+                stack.append(contentsOf: elements)
+            }
+            if let elements = node.accessibilityElements as? [NSObject] {
+                stack.append(contentsOf: elements)
+            } else if count != NSNotFound, count > 0 {
+                for index in 0..<count {
+                    if let element = node.accessibilityElement(at: index) as? NSObject {
+                        stack.append(element)
+                    }
+                }
+            }
+            if let view = node as? UIView {
+                stack.append(contentsOf: view.subviews)
+            }
+        }
+        return labels
+    }
+}
+
+#if os(iOS)
 
 /// What a missing image shows is decoration: neither VoiceOver nor UI
 /// automation (XCUITest, Maestro) may see it as an element, such as a glyph
@@ -46,30 +93,20 @@ final class ArtworkPlaceholderAccessibilityTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// SwiftUI only builds its accessibility tree once the app's
-    /// accessibility runtime is on, which a plain unit-test host may not have
-    /// done yet. This is the switch the AccessibilitySnapshot library flips.
-    private static let setAccessibilityRuntimeEnabled: (@convention(c) (Bool) -> Void)? = {
-        guard let handle = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
-              let symbol = dlsym(handle, "_AXSApplicationAccessibilitySetEnabled") else { return nil }
-        typealias SetEnabled = @convention(c) (Bool) -> Void
-        return unsafeBitCast(symbol, to: SetEnabled.self)
-    }()
-
     override func setUp() async throws {
         try await super.setUp()
-        Self.setAccessibilityRuntimeEnabled?(true)
+        HostedAccessibility.setAccessibilityRuntimeEnabled?(true)
     }
 
     /// Switched off again so later tests in the bundle do not run with
     /// SwiftUI accessibility trees active.
     override func tearDown() async throws {
-        Self.setAccessibilityRuntimeEnabled?(false)
+        HostedAccessibility.setAccessibilityRuntimeEnabled?(false)
         try await super.tearDown()
     }
 
     private func accessibilityLabels(of view: some View, waitingFor marker: String) async throws -> [String] {
-        XCTAssertNotNil(Self.setAccessibilityRuntimeEnabled, "Could not enable the accessibility runtime")
+        XCTAssertNotNil(HostedAccessibility.setAccessibilityRuntimeEnabled, "Could not enable the accessibility runtime")
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         window.rootViewController = UIHostingController(rootView: view)
@@ -95,34 +132,8 @@ final class ArtworkPlaceholderAccessibilityTests: XCTestCase {
     /// Labels across both trees: VoiceOver's elements and the automation
     /// elements UI tests read, which also include non-accessible children.
     private func collectLabels(_ root: NSObject) -> [String] {
-        var labels: [String] = []
-        var stack: [NSObject] = [root]
-        var visited = Set<ObjectIdentifier>()
-        while let node = stack.popLast() {
-            guard visited.insert(ObjectIdentifier(node)).inserted else { continue }
-            // Asking for the count first makes a SwiftUI host build its tree;
-            // reading `accessibilityElements` alone can come back empty.
-            let count = node.accessibilityElementCount()
-            if let label = node.accessibilityLabel, !label.isEmpty {
-                labels.append(label)
-            }
-            if let elements = node.automationElements as? [NSObject] {
-                stack.append(contentsOf: elements)
-            }
-            if let elements = node.accessibilityElements as? [NSObject] {
-                stack.append(contentsOf: elements)
-            } else if count != NSNotFound, count > 0 {
-                for index in 0..<count {
-                    if let element = node.accessibilityElement(at: index) as? NSObject {
-                        stack.append(element)
-                    }
-                }
-            }
-            if let view = node as? UIView {
-                stack.append(contentsOf: view.subviews)
-            }
-        }
-        return labels
+        HostedAccessibility.labelledNodes(root).map(\.label)
     }
 }
+#endif
 #endif

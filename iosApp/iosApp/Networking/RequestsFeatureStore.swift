@@ -13,6 +13,13 @@ final class RequestsFeatureStore {
     private(set) var access: Access = .checking
     private(set) var showsEntry = false
     private(set) var followSupported = false
+    private(set) var optionsSupported = false
+    private(set) var versionsSupported = false
+    private(set) var selectionsSupported = false
+    private(set) var seasonsSupported = false
+
+    var offersSupported: Bool { optionsSupported || versionsSupported || selectionsSupported }
+
     private(set) var removeFailedSupported = false
     private(set) var missingSeasonsRequestable = false
     var isEnabled: Bool { access == .granted }
@@ -74,6 +81,10 @@ final class RequestsFeatureStore {
         generation &+= 1
         requireFreshCheck()
         access = .checking
+        optionsSupported = false
+        versionsSupported = false
+        selectionsSupported = false
+        seasonsSupported = false
         followSupported = false
         removeFailedSupported = false
         missingSeasonsRequestable = false
@@ -145,6 +156,10 @@ final class RequestsFeatureStore {
         newestAnswer = ordinal
         needsCheck = false
         checkFailed = false
+        optionsSupported = status.isAvailable && status.requestOptionsSupported == true
+        versionsSupported = status.isAvailable && status.requestVersionsSupported == true
+        selectionsSupported = status.isAvailable && status.requestSelectionsSupported == true
+        seasonsSupported = status.isAvailable && status.seasonRequestsSupported == true
         followSupported = status.isAvailable && status.followSupported == true
         removeFailedSupported = status.isAvailable && status.removeFailedSupported == true
         missingSeasonsRequestable = status.isAvailable && status.missingSeasonsRequestable == true

@@ -42,7 +42,7 @@ final class RequestDetailCache {
     // A deleted failure may share its title with a different, live request.
     private var removedAt: [String: ContinuousClock.Instant] = [:]
     private var latestMineStartedAt: ContinuousClock.Instant?
-    private static let unknownRequest = RequestState(
+    static let unknownRequest = RequestState(
         status: nil, state: nil, requestable: false, reason: nil, requestId: nil
     )
     /// Titles waiting to be warmed, shared by every list that asked.
@@ -125,9 +125,11 @@ final class RequestDetailCache {
         return newest
     }
 
-    func storeOwnRecord(_ record: MediaRequest) {
+    func storeOwnRecord(_ record: MediaRequest, coversTitle: Bool = true) {
         let key = Key(mediaType: record.mediaType, tmdbId: record.tmdbId)
         changedAt[key] = .now
+        // Another request still speaks for the title.
+        if !coversTitle, let current = ownRecords[key], current.id != record.id { return }
         invalidated.remove(key)
         if record.outcome == .cancelled {
             ownRecords.removeValue(forKey: key)
@@ -253,6 +255,7 @@ final class RequestDetailCache {
             guard let detail = try? await api.requestsDetail(mediaType: key.mediaType, tmdbId: key.tmdbId),
                   !Task.isCancelled, session == generation, bus.isTitleLookupCurrent(lookup) else { continue }
             store(detail)
+            bus.settleTitle(key, with: detail.request, readStartedAt: lookup.startedAt)
             Self.warmArtwork([(detail.backdropPath, .backdrop)])
         }
         // `clear()` already dropped a cancelled task; a new one may run.

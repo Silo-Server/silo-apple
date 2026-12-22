@@ -150,6 +150,8 @@ enum APIv2MutationCatalog {
         .init("POST", "/api/v2/watch-together/rooms/{room_id}/source-fallback", .naturalIdempotent),
         // Media requests: following a title is keyed by the title, so a
         // repeat leaves the same state.
+        .init("PUT", "/api/v2/requests/selections/{id}/follow", .naturalIdempotent),
+        .init("DELETE", "/api/v2/requests/selections/{id}/follow", .naturalIdempotent),
         .init("PUT", "/api/v2/requests/follows/{media_type}/{tmdb_id}", .naturalIdempotent),
         .init("DELETE", "/api/v2/requests/follows/{media_type}/{tmdb_id}", .naturalIdempotent),
         // Apple push: a repeated reset leaves an installation already bound
@@ -171,6 +173,8 @@ enum APIv2MutationCatalog {
         .init("DELETE", "/api/v2/collections/groups/{id}", .nonRetryable),
         // Media requests
         .init("POST", "/api/v2/requests", .nonRetryable),
+        .init("POST", "/api/v2/requests/selections/{id}/cancel", .nonRetryable),
+        .init("POST", "/api/v2/requests/{id}/options", .nonRetryable),
         .init("POST", "/api/v2/requests/{id}/cancel", .nonRetryable),
         .init("DELETE", "/api/v2/requests/{id}", .nonRetryable),
         // Watch together
