@@ -502,6 +502,63 @@ final class ProfileLaunchPolicyTests: XCTestCase {
         XCTAssertTrue(preferences.markBackgrounded(at: afterExpiry))
         XCTAssertTrue(preferences.requiresSelectionAfterBackground(at: afterExpiry.addingTimeInterval(10)))
     }
+
+    /// Left with an audiobook, the small window or CarPlay in use. However
+    /// Silo then ends, the next launch counts from when someone left.
+    func testUseWhileAwayKeepsTheProfileOpenOnlyInThisProcess() throws {
+        let defaults = try makeDefaults()
+        let preferences = ProfileLaunchPreferences(defaults: defaults)
+        preferences.behavior = .afterOneHour
+        let left = Date(timeIntervalSinceReferenceDate: 1_000)
+        XCTAssertTrue(preferences.markBackgrounded(at: left, stillInUse: true))
+
+        XCTAssertFalse(preferences.requiresSelectionAfterBackground(at: left.addingTimeInterval(20 * 60 * 60)))
+
+        let relaunched = ProfileLaunchPreferences(defaults: defaults)
+        XCTAssertFalse(relaunched.state.requiresSelectionAtLaunch(at: left.addingTimeInterval(59 * 60)))
+        XCTAssertTrue(relaunched.state.requiresSelectionAtLaunch(at: left.addingTimeInterval(60 * 60)))
+    }
+
+    /// Playback or CarPlay that starts after someone left.
+    func testUseThatStartsWhileAwayKeepsTheMomentSomeoneLeft() throws {
+        let defaults = try makeDefaults()
+        let preferences = ProfileLaunchPreferences(defaults: defaults)
+        preferences.behavior = .afterOneHour
+        let left = Date(timeIntervalSinceReferenceDate: 1_000)
+        let muchLater = left.addingTimeInterval(20 * 60 * 60)
+        XCTAssertTrue(preferences.markBackgrounded(at: left))
+
+        XCTAssertTrue(preferences.holdAwayInterval(at: left.addingTimeInterval(30 * 60)))
+        XCTAssertFalse(preferences.requiresSelectionAfterBackground(at: muchLater))
+        XCTAssertTrue(ProfileLaunchPreferences(defaults: defaults).state.requiresSelectionAtLaunch(at: muchLater))
+
+        // Once it stops, the time spent using the profile is not time away.
+        XCTAssertTrue(preferences.markBackgrounded(at: muchLater))
+        let relaunched = ProfileLaunchPreferences(defaults: defaults)
+        XCTAssertFalse(relaunched.state.requiresSelectionAtLaunch(at: muchLater.addingTimeInterval(59 * 60)))
+        XCTAssertTrue(relaunched.state.requiresSelectionAtLaunch(at: muchLater.addingTimeInterval(60 * 60)))
+    }
+
+    func testUseWhileAwayNeitherReopensAnExpiredIntervalNorStartsOne() throws {
+        let preferences = ProfileLaunchPreferences(defaults: try makeDefaults())
+        preferences.behavior = .afterOneHour
+        let left = Date(timeIntervalSinceReferenceDate: 1_000)
+        let expired = left.addingTimeInterval(61 * 60)
+
+        XCTAssertTrue(preferences.holdAwayInterval(at: left))
+        XCTAssertNil(preferences.state.backgroundedAt)
+
+        XCTAssertTrue(preferences.markBackgrounded(at: left))
+        XCTAssertTrue(preferences.holdAwayInterval(at: expired))
+        XCTAssertTrue(preferences.requiresSelectionAfterBackground(at: expired))
+    }
+
+    private func makeDefaults() throws -> SharedDefaults {
+        let suiteName = "ProfileLaunchPolicyTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suiteName) }
+        return SharedDefaults(suite: suite, standard: suite)
+    }
 }
 
 final class ProfileLaunchIdentityTests: XCTestCase {
@@ -527,6 +584,43 @@ final class ProfileLaunchIdentityTests: XCTestCase {
 
         XCTAssertNotEqual(firstEpoch, secondEpoch)
         XCTAssertFalse(staleActivation)
+    }
+
+    /// A push, a background refresh or CarPlay can restore the profile with
+    /// nobody at the screen. Only a launch someone sees ends the time away.
+    func testARestoreNobodySeesKeepsTheTimeAwayRunning() async throws {
+        for isOnScreen in [false, true] {
+            let harness = try makeTokenHarness()
+            defer { harness.cleanup() }
+            await harness.store.switchActiveServer(serverId: harness.serverID)
+            await harness.store.setServerUrl("https://silo.example")
+            await harness.store.saveTokens(accessToken: "access", refreshToken: "refresh")
+            let epochValue = await harness.store.getOrCreateAccountEpoch()
+            let accountValue = await harness.store.refreshAccountIdentity()
+            let localAccountID = try XCTUnwrap(accountValue?.localAccountId)
+
+            let preferences = ProfileLaunchPreferences(defaults: harness.defaults)
+            preferences.behavior = .afterOneHour
+            XCTAssertTrue(preferences.remember(
+                profileID: "profile-a", requiresPIN: false,
+                accountEpoch: try XCTUnwrap(epochValue), forAccount: localAccountID
+            ))
+            let left = Date.now.addingTimeInterval(-30 * 60)
+            XCTAssertTrue(preferences.markBackgrounded(at: left))
+
+            let http = HTTPClient(tokenStore: harness.store)
+            let auth = AuthService(
+                launchPreferences: preferences, httpClient: http, tokenStore: harness.store,
+                isAppOnScreen: { isOnScreen }
+            )
+            let leaseValue = await http.beginIdentityTransition()
+            let lease = try XCTUnwrap(leaseValue)
+            let restored = await auth.resolveActiveProfileForSession(holding: lease)
+            await http.endIdentityTransition(lease)
+
+            XCTAssertTrue(restored)
+            XCTAssertEqual(preferences.state.backgroundedAt, isOnScreen ? nil : left)
+        }
     }
 
     func testProfileCommitIsAtomicAndLateDeactivationCannotClearReplacement() async throws {
@@ -719,6 +813,7 @@ final class ProfileLaunchIdentityTests: XCTestCase {
         let suite: UserDefaults
         let suiteName: String
         let serverID: String
+        var defaults: SharedDefaults { SharedDefaults(suite: suite, standard: suite) }
 
         func cleanup() {
             for key in [

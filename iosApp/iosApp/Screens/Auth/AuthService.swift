@@ -25,6 +25,7 @@ final class AuthService: @unchecked Sendable {
     private let unregisterPush: @Sendable (String) async -> Void
     /// Turns it back on after a sign-out that did not happen (`ApplePushRegistrationCoordinator.restore`).
     private let restorePush: @Sendable (String) async -> Void
+    private let isAppOnScreen: @MainActor @Sendable () -> Bool
 
     enum SignOutAuthorization: Equatable, Sendable {
         case allowed(account: RefreshAccountIdentity?)
@@ -84,7 +85,8 @@ final class AuthService: @unchecked Sendable {
             #if os(iOS)
             await ApplePushRegistrationCoordinator.shared.restore(serverID: serverID)
             #endif
-        }
+        },
+        isAppOnScreen: @escaping @MainActor @Sendable () -> Bool = { ProfileLaunchPreferences.isAppOnScreen }
     ) {
         self.serverIdentityResolver = serverIdentityResolver
         self.serverRegistry = serverRegistry
@@ -99,6 +101,7 @@ final class AuthService: @unchecked Sendable {
         self.purgeDiagnostics = purgeDiagnostics
         self.unregisterPush = unregisterPush
         self.restorePush = restorePush
+        self.isAppOnScreen = isAppOnScreen
     }
 
     /// Runs the v2 contract probe for `serverId` and records the verdict.
@@ -596,15 +599,15 @@ final class AuthService: @unchecked Sendable {
     func resolveActiveProfileForSession(
         holding transitionLease: HTTPIdentityTransitionLease
     ) async -> Bool {
-        guard await HTTPClient.shared.isIdentityTransitionActive(transitionLease) else {
+        guard await httpClient.isIdentityTransitionActive(transitionLease) else {
             return false
         }
-        guard let expectedAccount = await TokenStore.shared.refreshAccountIdentity(),
+        guard let expectedAccount = await tokenStore.refreshAccountIdentity(),
               let localAccountID = expectedAccount.localAccountId,
-              let accountEpoch = await TokenStore.shared.getOrCreateAccountEpoch() else {
+              let accountEpoch = await tokenStore.getOrCreateAccountEpoch() else {
             return false
         }
-        let profileToken = await TokenStore.shared.getProfileToken()
+        let profileToken = await tokenStore.getProfileToken()
         let knownProfileIDs: Set<String>? = await MainActor.run {
             ResponseCache.shared
                 .get(CacheKey.profiles, as: [UserProfile].self)
@@ -624,7 +627,7 @@ final class AuthService: @unchecked Sendable {
 
         switch resolution {
         case .needsSelection:
-            let committed = await TokenStore.shared.deactivateProfile(
+            let committed = await tokenStore.deactivateProfile(
                 expectedAccount: expectedAccount
             )
             if committed {
@@ -636,14 +639,17 @@ final class AuthService: @unchecked Sendable {
             return false
 
         case .restore(let remembered):
-            let committed = await TokenStore.shared.activateProfile(
+            let committed = await tokenStore.activateProfile(
                 profileID: remembered.profileID,
                 profileToken: remembered.requiredPINAtSelection ? profileToken : nil,
                 expectedAccount: expectedAccount
             )
             if committed {
-                guard launchPreferences.clearBackgroundedAt() else {
-                    _ = await TokenStore.shared.deactivateProfile(
+                // With nobody at the screen the interval away goes on, and
+                // opening the app settles it.
+                let isOnScreen = await isAppOnScreen()
+                guard !isOnScreen || launchPreferences.clearBackgroundedAt() else {
+                    _ = await tokenStore.deactivateProfile(
                         expectedAccount: expectedAccount,
                         expectedProfileID: remembered.profileID
                     )
@@ -655,7 +661,7 @@ final class AuthService: @unchecked Sendable {
                 await clearPerProfileCaches(preservingTrailerReturn: true, preservingWatchPartyRecent: true)
                 return true
             } else {
-                _ = await TokenStore.shared.deactivateProfile(
+                _ = await tokenStore.deactivateProfile(
                     expectedAccount: expectedAccount
                 )
                 return false
