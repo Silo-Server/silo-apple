@@ -45,6 +45,7 @@ struct IOSSettingsOverview: View {
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var accountSignIn = AccountSignInModel.live()
     @State private var downloadManager = DownloadManager.shared
+    @State private var gettingStarted = OnboardingFinishSetupStore.shared
     @State private var searchText = ""
     @State private var selectedCategory: AppleSettingsCategory?
     @State private var pushedCategory: AppleSettingsCategory?
@@ -80,6 +81,12 @@ struct IOSSettingsOverview: View {
         .task { await accountSignIn.load() }
         .onChange(of: downloadManager.showsDownloads) { _, available in
             if !available && selectedCategory == .downloads {
+                selectedCategory = nil
+                pushedCategory = nil
+            }
+        }
+        .onChange(of: gettingStarted.isAvailable) { _, available in
+            if !available && selectedCategory == .gettingStarted {
                 selectedCategory = nil
                 pushedCategory = nil
             }
@@ -372,6 +379,8 @@ struct IOSSettingsOverview: View {
     @ViewBuilder
     private func detailView(for category: AppleSettingsCategory, isTwoPane: Bool) -> some View {
         switch category {
+        case .gettingStarted:
+            GettingStartedSettingsView(onOpenPlayback: { open(.playback, isTwoPane: isTwoPane) })
         case .general:
             GeneralSettingsView(viewModel: viewModel)
         case .appearance:
@@ -400,6 +409,8 @@ struct IOSSettingsOverview: View {
 
     private func summaryValue(for category: AppleSettingsCategory) -> LocalizedStringResource? {
         switch category {
+        case .gettingStarted:
+            return nil
         case .general:
             return launchPreferences.behavior.title
         case .appearance:
@@ -421,12 +432,22 @@ struct IOSSettingsOverview: View {
         router.switchProfile()
     }
 
+    /// Opens another category, as tapping it in the list does: selected in
+    /// the split view, pushed on iPhone.
+    private func open(_ category: AppleSettingsCategory, isTwoPane: Bool) {
+        selectedCategory = category
+        if !isTwoPane { pushedCategory = category }
+    }
+
     // MARK: - Unified Category Search
 
     private var availableCategories: [AppleSettingsCategory] {
         AppleSettingsCategory.allCases.filter { category in
             if category == .downloads {
                 return downloadManager.showsDownloads
+            }
+            if category == .gettingStarted {
+                return gettingStarted.isAvailable
             }
             return true
         }
@@ -438,6 +459,11 @@ struct IOSSettingsOverview: View {
 
     private func matches(category: AppleSettingsCategory) -> Bool {
         switch category {
+        case .gettingStarted:
+            return matches(
+                .onboardingGettingStartedSearchTerms,
+                "getting started", "introduction", "welcome", "favorites", "setup"
+            )
         case .general:
             return matches(
                 .settingsSearchIosTermsGeneral,

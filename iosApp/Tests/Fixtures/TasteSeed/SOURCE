@@ -1,0 +1,40 @@
+Source: silo-server web/src/pages/tasteSeedRound.ts at 794b793e5 (silo-server#6461)
+
+taste-seed-ranking-vectors.json holds the web's own answers for 40 seeded
+random libraries: tasteBrowseBatch(candidates, picks, 30) and three tasteRound
+calls in a row. TasteSeedRankingTests checks the Swift port against them.
+
+Regenerate by copying tasteSeedRound.ts next to this generator, replacing its
+SectionItem import with `type SectionItem = any;`, and running
+`node --experimental-strip-types gen.ts > vectors.json`, then compacting
+the JSON onto one line:
+
+    import { tasteBrowseBatch, tasteRound, ROUND_SIZE, type TasteRound } from "./tasteSeedRound.ts";
+    let seed = 12345;
+    const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const GENRES = ["Drama","Comedy","Action","Thriller","Animation","Anime","Horror","Science Fiction","Documentary","Romance","Family"," Anime ","Crime"];
+    const LANGS = ["en","ja","jpn","fr","ko",undefined];
+    function item(i: number) {
+      const n = Math.floor(rand()*4);
+      const genres: string[] = [];
+      for (let k=0;k<n;k++){ const g=GENRES[Math.floor(rand()*GENRES.length)]; if(!genres.includes(g)) genres.push(g); }
+      const it: any = { content_id: "c"+i, type: rand()<0.5?"movie":"series", title: "T"+i,
+        year: rand()<0.1?undefined:1950+Math.floor(rand()*75), original_language: LANGS[Math.floor(rand()*LANGS.length)] };
+      if (rand()<0.9) it.genres = genres;
+      if (rand()<0.05) it.user_state = { played: false, is_favorite: false, in_watchlist: false, not_interested: true };
+      return it;
+    }
+    const cases: any[] = [];
+    for (let c=0;c<40;c++){
+      const count = [5,12,30,60,90][c%5];
+      const items = Array.from({length: count}, (_,i)=>item(c*1000+i));
+      const npicks = c%6;
+      const picks = items.slice(0).sort(()=>rand()-0.5).slice(0,npicks);
+      const candidates = items.filter(x=>!picks.includes(x));
+      const browse = tasteBrowseBatch(candidates, picks, 30).map((x:any)=>x.content_id);
+      const rounds: TasteRound[] = [];
+      let pool = candidates;
+      for (let r=0;r<3;r++){ const next = tasteRound(pool, picks, rounds); rounds.push(next); pool = pool.filter((x:any)=>!next.ids.includes(x.content_id)); }
+      cases.push({ items, picks: picks.map((x:any)=>x.content_id), browse, rounds });
+    }
+    console.log(JSON.stringify({ round_size: ROUND_SIZE, cases }, null, 1));

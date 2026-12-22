@@ -56,6 +56,9 @@ struct MacSettingsSceneView: View {
             if category == .downloads {
                 return downloadManager.showsDownloads
             }
+            if category == .gettingStarted {
+                return OnboardingFinishSetupStore.shared.isAvailable
+            }
             return true
         }
     }
@@ -96,6 +99,11 @@ struct MacSettingsSceneView: View {
         }
         .onChange(of: downloadManager.showsDownloads) { _, available in
             if !available && selectedCategory == .downloads {
+                selectedCategory = .general
+            }
+        }
+        .onChange(of: OnboardingFinishSetupStore.shared.isAvailable) { _, available in
+            if !available && selectedCategory == .gettingStarted {
                 selectedCategory = .general
             }
         }
@@ -264,6 +272,9 @@ struct MacSettingsSceneView: View {
     @ViewBuilder
     private func detailView(for category: AppleSettingsCategory) -> some View {
         switch category {
+        case .gettingStarted:
+            GettingStartedSettingsView(onOpenPlayback: { selectedCategory = .playback },
+                                       onOpenIntroduction: bringMainWindowForward)
         case .general:
             GeneralSettingsView(viewModel: viewModel)
         case .appearance:

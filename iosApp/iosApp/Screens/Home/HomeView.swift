@@ -20,6 +20,9 @@ struct HomeView: View {
 
     @State private var viewModel = HomeViewModel()
     #if !os(tvOS)
+    @State private var finishSetup = OnboardingFinishSetupStore.shared
+    #endif
+    #if !os(tvOS)
     @State private var isCustomizingHome = false
     @State private var homeEditor = HomeSectionsEditorModel(scope: .home)
     #endif
@@ -291,6 +294,11 @@ struct HomeView: View {
     #endif
 
     #if !os(tvOS)
+    private var finishSetupCard: some View {
+        OnboardingFinishSetupCard()
+            .padding(.horizontal, SiloTheme.padding)
+    }
+
     private func feedScrollView(topSafeAreaInset: CGFloat) -> some View {
         let sections = feedSections
         return ScrollView(.vertical, showsIndicators: false) {
@@ -301,9 +309,19 @@ struct HomeView: View {
                 Color.clear.frame(height: 0)
                 #endif
 
+                // Finish setting up, when the introduction was left unanswered or
+                // a TV left quality and subtitles to this device: above the rows
+                // on iPhone and iPad, under the featured hero on the Mac.
+                #if os(iOS)
+                if finishSetup.isOffered { finishSetupCard }
+                #endif
+
                 ForEach(sections) { section in
                     feedSection(section, leadsPage: section.id == sections.first?.id)
                         .onAppear { warmRows(after: section) }
+                    #if os(macOS)
+                    if finishSetup.isOffered, section.id == sections.first?.id { finishSetupCard }
+                    #endif
                 }
 
                 // Quiet bottom-of-feed entry point (like Apple Today View / Safari Start Page)
