@@ -1325,6 +1325,18 @@ struct ContentView: View {
     }
     #endif
 
+    /// A fresh setup link wins: once launch has decided where to start, or
+    /// when a link arrives while the app runs, go to server setup for it.
+    /// Release builds need it as much as Debug ones.
+    #if os(iOS)
+    private func openSetupForFreshLink() {
+        guard SetupAttempt.shared.opensSetup(authState: router.authState,
+                                             activeServer: ServerRegistry.shared.activeServerUrl) else { return }
+        SetupAttempt.shared.noteReopen()
+        router.resetToServerSetup()
+    }
+    #endif
+
     #if DEBUG
     private func maybeAutoPlayForDebug() async {
         guard router.authState == .authenticated else { return }
@@ -1398,15 +1410,6 @@ struct ContentView: View {
         await diagnosticsModel.handleForeground()
         await diagnosticsModel.createAndSendManualReport()
         print("[DebugDiagnostics] \(diagnosticsModel.notice?.text(in: Locale(identifier: "en")) ?? "No upload result.")")
-    }
-    #endif
-
-    #if os(iOS)
-    private func openSetupForFreshLink() {
-        guard SetupAttempt.shared.opensSetup(authState: router.authState,
-                                             activeServer: ServerRegistry.shared.activeServerUrl) else { return }
-        SetupAttempt.shared.noteReopen()
-        router.resetToServerSetup()
     }
     #endif
 
