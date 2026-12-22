@@ -70,6 +70,8 @@ final class ConnectionMonitor {
     /// What asks the active server for its health after a failed request.
     /// Overridable for the same reason.
     var healthClientProvider: () -> HTTPClient = { .shared }
+    /// How long the server may take to answer in all, over whatever route.
+    var healthDeadline: Duration = .seconds(5)
 
     /// Invoked when an `.updateRequired` verdict deserves a fresh probe: the
     /// server just came back from `.unreachable`, which is what an in-place
@@ -192,8 +194,8 @@ final class ConnectionMonitor {
     private let pathMonitor = NWPathMonitor()
     private var hasInitialPath = false
     private var reprobeTask: Task<Void, Never>?
-    /// Asks the health endpoint after a failed request.
-    private var confirmation: Task<Void, Never>?
+    /// Asks the health endpoint of one server after a failed request.
+    private var confirmation: (serverId: String?, task: Task<Bool, Never>)?
     /// Counts the responses, to notice one that arrives while it asks.
     private var responses: UInt64 = 0
     /// Seconds between health probes while the server is unreachable.
@@ -251,19 +253,16 @@ final class ConnectionMonitor {
     /// known, so whoever handles the failure can go by it.
     func noteRequestFailed() async {
         guard serverStatus != .unreachable else { return }
-        if let confirmation { return await confirmation.value }
-        let task = Task {
-            let before = responses
-            let health = await askHealth(using: healthClientProvider())
-            confirmation = nil
-            if health == .answered {
-                noteServerResponded()
-            } else if health == .silent, responses == before {
-                noteServerUnreachable()
-            }
+        let serverId = activeServerIdProvider()
+        if let confirmation, confirmation.serverId == serverId {
+            _ = await confirmation.task.value
+            return
         }
-        confirmation = task
-        await task.value
+        let before = responses
+        let task = Task { await askServer(serverId, using: healthClientProvider(), since: before) }
+        confirmation = (serverId, task)
+        _ = await task.value
+        if confirmation?.task == task { confirmation = nil }
     }
 
     /// The health endpoint gave no answer either.
@@ -295,10 +294,7 @@ final class ConnectionMonitor {
     /// the v2 contract and the v1 tombstone.
     nonisolated static let healthPath = "/api/v1/health"
 
-    /// How long the server may take to answer that probe.
-    nonisolated static let healthTimeout: TimeInterval = 5
-
-    private enum Health {
+    private enum Health: Sendable {
         case answered
         /// No HTTP response.
         case silent
@@ -310,21 +306,33 @@ final class ConnectionMonitor {
     /// `serverStatus`. True when the server answered.
     @discardableResult
     func probeServer(using httpClient: HTTPClient = .shared) async -> Bool {
-        let health = await askHealth(using: httpClient)
+        await askServer(activeServerIdProvider(), using: httpClient, since: responses)
+    }
+
+    /// Silence counts only if no other response came in since `before`, and
+    /// nothing counts once another server is active.
+    private func askServer(_ serverId: String?, using httpClient: HTTPClient, since before: UInt64) async -> Bool {
+        let deadline = healthDeadline
+        let health = await withTaskGroup(of: Health.self) { group in
+            group.addTask { await Self.askHealth(using: httpClient) }
+            group.addTask { (try? await Task.sleep(for: deadline)) == nil ? .unknown : .silent }
+            defer { group.cancelAll() }
+            return await group.next() ?? .unknown
+        }
+        guard activeServerIdProvider() == serverId else { return false }
         switch health {
         case .answered: noteServerResponded()
-        case .silent: noteServerUnreachable()
-        case .unknown: break
+        case .silent where responses == before: noteServerUnreachable()
+        case .silent, .unknown: break
         }
         return health == .answered
     }
 
     /// The probe goes out without credentials, so an expired or revoked
     /// session can neither fail it nor start a token refresh.
-    private func askHealth(using httpClient: HTTPClient) async -> Health {
+    private nonisolated static func askHealth(using httpClient: HTTPClient) async -> Health {
         do {
-            let _: HealthStatus = try await httpClient.getUnauthenticatedFromActiveServer(
-                Self.healthPath, timeout: Self.healthTimeout)
+            let _: HealthStatus = try await httpClient.getUnauthenticatedFromActiveServer(healthPath)
             return .answered
         } catch HTTPError.http, HTTPError.decodingFailed, HTTPError.invalidResponse {
             return .answered

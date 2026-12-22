@@ -485,18 +485,15 @@ struct ContentView: View {
             await configuration.refresh(reason: "session_hydrate")
         }
         .onChange(of: ConnectionMonitor.shared.isServerReachable) { _, reachable in
-            guard isAuthenticatedAppVisible, scenePhase == .active,
-                  keepsProfileActiveInBackground || !launchPreferences.requiresSelectionAfterBackground() else { return }
+            guard isProfileInUse else { return }
             #if !os(tvOS)
             if !reachable { drainPendingDeepLinkIfReady() }
             #endif
-            guard reachable else { return }
-            recovery.serverIsBack {
-                Task { await configuration.refresh(reason: "reconnect", force: true) }
-                #if !os(tvOS)
-                Task { await DownloadManager.shared.ensureCapability(force: true) }
-                #endif
-            }
+            if reachable, recovery.serverIsBack(for: configuration.generation) { refreshAfterOutage() }
+        }
+        .onChange(of: recovery.due) {
+            let isWanted = isProfileInUse && ConnectionMonitor.shared.isServerReachable
+            if recovery.claim(for: configuration.generation, if: isWanted) { refreshAfterOutage() }
         }
         .task(id: serverRegistry.activeServerId) {
             // ServerRegistry publishes the destination ID while its identity
@@ -650,6 +647,19 @@ struct ContentView: View {
 
     private var isAuthenticatedAppVisible: Bool {
         router.authState == .authenticated && !isShowingStartupSplash
+    }
+
+    /// Someone uses the open profile, and it need not be chosen again first.
+    private var isProfileInUse: Bool {
+        isAuthenticatedAppVisible && scenePhase == .active &&
+            (keepsProfileActiveInBackground || !launchPreferences.requiresSelectionAfterBackground())
+    }
+
+    private func refreshAfterOutage() {
+        Task { await configuration.refresh(reason: "reconnect", force: true) }
+        #if !os(tvOS)
+        Task { await DownloadManager.shared.ensureCapability(force: true) }
+        #endif
     }
 
     /// Hands the signed-in session to the speed scheduler, and sends the plan
