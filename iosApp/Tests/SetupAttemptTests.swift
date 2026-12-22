@@ -531,4 +531,28 @@ final class SetupAttemptTests: XCTestCase {
         XCTAssertTrue(SetupCodeScannerSheet.accepts(addressOnly, requiresCode: false), "setup's scanner takes an address")
         XCTAssertFalse(SetupCodeScannerSheet.accepts(.notSilo, requiresCode: false))
     }
+
+    /// A newer link for the same server while "Continue as test" shows:
+    /// SwiftUI can keep the same sign-in screen through setup's quick
+    /// round trip. That screen must switch to the newer attempt and preview
+    /// its code, and the older code must not sign in.
+    func testASignInScreenStillShowingSwitchesToANewerAttempt() async {
+        let owner = owner()
+        _ = await linkToSignIn(owner)
+        let api = API()
+        let model = signIn(owner, api)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .offer(name: "Alex"))
+
+        // Link B arrives, setup connects it, and it reaches sign-in.
+        api.preview = .success(APIv2SetupCodePreview(accountName: "Sam", expiresIn: 600))
+        let newer = await linkToSignIn(owner, code: otherCode)
+        model.claim(serverURL: server)
+        XCTAssertEqual(model.attemptID, newer)
+        await model.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(model.state, .offer(name: "Sam"))
+        let signedIn = await model.continueSignIn()
+        XCTAssertTrue(signedIn)
+        XCTAssertEqual(api.redeems, [otherCode], "the newer code, never the older")
+    }
 }
