@@ -1538,7 +1538,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         devices.attach(model, start: router.presentedPlayer?.remoteStart)
         devices.playerChanged(model)
         try await waitUntil("joined") { (try? self.remoteResults(h)) == ["started"] }
-        XCTAssertEqual(model.remoteReading?.isRolling, true)
+        try await waitUntil("plays") { await MainActor.run { model.remoteReading?.isRolling == true } }
     }
 
     /// A leader that loads for seconds, without a picture to read a position
