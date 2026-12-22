@@ -1514,7 +1514,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         model.isScrubbing = true
         devices.attach(model, start: router.presentedPlayer?.remoteStart)
         devices.playerChanged(model)
-        try await Task.sleep(for: .seconds(1.5))
+        try await Task.sleep(for: .seconds(0.9))
         XCTAssertEqual(try remoteResults(h), [], "it would start far behind and stop again")
         devices.longestCue = 10
         model.isScrubbing = false
@@ -1878,6 +1878,19 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, in: known, at: 1), 93 + SiloRemoteAim.margin)
         XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, in: known, at: 8), 95)
         XCTAssertEqual(PlaybackSessionBridge.startPosition(98, for: start, in: unknown, at: 8), 100 + SiloRemoteAim.margin)
+    }
+
+    /// A film the server converts takes no longer to load than the line allows.
+    func testTheAimGoesByWhatTheServerWillSend() throws {
+        let big = try HTTPClient.makeJSONDecoder().decode(FileVersion.self, from: Data(#"{"file_id":42,"duration":7200,"bitrate":66000}"#.utf8))
+        var start = SiloRemoteStart(attemptId: "a", selection: UUID(), paused: true, subtitleIndex: nil)
+        start.aim = SiloRemoteAim(line: 100, setup: 2, speed: 20_000)
+        func ahead(_ quality: String?, cap: Int? = nil) -> Double {
+            PlaybackSessionBridge.startPosition(0, for: start, in: big, quality: quality, cap: cap, at: 0) - 102 - SiloRemoteAim.margin
+        }
+        XCTAssertEqual(ahead("auto"), SiloRemoteAim.firstLoad * 0.8, accuracy: 0.001, "converted to fit the line")
+        XCTAssertEqual(ahead("1080p", cap: 8_000), SiloRemoteAim.firstLoad * 0.4, accuracy: 0.001)
+        XCTAssertEqual(ahead("2160p"), SiloRemoteAim.furthest - 2, accuracy: 0.001, "all of it, on a line that is too slow")
     }
 
     /// Two screens on one line. The one with minutes in hand reads no further

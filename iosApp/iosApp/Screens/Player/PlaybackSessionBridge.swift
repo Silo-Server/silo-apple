@@ -1174,7 +1174,9 @@ actor PlaybackSessionBridge {
             allowNearEndResume: allowNearEndResume
         )
         if let remoteStart, let position = effectiveStartPosition {
-            effectiveStartPosition = Self.startPosition(position, for: remoteStart, in: selectedVersion)
+            effectiveStartPosition = Self.startPosition(
+                position, for: remoteStart, in: selectedVersion, quality: start.qualityPreference, cap: start.bandwidthCapKbps
+            )
         }
         logger.info(
             "Selected version fileId=\(selectedVersion.fileId, privacy: .public) source=\(String(describing: start.source), privacy: .public) resolution=\(selectedVersion.resolution ?? "unknown", privacy: .public) codec=\(selectedVersion.codecVideo ?? "unknown", privacy: .public) bitrate=\(selectedVersion.bitrate ?? 0)"
@@ -2627,10 +2629,16 @@ actor PlaybackSessionBridge {
     /// A room that joins others loads ahead of them, which must not be past the
     /// end. It has to have something left to start. A move starts exactly where
     /// the other screen stopped.
-    static func startPosition(_ position: Double, for start: SiloRemoteStart, in version: FileVersion,
-                              at now: Double = SiloRemoteClock.now) -> Double {
+    static func startPosition(_ position: Double, for start: SiloRemoteStart, in version: FileVersion, quality: String? = nil,
+                              cap: Int? = nil, at now: Double = SiloRemoteClock.now) -> Double {
         guard let aim = start.aim else { return position }
-        let position = aim.position(bitrate: version.bitrate.map(Double.init), at: now)
+        var bitrate = version.bitrate.map(Double.init)
+        if let cap { bitrate = bitrate.map { min($0, Double(cap)) } }
+        // On Auto the server converts what takes more than 80% of the line.
+        if let speed = aim.speed, protocolV3QualityPreference(quality) == ApplePlaybackQuality.autoId {
+            bitrate = bitrate.map { min($0, speed * 0.8) }
+        }
+        let position = aim.position(bitrate: bitrate, at: now)
         guard let duration = version.duration, duration > 0 else { return position }
         return min(position, max(0, duration - 5))
     }

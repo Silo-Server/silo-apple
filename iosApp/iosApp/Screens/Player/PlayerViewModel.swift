@@ -475,8 +475,14 @@ class PlayerViewModel {
     var onSiloControlStateChange: (() -> Void)?
     @ObservationIgnored var onRemoteShuffleResult: ((String?) -> Void)?
 
-    /// The film's average, in kbit/s.
-    var remoteBitrate: Double? { currentSelectedVersion?.bitrate.map(Double.init) }
+    /// What the server sends for this film, in kbit/s.
+    var deliveredBitrate: Double? {
+        guard let plan = activePreparedProtocolV3?.plan else { return nil }
+        return (plan.effectiveRecipe.bitrateKbps ?? plan.source.bitrateKbps).map(Double.init)
+    }
+
+    /// It gets the file as it is.
+    var playsOriginal: Bool { activePreparedProtocolV3?.plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP }
 
     /// The content ID the player is currently loading or playing.
     var currentRemoteContentId: String? {
@@ -588,6 +594,7 @@ class PlayerViewModel {
         let isReady = !isReconnecting && !isScrubbing && seekReplanTask == nil && !isPreparingProtocolV3Replacement
             && !isInterrupted && aetherPlaybackController.syncPrepared()
         return .init(position: reading.position, isRolling: reading.isRolling, isReady: isReady, onHand: onHand,
+                     cachedTo: aetherPlaybackController.syncCachedTo ?? onHand.upperBound,
                      lead: aetherPlaybackController.syncLead, isFixed: aetherPlaybackController.syncStartsOnlyParkedFrame,
                      rate: groupCorrectionRate)
     }

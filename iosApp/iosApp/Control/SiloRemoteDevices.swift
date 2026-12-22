@@ -1255,6 +1255,7 @@ final class SiloRemoteDevices {
         if leader?.id != found.id || leader?.session != found.sessionId || leader?.file != found.fileId {
             leader = (found.id, found.sessionId, found.fileId)
             line.reset()
+            following.changedLeader()
             gapDueAt = serverNow + 5
             hurry()
         }
@@ -1339,12 +1340,15 @@ final class SiloRemoteDevices {
         guard player.remoteSessionReady, player.currentRemoteContentId == command.contentId else { return false }
         let now = ContinuousClock.now
         if cue?.readyAt == nil {
-            let aim = mountedStart?.aim, bitrate = player.remoteBitrate
-            if let aim, let frame = player.remoteReading?.position {
-                Self.learnSetupTime(aim.setup(until: frame, bitrate: bitrate, at: SiloRemoteClock.now))
+            let aim = mountedStart?.aim, bitrate = player.deliveredBitrate
+            // The server takes time of its own to convert a film, and near the
+            // end the start is not where the aim put it.
+            if let aim, player.playsOriginal, let frame = player.remoteReading?.position, frame < player.duration - 6,
+               let took = aim.setup(until: frame, bitrate: bitrate, at: SiloRemoteClock.now) {
+                Self.learnSetupTime(took)
             }
             cue?.readyAt = now
-            following.cued(seekTime: aim?.loadTime(bitrate) ?? 0)
+            following.cued(loadTime: aim?.loadTime(bitrate) ?? 0)
             player.holdRemote()
         }
         player.keepHold()
@@ -1705,8 +1709,9 @@ final class SiloRemoteDevices {
             return nil
         } else {
             // The pacer brings it to the line the leader is about to be on.
-            following.parked(at: serverNow)
-            player.parkRemote(at: following.cue(leader: now + offset, lead: screen.lead))
+            let target = following.cue(leader: now + offset, screen: screen)
+            following.parked(at: serverNow, isCached: target.isCached)
+            player.parkRemote(at: target.position)
         }
         line.reset()
         line.add(offset, at: serverNow)

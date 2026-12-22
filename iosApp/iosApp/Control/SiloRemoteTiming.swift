@@ -160,9 +160,11 @@ struct SiloRemoteAim: Equatable, Sendable {
     /// Where to start a film of `bitrate` kbit/s, asked for `now`.
     func position(bitrate: Double?, at now: Double) -> Double { line + now + ahead(bitrate) }
 
-    /// What the setup really took, once `frame` shows.
-    func setup(until frame: Double, bitrate: Double?, at now: Double) -> Double {
-        line + now - frame + ahead(bitrate) - loadTime(bitrate)
+    /// What the setup really took, once `frame` shows. Nil if nobody can tell
+    /// it from the film's own load.
+    func setup(until frame: Double, bitrate: Double?, at now: Double) -> Double? {
+        let load = loadTime(bitrate)
+        return load > 0 ? line + now - frame + ahead(bitrate) - load : nil
     }
 
     private func ahead(_ bitrate: Double?) -> Double { min(Self.furthest, setup + loadTime(bitrate)) + Self.margin }
@@ -191,6 +193,9 @@ struct SiloRemoteFollowing {
         var isReady: Bool
         /// The positions it can start from without a seek.
         var onHand: ClosedRange<Double>
+        /// How far a seek gets without loading. A player takes in only the next
+        /// few seconds of what lies ready for it.
+        var cachedTo = -Double.infinity
         /// How far ahead a start has to be asked for.
         var lead = 0.2
         /// It starts the frame it is parked on and no other, so it needs a
@@ -236,8 +241,12 @@ struct SiloRemoteFollowing {
     static let rateBand = 0.4
     static let rateStart = 0.02
 
-    private(set) var seekTime = 0.7
-    private var parkedAt: Double?
+    /// The longest a seek is given. If it lands sooner, the leader must not be
+    /// further away than a screen waits.
+    static let longestSeek = longestHold - 0.5
+    /// What a seek takes to where the film lies ready, and to anywhere else.
+    private(set) var seekTime = 0.7, loadTime = 0.7
+    private var parked: (at: Double, isCached: Bool)?
     /// Since when it has too little loaded to catch up with the leader.
     private var shortSince: Double?
     /// How often that ended in a seek.
@@ -258,20 +267,31 @@ struct SiloRemoteFollowing {
     static func groupMargin(isFixed: Bool) -> Double { isFixed ? 1.5 : 0.9 }
 
     /// Where to park for a leader that plays on from `leader`.
-    func cue(leader: Double, lead: Double) -> Double { leader + seekTime + lead + 0.15 }
+    func cue(leader: Double, screen: Screen) -> (position: Double, isCached: Bool) {
+        let near = leader + seekTime + screen.lead + 0.15
+        // It has to go on from there, too.
+        if near + 1 < screen.cachedTo { return (near, true) }
+        return (leader + loadTime + screen.lead + 0.15, false)
+    }
 
     /// It just loaded, and shows the frame it is to start.
-    /// - Parameter seekTime: How long this film takes to load after a seek.
-    mutating func cued(seekTime: Double = 0) {
-        self.seekTime = max(self.seekTime, seekTime)
+    /// - Parameter loadTime: How long this film takes to load after a seek.
+    mutating func cued(loadTime: Double = 0) {
+        self.loadTime = min(Self.longestSeek, max(self.loadTime, loadTime))
         parked(at: 0)
         // That was no seek to learn from.
-        parkedAt = nil
+        parked = nil
+    }
+
+    /// Another screen leads now, further on or further back.
+    mutating func changedLeader() {
+        shortSince = nil
+        skips = 0
     }
 
     /// A seek for the whole group, which this screen parks for.
-    mutating func parked(at now: Double) {
-        parkedAt = now
+    mutating func parked(at now: Double, isCached: Bool = false) {
+        parked = (now, isCached)
         shortSince = nil
         skips = 0
         startsAt = -.infinity
@@ -282,7 +302,7 @@ struct SiloRemoteFollowing {
 
     /// Someone else started this screen.
     mutating func started(at when: Double) {
-        parkedAt = nil
+        parked = nil
         shortSince = nil
         startsAt = when
         nextFix = when + 1
@@ -303,14 +323,21 @@ struct SiloRemoteFollowing {
         guard duration <= 0 || leader < duration - 2 else {
             return screen.isRolling ? ease(screen, to: 1) : starts(at: screen.position, when: now + screen.lead, corrects: false)
         }
-        if let parkedAt {
-            seekTime = min(15, max(0.1, (seekTime + (now - parkedAt)) / 2, (now - parkedAt)))
-            self.parkedAt = nil
+        if let parked {
+            func learned(_ known: Double) -> Double {
+                min(Self.longestSeek, max(0.1, (known + (now - parked.at)) / 2, now - parked.at))
+            }
+            if parked.isCached { seekTime = learned(seekTime) } else { loadTime = learned(loadTime) }
+            self.parked = nil
         }
         if !screen.isRolling { return leaderLine.isSteady ? start(from: screen, line: line, duration: duration, at: now) : .wait }
 
         let drift = leader - screen.position
-        if abs(drift) <= Self.rateBand { shortSince = nil }
+        if abs(drift) <= Self.rateBand {
+            shortSince = nil
+            // A line that keeps up again deserves the usual patience.
+            if now > startsAt + Self.patience { skips = 0 }
+        }
         if now > startsAt + 5 { isFresh = false }
         let tolerated = isFresh && !screen.isFixed ? Self.freshTolerance : Self.tolerance[min(misses, Self.tolerance.count - 1)]
         if correctsByRate, abs(drift) <= Self.rateBand {
@@ -341,11 +368,13 @@ struct SiloRemoteFollowing {
         if meets >= earliest { return starts(at: frame, when: meets, corrects: screen.isRolling) }
         let position = earliest + line
         guard screen.onHand.contains(position) else {
-            let missing = position - screen.onHand.upperBound
-            guard !screen.isFixed, missing > 0 else {
-                return park(for: now + line, screen: screen, duration: duration, at: now)
+            let leader = now + line
+            // A seek to what lies ready throws nothing away.
+            guard !screen.isFixed, position > screen.onHand.upperBound, !cue(leader: leader, screen: screen).isCached else {
+                return park(for: leader, screen: screen, duration: duration, at: now)
             }
-            return catchUp(screen, missing: missing, leader: now + line, duration: duration, at: now)
+            let missing = position - max(screen.onHand.upperBound, screen.cachedTo)
+            return catchUp(screen, missing: missing, leader: leader, duration: duration, at: now)
         }
         shortSince = nil
         return starts(at: position, when: earliest, corrects: screen.isRolling)
@@ -379,11 +408,11 @@ struct SiloRemoteFollowing {
     }
 
     private mutating func park(for leader: Double, screen: Screen, duration: Double, at now: Double) -> Step {
-        parkedAt = now
+        let target = cue(leader: leader, screen: screen)
+        parked = (now, target.isCached)
         shortSince = nil
-        let target = cue(leader: leader, lead: screen.lead)
         // Parking past the end would finish the title here first.
-        return .park(duration > 0 ? min(target, max(leader, duration - 1)) : target)
+        return .park(duration > 0 ? min(target.position, max(leader, duration - 1)) : target.position)
     }
 
     /// One steady rate until the drift is gone. Changing the rate costs a few

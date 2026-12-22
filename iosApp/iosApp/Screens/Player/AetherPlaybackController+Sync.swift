@@ -140,6 +140,12 @@ extension AetherPlaybackController {
         return min(lower, reading.position)...max(upper, reading.position)
     }
 
+    /// How far a seek gets on what the engine has loaded. AVPlayer itself
+    /// holds only the next few seconds of that.
+    var syncCachedTo: Double? {
+        activeSpec?.timeline.sourcePosition(forPlayerTime: engine.bufferedPosition)
+    }
+
     /// AVPlayer starts any loaded frame at a given moment. The engine's own
     /// renderer only knows Play. So does AVPlayer while another device shows
     /// the picture.
