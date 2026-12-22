@@ -1,8 +1,8 @@
 import Foundation
 
 /// What one speed test measured on the regular path and then on the direct
-/// one, over one network. A start takes the direct path unless this says the
-/// regular one is much faster there.
+/// one, over one network. A start takes the direct path unless this says it
+/// is slow there and the regular one is much faster.
 struct DirectRouteComparison: Codable, Equatable, Sendable {
     let regularKbps: Int
     let directKbps: Int
@@ -10,9 +10,12 @@ struct DirectRouteComparison: Codable, Equatable, Sendable {
     let directIsLowerBound: Bool
     let measuredAt: Date
 
-    /// How much of the direct path's speed the regular path has to reach
-    /// before a start takes it instead: half as fast again.
-    static let regularMarginPercent = 150
+    /// A direct path this fast is always taken: it carries any video, so a
+    /// faster regular one would show the viewer nothing.
+    static let directFastEnoughKbps = 100_000
+    /// How many times as fast as a slower direct path the regular one has to
+    /// be before a start takes it instead.
+    static let regularMargin = 2
     /// How long a comparison that chose the direct path stands.
     static let directLifetime: TimeInterval = 7 * 24 * 60 * 60
     /// How long one that chose the regular path stands. Shorter, so a
@@ -20,7 +23,8 @@ struct DirectRouteComparison: Codable, Equatable, Sendable {
     static let regularLifetime: TimeInterval = 24 * 60 * 60
 
     var prefersRegular: Bool {
-        !directIsLowerBound && regularKbps * 100 >= directKbps * Self.regularMarginPercent
+        !directIsLowerBound && directKbps < Self.directFastEnoughKbps
+            && regularKbps >= directKbps * Self.regularMargin
     }
 
     func isCurrent(at now: Date) -> Bool {

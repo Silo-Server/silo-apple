@@ -1714,7 +1714,7 @@ extension DirectConnectionsTests {
         engineAdvice = directAdvice
         await direct.refresh(reason: "test")
         await enroll()
-        comparisons["home"] = Self.comparison(regular: 484_000, direct: 160_000)
+        comparisons["home"] = Self.comparison(regular: 484_000, direct: 60_000)
 
         let slow = await direct.transportAdvice(for: auth(), choice: .advised)
         XCTAssertEqual(slow, .transport(.regular))
@@ -1725,7 +1725,7 @@ extension DirectConnectionsTests {
         network = "office"
         let other = await direct.transportAdvice(for: auth(), choice: .advised)
         XCTAssertEqual(other, .transport(.direct))
-        comparisons["office"] = Self.comparison(regular: 440_000, direct: 328_000)
+        comparisons["office"] = Self.comparison(regular: 90_000, direct: 60_000)
         let close = await direct.transportAdvice(for: auth(), choice: .advised)
         XCTAssertEqual(close, .transport(.direct), "faster, but not by enough")
     }
@@ -1733,7 +1733,7 @@ extension DirectConnectionsTests {
     /// The first start after launch waits for the account's client only where
     /// it could take the direct path.
     func testAStartWithNoClientYetDoesNotWaitWhereTheRegularPathIsMuchFaster() async {
-        comparisons["home"] = Self.comparison(regular: 484_000, direct: 160_000)
+        comparisons["home"] = Self.comparison(regular: 484_000, direct: 60_000)
         let advice = await direct.transportAdvice(for: auth(), choice: .advised)
         XCTAssertEqual(advice, .unspecified)
         XCTAssertEqual(server.calls, [])
@@ -1744,7 +1744,7 @@ extension DirectConnectionsTests {
         engineAdvice = directAdvice
         await direct.refresh(reason: "test")
         await enroll()
-        comparisons["home"] = Self.comparison(regular: 484_000, direct: 160_000)
+        comparisons["home"] = Self.comparison(regular: 484_000, direct: 60_000)
         let advice = await direct.transportAdvice(for: auth(), choice: .advised)
         XCTAssertEqual(advice, .transport(.direct))
     }
@@ -1770,16 +1770,18 @@ extension DirectConnectionsTests {
         XCTAssertTrue(elsewhere)
     }
 
-    func testTheRegularPathHasToBeHalfAsFastAgain() {
-        XCTAssertTrue(Self.comparison(regular: 150_000, direct: 100_000).prefersRegular)
-        XCTAssertFalse(Self.comparison(regular: 149_999, direct: 100_000).prefersRegular)
-        XCTAssertFalse(Self.comparison(regular: 900_000, direct: 100_000, lowerBound: true).prefersRegular,
+    func testTheRegularPathHasToBeTwiceAsFastAsASlowDirectOne() {
+        XCTAssertTrue(Self.comparison(regular: 120_000, direct: 60_000).prefersRegular)
+        XCTAssertFalse(Self.comparison(regular: 119_999, direct: 60_000).prefersRegular)
+        XCTAssertTrue(Self.comparison(regular: 900_000, direct: 99_999).prefersRegular)
+        XCTAssertFalse(Self.comparison(regular: 900_000, direct: 100_000).prefersRegular, "fast enough for any video")
+        XCTAssertFalse(Self.comparison(regular: 900_000, direct: 60_000, lowerBound: true).prefersRegular,
                        "how fast the direct path is was never seen")
     }
 
     func testAComparisonStandsForADayWhenItChoseRegularAndAWeekOtherwise() {
         let measured = Date(timeIntervalSinceReferenceDate: 800_000_000), day: TimeInterval = 86_400
-        let regular = Self.comparison(regular: 400_000, direct: 100_000, at: measured)
+        let regular = Self.comparison(regular: 400_000, direct: 50_000, at: measured)
         XCTAssertTrue(regular.isCurrent(at: measured.addingTimeInterval(day - 1)))
         XCTAssertFalse(regular.isCurrent(at: measured.addingTimeInterval(day)))
         let direct = Self.comparison(regular: 100_000, direct: 100_000, at: measured)
