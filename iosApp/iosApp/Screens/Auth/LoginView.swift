@@ -55,16 +55,13 @@ struct LoginView: View {
         .onChange(of: setupCode.state) { _, state in
             guard case .alreadySignedIn(let name, let accountId, let serverId) = state else { return }
             Task {
-                var confirmed = false
+                var opened = false
                 do {
-                    if try await router.openAccount(accountId, onServer: serverId) {
-                        confirmed = await Self.sessionConfirmed()
-                    }
+                    opened = try await router.openAccount(accountId, onServer: serverId)
                 } catch {
                     router.accountActionError = error.localizedDescription
                 }
-                setupCode.switchEnded(confirmed: confirmed)
-                if confirmed {
+                if await setupCode.switchFinished(opened: opened) {
                     router.showNotice(AppLanguage.string(.signInSetupCodeAlreadySignedIn(name)))
                 }
             }
@@ -194,15 +191,6 @@ struct LoginView: View {
     private func leave() {
         SetupAttempt.shared.abandon(setupCode.attemptID)
         router.leaveSignIn()
-    }
-
-    /// The opened account's session, checked with the server: a profile
-    /// without a PIN opens before anything asks, so this is the first
-    /// request that can find the login refused (#1524 then routes to sign
-    /// in again).
-    private static func sessionConfirmed() async -> Bool {
-        guard (try? await AuthService.shared.currentAccount()) != nil else { return false }
-        return AuthService.shared.openAccount != nil
     }
 
     private var backLabel: String {

@@ -95,14 +95,31 @@ final class SetupCodeSignInModel {
     private let now: () -> Date
     private let savedAccount: SavedAccountLookup
 
+    /// The account the server says a session belongs to, after a switch.
+    struct SwitchedSession: Equatable, Sendable {
+        let username: String?
+        let localAccountId: String?
+        let serverId: String?
+    }
+    typealias SessionCheck = @MainActor () async -> SwitchedSession?
+    static let liveSessionCheck: SessionCheck = {
+        guard let account = try? await AuthService.shared.currentAccount(),
+              let open = AuthService.shared.openAccount else { return nil }
+        return SwitchedSession(username: account.username, localAccountId: open.localAccountId,
+                               serverId: ServerRegistry.shared.activeServerId)
+    }
+    private let sessionCheck: SessionCheck
+
     init(api: any SetupCodeSignInAPI = AuthService.shared, attempts: SetupAttempt = .shared,
          appSupportsSync: Bool = SetupCodeRedeem.appSupportsSync,
          savedAccount: @escaping SavedAccountLookup = SetupCodeSignInModel.activeServerLookup,
+         sessionCheck: @escaping SessionCheck = SetupCodeSignInModel.liveSessionCheck,
          now: @escaping () -> Date = Date.init) {
         self.api = api
         self.attempts = attempts
         self.appSupportsSync = appSupportsSync
         self.savedAccount = savedAccount
+        self.sessionCheck = sessionCheck
         self.now = now
     }
 
@@ -242,6 +259,17 @@ final class SetupCodeSignInModel {
             return
         }
         await preview()
+    }
+
+    /// The switch to the code's account came back: `opened` is whether the
+    /// account opened. It counts only once the server accepts its session.
+    /// Returns whether it was confirmed.
+    @discardableResult
+    func switchFinished(opened: Bool) async -> Bool {
+        guard case .alreadySignedIn = state else { return false }
+        let confirmed = opened ? await sessionCheck() != nil : false
+        switchEnded(confirmed: confirmed)
+        return confirmed
     }
 
     /// The switch to the code's account ended. `confirmed`: the account
