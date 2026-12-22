@@ -830,15 +830,20 @@ struct PersonMissingTitlesSection: View {
         .foregroundColor(isError ? .siloError : .siloSecondaryText)
     }
 
+    private func openRequestPage(_ title: PersonMissingTitle) {
+        Task {
+            // The request page reads for the current owner: only open it
+            // while that is still the one the list was read for.
+            if await model.ownerIsCurrent() { router.openRequestResult(title.result) }
+        }
+    }
+
     private func card(_ title: PersonMissingTitle, width: CGFloat, access: PersonMissingRequestsAccess) -> RequestMediaCard {
-        RequestMediaCard(result: title.result, progress: title.cardProgress, onTap: {
-            guard model.opensRequestPage(title, access: access) else { return }
-            Task {
-                // The request page reads for the current owner: only open it
-                // while that is still the one the list was read for.
-                if await model.ownerIsCurrent() { router.openRequestResult(title.result) }
-            }
-        })
+        RequestMediaCard(
+            result: title.result,
+            progress: title.cardProgress,
+            onTap: model.opensRequestPage(title, access: access) ? { openRequestPage(title) } : nil
+        )
         .cardWidth(width)
         .detail(title.rolesLine)
         .requestAction(

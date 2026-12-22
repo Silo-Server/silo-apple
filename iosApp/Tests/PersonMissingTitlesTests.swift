@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Silo
 
@@ -1420,4 +1421,69 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
     }
+
+    #if os(iOS)
+    /// Whether each title's card is a button, and how tall its Request
+    /// button is (nil without one), as VoiceOver finds them.
+    @MainActor
+    private func cards(_ model: PersonMissingTitlesModel) async throws
+        -> (isButton: [String: Bool], requestHeight: [String: CGFloat]) {
+        let section = PersonMissingTitlesSection(model: model, onRetry: {}, onRequest: { _ in })
+            .environment(AppRouter())
+        return try await AccessibilityTree.read(section, waitingFor: "Title 1") { nodes in
+            var isButton: [String: Bool] = [:]
+            var requestHeight: [String: CGFloat] = [:]
+            for node in nodes {
+                let label = node.accessibilityLabel ?? ""
+                for title in ["Title 1", "Title 2"] {
+                    if label.hasPrefix(title) {
+                        isButton[title] = isButton[title] == true || node.accessibilityTraits.contains(.button)
+                    } else if label.hasSuffix(", " + title) {
+                        requestHeight[title] = node.accessibilityFrame.height
+                    }
+                }
+            }
+            return (isButton, requestHeight)
+        }
+    }
+
+    /// A card is a button only while it opens something: not while requests
+    /// are off or their status is unknown, nor for a held title or one in the
+    /// library with no item to open. Its Request button is tall enough to touch.
+    @MainActor
+    func testOnlyACardThatOpensSomethingIsAButton() async throws {
+        AccessibilityTree.setEnabled(true)
+        defer { AccessibilityTree.setEnabled(false) }
+        var status: RequestsFeatureStatus?
+        let features = RequestsFeatureStore(probe: {
+            guard let status else { throw URLError(.timedOut) }
+            return status
+        })
+        let model = PersonMissingTitlesModel(api: try await api(), features: features)
+        stub.reply(path: Self.path, 200, try page([1, 2]))
+        await model.load(personId: "7", mediaType: .all)
+        var shown = try await cards(model)
+        XCTAssertEqual(shown.isButton, ["Title 1": false, "Title 2": false], "status unknown")
+
+        status = RequestsFeatureStatus(requestsEnabled: false, state: "disabled", allowed: true)
+        await model.load(personId: "7", mediaType: .all, force: true)
+        shown = try await cards(model)
+        XCTAssertEqual(shown.isButton, ["Title 1": false, "Title 2": false], "requests off")
+
+        status = RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
+        await model.load(personId: "7", mediaType: .all, force: true)
+        shown = try await cards(model)
+        XCTAssertEqual(shown.isButton, ["Title 1": true, "Title 2": true], "requests on")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(shown.requestHeight["Title 1"]), 44)
+
+        let titles = try XCTUnwrap(model.list?.items)
+        stub.reply(path: Self.createPath, 409, conflict("The media is already available in the library."))
+        stub.reply(path: Self.detailPath, 200, Self.requestableDetail)
+        await model.request(titles[0])
+        stub.sequence(path: Self.createPath, [.failure(URLError(.timedOut))])
+        await model.request(titles[1])
+        shown = try await cards(model)
+        XCTAssertEqual(shown.isButton, ["Title 1": false, "Title 2": false], "in the library, and held")
+    }
+    #endif
 }

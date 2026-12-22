@@ -19,7 +19,9 @@ struct RequestMediaCard: View {
     /// Whether the status is the caption (own requests) or a poster badge
     /// (discovery).
     let showsStatusInCaption: Bool
-    let onTap: () -> Void
+    /// `nil` for a card that opens nothing: on iPhone, iPad and Mac it is not
+    /// a button then. Apple TV keeps it focusable so the grid still moves.
+    let onTap: (() -> Void)?
     #if os(tvOS)
     /// Page-level focus state, when a Skyline page seeds and observes focus
     /// (entry, marquee preview). Movement stays with the focus engine.
@@ -49,7 +51,7 @@ struct RequestMediaCard: View {
     }
 
     /// A discovery result whose poster badge the caller decides.
-    init(result: RequestMediaResult, progress: RequestProgress?, onTap: @escaping () -> Void) {
+    init(result: RequestMediaResult, progress: RequestProgress?, onTap: (() -> Void)?) {
         self.title = result.title
         self.year = result.year
         self.posterPath = result.posterPath
@@ -118,7 +120,7 @@ struct RequestMediaCard: View {
     var body: some View {
         #if os(tvOS)
         VStack(alignment: .leading, spacing: 22) {
-            Button(action: onTap) {
+            Button(action: onTap ?? {}) {
                 posterImage
             }
             .buttonStyle(TVCardOutlineButtonStyle())
@@ -135,26 +137,37 @@ struct RequestMediaCard: View {
         }
         .frame(width: width)
         #else
-        Button(action: onTap) {
-            PosterCardLayout(title: title, width: width) {
-                posterImage
-            } metadata: {
-                metadata
+        Group {
+            if let onTap {
+                Button(action: onTap) { posterCard }
+                    .buttonStyle(.plain)
+            } else {
+                posterCard
             }
         }
-        .buttonStyle(.plain)
         .frame(width: width)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityTitle)
         .overlay(alignment: .top) {
             if let requestAction {
-                RequestCardActionButton(title: title, isRequesting: isRequesting, action: requestAction)
-                    .padding(badgeInset)
-                    .frame(width: width, height: height, alignment: .bottom)
+                RequestCardActionButton(
+                    title: title, isRequesting: isRequesting, inset: badgeInset, action: requestAction
+                )
+                .frame(width: width, height: height, alignment: .bottom)
             }
         }
         #endif
     }
+
+    #if !os(tvOS)
+    private var posterCard: some View {
+        PosterCardLayout(title: title, width: width) {
+            posterImage
+        } metadata: {
+            metadata
+        }
+    }
+    #endif
 
     private var posterImage: some View {
         Group {
@@ -263,6 +276,8 @@ private struct RequestCardActionButton: View {
     /// The card's title, so VoiceOver says which title the button requests.
     let title: String
     let isRequesting: Bool
+    /// Space between the pill and the poster's edges.
+    let inset: CGFloat
     let action: () -> Void
 
     private var actionKey: LocalizedStringResource {
@@ -290,7 +305,16 @@ private struct RequestCardActionButton: View {
             .padding(.vertical, 6)
             .background(Capsule().fill(Color.black.opacity(0.62)))
             .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            #if os(iOS)
+            // The pill alone is too small to touch: taps count from the
+            // poster's bottom edge up to 44 pt, and the pill stays put.
+            .padding(inset)
+            .frame(minHeight: 44, alignment: .bottom)
+            .contentShape(Rectangle())
+            #else
             .contentShape(Capsule())
+            .padding(inset)
+            #endif
         }
         .buttonStyle(.plain)
         .disabled(isRequesting)
