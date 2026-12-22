@@ -391,4 +391,144 @@ final class SetupAttemptTests: XCTestCase {
         XCTAssertNil(owner.current)
         XCTAssertEqual(owner.arrivals, 0)
     }
+
+    // MARK: Third review
+
+    private func provider(_ mode: String) -> APIv2AuthProvider {
+        APIv2AuthProvider(id: "p-\(mode)", displayName: "Provider", mode: mode, default: false)
+    }
+
+    private func loginModel(_ owner: SetupAttempt) -> LoginViewModel {
+        let calls = LoginViewModel.SignInCalls(password: { _, _ in }, network: { _ in }, browser: { _, _ in })
+        return LoginViewModel(calls: calls, attempts: owner, serverURL: { [server] in server })
+    }
+
+    /// Finding 1: a code scanned on the sign-in screen starts an attempt
+    /// the view model never copied. Signing in another way (password,
+    /// network or browser) must end that attempt, or setup reopens for the
+    /// account the person just declined.
+    func testSigningInAnotherWayEndsAnAttemptScannedOnThatScreen() async {
+        for method in ["password", "network", "browser"] {
+            let owner = owner()
+            let viewModel = loginModel(owner)
+            // The screen came up with no attempt, then a code was scanned on it.
+            _ = owner.startOnSignIn(server: server, code: code)
+            XCTAssertNotNil(owner.current)
+            let router = AppRouter()
+            router.authState = .needsLogin
+            switch method {
+            case "password":
+                viewModel.username = "sam"
+                viewModel.password = "secret"
+                _ = await viewModel.login(router: router)
+            case "network":
+                await viewModel.signInWithNetworkIdentity(provider("network"), router: router)
+            default:
+                await viewModel.signIn(with: provider("oauth"), router: router)
+            }
+            XCTAssertNil(owner.current, method)
+            XCTAssertFalse(self.owner().opensSetup(authState: .needsProfile, activeServer: server), method)
+        }
+    }
+
+    /// Finding 2: a link to a server that still needs setting up ends there;
+    /// leaving that screen doesn't bring setup back for it.
+    func testALinkToAServerThatNeedsSetupEndsThere() async {
+        let owner = owner()
+        owner.start(.opened(server: server, code: nil, now: clock))
+        let attempt = owner.takeForSetup(hasPrefill: false)!
+        let router = AppRouter()
+        await setup(owner, check: { _ in APIv2SetupStatus(needsSetup: true) })
+            .connect(scanned: attempt.server, attempt: attempt.id, router: router)
+        XCTAssertEqual(router.path.count, 1, "the server-not-ready screen")
+        assertEndedForGood(owner)
+        XCTAssertNil(owner.takeForSetup(hasPrefill: false), "Change Server opens setup without it")
+    }
+
+    /// Finding 3: #1524 puts up a new sign-in screen while the switch is
+    /// still running; that screen finds nothing then. When the switch
+    /// fails, the owner says so, and that screen (only) previews and offers
+    /// Continue.
+    func testAFailedSwitchReachesASignInScreenThatCameUpDuringIt() async {
+        let owner = owner()
+        _ = await linkToSignIn(owner)
+        let api = API()
+        let old = signIn(owner, api) { _ in ("a", "registry-1") }
+        await old.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(owner.current?.stage, .switching)
+
+        let replacement = signIn(owner, api) { _ in nil }
+        replacement.claim(serverURL: server)
+        XCTAssertNil(replacement.attemptID, "nothing to take while switching")
+        let before = owner.readyForSignIn
+        await old.switchFinished(opened: false)
+        XCTAssertEqual(owner.readyForSignIn, before + 1, "the owner says the attempt is back at sign-in")
+
+        replacement.claim(serverURL: server)
+        await replacement.load(serverURL: server, serverId: "server-1")
+        XCTAssertEqual(replacement.state, .offer(name: "Alex"))
+        XCTAssertEqual(api.previews.count, 2, "the old screen didn't preview again")
+    }
+
+    /// Finding 4: the account that opened must be the one the code is for:
+    /// same name as the preview, same local account and server. A renamed
+    /// saved account whose old name now belongs to someone else doesn't
+    /// count, and the code stays for Continue.
+    func testASwitchToAnotherAccountThanTheCodesIsNotConfirmed() async {
+        let cases: [(SetupCodeSignInModel.SwitchedSession?, Bool)] = [
+            (.init(username: "alex", localAccountId: "a", serverId: "registry-1"), true),
+            (.init(username: "sam", localAccountId: "a", serverId: "registry-1"), false),
+            (.init(username: "Alex", localAccountId: "b", serverId: "registry-1"), false),
+            (.init(username: "Alex", localAccountId: "a", serverId: "registry-2"), false),
+            (nil, false),
+        ]
+        for (session, expected) in cases {
+            let owner = owner()
+            _ = await linkToSignIn(owner)
+            let model = SetupCodeSignInModel(api: API(), attempts: owner, savedAccount: { _ in ("a", "registry-1") },
+                                             sessionCheck: { session }, now: { [unowned self] in clock })
+            await model.load(serverURL: server, serverId: "server-1")
+            let confirmed = await model.switchFinished(opened: true)
+            XCTAssertEqual(confirmed, expected, String(describing: session))
+            XCTAssertEqual(owner.current == nil, expected, String(describing: session))
+            if !expected { XCTAssertEqual(model.state, .offer(name: "Alex")) }
+        }
+    }
+
+    /// The server's shorter expiry, from the preview, still holds after a
+    /// failed switch offers Continue.
+    func testTheServersShorterExpirySurvivesAFailedSwitch() async {
+        let owner = owner()
+        _ = await linkToSignIn(owner)
+        let api = API()
+        api.preview = .success(APIv2SetupCodePreview(accountName: "Alex", expiresIn: 5))
+        let model = signIn(owner, api) { _ in ("a", "registry-1") }
+        await model.load(serverURL: server, serverId: "server-1")
+        await model.switchFinished(opened: false)
+        XCTAssertEqual(model.state, .offer(name: "Alex"))
+        clock.addTimeInterval(10)
+        let signedIn = await model.continueSignIn()
+        XCTAssertFalse(signedIn)
+        XCTAssertTrue(api.redeems.isEmpty, "not sent past the server's expiry")
+    }
+
+    /// "Switch tried" is saved with the attempt, so a relaunch doesn't
+    /// switch again.
+    func testATriedSwitchSurvivesARelaunch() async {
+        let owner = owner()
+        let id = await linkToSignIn(owner)
+        XCTAssertTrue(owner.beginSwitch(id: id))
+        XCTAssertEqual(self.owner().current?.triedSwitch, true)
+    }
+
+    /// The sign-in screen's scanner wants a setup code: a QR code holding
+    /// only an address is refused in place, with the camera still open.
+    func testTheSignInScannerRefusesAnAddressOnlyCode() {
+        let addressOnly = SetupInput.server(address: server, appCode: nil)
+        let withCode = SetupInput.server(address: server, appCode: code)
+        XCTAssertFalse(SetupCodeScannerSheet.accepts(addressOnly, requiresCode: true))
+        XCTAssertTrue(SetupCodeScannerSheet.accepts(withCode, requiresCode: true))
+        XCTAssertTrue(SetupCodeScannerSheet.accepts(addressOnly, requiresCode: false), "setup's scanner takes an address")
+        XCTAssertFalse(SetupCodeScannerSheet.accepts(.notSilo, requiresCode: false))
+    }
 }
