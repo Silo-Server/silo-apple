@@ -986,7 +986,8 @@ final class SiloRemoteDevices {
         guard let player, let reported, let value = reportedValue(player), snapshot?.commands.isEmpty == true,
               reported.isPlaying != player.isPlaying || abs(value - reported.value) > tolerance,
               reported.at.duration(to: .now) > .milliseconds(200) else { return }
-        poll?.cancel()
+        // Others go by it once a second report agrees.
+        hurry(for: 0.7)
     }
 
     private func trackLeader(_ result: SiloRemoteSnapshot) {
@@ -1029,8 +1030,13 @@ final class SiloRemoteDevices {
         let rest = Duration.milliseconds(500), soon = Duration.milliseconds(60)
         guard clock.isKnown, let player, playerOwner == client.tokenStore.ownerSnapshot else { return rest }
         if let cue, let joining, cue.command == joining.id { return paceCue(joining, player) ? soon : rest }
-        // Alone, the usual poll is enough. Adding a room brings a fresh one.
-        guard let own = transportSource, own.groupId != nil, anchor.duration(to: .now) < .seconds(15) else { return rest }
+        guard let own = transportSource, anchor.duration(to: .now) < .seconds(15) else { return rest }
+        guard own.groupId != nil else {
+            // Alone, a room that joins has to know of a stall. The server does
+            // not follow other speeds, which would take a report every moment.
+            if player.effectivePlaybackSpeed == 1 { correctReport(tolerance: 0.25) }
+            return rest
+        }
         // Others follow this screen.
         guard own.leader != true else {
             correctReport(tolerance: 0.01)

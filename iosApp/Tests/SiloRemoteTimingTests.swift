@@ -39,7 +39,8 @@ final class SiloRemoteTimingTests: XCTestCase {
                 player.startsAt = nil
             }
             if now >= nextReport {
-                reports.add(leader(now) - now, at: now)
+                // No two reports are quite the same.
+                reports.add(leader(now) - now + (Int(now * 100).isMultiple(of: 2) ? 0.0001 : 0), at: now)
                 nextReport += 0.24
             }
             let position = player.at(now)
@@ -253,9 +254,25 @@ final class SiloRemoteTimingTests: XCTestCase {
         line.add(9, at: 2)
         XCTAssertEqual(line.offset, 9)
         XCTAssertFalse(line.isSteady, "silence does not make it so")
-        line.add(9, at: 2.3)
-        XCTAssertFalse(line.isSteady)
-        line.add(9, at: 2.5)
+        line.add(9.0003, at: 2.1)
+        XCTAssertFalse(line.isSteady, "too close to tell")
+        line.add(9.0001, at: 2.3)
+        XCTAssertTrue(line.isSteady)
+    }
+
+    /// The server moves the last report on until the next one arrives, as if
+    /// the screen played. One that is loading has not said anything new.
+    func testALateReportDoesNotLookLikeALeaderThatPlays() {
+        var line = SiloRemoteLine()
+        for i in 0..<5 { line.add(700 - Double(i) * 0.3, at: Double(i) * 0.3) }
+        for now in [1.4, 1.6, 1.8, 2.0] { line.add(698.8, at: now) }
+        XCTAssertFalse(line.isSteady, "the same report for 0.8 seconds")
+        line.add(698, at: 2.1)
+        line.add(698.0004, at: 2.4)
+        XCTAssertTrue(line.isSteady, "two reports that agree")
+        // A leader that plays along has no reason to say more.
+        line.reset()
+        for now in [3.0, 3.6, 4.1] { line.add(700, at: now) }
         XCTAssertTrue(line.isSteady)
     }
 

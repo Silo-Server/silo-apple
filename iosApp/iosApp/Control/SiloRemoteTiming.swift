@@ -62,31 +62,42 @@ struct SiloRemoteClock {
 struct SiloRemoteLine: Equatable {
     /// A report further off than this says that playback moved.
     static let jump = 0.05
-    /// A leader that is still landing a seek, or stalling, is a little
-    /// further behind in every report. After a change they come faster than
-    /// this. Hearing nothing new does not count.
-    static let settling = 0.4
+    /// Reports that agree have to be this far apart. A leader that is still
+    /// landing a seek, or stalling, is further behind in every one.
+    static let apart = 0.2
+    /// The server moves a report on as if the screen played, until it sends
+    /// another. Only after this long is that as good as a second one.
+    static let silence = 1.0
 
     /// What the newest report says. Reports are dated, so none is better.
     private(set) var offset: Double?
+    /// Where playback last moved to, and when.
+    private var reference = 0.0
     private var since = 0.0
     private var latest = 0.0
+    private var isConfirmed = false
 
     /// - Returns: whether playback moved, so that the next report matters.
     @discardableResult
     mutating func add(_ offset: Double, at now: Double) -> Bool {
         guard offset.isFinite else { return false }
-        let moved = abs(offset - (self.offset ?? .infinity)) > Self.jump
-        if moved { since = now }
+        let last = self.offset
         latest = now
         self.offset = offset
-        return moved
+        guard let last, abs(offset - reference) <= Self.jump else {
+            reference = offset
+            since = now
+            isConfirmed = false
+            return true
+        }
+        if abs(offset - last) > 0.000_01, now >= since + Self.apart { isConfirmed = true }
+        return false
     }
 
     /// The leader plays on, so its line is worth a start.
-    var isSteady: Bool { offset != nil && latest >= since + Self.settling }
+    var isSteady: Bool { offset != nil && (isConfirmed || latest >= since + Self.silence) }
 
-    mutating func reset() { offset = nil }
+    mutating func reset() { self = SiloRemoteLine() }
 }
 
 /// Keeps a screen on the leader's line.
