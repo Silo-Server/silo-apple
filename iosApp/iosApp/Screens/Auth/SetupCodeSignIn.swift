@@ -77,8 +77,9 @@ final class SetupCodeSignInModel {
 
     private static let logger = Logger(subsystem: "org.siloserver.silo", category: "setupCode")
     private(set) var state: State = .none
-    /// The server signs in with setup codes and its identity checked out, so
-    /// the screen offers "Scan the code on your computer".
+    /// The server signs in with setup codes, makes them too, and its
+    /// identity checked out, so the screen offers "Scan the code on your
+    /// computer".
     private(set) var offersScan = false
     /// The setup attempt this screen is working on (`SetupAttempt`), kept
     /// through every ending so the right attempt is the one finished.
@@ -198,7 +199,10 @@ final class SetupCodeSignInModel {
             if hasCode { end(.failed, for: id) }
             return
         }
-        offersScan = true
+        // "Scan the code on your computer" only where the server also makes
+        // setup codes: a first-step server accepts them but has no panel to
+        // show one. A code brought here still works on either.
+        offersScan = capability.setupCodes == true
         guard hasCode else { return }
         await preview()
     }
