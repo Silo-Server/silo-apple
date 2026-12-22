@@ -112,9 +112,11 @@ final class TVCardBadges {
     }
 
     private func draw(_ key: Key) {
-        // Thumbnail badges are drawn at the current setting. A layer queued
-        // before it changed is no longer wanted, and would be saved wrong.
-        guard key.posterSize == UICustomizationPreferences.shared.cardPresentation.posterSize else { return }
+        // Thumbnail badges are drawn at the current Poster Size, and labels in
+        // the current app language. A layer queued before either changed is no
+        // longer wanted, and would be saved wrong.
+        guard key.posterSize == UICustomizationPreferences.shared.cardPresentation.posterSize,
+              key.locale == AppLanguagePreferences.shared.locale else { return }
         let renderer = ImageRenderer(
             content: key.overlays.layers
                 .frame(width: key.width, height: key.height)

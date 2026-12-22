@@ -4,31 +4,35 @@ import XCTest
 
 @MainActor
 final class TVCardBadgesTests: XCTestCase {
-    /// Badges on a thumbnail are drawn at the current Poster Size, so a layer
-    /// still waiting when the viewer changes that setting must not be saved
-    /// for the size it was queued at. Going back would show the wrong badges.
-    func testBadgesQueuedForAnotherPosterSizeAreNotSaved() async throws {
-        let current = UICustomizationPreferences.shared.cardPresentation.posterSize
-        let other = try XCTUnwrap(CardPosterSize.allCases.first { $0 != current })
+    /// Badges are drawn at the current Poster Size and in the current app
+    /// language. A layer still waiting when the viewer changes either must not
+    /// be saved for the old one. Going back would show the wrong badges.
+    func testBadgesQueuedForAnotherPosterSizeOrLanguageAreNotSaved() async throws {
+        let size = UICustomizationPreferences.shared.cardPresentation.posterSize
+        let otherSize = try XCTUnwrap(CardPosterSize.allCases.first { $0 != size })
+        let locale = AppLanguagePreferences.shared.locale
+        let otherLocale = Locale(identifier: locale.language.languageCode == .french ? "de" : "fr")
+        let current = key(size, locale)
         let badges = TVCardBadges.shared
-        badges.prepare([key(other), key(current)])
+        badges.prepare([key(otherSize, locale), key(size, otherLocale), current])
 
-        // They are drawn in order, so once the second is ready the first has
-        // had its turn.
+        // They are drawn in order, so once the last is ready the others have
+        // had their turn.
         let deadline = ContinuousClock.now + .seconds(5)
-        while badges.image(for: key(current)) == nil, ContinuousClock.now < deadline {
+        while badges.image(for: current) == nil, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTAssertNotNil(badges.image(for: key(current)))
-        XCTAssertNil(badges.image(for: key(other)))
+        XCTAssertNotNil(badges.image(for: current))
+        XCTAssertNil(badges.image(for: key(otherSize, locale)))
+        XCTAssertNil(badges.image(for: key(size, otherLocale)))
     }
 
-    private func key(_ posterSize: CardPosterSize) -> TVCardBadges.Key {
+    private func key(_ posterSize: CardPosterSize, _ locale: Locale) -> TVCardBadges.Key {
         TVCardBadges.Key(
             data: nil, played: true, episodesLeft: nil,
             prefs: CardOverlayPrefs(version: 2, preset: .vibrant, order: [], items: [:]),
             variant: .wide, hasProgressBar: false, width: 360, height: 202,
-            posterSize: posterSize, scale: 1, locale: Locale(identifier: "en_US")
+            posterSize: posterSize, scale: 1, locale: locale
         )
     }
 }
