@@ -83,7 +83,8 @@ the GNU GPL version 3 text incorporated by LGPLv3.
   <https://github.com/Silo-Server/AetherEngine/pull/37>,
   <https://github.com/Silo-Server/AetherEngine/pull/38>,
   <https://github.com/Silo-Server/AetherEngine/pull/39>,
-  <https://github.com/Silo-Server/AetherEngine/pull/40>)
+  <https://github.com/Silo-Server/AetherEngine/pull/40>,
+  <https://github.com/Silo-Server/AetherEngine/pull/41>)
 - Upstream base: <https://github.com/superuser404notfound/AetherEngine/tree/9f61a88afb1e87543cc8d7cab4e8b39397266d19>
 - Rebuild input: `Package.swift` and the source tree at that revision
 - Bundled texts: `AetherEngine-LGPL-3.0-App-Store-Exception.txt`,
