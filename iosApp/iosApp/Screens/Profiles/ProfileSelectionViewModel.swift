@@ -192,25 +192,40 @@ class ProfileSelectionViewModel {
         // card on screen behind a slow server request: the cover waits for
         // the first screen only briefly.
         guard router.canOpenHome(fromPicker: picker) else { return }
-        router.coverApp(opening: profile)
-        router.resetToHome()
-        router.uncoverApp(after: StartupContentPrefetcher.prefetchAuthenticatedContent())
+        let content = StartupContentPrefetcher.prefetchAuthenticatedContent()
         Task { await PlayerSettings.shared.refreshFromServer() }
-        #else
+        await openHome(for: profile, picker: picker, content: content, router: router)
+        #elseif os(macOS)
         let content = StartupContentPrefetcher.prefetchAuthenticatedContent()
         await PlayerSettings.shared.refreshFromServer()
+        await openHome(for: profile, picker: picker, content: content, router: router)
+        #else
+        StartupContentPrefetcher.prefetchAuthenticatedContent()
+        await PlayerSettings.shared.refreshFromServer()
         guard router.canOpenHome(fromPicker: picker) else { return }
-        #if os(tvOS)
         if launchPreferences.isRememberOfferPending {
             rememberOffer = profile
             return
         }
-        #endif
-        router.coverApp(opening: profile)
-        router.uncoverApp(after: content)
         router.resetToHome()
         #endif
     }
+
+    #if !os(tvOS)
+    /// Home goes in under the cover, so it never shows half changed.
+    private func openHome(
+        for profile: UserProfile, picker: Int, content: Task<Void, Never>, router: AppRouter
+    ) async {
+        guard router.canOpenHome(fromPicker: picker) else { return }
+        if router.profileCover == nil {
+            router.coverApp(opening: profile)
+            try? await Task.sleep(for: .seconds(AppRouter.profileCoverFade))
+            guard router.canOpenHome(fromPicker: picker) else { return }
+        }
+        router.resetToHome()
+        router.uncoverApp(after: content)
+    }
+    #endif
 
     /// The picker itself has no active profile, but the server requires the
     /// primary household profile for profile management. Borrow it for
