@@ -152,6 +152,10 @@ struct SiloRemoteCommand: Decodable, Identifiable, Equatable, Sendable {
     let executeAtMs: Int64?
     let expiresAtMs: Int64?
     let sourceName: String?
+    /// The device whose viewer asks for this. Stays the same for as long as it
+    /// uses this profile. An older server does not say.
+    var requestedBy: String?
+    var requestedByName: String?
 
     /// Where this sends every screen, as its position minus the server's clock.
     var line: Double? {
@@ -242,6 +246,12 @@ struct SiloRemoteOperation: Encodable, Identifiable, Sendable {
     var position: Double?
     var name: String?
     var groupId: String?
+    /// What a launch starts. Every other action is about something that plays.
+    var contentId: String?
+    var fileId: String?
+    var audioTrackId: String?
+    var subtitleTrackId: String?
+    var subtitlesOff: Bool?
 }
 
 struct SiloRemoteResponse: Encodable, Sendable {

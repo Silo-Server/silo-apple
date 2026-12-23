@@ -28,6 +28,9 @@ struct PlaybackSettingsView: View {
             videoQualitySection
             audioAndEpisodesSection
             skipIntervalsSection
+            #if os(iOS)
+            if !SiloRemoteDevices.shared.permissions.isEmpty { otherDevicesSection }
+            #endif
             advancedSection
 
             if viewModel.hasPlaybackDeviceOverrides {
@@ -389,6 +392,36 @@ struct PlaybackSettingsView: View {
         }
         return lines.isEmpty ? nil : .verbatim(lines.joined(separator: "\n"))
     }
+
+    #if os(iOS)
+    /// The devices this phone always or never lets play something here, and
+    /// the way back to being asked.
+    private var otherDevicesSection: some View {
+        let permissions = SiloRemoteDevices.shared.permissions
+        return TheatreGlassSection(title: .remoteDevicesPermissions, footer: .remoteDevicesPermissionsHint) {
+            ForEach(permissions) { permission in
+                if permission.id != permissions.first?.id { TheatreGlassDivider() }
+                SettingsLabelValue {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: permission.name)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(Color.siloSettingsTextPrimary)
+                        Text(permission.allowed ? .remoteDevicesAlways : .remoteDevicesNever)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.siloSettingsTextSecondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                } value: {
+                    inlinePillButton(.remoteDevicesAskAgain, disabled: false) {
+                        SiloRemoteDevices.shared.askAgain(permission)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+            }
+        }
+    }
+    #endif
 
     // MARK: - Advanced & Reset
 

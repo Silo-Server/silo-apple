@@ -53,6 +53,7 @@ struct SiloRemoteStatusPill: View {
         switch status {
         case .moving: progress(.remoteDevicesMoving)
         case .joining: progress(.remoteDevicesJoining)
+        case .asking(let name): progress(.remoteDevicesAsking(name))
         case .failed(let failure):
             #if os(tvOS)
             // It expires by itself. Nothing here may take focus.
@@ -198,10 +199,22 @@ private struct SiloRemoteOverlay: View {
         .alert(Text(.remoteDevicesInvite), isPresented: Binding(
             get: { devices.invite != nil }, set: { _ in }
         ), presenting: devices.invite) { invitation in
-            Button(.remoteDevicesAccept) { devices.answer(invitation, accept: true) }
-            Button(.remoteDevicesDecline, role: .cancel) { devices.answer(invitation, accept: false) }
+            if invitation.requestedBy != nil {
+                Button(.remoteDevicesAlways) { devices.answer(invitation, .always) }
+                Button(.remoteDevicesOnce) { devices.answer(invitation, .once) }
+                Button(.remoteDevicesNever, role: .destructive) { devices.answer(invitation, .never) }
+            } else {
+                // An older server does not say who asks, so there is nothing
+                // to remember.
+                Button(.remoteDevicesAccept) { devices.answer(invitation, .once) }
+                Button(.remoteDevicesDecline, role: .cancel) { devices.answer(invitation, .decline) }
+            }
         } message: { invitation in
-            if let name = invitation.sourceName { Text(verbatim: name) }
+            if invitation.requestedBy != nil, let name = invitation.requestedByName {
+                Text(.remoteDevicesAsks(name))
+            } else if let name = invitation.sourceName {
+                Text(verbatim: name)
+            }
         }
         #endif
     }

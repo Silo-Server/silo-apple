@@ -20,7 +20,7 @@ struct SiloControlTargetPickerView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if !displayedTargets.isEmpty || !activePlaybacks.isEmpty {
+                if !displayedTargets.isEmpty || !activePlaybacks.isEmpty || !phones.isEmpty {
                     foundList
                 } else if searchTimedOut {
                     emptyState
@@ -30,7 +30,7 @@ struct SiloControlTargetPickerView: View {
             }
             .siloSheetBackground()
             .statusColumnSheetWidth()
-            .navigationTitle(Text(.castPickerRemoteControl))
+            .navigationTitle(Text(request == nil ? .castPickerRemoteControl : .remoteDevicesTitle))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -49,12 +49,18 @@ struct SiloControlTargetPickerView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .presentationDetents((!activePlaybacks.isEmpty || displayedTargets.count > 3) ? [.medium, .large] : [.medium])
+        .presentationDetents((!activePlaybacks.isEmpty || displayedTargets.count + phones.count > 3) ? [.medium, .large] : [.medium])
     }
 
     private var activePlaybacks: [SiloRemoteDevice] {
         guard request == nil, SiloRemoteDevices.shared.isAvailable else { return [] }
         return SiloRemoteDevices.shared.activeSources
+    }
+
+    /// A phone or tablet only has to have the app open. It asks whoever holds
+    /// it.
+    private var phones: [SiloRemoteDevice] {
+        request?.fileId == nil ? [] : SiloRemoteDevices.shared.launchTargets
     }
 
     private var searchingState: some View {
@@ -120,6 +126,14 @@ struct SiloControlTargetPickerView: View {
             } header: {
                 if !playbacks.isEmpty { Text(.castRemoteChooseTv) }
             }
+
+            if let request, !phones.isEmpty {
+                Section {
+                    ForEach(phones) { phoneRow($0, request) }
+                } header: {
+                    Text(.remoteDevicesPhones)
+                }
+            }
         }
         .safeAreaInset(edge: .bottom) {
             if !targets.isEmpty, let missingRokuHint {
@@ -130,6 +144,31 @@ struct SiloControlTargetPickerView: View {
             }
         }
         .scrollContentBackground(.hidden)
+    }
+
+    private func phoneRow(_ phone: SiloRemoteDevice, _ request: SiloControlPlaybackRequest) -> some View {
+        Button {
+            SiloRemoteDevices.shared.launch(request, on: phone)
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                rowSymbol(phone.symbol)
+                Text(verbatim: phone.name).font(.headline)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color.siloChromeRestingFill)
+    }
+
+    private func rowSymbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.title3)
+            .foregroundStyle(Color.siloOnSurface)
+            .frame(width: 38, height: 38)
+            .background(Circle().fill(Color.siloChromeRestingFill))
+            .accessibilityHidden(true)
     }
 
     private func targetRow(_ target: SiloControlTarget, in targets: [SiloControlTarget]) -> some View {
@@ -150,11 +189,7 @@ struct SiloControlTargetPickerView: View {
             }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "tv")
-                    .font(.title3)
-                    .foregroundStyle(Color.siloOnSurface)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(Color.siloChromeRestingFill))
+                rowSymbol("tv")
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {

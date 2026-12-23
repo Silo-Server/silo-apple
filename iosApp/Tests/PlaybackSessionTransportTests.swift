@@ -754,7 +754,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
     #if os(iOS) || os(tvOS)
     private static let remoteCapabilities = """
     {"revision":"1","state":"available","allowed":true,"protocol_versions":[3],
-     "features":["remote_devices_v1","playback_move_v1","playback_group_v1"]}
+     "features":["remote_devices_v1","playback_move_v1","playback_group_v1","playback_launch_v1"]}
     """
     private static let capabilities = "/api/v2/playback/capabilities"
     private static let remoteSync = "/api/v2/playback/remote/sync"
@@ -2477,8 +2477,10 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
-    @MainActor private func openScene(_ h: Harness, _ roster: String) async throws -> (SiloRemoteDevices, RemoteScene) {
+    @MainActor private func openScene(_ h: Harness, _ roster: String,
+                                      prepare: (SiloRemoteDevices) -> Void = { _ in }) async throws -> (SiloRemoteDevices, RemoteScene) {
         let router = AppRouter(), devices = SiloRemoteDevices(client: h.api)
+        prepare(devices)
         router.authState = .authenticated
         devices.screen = SiloRemoteScreen(isCovered: { _, _ in false }, uncover: { _ in })
         h.stub.reply(path: Self.capabilities, 200, Self.remoteCapabilities)
@@ -2745,11 +2747,94 @@ final class PlaybackSessionTransportTests: XCTestCase {
                 scene.enter(.active)
                 try await waitUntil("asks") { await MainActor.run { devices.invite != nil } }
                 XCTAssertEqual(try remoteResults(h), [])
-                devices.answer(try XCTUnwrap(devices.invite), accept: false)
+                devices.answer(try XCTUnwrap(devices.invite), .decline)
                 try await waitUntil("declined") { (try? self.remoteResults(h)) == ["declined"] }
             } else {
                 try await waitUntil("nobody answered", timeout: .seconds(4)) { (try? self.remoteResults(h)) == ["failed"] }
             }
+        }
+    }
+
+    /// "Always" and "Never" hold for the device that asked, "Allow this time"
+    /// for nothing after it. The next launch of the app still knows.
+    @MainActor func testAPhoneAsksUntilItsViewerDecidesForGood() async throws {
+        let h = try await makeHarness(), suite = "remote-permissions-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (devices, _) = try await openScene(h, remoteSnapshot(1)) { $0.savedPermissions.defaults = defaults }
+        var revision = 1
+        /// - Parameter reply: What the viewer taps, or nil if nobody may be asked.
+        func offer(from device: String, _ reply: SiloRemoteAnswer?) async throws -> String? {
+            revision += 2
+            let id = "offer\(revision)", answered = try remoteResults(h).count
+            h.stub.reply(path: Self.remoteResponses, live(remoteSnapshot(revision + 1)))
+            h.stub.reply(path: Self.remoteSync, live(remoteSnapshot(revision, commands: """
+            {"id":"\(id)","action":"offer","operation_id":"\(id)","operation_action":"launch","content_id":"title","file_id":"42",
+             "position":0,"requested_by":"\(device)","requested_by_name":"Tablet \(device)"}
+            """)))
+            if let reply {
+                try await waitUntil("asks \(id)") { await MainActor.run { devices.invite?.id == id } }
+                devices.answer(try XCTUnwrap(devices.invite), reply)
+            }
+            try await waitUntil("answers \(id)") { (try? self.remoteResults(h).count) == answered + 1 }
+            holdPolls(h, remoteSnapshot(revision + 1))
+            try await waitUntil("done \(id)") { await MainActor.run { devices.snapshot?.commands.isEmpty == true } }
+            return try remoteResults(h).last
+        }
+        let results = [
+            try await offer(from: "a", .once), try await offer(from: "a", .always), try await offer(from: "a", nil),
+            try await offer(from: "b", .never), try await offer(from: "b", nil),
+        ]
+        XCTAssertEqual(results, ["ready", "ready", "ready", "declined", "declined"])
+        XCTAssertEqual(devices.permissions, [.init(id: "a", name: "Tablet a", allowed: true),
+                                             .init(id: "b", name: "Tablet b", allowed: false)])
+
+        let next = try await openScene(h, remoteSnapshot(1)) { $0.savedPermissions.defaults = defaults }.0
+        XCTAssertEqual(next.permissions, devices.permissions)
+        next.askAgain(try XCTUnwrap(next.permissions.first))
+        XCTAssertEqual(next.permissions.map(\.id), ["b"])
+        XCTAssertEqual(SiloRemotePermissions(defaults: defaults).load(for: "another profile"), [])
+    }
+
+    /// The film page can start its title on a phone that only has the app open.
+    @MainActor func testATitleStartsOnAPhoneThatOnlyHasTheAppOpen() async throws {
+        func roster(_ revision: Int, plays: Bool = false, operations: String = "") -> String {
+            let playing = plays ? #","session_id":"there","content_id":"movie","file_id":"12""# : ""
+            return """
+            {"self_id":"a","revision":\(revision),"server_ms":100,"groups":[],"commands":[],"operations":[\(operations)],
+             "devices":[{"id":"a","name":"This device","platform":"ios"},{"id":"tv","name":"Den","platform":"tvos"},
+             {"id":"tab","name":"Tablet","platform":"android"\(playing)}]}
+            """
+        }
+        let title = SiloControlPlaybackRequest(contentId: "movie", fileId: 12, audioTrackIndex: 1, subtitleTrackIndex: -1,
+                                               startFromBeginning: false, resumePosition: 61.5)
+        for reason in [nil, "declined", "timeout"] as [String?] {
+            let h = try await makeHarness()
+            let (devices, _) = try await openScene(h, roster(1))
+            var opened: [String] = []
+            devices.openPicker = { opened.append($0) }
+            XCTAssertEqual(devices.launchTargets.map(\.id), ["tab"], "neither this phone nor a TV")
+            devices.launch(title, on: try XCTUnwrap(devices.launchTargets.first))
+            XCTAssertEqual(devices.rootStatus, .asking("Tablet"))
+            try await waitUntil("sent") { h.stub.requests.contains { $0.path == Self.remoteOperations } }
+            let sent = try body(h.stub.requests.last { $0.path == Self.remoteOperations })
+            XCTAssertEqual(sent["action"] as? String, "launch")
+            XCTAssertEqual(sent["target_ids"] as? [String], ["tab"])
+            XCTAssertEqual(sent["content_id"] as? String, "movie")
+            XCTAssertEqual(sent["file_id"] as? String, "12")
+            XCTAssertEqual(sent["position"] as? Double, 61.5)
+            XCTAssertEqual(sent["audio_track_id"] as? String, "file:12:audio:1")
+            XCTAssertEqual(sent["subtitles_off"] as? Bool, true)
+            XCTAssertNil(sent["subtitle_track_id"])
+            XCTAssertNil(sent["source_id"])
+            let id = try XCTUnwrap(sent["id"] as? String)
+            let status = reason.map { #""failed","reason":"\#($0)","skipped":["Tablet"]"# } ?? #""completed""#
+            holdPolls(h, roster(2, plays: reason == nil, operations: #"{"id":"\#(id)","action":"launch","status":\#(status)}"#))
+            try await waitUntil("ends", timeout: .seconds(15)) { await MainActor.run { devices.rootStatus != .asking("Tablet") } }
+            XCTAssertEqual(opened, reason == nil ? ["there"] : [])
+            XCTAssertEqual(devices.failure?.message, reason.map {
+                SiloRemoteDevices.message(for: $0 == "declined" ? .declined : .didNotStart, ["Tablet"])
+            })
         }
     }
 
@@ -3059,7 +3144,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertFalse(h.stub.requests.contains { $0.path == responses })
         devices.sceneIsActive = !backgroundBeforeConsent
         covered = true
-        devices.answer(try XCTUnwrap(devices.invite), accept: true)
+        devices.answer(try XCTUnwrap(devices.invite), .once)
         if backgroundBeforeConsent {
             try await waitUntil("phone replies to invitation") { h.stub.requests.contains { $0.path == responses } }
             let first = h.stub.requests.first { $0.path == responses }
