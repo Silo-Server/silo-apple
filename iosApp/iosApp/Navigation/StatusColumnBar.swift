@@ -29,6 +29,14 @@ struct StatusColumnLayout: Equatable {
     /// The page side the column sits on.
     var edgeSet: Edge.Set { edge == .leading ? .leading : .trailing }
 
+    /// Whether the cover display, turned to landscape, has its camera at the
+    /// bottom of this column. Its camera is top right when upright, so it ends
+    /// up bottom right with the hinge on top (Tent Mode) and top left the
+    /// other way round.
+    func hasCameraAtBottom(in layoutDirection: LayoutDirection) -> Bool {
+        (edge == .trailing) == (layoutDirection == .leftToRight)
+    }
+
     /// The system centers the time, connection status, and its own vertical
     /// bar this far from the column's page-side edge, under the front
     /// camera rather than mid-column.

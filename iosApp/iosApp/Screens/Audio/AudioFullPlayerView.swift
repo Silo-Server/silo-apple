@@ -586,6 +586,7 @@ private struct AudioFullPlayerNavigationHost: View {
                 TentAudioPlayerLayout(
                     player: player,
                     isPreparing: player.isLoading,
+                    statusColumn: statusColumn,
                     onShowChapters: onShowChapters,
                     onMinimize: onMinimize,
                     onStop: onStop

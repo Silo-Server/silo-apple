@@ -67,6 +67,7 @@ struct MobilePlayerControls: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.locale) private var locale
 
     /// Tabletop keeps the lower control deck permanently visible below the
@@ -126,6 +127,13 @@ struct MobilePlayerControls: View {
                     let paneTop = tabletopControlsTop(in: proxy)
                     let pane = CGSize(width: proxy.size.width, height: proxy.size.height - paneTop)
                     let statusColumn = StatusColumnLayout(safeArea: proxy.safeAreaInsets)
+                    // Set while the Duo stands as a tent: its camera is at the
+                    // bottom of this side and nothing is above it.
+                    let bottomCameraColumn = verticalSizeClass == .compact
+                        && statusColumn?.hasCameraAtBottom(in: layoutDirection) == true ? statusColumn : nil
+                    // The open display has no camera, and the player hides the
+                    // clock, so its status column is empty as well.
+                    let topCornerIsFree = horizontalSizeClass == .regular || bottomCameraColumn != nil
                     let isTabletop = tabletopLayout != nil
                     let shortDeck = isTabletop && pane.height < 280
                     ZStack {
@@ -163,6 +171,9 @@ struct MobilePlayerControls: View {
                         VStack(spacing: 0) {
                             topStrip(compact: pane.width < 360)
                                 .padding(.horizontal)
+                                .ignoresSafeArea(
+                                    .container, edges: topCornerIsFree ? statusColumn?.edgeSet ?? [] : []
+                                )
                                 .opacity(recedingOpacity)
                                 .onGeometryChange(for: CGFloat.self) { proxy in
                                     proxy.frame(in: .named(Self.coordinateSpace)).maxY
@@ -171,10 +182,7 @@ struct MobilePlayerControls: View {
                             MobilePlayerTimeline(
                                 viewModel: viewModel,
                                 showsRemainingTime: $showsRemainingTime,
-                                // Standing as a tent puts the Duo's camera at
-                                // the bottom of its status column, beside the
-                                // buttons but below the track.
-                                cameraColumn: verticalSizeClass == .compact ? statusColumn : nil,
+                                cameraColumn: bottomCameraColumn,
                                 open: { activeSheet = $0 }
                             )
                             // The Duo's status indicators occupy the top of one
@@ -667,7 +675,8 @@ struct MobilePlayerControls: View {
 private struct MobilePlayerTimeline: View {
     let viewModel: PlayerViewModel
     @Binding var showsRemainingTime: Bool
-    /// The side column the buttons stay out of; the track runs across it.
+    /// The side column with the camera beside the buttons, which stay out of
+    /// it. The track runs above the camera, across the column.
     let cameraColumn: StatusColumnLayout?
     let open: (PlayerSheet) -> Void
     /// Set only while a finger drags the scrub bar. Skip buttons and
