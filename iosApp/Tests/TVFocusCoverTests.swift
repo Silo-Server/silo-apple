@@ -128,6 +128,83 @@ final class TVFocusCoverTests: XCTestCase {
         XCTAssertEqual(closes, 1)
     }
 
+    @Observable
+    final class DialogPage {
+        var showsDialog = true
+        var showsPlayer = false
+        var dismissals = 0
+    }
+
+    private struct DialogPageView: View {
+        @Bindable var page: DialogPage
+
+        var body: some View {
+            Button("Open") {}
+                .tvFocusCover(isPresented: page.showsDialog, onDismiss: { page.dismissals += 1 }) {
+                    Button("Dialog") {}
+                }
+                .fullScreenCover(isPresented: $page.showsPlayer) { Button("Player") {} }
+        }
+    }
+
+    /// Watch Party opens its End confirmation from `onDismiss`, so the choice
+    /// must arrive even when something else closes the options first.
+    func testClosingADialogThatIsAlreadyGoneStillReportsIt() async throws {
+        let previousKeyWindow = TVFocusSystemProbe.keyWindow
+        let page = DialogPage()
+        let root = UIHostingController(rootView: DialogPageView(page: page))
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+
+        await wait { root.presentedViewController != nil }
+        XCTAssertNotNil(root.presentedViewController, "The dialog never opened.")
+
+        root.dismiss(animated: false)
+        try await Task.sleep(for: .milliseconds(100))
+        page.showsDialog = false
+        await wait { page.dismissals > 0 }
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(page.dismissals, 1)
+        XCTAssertNil(root.presentedViewController)
+    }
+
+    /// Playback can start from another device while a dialog is open.
+    func testThePlayerOpensOverADialogWhichThenReturns() async throws {
+        let previousKeyWindow = TVFocusSystemProbe.keyWindow
+        let page = DialogPage()
+        let root = UIHostingController(rootView: DialogPageView(page: page))
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+        func isDialog(_ controller: UIViewController?) -> Bool {
+            controller is TVOverlayHostingController<AnyView>
+        }
+
+        await wait { isDialog(root.presentedViewController) }
+        XCTAssertTrue(isDialog(root.presentedViewController), "The dialog never opened.")
+        // SwiftUI drops a cover asked for while another is still going up.
+        await wait { root.presentedViewController?.isBeingPresented == false }
+
+        page.showsPlayer = true
+        await wait { root.presentedViewController.map { !isDialog($0) } ?? false }
+        XCTAssertNotNil(root.presentedViewController)
+        XCTAssertFalse(isDialog(root.presentedViewController), "The player never opened.")
+
+        page.showsPlayer = false
+        await wait { isDialog(root.presentedViewController) }
+        XCTAssertTrue(isDialog(root.presentedViewController), "The dialog never came back.")
+        XCTAssertEqual(page.dismissals, 0)
+    }
+
     private func wait(until condition: () -> Bool) async {
         for _ in 0..<100 where !condition() {
             try? await Task.sleep(for: .milliseconds(20))

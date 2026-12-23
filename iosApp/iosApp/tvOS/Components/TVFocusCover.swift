@@ -95,10 +95,14 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
         private var overlay: AnyView?
         private var controller: TVOverlayHostingController<AnyView>?
         private var isUpdateScheduled = false
-        private var focusObserver: NSObjectProtocol?
 
         func show(_ itemId: AnyHashable?, _ overlay: AnyView?) {
+            let wasWanted = self.overlay != nil
             self.overlay = itemId == nil ? nil : overlay
+            if wasWanted, self.overlay == nil, controller == nil {
+                // Closed by its owner while something else had it hidden.
+                DispatchQueue.main.async { [self] in onDismiss?() }
+            }
             if let controller, let overlay = self.overlay {
                 controller.rootView = overlay
             } else {
@@ -110,10 +114,10 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
         private var visibleOverlay: AnyView? { anchor?.window == nil ? nil : overlay }
 
         /// UIKit can't present or dismiss from inside a SwiftUI update.
-        func scheduleUpdate() {
+        func scheduleUpdate(after delay: TimeInterval = 0) {
             guard !isUpdateScheduled, (visibleOverlay == nil) != (controller == nil) else { return }
             isUpdateScheduled = true
-            DispatchQueue.main.async { [self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
                 isUpdateScheduled = false
                 update()
             }
@@ -121,48 +125,38 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
 
         private func update() {
             if let visibleOverlay, controller == nil {
-                guard let presenting = TVFocusSystemProbe.topViewController(),
-                      anchor?.isDescendant(of: presenting.view) == true else {
-                    updateWhenFocusMoves()
-                    return
-                }
-                // Another screen is on its way in or out. Wait for it.
-                guard !presenting.isBeingPresented, !presenting.isBeingDismissed else {
-                    scheduleUpdate()
+                // Something else is on top, or on its way in or out. No event
+                // says when it is gone: focus can be back on the page before
+                // a closing player is. So look again shortly.
+                guard let top = TVFocusSystemProbe.topViewController(),
+                      !top.isBeingPresented, !top.isBeingDismissed,
+                      anchor?.isDescendant(of: top.view) == true else {
+                    scheduleUpdate(after: 0.05)
                     return
                 }
                 let controller = TVOverlayHostingController(rootView: visibleOverlay)
                 controller.onClosed = { [weak self, weak controller] in
                     guard let self, let controller, self.controller === controller else { return }
                     self.controller = nil
-                    self.scheduleUpdate()
+                    if self.overlay == nil {
+                        // Its owner closed it too, and is waiting to hear.
+                        self.onDismiss?()
+                    } else {
+                        self.scheduleUpdate()
+                    }
                 }
                 self.controller = controller
-                presenting.present(controller, animated: false)
+                top.present(controller, animated: false)
             } else if visibleOverlay == nil, let controller {
                 self.controller = nil
+                // Still wanted when only its page went away.
+                let isClosedByOwner = overlay == nil
                 // Ask the presenter: a controller that has presented another,
                 // such as a picker over a dialog, dismisses only that one.
                 (controller.presentingViewController ?? controller)
                     .dismiss(animated: false) { [self] in
-                        // Still wanted when only its page went away.
-                        if overlay == nil { onDismiss?() }
+                        if isClosedByOwner { onDismiss?() }
                     }
-            }
-        }
-
-        /// Something else is on top. Focus moves when it goes.
-        private func updateWhenFocusMoves() {
-            guard focusObserver == nil else { return }
-            focusObserver = NotificationCenter.default.addObserver(
-                forName: UIFocusSystem.didUpdateNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let observer = self.focusObserver else { return }
-                    NotificationCenter.default.removeObserver(observer)
-                    self.focusObserver = nil
-                    self.scheduleUpdate()
-                }
             }
         }
     }
