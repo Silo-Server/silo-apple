@@ -153,7 +153,8 @@ engine puts focus back on the exact control that opened it, a frame later. So:
 - Don't hide the opener with `opacity(0)`. tvOS takes focus off a fully clear
   view at once, so the engine forgets where to return. Use a faint opacity.
 - Keep the control that opened the menu drawn as focused until focus is back.
-  Button styles read `isTVMenuOpen` for this.
+  The button and its style read `isTVMenuOpen` for this. A caption or shadow
+  outside the button uses `tvCardMenu(isOpen:)`.
 - Keep `tvCardMenu` attached when there are no actions yet. Adding it later
   gives a focused card a new identity, and the card loses focus.
 

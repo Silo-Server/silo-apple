@@ -74,6 +74,7 @@ struct EpisodeThumbCard: View {
     private static let captionSpacing: CGFloat = 14
 
     @FocusState private var standaloneFocused: Bool
+    @State private var isMenuOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     #endif
@@ -95,6 +96,7 @@ struct EpisodeThumbCard: View {
                 focusedItemId: focusedItemId,
                 itemId: item.contentId,
                 standaloneFocused: $standaloneFocused,
+                isMenuOpen: isMenuOpen,
                 spacing: Self.captionSpacing
             )
         }
@@ -388,7 +390,8 @@ struct EpisodeThumbCard: View {
             // here for a second shadow rebuilt every thumbnail and its menu.
             withMenu(button)
         } else {
-            let focused = focusedItemId.map { $0.wrappedValue == item.contentId } ?? standaloneFocused
+            let focused = isMenuOpen
+                || (focusedItemId.map { $0.wrappedValue == item.contentId } ?? standaloneFocused)
             withMenu(button
                 .background {
                     ZStack {
@@ -413,6 +416,7 @@ struct EpisodeThumbCard: View {
         #if os(tvOS)
         // The TV episode menu has neither collection nor Not interested actions.
         return button.mediaCardMenu(
+            isOpen: $isMenuOpen,
             playTitle: contextPlayTitle,
             play: playAction,
             detailTitle: contextDetailTitle,

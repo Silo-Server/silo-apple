@@ -75,6 +75,7 @@ struct ServerListView: View {
                 TVSettingsSectionHeader(.serversManageConnectionsHeader)
 
                 Button {
+                    guard !isResolvingServer else { return }
                     router.navigate(to: .serverSetup)
                 } label: {
                     HStack(spacing: 16) {

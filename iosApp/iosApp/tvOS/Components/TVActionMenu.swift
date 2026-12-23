@@ -322,14 +322,21 @@ extension View {
     /// `actions` is read when the menu opens. With none, holding does nothing.
     /// Keep the modifier attached either way: adding or removing it gives the
     /// focused button a new identity, which drops its focus.
-    func tvCardMenu(_ actions: @escaping () -> [TVCardMenuAction]) -> some View {
-        modifier(TVCardMenuModifier(actions: actions))
+    ///
+    /// The button and its style read `isTVMenuOpen`. Pass `isOpen` when the
+    /// card also draws focus outside them, such as in its caption.
+    func tvCardMenu(
+        isOpen: Binding<Bool>? = nil,
+        _ actions: @escaping () -> [TVCardMenuAction]
+    ) -> some View {
+        modifier(TVCardMenuModifier(reportedIsOpen: isOpen, actions: actions))
     }
 }
 
 private struct TVCardMenuModifier: ViewModifier {
     static let holdDuration: TimeInterval = 0.5
 
+    let reportedIsOpen: Binding<Bool>?
     let actions: () -> [TVCardMenuAction]
 
     @State private var isOpen = false
@@ -348,8 +355,13 @@ private struct TVCardMenuModifier: ViewModifier {
             .accessibilityAction(named: Text(.detailMoreOptions), open)
             .onDisappear {
                 TVActionMenuPresenter.shared.close(menuId)
-                isOpen = false
+                setOpen(false)
             }
+    }
+
+    private func setOpen(_ isOpen: Bool) {
+        self.isOpen = isOpen
+        reportedIsOpen?.wrappedValue = isOpen
     }
 
     private func open() {
@@ -357,7 +369,7 @@ private struct TVCardMenuModifier: ViewModifier {
         guard !actions.isEmpty else { return }
         let id = UUID()
         menuId = id
-        isOpen = TVActionMenuPresenter.shared.present(
+        setOpen(TVActionMenuPresenter.shared.present(
             id: id,
             items: actions.enumerated().map { index, action in
                 TVActionPopoverItem(
@@ -373,8 +385,8 @@ private struct TVCardMenuModifier: ViewModifier {
             onSelect: { item in
                 if let index = Int(item.id) { actions[index].action() }
             },
-            onFocusReturned: { isOpen = false }
-        )
+            onFocusReturned: { setOpen(false) }
+        ))
     }
 }
 #endif

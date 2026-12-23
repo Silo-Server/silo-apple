@@ -1177,9 +1177,13 @@ private struct WatchPartySuggestionCard: View {
     let queuesSelection: Bool
     let onQueue: (WatchPartySuggestion) -> Void
     @FocusState private var isFocused: Bool
+    @State private var isMenuOpen = false
     @Environment(\.locale) private var locale
 
     private static let poster = CGSize(width: 120, height: 180)
+
+    /// Focus is in the card's long-press menu while that is open.
+    private var showsFocus: Bool { isFocused || isMenuOpen }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1192,17 +1196,17 @@ private struct WatchPartySuggestionCard: View {
                 WatchPartyPoster(url: suggestion.posterUrl, width: Self.poster.width, cornerRadius: 10,
                              hidesStill: suggestion.hidesPoster(with: EpisodeSpoilerPreferences.shared.settings))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(isFocused ? Color.siloOnSurface : Color.siloChromeRestingBorder, lineWidth: isFocused ? 5 : 1)
-                        .padding(isFocused ? -8 : 0))
-                    .scaleEffect(isFocused ? 1.05 : 1)
-                    .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
+                        .stroke(showsFocus ? Color.siloOnSurface : Color.siloChromeRestingBorder, lineWidth: showsFocus ? 5 : 1)
+                        .padding(showsFocus ? -8 : 0))
+                    .scaleEffect(showsFocus ? 1.05 : 1)
+                    .animation(.easeOut(duration: SiloTheme.fastDuration), value: showsFocus)
             }
             .buttonStyle(.siloFlat)
             .focused($isFocused)
             .disabled(!canQueue && !session.canRemoveSuggestion(suggestion))
             .accessibilityLabel(canQueue ? Text(suggestion.queueAccessibilityLabel(queuesSelection: queuesSelection))
                                 : Text(suggestion.title))
-            .tvCardMenu {
+            .tvCardMenu(isOpen: $isMenuOpen) {
                 session.canRemoveSuggestion(suggestion) ? [session.removeMenuAction(for: suggestion, locale: locale)] : []
             }
             Text(suggestion.title).font(.system(size: 20, weight: .semibold)).lineLimit(1)
@@ -1376,10 +1380,14 @@ private struct WatchPartyCandidateCard: View {
     let suggestion: WatchPartySuggestion
     let isLeader: Bool
     @FocusState private var isFocused: Bool
+    @State private var isMenuOpen = false
     /// The app language, so a switch re-renders the resolved note line.
     @Environment(\.locale) private var locale
 
     private var personalVote: Bool? { session.votes.personal[suggestion.id] }
+
+    /// Focus is in the card's long-press menu while that is open.
+    private var showsFocus: Bool { isFocused || isMenuOpen }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -1400,18 +1408,18 @@ private struct WatchPartyCandidateCard: View {
                     }
                 }
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(isFocused ? Color.siloOnSurface : (isLeader ? Color.siloOnSurface.opacity(0.35) : Color.siloChromeRestingBorder),
-                            lineWidth: isFocused ? 6 : 1)
-                    .padding(isFocused ? -10 : 0))
-                .scaleEffect(isFocused ? 1.05 : 1)
-                .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
+                    .stroke(showsFocus ? Color.siloOnSurface : (isLeader ? Color.siloOnSurface.opacity(0.35) : Color.siloChromeRestingBorder),
+                            lineWidth: showsFocus ? 6 : 1)
+                    .padding(showsFocus ? -10 : 0))
+                .scaleEffect(showsFocus ? 1.05 : 1)
+                .animation(.easeOut(duration: SiloTheme.fastDuration), value: showsFocus)
             }
             .buttonStyle(.siloFlat)
             .focused($isFocused)
             .disabled(personalVote == nil || session.locksControls || session.connection != .connected)
             .accessibilityLabel(personalVote == nil ? LocalizedStringResource.watchPartyBallotLoadingVote
                                 : personalVote == true ? .watchPartyBallotRemoveVote(suggestion.title) : .watchPartyBallotVote(suggestion.title))
-            .tvCardMenu {
+            .tvCardMenu(isOpen: $isMenuOpen) {
                 var actions: [TVCardMenuAction] = []
                 if room.selfCanManageRoom, session.capabilities?.voteHostOverride == true || room.selectionMode == .hostPick {
                     actions.append(TVCardMenuAction(

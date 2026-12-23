@@ -120,7 +120,10 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
                 presenting.present(controller, animated: false)
             } else if overlay == nil, let controller {
                 self.controller = nil
-                controller.dismiss(animated: false) { [self] in onDismiss?() }
+                // Ask the presenter: a controller that has presented another,
+                // such as a picker over a dialog, dismisses only that one.
+                (controller.presentingViewController ?? controller)
+                    .dismiss(animated: false) { [self] in onDismiss?() }
             }
         }
     }

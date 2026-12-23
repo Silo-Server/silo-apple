@@ -135,6 +135,7 @@ extension View {
     /// modifier stays attached when there is nothing to offer yet, so user
     /// state arriving never remounts a focused card.
     func mediaCardMenu(
+        isOpen: Binding<Bool>,
         playTitle: String? = nil,
         play: (() -> Void)? = nil,
         detailTitle: String? = nil,
@@ -144,7 +145,7 @@ extension View {
         locale: Locale,
         stateMenu: @escaping () -> MediaStateMenuItems?
     ) -> some View {
-        tvCardMenu {
+        tvCardMenu(isOpen: isOpen) {
             var actions: [TVCardMenuAction] = []
             if let playTitle, let play {
                 actions.append(TVCardMenuAction(title: playTitle, systemImage: "play.fill", action: play))
