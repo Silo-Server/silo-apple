@@ -335,6 +335,20 @@ struct PhoneDetailSplitChromeMetrics: Equatable {
     let isSplitSidebar: Bool
     let sidebarWidth: CGFloat
 
+    /// Counts the height under the bars, as the page's own layout does. This
+    /// choice shows or hides the navigation bar, so a height without it could
+    /// undo the choice each time, and the layout would never settle.
+    static func resolve(in proxy: GeometryProxy, verticalSizeClass: UserInterfaceSizeClass?) -> Self {
+        resolve(
+            pageSize: CGSize(
+                width: proxy.size.width,
+                height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            ),
+            verticalSizeClass: verticalSizeClass,
+            activeFold: ActiveFoldDivision.from(proxy)
+        )
+    }
+
     static func resolve(
         pageSize: CGSize,
         verticalSizeClass: UserInterfaceSizeClass?,

@@ -246,6 +246,10 @@ struct PhoneDetailTopChrome: View {
                 }
             }
         }
+        // Span the page even when there is nothing to draw. Beside the status
+        // column the edge and title are hidden. An empty stack would not reach
+        // the column, so they would show again, and the layout never settles.
+        .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
@@ -941,11 +945,7 @@ private struct ItemDetailPhoneContent: View {
         .environment(\.detailIsPadVideo, isPadVideo)
         .environment(\.detailUsesDuoPortraitArtwork, usesDuoPortraitArtwork)
         .onGeometryChange(for: PhoneDetailSplitChromeMetrics.self) { proxy in
-            PhoneDetailSplitChromeMetrics.resolve(
-                pageSize: proxy.size,
-                verticalSizeClass: verticalSizeClass,
-                activeFold: ActiveFoldDivision.from(proxy)
-            )
+            PhoneDetailSplitChromeMetrics.resolve(in: proxy, verticalSizeClass: verticalSizeClass)
         } action: { metrics in
             splitSidebarWidth = metrics.isSplitSidebar ? metrics.sidebarWidth : nil
         }
