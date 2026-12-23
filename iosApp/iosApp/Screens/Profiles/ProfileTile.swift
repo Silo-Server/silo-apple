@@ -58,6 +58,8 @@ struct ProfileTile: View {
     let profile: UserProfile
     var isRemembered: Bool = false
     var isEditing = false
+    /// The open profile, ringed in the switcher.
+    var isCurrent = false
     /// Avatar diameter. The picker sizes avatars to the household; badges
     /// and text scale with it.
     var size: CGFloat = tileSize
@@ -81,6 +83,11 @@ struct ProfileTile: View {
             VStack(spacing: 0) {
                 avatar
                     .frame(width: size, height: size)
+                    .overlay {
+                        if isCurrent {
+                            Circle().strokeBorder(Color.siloOnSurface, lineWidth: 2).padding(-5)
+                        }
+                    }
                     .overlay(alignment: .bottomTrailing) {
                         if isEditing || profile.hasPin { lockBadge }
                     }
@@ -126,6 +133,7 @@ struct ProfileTile: View {
         #endif
         .accessibilityLabel(profile.name)
         .accessibilityValue(accessibilityValue)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 
     private var nameOpacity: Double {
