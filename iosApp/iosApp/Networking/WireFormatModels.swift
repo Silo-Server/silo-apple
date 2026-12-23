@@ -56,7 +56,15 @@ struct ProfileAvatarCatalog: Decodable {
         let id: String
         let label: String
         let url: String
+        var imageUrl: String? = nil
         var ref: String { "preset:\(id)" }
+
+        /// The signed picture. An older server has only the public path, and
+        /// any other address is ignored, so a catalog cannot name another origin.
+        var pictureURL: String {
+            guard let imageUrl, imageUrl.hasPrefix("/api/v2/profile-avatars/\(id).") else { return url }
+            return imageUrl
+        }
     }
 
     let categories: [Category]
