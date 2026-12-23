@@ -110,6 +110,11 @@ final class SiloControlFollowTests: XCTestCase {
         XCTAssertEqual(client.activeTarget?.id, "other")
         XCTAssertEqual(client.state?.sessionId, Self.moved)
         XCTAssertEqual(remembered, "other")
+        // The page of what plays leads to the remote, that of anything else to Play.
+        let playing = try XCTUnwrap(client.state?.contentId)
+        XCTAssertEqual(client.targetName(playing: playing), other.target.pickerTitle)
+        XCTAssertNil(client.targetName(playing: "something else"))
+        XCTAssertNil(client.targetName(playing: nil))
         try await waitUntil("told both") {
             old.received.contains { if case .close = $0 { true } else { false } }
                 && other.received.contains(.presence(SiloControlPresence(passive: false)))

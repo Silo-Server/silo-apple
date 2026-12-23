@@ -271,7 +271,8 @@ struct SiloControlRemoteView: View {
                 pendingLaunch: controller.pendingLaunch,
                 clock: controller.clock,
                 targetName: devices.roomNames(playing: controller.state?.sessionId) ?? controller.engagedTargetName,
-                onRooms: devices.isAvailable ? showRooms : nil,
+                // A TV with an older app is not among the rooms. Its list would be empty.
+                onRooms: devices.roomNames(playing: controller.state?.sessionId) != nil ? showRooms : nil,
                 posterURL: foregroundPosterSlot?.url,
                 hidesPosterSpoiler: foregroundPosterSlot?.hidesSpoiler(with: spoilers.settings) == true,
                 posterAspectRatio: foregroundPosterAspectRatio,

@@ -30,7 +30,7 @@ struct RemotePlaybackRoutingModifier: ViewModifier {
                     return (
                         title: state.title,
                         contentId: contentId,
-                        targetName: siloControl.activeTarget?.name ?? siloControl.lastTarget?.name
+                        targetName: siloControl.engagedTargetName
                             ?? AppLanguage.string(.shellRemotePlaybackFallbackTarget)
                     )
                 }
