@@ -404,6 +404,7 @@ final class SiloRemoteDevices {
                              in result: SiloRemoteSnapshot) {
         let before = rooms.problems
         let problem: SiloRemoteRooms.Problem = operation.reason?.contains("limit") == true ? .noStreams
+            : operation.reason == "version_unsupported" ? .unsupported
             : change.action == .remove ? .failed : .didNotStart
         rooms.finished(operation.id, problem: problem) { room in
             guard operation.reason == "cancelled", let device = result.devices.first(where: { $0.id == room }) else { return false }
@@ -460,9 +461,10 @@ final class SiloRemoteDevices {
     }
 
     static func message(for problem: SiloRemoteRooms.Problem, _ names: [String]) -> String {
-        switch problem {
-        case .didNotStart:
-            AppLanguage.string(.remoteDevicesSkipped(names.formatted(.list(type: .and).locale(AppLanguage.formattingLocale))))
+        let names = names.formatted(.list(type: .and).locale(AppLanguage.formattingLocale))
+        return switch problem {
+        case .didNotStart: AppLanguage.string(.remoteDevicesSkipped(names))
+        case .unsupported: AppLanguage.string(.remoteDevicesUnsupported(names))
         case .noStreams: AppLanguage.string(.remoteDevicesLimit)
         case .failed: AppLanguage.string(.remoteDevicesFailed)
         }

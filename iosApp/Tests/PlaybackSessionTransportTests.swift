@@ -2776,6 +2776,29 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("says why") { await MainActor.run { devices.failure?.message.contains("This device") == true } }
     }
 
+    /// All screens play the same version, so the viewer has to pick another one.
+    @MainActor func testATVThatCannotPlayTheVersionIsNamed() async throws {
+        let h = try await makeHarness()
+        let router = AppRouter(), devices = SiloRemoteDevices(client: h.api)
+        router.authState = .authenticated
+        devices.sceneIsActive = true
+        h.stub.reply(path: "/api/v2/playback/capabilities", 200, Self.remoteCapabilities)
+        for path in [Self.remoteSync, Self.remoteOperations, Self.remoteResponses] { h.stub.reply(path: path, 200, remoteSnapshot(1)) }
+        let run = Task { await devices.run(router: router, audio: AudioPlaybackStore(), prepare: {}) }
+        defer { run.cancel() }
+        addTeardownBlock { await devices.end() }
+        try await waitUntil("first snapshot") { await MainActor.run { devices.snapshot != nil } }
+        devices.toggle("a")
+        let add = try XCTUnwrap(devices.rooms.changes.first?.key)
+        h.stub.reply(path: Self.remoteSync, 200, remoteSnapshot(2, operations: """
+        {"id":"\(add)","action":"add","status":"failed","reason":"version_unsupported","skipped":["This device"]}
+        """))
+        try await waitUntil("says why") { await MainActor.run { devices.failure != nil } }
+        XCTAssertEqual(devices.rooms.problems, ["a": .unsupported])
+        XCTAssertEqual(devices.failure?.message, AppLanguage.string(.remoteDevicesUnsupported("This device")))
+        XCTAssertEqual(devices.roomsOn, ["tv"], "the first TV plays on")
+    }
+
     /// Added in its own picker and locked before it could start. Sound must not
     /// come from a pocket, and the viewer hears why once they look again.
     @MainActor func testALockedPhoneDoesNotStartAndSaysSoLater() async throws {
