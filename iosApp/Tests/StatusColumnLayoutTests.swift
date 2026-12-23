@@ -68,6 +68,17 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertFalse(StatusColumnLayout.sheetClearsSystemStatus(windowTopInset: 59, sheetTop: 339))
     }
 
+    /// With the hinge on top the cover display's camera is bottom right, in
+    /// either reading direction; turned the other way it is top left.
+    func testLandscapeCameraIsAtTheBottomOnlyWithTheHingeOnTop() throws {
+        let trailing = try XCTUnwrap(StatusColumnLayout(safeArea: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84)))
+        let leading = try XCTUnwrap(StatusColumnLayout(safeArea: EdgeInsets(top: 0, leading: 84, bottom: 34, trailing: 0)))
+        XCTAssertTrue(trailing.hasCameraAtBottom(in: .leftToRight))
+        XCTAssertFalse(leading.hasCameraAtBottom(in: .leftToRight))
+        XCTAssertTrue(leading.hasCameraAtBottom(in: .rightToLeft))
+        XCTAssertFalse(trailing.hasCameraAtBottom(in: .rightToLeft))
+    }
+
     /// Book posture (centered 951 x 669 half-open and off-center vertical folds)
     /// keeps the split detail sidebar and content pane strictly clear of the
     /// active hinge.

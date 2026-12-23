@@ -11,11 +11,21 @@ import UIKit
 struct TentAudioPlayerLayout: View {
     let player: AudioPlayerViewModel
     var isPreparing = false
+    var statusColumn: StatusColumnLayout? = nil
     let onShowChapters: () -> Void
     let onMinimize: () -> Void
     let onStop: () -> Void
 
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.locale) private var locale
+
+    /// How far the top row reaches into the iPhone Duo's status column. With
+    /// the camera at the column's bottom, nothing is beside the row.
+    private var topRowOutset: CGFloat {
+        guard let statusColumn, statusColumn.edge == .trailing,
+              statusColumn.hasCameraAtBottom(in: layoutDirection) else { return 0 }
+        return statusColumn.width
+    }
 
     private func coverSide(for size: CGSize) -> CGFloat {
         let byHeight = size.height * 0.72
@@ -36,6 +46,7 @@ struct TentAudioPlayerLayout: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 topUtilityRow
+                    .padding(.trailing, -topRowOutset)
 
                 Spacer(minLength: 8)
 
