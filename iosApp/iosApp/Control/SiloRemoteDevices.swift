@@ -154,6 +154,8 @@ final class SiloRemoteDevices {
     @ObservationIgnored private var kept: Kept?
     @ObservationIgnored private var owesProblems = false
     @ObservationIgnored private var owesTransportFailure = false
+    /// Why a title did not start on another phone, if nobody saw it yet.
+    @ObservationIgnored private var owedLaunchFailure: String?
     @ObservationIgnored private var poll: Task<SiloRemoteSnapshot, Error>?
     /// When ``poll`` went out, if the server answers it at once.
     @ObservationIgnored private var shortPollSent: ContinuousClock.Instant?
@@ -469,6 +471,10 @@ final class SiloRemoteDevices {
     private func reportOwedProblems() {
         guard isWatched, snapshot != nil else { return }
         if owesTransportFailure { reportTransportFailure() }
+        if let message = owedLaunchFailure {
+            owedLaunchFailure = nil
+            report(message)
+        }
         guard owesProblems else { return }
         owesProblems = false
         reportProblems(since: [:])
@@ -559,6 +565,7 @@ final class SiloRemoteDevices {
             rooms.resume(at: Date())
             selection = kept.selection
             handover = kept.handover
+            owedLaunchFailure = kept.launchFailure
             owesProblems = !rooms.problems.isEmpty
             // Any that ended in the meantime is not in the first snapshot.
             underWay = Set(rooms.changes.keys)
@@ -592,8 +599,9 @@ final class SiloRemoteDevices {
 
     /// Done, or out of time. The rest waits for the app to come back.
     private func suspend() {
-        if let profile, !rooms.isSettled || owesProblems {
-            kept = Kept(profile: profile, rooms: rooms, selection: selection, handover: handover, at: .now)
+        if let profile, !rooms.isSettled || owesProblems || owedLaunchFailure != nil {
+            kept = Kept(profile: profile, rooms: rooms, selection: selection, handover: handover,
+                        launchFailure: owedLaunchFailure, at: .now)
         }
         end()
     }
@@ -611,6 +619,7 @@ final class SiloRemoteDevices {
         let rooms: SiloRemoteRooms
         let selection: SiloRemoteSnapshot.Selection?
         let handover: SiloRemoteOperation?
+        let launchFailure: String?
         let at: ContinuousClock.Instant
     }
 
@@ -930,6 +939,7 @@ final class SiloRemoteDevices {
             subtitlesOff: title.subtitleTrackIndex.flatMap { $0 < 0 ? true : nil }
         )
         dismissFailure()
+        owedLaunchFailure = nil
         asking = (request, device)
         let epoch = generation
         Task {
@@ -952,13 +962,20 @@ final class SiloRemoteDevices {
     }
     #endif
 
+    /// The viewer may have locked this phone meanwhile, and hears of it on
+    /// their return.
+    private func reportLaunchFailure(_ problem: SiloRemoteRooms.Problem, on device: SiloRemoteDevice) {
+        let message = Self.message(for: problem, [device.name])
+        if isWatched { report(message) } else { owedLaunchFailure = message }
+    }
+
     private func finishLaunching(_ device: SiloRemoteDevice, _ operation: SiloRemoteSnapshot.Operation,
                                  in result: SiloRemoteSnapshot) {
         asking = nil
         if operation.status == "failed" {
             guard operation.reason != "cancelled" else { return }
             // Nothing here shows the phone that was asked, so it is named.
-            return report(Self.message(for: .init(reason: operation.reason), [device.name]))
+            return reportLaunchFailure(.init(reason: operation.reason), on: device)
         }
         #if os(iOS)
         // It plays, so this phone can control it from here on.
@@ -982,6 +999,7 @@ final class SiloRemoteDevices {
         clearRooms()
         stopping = nil
         asking = nil
+        owedLaunchFailure = nil
         handover = nil
         selection = nil
         lastPlaying = nil
@@ -1018,7 +1036,7 @@ final class SiloRemoteDevices {
                     refuseRooms(request, error)
                 } else if let asking, asking.request.id == request.id {
                     self.asking = nil
-                    report(Self.message(for: .didNotStart, [asking.device.name]))
+                    reportLaunchFailure(.didNotStart, on: asking.device)
                 } else if sent.removeValue(forKey: request.id) != nil {
                     report(AppLanguage.string(.remoteDevicesFailed))
                 } else {
