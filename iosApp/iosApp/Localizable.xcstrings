@@ -36518,241 +36518,481 @@
       }
     },
     "cast.picker.noneFound" : {
-      "comment" : "Android phone: Remote Control TV picker sheet; heading when the search found no TV running Silo. Apple iOS: Remote Control TV picker sheet; title of the empty state when no TV was found.",
+      "comment" : "Android phone: Silo Control TV picker sheet; heading when the search found no TV running Silo. Apple iOS: Silo Control TV picker sheet; title of the empty state when no TV was found.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لم يتم العثور على أجهزة Silo TV"
+            "value" : "لم يتم العثور على أجهزة تلفزيون"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не са намерени телевизори със Silo"
+            "value" : "Не са намерени телевизори"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No s’ha trobat cap TV amb Silo"
+            "value" : "No s’ha trobat cap TV"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nebyly nalezeny žádné televize se Silo"
+            "value" : "Nebyly nalezeny žádné televize"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ingen Silo TV fundet"
+            "value" : "Ingen tv fundet"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keine Silo-Fernseher gefunden"
+            "value" : "Keine Fernseher gefunden"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Δεν βρέθηκαν τηλεοράσεις με Silo"
+            "value" : "Δεν βρέθηκαν τηλεοράσεις"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No Silo TVs Found"
+            "value" : "No TVs found"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se encontraron TV con Silo"
+            "value" : "No se encontraron TV"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Silo telereid ei leitud"
+            "value" : "Telereid ei leitud"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Silo-televisioita ei löytynyt"
+            "value" : "Televisioita ei löytynyt"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucune TV Silo trouvée"
+            "value" : "Aucune TV trouvée"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "לא נמצאו טלוויזיות עם Silo"
+            "value" : "לא נמצאו טלוויזיות"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "कोई Silo टीवी नहीं मिला"
+            "value" : "कोई टीवी नहीं मिला"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nije pronađen nijedan Silo TV"
+            "value" : "Nije pronađen nijedan TV"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nem található Silo TV"
+            "value" : "Nem található TV"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tidak ada TV Silo yang ditemukan"
+            "value" : "Tidak ada TV yang ditemukan"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nessuna Silo TV trovata"
+            "value" : "Nessuna TV trovata"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Silo TVが見つかりません"
+            "value" : "テレビが見つかりません"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Silo TV를 찾을 수 없음"
+            "value" : "TV를 찾을 수 없음"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "„Silo“ televizorių nerasta"
+            "value" : "Televizorių nerasta"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Netika atrasts neviens Silo televizors"
+            "value" : "Netika atrasts neviens televizors"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tiada TV Silo ditemui"
+            "value" : "Tiada TV ditemui"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fant ingen Silo TV-er"
+            "value" : "Fant ingen TV-er"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geen Silo-tv’s gevonden"
+            "value" : "Geen tv’s gevonden"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nie znaleziono telewizorów z Silo"
+            "value" : "Nie znaleziono telewizorów"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nenhuma TV com Silo encontrada"
+            "value" : "Nenhuma TV encontrada"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não foram encontradas TVs com o Silo"
+            "value" : "Nenhuma TV encontrada"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nu s-au găsit televizoare Silo"
+            "value" : "Nu s-au găsit televizoare"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Телевизоры с Silo не найдены"
+            "value" : "Телевизоры не найдены"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nenašli sa žiadne televízory s aplikáciou Silo"
+            "value" : "Nenašli sa žiadne televízory"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ni najdenih televizorjev z aplikacijo Silo"
+            "value" : "Ni najdenih televizorjev"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inga tv-apparater med Silo hittades"
+            "value" : "Inga tv-apparater hittades"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ไม่พบ Silo TV"
+            "value" : "ไม่พบทีวี"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Silo TV bulunamadı"
+            "value" : "TV bulunamadı"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Телевізорів Silo не знайдено"
+            "value" : "Телевізорів не знайдено"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không tìm thấy Silo TV nào"
+            "value" : "Không tìm thấy TV nào"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未找到Silo电视"
+            "value" : "未找到电视"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "找不到 Silo 電視"
+            "value" : "找不到電視"
+          }
+        }
+      }
+    },
+    "cast.picker.playOnSiloTv" : {
+      "comment" : "Android phone and Apple iOS: title of the sheet that asks where to play a title. It lists TVs, phones and tablets. Also the screen reader label of the button that opens it.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختيار جهاز"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Избор на устройство"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tria un dispositiu"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vybrat zařízení"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg en enhed"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerät wählen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Επιλογή συσκευής"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir un dispositivo"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vali seade"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valitse laite"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir un appareil"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "בחירת מכשיר"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कोई डिवाइस चुनें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite uređaj"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eszköz kiválasztása"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih perangkat"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli un dispositivo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバイスを選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기 선택"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasirinkti įrenginį"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izvēlēties ierīci"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih peranti"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg en enhet"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apparaat kiezen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz urządzenie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher um dispositivo"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher um dispositivo"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alegeți un dispozitiv"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите устройство"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vybrať zariadenie"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izberite napravo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Välj en enhet"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกอุปกรณ์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir cihaz seçin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть пристрій"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn thiết bị"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择设备"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇裝置"
           }
         }
       }
@@ -36998,241 +37238,241 @@
       }
     },
     "cast.picker.remoteControl" : {
-      "comment" : "Android phone: Remote Control TV picker sheet; title when the sheet opens from the remote. Remote Control is the feature that controls Silo on a TV from the phone. Apple iOS: Remote Control TV picker sheet title; also the Remote Control button in the top bar (screen reader label) and its menu item that opens the remote.",
+      "comment" : "Silo Control is the feature that finds TVs running Silo, controls them from the phone and moves playback between devices. Product name. Android phone and Apple iOS: title of its sheet, which shows what plays and the TVs. Apple iOS: also the screen reader label of the button that opens the sheet.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "التحكم عن بُعد"
+            "value" : "Silo Control"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Дистанционно управление"
+            "value" : "Silo Control"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Control remot"
+            "value" : "Silo Control"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dálkové ovládání"
+            "value" : "Silo Control"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjernbetjening"
+            "value" : "Silo Control"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fernbedienung"
+            "value" : "Silo Control"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Τηλεχειρισμός"
+            "value" : "Silo Control"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remote Control"
+            "value" : "Silo Control"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Control remoto"
+            "value" : "Silo Control"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kaugjuhtimine"
+            "value" : "Silo Control"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kauko-ohjaus"
+            "value" : "Silo Control"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Télécommande"
+            "value" : "Silo Control"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "שלט רחוק"
+            "value" : "Silo Control"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "रिमोट कंट्रोल"
+            "value" : "Silo Control"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Daljinsko upravljanje"
+            "value" : "Silo Control"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Távvezérlés"
+            "value" : "Silo Control"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kontrol jarak jauh"
+            "value" : "Silo Control"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controllo remoto"
+            "value" : "Silo Control"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リモコン"
+            "value" : "Silo Control"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "원격 제어"
+            "value" : "Silo Control"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nuotolinis valdymas"
+            "value" : "Silo Control"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tālvadība"
+            "value" : "Silo Control"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kawalan jauh"
+            "value" : "Silo Control"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjernkontroll"
+            "value" : "Silo Control"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afstandsbediening"
+            "value" : "Silo Control"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zdalne sterowanie"
+            "value" : "Silo Control"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controle remoto"
+            "value" : "Silo Control"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controlo remoto"
+            "value" : "Silo Control"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Control de la distanță"
+            "value" : "Silo Control"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пульт управления"
+            "value" : "Silo Control"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diaľkové ovládanie"
+            "value" : "Silo Control"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Daljinsko upravljanje"
+            "value" : "Silo Control"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjärrstyrning"
+            "value" : "Silo Control"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "รีโมตคอนโทรล"
+            "value" : "Silo Control"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uzaktan kumanda"
+            "value" : "Silo Control"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Дистанційне керування"
+            "value" : "Silo Control"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Điều khiển từ xa"
+            "value" : "Silo Control"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "远程控制"
+            "value" : "Silo Control"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "遙控"
+            "value" : "Silo Control"
           }
         }
       }
@@ -44198,481 +44438,481 @@
       }
     },
     "cast.standby.active" : {
-      "comment" : "Android TV: Remote Control standby screen shown while a phone controls the TV and nothing plays; line under the heading when the server's name is not known. Apple TV: Remote Control standby screen; line under the heading when the server's name is not known.",
+      "comment" : "Android TV: Silo Control standby screen shown while a phone controls the TV and nothing plays; line under the heading when the server's name is not known. Apple TV: Silo Control standby screen; line under the heading when the server's name is not known.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "التحكم عن بُعد نشط"
+            "value" : "Silo Control نشط"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Дистанционното управление е активно"
+            "value" : "Функцията Silo Control е активна"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Control remot actiu"
+            "value" : "Silo Control actiu"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dálkové ovládání je aktivní"
+            "value" : "Silo Control je aktivní"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjernbetjening aktiv"
+            "value" : "Silo Control er aktiv"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fernbedienung aktiv"
+            "value" : "Silo Control aktiv"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ο τηλεχειρισμός είναι ενεργός"
+            "value" : "Το Silo Control είναι ενεργό"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remote control active"
+            "value" : "Silo Control active"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Control remoto activo"
+            "value" : "Silo Control activo"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kaugjuhtimine on aktiivne"
+            "value" : "Silo Control on aktiivne"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kauko-ohjaus käytössä"
+            "value" : "Silo Control käytössä"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Télécommande active"
+            "value" : "Silo Control actif"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "השלט הרחוק פעיל"
+            "value" : "התכונה Silo Control פעילה"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "रिमोट कंट्रोल चालू है"
+            "value" : "Silo Control चालू है"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Daljinsko upravljanje aktivno"
+            "value" : "Silo Control je aktivan"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Távvezérlés aktív"
+            "value" : "Silo Control aktív"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kontrol jarak jauh aktif"
+            "value" : "Silo Control aktif"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controllo remoto attivo"
+            "value" : "Silo Control attivo"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リモコン操作中"
+            "value" : "Silo Control使用中"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "원격 제어 사용 중"
+            "value" : "Silo Control 사용 중"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nuotolinis valdymas aktyvus"
+            "value" : "„Silo Control“ aktyvus"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tālvadība ir aktīva"
+            "value" : "Silo Control ir aktīvs"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kawalan jauh aktif"
+            "value" : "Silo Control aktif"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjernkontroll er aktiv"
+            "value" : "Silo Control er aktiv"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afstandsbediening actief"
+            "value" : "Silo Control actief"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zdalne sterowanie aktywne"
+            "value" : "Funkcja Silo Control aktywna"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controle remoto ativo"
+            "value" : "Silo Control ativo"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controlo remoto ativo"
+            "value" : "Silo Control ativo"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Control de la distanță activ"
+            "value" : "Silo Control activ"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Удалённое управление активно"
+            "value" : "Функция Silo Control активна"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diaľkové ovládanie je aktívne"
+            "value" : "Funkcia Silo Control je aktívna"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Daljinsko upravljanje je aktivno"
+            "value" : "Funkcija Silo Control je aktivna"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjärrstyrning aktiv"
+            "value" : "Silo Control används"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "รีโมตคอนโทรลทำงานอยู่"
+            "value" : "Silo Control ทำงานอยู่"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uzaktan kumanda etkin"
+            "value" : "Silo Control etkin"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Дистанційне керування активне"
+            "value" : "Silo Control увімкнено"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Điều khiển từ xa đang hoạt động"
+            "value" : "Silo Control đang hoạt động"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "远程控制已启用"
+            "value" : "Silo Control已启用"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "遙控功能使用中"
+            "value" : "Silo Control 使用中"
           }
         }
       }
     },
     "cast.standby.disconnect" : {
-      "comment" : "Android TV: Remote Control standby screen shown while a phone controls the TV and nothing plays; button that disconnects the phone. Apple TV: Remote Control standby screen; button that disconnects the phones.",
+      "comment" : "Android TV: Silo Control standby screen shown while a phone controls the TV and nothing plays; button that disconnects the phone. Apple TV: Silo Control standby screen; button that disconnects the phones.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "قطع اتصال جهاز التحكم"
+            "value" : "قطع الاتصال"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Изключване на дистанционното"
+            "value" : "Прекъсване на връзката"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desconnecta el control remot"
+            "value" : "Desconnecta"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odpojit ovladač"
+            "value" : "Odpojit"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afbryd fjernbetjening"
+            "value" : "Afbryd forbindelse"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fernbedienung trennen"
+            "value" : "Trennen"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Αποσύνδεση τηλεχειρισμού"
+            "value" : "Αποσύνδεση"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disconnect Remote"
+            "value" : "Disconnect"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desconectar control remoto"
+            "value" : "Desconectar"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Katkesta kaugjuhtimine"
+            "value" : "Katkesta ühendus"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Katkaise kauko-ohjaus"
+            "value" : "Katkaise yhteys"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Déconnecter la télécommande"
+            "value" : "Déconnecter"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ניתוק השלט"
+            "value" : "ניתוק"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "रिमोट डिसकनेक्ट करें"
+            "value" : "डिसकनेक्ट करें"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odspoji daljinski"
+            "value" : "Prekini vezu"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Távirányító leválasztása"
+            "value" : "Kapcsolat bontása"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Putuskan remote"
+            "value" : "Putuskan"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disconnetti telecomando"
+            "value" : "Disconnetti"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リモコンの接続を解除"
+            "value" : "接続を解除"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "원격 제어 연결 해제"
+            "value" : "연결 해제"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Atjungti nuotolinį valdymą"
+            "value" : "Atjungti"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Atvienot tālvadību"
+            "value" : "Atvienot"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Putuskan sambungan kawalan jauh"
+            "value" : "Putuskan sambungan"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Koble fra fjernkontroll"
+            "value" : "Koble fra"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afstandsbediening loskoppelen"
+            "value" : "Verbinding verbreken"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rozłącz pilota"
+            "value" : "Rozłącz"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desconectar controle"
+            "value" : "Desconectar"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desligar controlo remoto"
+            "value" : "Desligar"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deconectați telecomanda"
+            "value" : "Deconectați"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отключить пульт"
+            "value" : "Отключить"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odpojiť ovládanie"
+            "value" : "Odpojiť"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prekini daljinsko upravljanje"
+            "value" : "Prekini povezavo"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Koppla från fjärrkontroll"
+            "value" : "Koppla från"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ยกเลิกการเชื่อมต่อรีโมต"
+            "value" : "ยกเลิกการเชื่อมต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kumandanın bağlantısını kes"
+            "value" : "Bağlantıyı kes"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Від’єднати пульт"
+            "value" : "Від’єднати"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ngắt kết nối điều khiển"
+            "value" : "Ngắt kết nối"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "断开远程控制"
+            "value" : "断开连接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "中斷遙控連線"
+            "value" : "中斷連線"
           }
         }
       }
@@ -181040,241 +181280,241 @@
       }
     },
     "detail.remoteControl" : {
-      "comment" : "Button on a title page that opens the remote for controlling Silo on a TV (Android phone and Apple iOS). On Android it is also an item in the title page's menu.",
+      "comment" : "Button on a title page that opens Silo Control, the sheet with what plays and the TVs (Android phone and Apple iOS).",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "جهاز التحكم عن بُعد"
+            "value" : "Silo Control"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Дистанционно управление"
+            "value" : "Silo Control"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Comandament a distància"
+            "value" : "Silo Control"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dálkový ovladač"
+            "value" : "Silo Control"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjernbetjening"
+            "value" : "Silo Control"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fernbedienung"
+            "value" : "Silo Control"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Τηλεχειριστήριο"
+            "value" : "Silo Control"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remote Control"
+            "value" : "Silo Control"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Control remoto"
+            "value" : "Silo Control"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kaugjuhtimine"
+            "value" : "Silo Control"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kaukosäädin"
+            "value" : "Silo Control"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Télécommande"
+            "value" : "Silo Control"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "שלט רחוק"
+            "value" : "Silo Control"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "रिमोट कंट्रोल"
+            "value" : "Silo Control"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Daljinski upravljač"
+            "value" : "Silo Control"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Távirányító"
+            "value" : "Silo Control"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kontrol remote"
+            "value" : "Silo Control"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Telecomando"
+            "value" : "Silo Control"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リモコン"
+            "value" : "Silo Control"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "리모컨"
+            "value" : "Silo Control"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nuotolinis valdymas"
+            "value" : "Silo Control"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tālvadība"
+            "value" : "Silo Control"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alat kawalan jauh"
+            "value" : "Silo Control"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjernkontroll"
+            "value" : "Silo Control"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afstandsbediening"
+            "value" : "Silo Control"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pilot"
+            "value" : "Silo Control"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controle remoto"
+            "value" : "Silo Control"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Comando"
+            "value" : "Silo Control"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Telecomandă"
+            "value" : "Silo Control"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пульт"
+            "value" : "Silo Control"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diaľkový ovládač"
+            "value" : "Silo Control"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Daljinski upravljalnik"
+            "value" : "Silo Control"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjärrkontroll"
+            "value" : "Silo Control"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "รีโมตคอนโทรล"
+            "value" : "Silo Control"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uzaktan kumanda"
+            "value" : "Silo Control"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пульт керування"
+            "value" : "Silo Control"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Điều khiển từ xa"
+            "value" : "Silo Control"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "遥控器"
+            "value" : "Silo Control"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "遙控器"
+            "value" : "Silo Control"
           }
         }
       }
@@ -371666,235 +371906,235 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "التحكم في التشغيل عن بُعد غير متاح على هذا الخادم."
+            "value" : "Silo Control غير متاح على هذا الخادم."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Дистанционното управление на възпроизвеждането не е налично на този сървър."
+            "value" : "Функцията Silo Control не е налична на този сървър."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El control remot de la reproducció no està disponible en aquest servidor."
+            "value" : "Silo Control no està disponible en aquest servidor."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vzdálené ovládání přehrávání není na tomto serveru k dispozici."
+            "value" : "Silo Control není na tomto serveru k dispozici."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjernstyring af afspilning er ikke tilgængelig på denne server."
+            "value" : "Silo Control er ikke tilgængelig på denne server."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Fernsteuerung der Wiedergabe ist auf diesem Server nicht verfügbar."
+            "value" : "Silo Control ist auf diesem Server nicht verfügbar."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ο απομακρυσμένος έλεγχος αναπαραγωγής δεν είναι διαθέσιμος σε αυτόν τον διακομιστή."
+            "value" : "Το Silo Control δεν είναι διαθέσιμο σε αυτόν τον διακομιστή."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remote playback control is not available on this server."
+            "value" : "Silo Control is not available on this server."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El control de reproducción a distancia no está disponible en este servidor."
+            "value" : "Silo Control no está disponible en este servidor."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esituse kaugjuhtimine pole selles serveris saadaval."
+            "value" : "Silo Control pole selles serveris saadaval."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toiston etäohjaus ei ole käytettävissä tällä palvelimella."
+            "value" : "Silo Control ei ole käytettävissä tällä palvelimella."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le contrôle de la lecture à distance n’est pas disponible sur ce serveur."
+            "value" : "Silo Control n’est pas disponible sur ce serveur."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "שליטה מרחוק בהפעלה לא זמינה בשרת הזה."
+            "value" : "התכונה Silo Control לא זמינה בשרת הזה."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इस सर्वर पर रिमोट प्लेबैक कंट्रोल उपलब्ध नहीं है।"
+            "value" : "इस सर्वर पर Silo Control उपलब्ध नहीं है।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Daljinsko upravljanje reprodukcijom nije dostupno na ovom poslužitelju."
+            "value" : "Silo Control nije dostupan na ovom poslužitelju."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A távoli lejátszásvezérlés nem érhető el ezen a szerveren."
+            "value" : "A Silo Control nem érhető el ezen a szerveren."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kontrol pemutaran jarak jauh tidak tersedia di server ini."
+            "value" : "Silo Control tidak tersedia di server ini."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il controllo remoto della riproduzione non è disponibile su questo server."
+            "value" : "Silo Control non è disponibile su questo server."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このサーバーではリモート再生操作を利用できません。"
+            "value" : "このサーバーではSilo Controlを利用できません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 서버에서는 원격 재생 제어를 사용할 수 없어요."
+            "value" : "이 서버에서는 Silo Control을 사용할 수 없어요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nuotolinis atkūrimo valdymas šiame serveryje nepasiekiamas."
+            "value" : "„Silo Control“ šiame serveryje nepasiekiamas."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Attālā atskaņošanas vadība šajā serverī nav pieejama."
+            "value" : "Silo Control šajā serverī nav pieejams."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kawalan main balik jauh tidak tersedia pada pelayan ini."
+            "value" : "Silo Control tidak tersedia pada pelayan ini."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjernstyring av avspilling er ikke tilgjengelig på denne serveren."
+            "value" : "Silo Control er ikke tilgjengelig på denne serveren."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afspelen op afstand bedienen is niet beschikbaar op deze server."
+            "value" : "Silo Control is niet beschikbaar op deze server."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zdalne sterowanie odtwarzaniem nie jest dostępne na tym serwerze."
+            "value" : "Funkcja Silo Control nie jest dostępna na tym serwerze."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O controle de reprodução remota não está disponível neste servidor."
+            "value" : "O Silo Control não está disponível neste servidor."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O controlo remoto da reprodução não está disponível neste servidor."
+            "value" : "O Silo Control não está disponível neste servidor."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controlul redării la distanță nu este disponibil pe acest server."
+            "value" : "Funcția Silo Control nu este disponibilă pe acest server."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Удалённое управление воспроизведением недоступно на этом сервере."
+            "value" : "Функция Silo Control недоступна на этом сервере."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diaľkové ovládanie prehrávania nie je na tomto serveri dostupné."
+            "value" : "Funkcia Silo Control nie je na tomto serveri dostupná."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oddaljeno upravljanje predvajanja na tem strežniku ni na voljo."
+            "value" : "Silo Control na tem strežniku ni na voljo."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fjärrstyrning av uppspelning är inte tillgänglig på den här servern."
+            "value" : "Silo Control finns inte på den här servern."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "การควบคุมการเล่นระยะไกลใช้ไม่ได้ในเซิร์ฟเวอร์นี้"
+            "value" : "ใช้ Silo Control ในเซิร์ฟเวอร์นี้ไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uzaktan oynatma kontrolü bu sunucuda kullanılamıyor."
+            "value" : "Silo Control bu sunucuda kullanılamıyor."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Віддалене керування відтворенням недоступне на цьому сервері."
+            "value" : "Функція Silo Control недоступна на цьому сервері."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Máy chủ này không hỗ trợ điều khiển phát từ xa."
+            "value" : "Silo Control không khả dụng trên máy chủ này."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此服务器不支持远程播放控制。"
+            "value" : "此服务器不支持Silo Control。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此伺服器無法使用遠端播放控制。"
+            "value" : "這部伺服器不支援 Silo Control。"
           }
         }
       }
@@ -692102,241 +692342,241 @@
       }
     },
     "remote.controlMode" : {
-      "comment" : "Apple iOS: screen reader label of the Remote Control button in the top bar while a TV is controlled. Its value is \"Active\".",
+      "comment" : "Apple iOS: screen reader label of the Silo Control button in the top bar while a TV is controlled. Its value is \"Active\".",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "وضع التحكم في التلفزيون"
+            "value" : "Silo Control"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Режим на управление на телевизора"
+            "value" : "Silo Control"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mode de control de la TV"
+            "value" : "Silo Control"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Režim ovládání televize"
+            "value" : "Silo Control"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tv-styringstilstand"
+            "value" : "Silo Control"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TV-Steuerungsmodus"
+            "value" : "Silo Control"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Λειτουργία ελέγχου τηλεόρασης"
+            "value" : "Silo Control"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TV control mode"
+            "value" : "Silo Control"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modo de control de TV"
+            "value" : "Silo Control"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Teleri juhtimisrežiim"
+            "value" : "Silo Control"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tv:n ohjaustila"
+            "value" : "Silo Control"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mode de contrôle de la TV"
+            "value" : "Silo Control"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "מצב שליטה בטלוויזיה"
+            "value" : "Silo Control"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "टीवी कंट्रोल मोड"
+            "value" : "Silo Control"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Način upravljanja TV-om"
+            "value" : "Silo Control"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TV-vezérlési mód"
+            "value" : "Silo Control"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mode kontrol TV"
+            "value" : "Silo Control"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modalità controllo TV"
+            "value" : "Silo Control"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "テレビ操作モード"
+            "value" : "Silo Control"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TV 제어 모드"
+            "value" : "Silo Control"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Televizoriaus valdymo režimas"
+            "value" : "Silo Control"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Televizora vadības režīms"
+            "value" : "Silo Control"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mod kawalan TV"
+            "value" : "Silo Control"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TV-kontrollmodus"
+            "value" : "Silo Control"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tv-bedieningsmodus"
+            "value" : "Silo Control"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tryb sterowania telewizorem"
+            "value" : "Silo Control"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modo de controle da TV"
+            "value" : "Silo Control"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modo de controlo da TV"
+            "value" : "Silo Control"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modul de control al televizorului"
+            "value" : "Silo Control"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Режим управления телевизором"
+            "value" : "Silo Control"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Režim ovládania televízora"
+            "value" : "Silo Control"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Način upravljanja televizorja"
+            "value" : "Silo Control"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Läge för tv-styrning"
+            "value" : "Silo Control"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "โหมดควบคุมทีวี"
+            "value" : "Silo Control"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TV kontrol modu"
+            "value" : "Silo Control"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Режим керування телевізором"
+            "value" : "Silo Control"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chế độ điều khiển TV"
+            "value" : "Silo Control"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "电视控制模式"
+            "value" : "Silo Control"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "電視控制模式"
+            "value" : "Silo Control"
           }
         }
       }
@@ -693297,6 +693537,1206 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在所有電視上播放"
+          }
+        }
+      }
+    },
+    "remote.devices.always" : {
+      "comment" : "Silo Remote. Button on a phone or tablet when another device of the same profile wants to play something on it. From now on that device can start playback here without asking, while Silo is open.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السماح دائمًا"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Винаги разрешаване"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet sempre"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vždy povolit"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillad altid"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Immer erlauben"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Να επιτρέπεται πάντα"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always allow"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir siempre"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luba alati"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salli aina"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toujours autoriser"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אישור תמיד"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "हमेशा अनुमति दें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uvijek dopusti"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Engedélyezés mindig"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selalu izinkan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti sempre"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常に許可"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "항상 허용"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visada leisti"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vienmēr atļaut"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sentiasa benarkan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillat alltid"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altijd toestaan"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zawsze zezwalaj"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sempre permitir"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir sempre"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permiteți întotdeauna"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить всегда"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vždy povoliť"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vedno dovoli"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillåt alltid"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อนุญาตเสมอ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Her zaman izin ver"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завжди дозволяти"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luôn cho phép"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "始终允许"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一律允許"
+          }
+        }
+      }
+    },
+    "remote.devices.askAgain" : {
+      "comment" : "Silo Remote settings. Action on a device that may always or never play here. It forgets that choice, so the phone asks again the next time.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السؤال في المرة القادمة"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Питане следващия път"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pregunta la propera vegada"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Příště se zeptat"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spørg næste gang"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nächstes Mal fragen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ερώτηση την επόμενη φορά"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask next time"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preguntar la próxima vez"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Küsi järgmisel korral"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kysy ensi kerralla"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demander la prochaine fois"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "בקשת אישור בפעם הבאה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अगली बार पूछें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pitaj sljedeći put"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rákérdezés legközelebb"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tanyakan lain kali"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiedi la prossima volta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次回確認する"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음에 다시 묻기"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klausti kitą kartą"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jautāt nākamreiz"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tanya lain kali"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spør neste gang"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volgende keer vragen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapytaj następnym razem"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perguntar na próxima vez"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perguntar da próxima vez"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Întrebați data viitoare"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спросить в следующий раз"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nabudúce sa opýtať"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vprašaj naslednjič"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fråga nästa gång"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ถามในครั้งถัดไป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir dahaki sefere sor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запитувати наступного разу"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hỏi lại lần sau"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次询问"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次再詢問"
+          }
+        }
+      }
+    },
+    "remote.devices.asking" : {
+      "comment" : "Silo Remote. Shown after the viewer picks another phone or tablet to play something on, while that device asks the person holding it. {name}: the name of the device.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ سؤال %1$@…"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изпраща се запитване до: %1$@…"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S’està preguntant a %1$@…"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čeká se na odpověď zařízení %1$@…"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spørger %1$@…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ wird gefragt …"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ερώτηση στη συσκευή %1$@…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asking %1$@…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preguntando a %1$@…"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Küsimine seadmelt %1$@…"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kysytään laitteelta %1$@…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demande à %1$@…"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "מתבצעת בקשת אישור מהמכשיר %1$@…"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डिवाइस %1$@ से पूछा जा रहा है…"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upit uređaju %1$@…"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jóváhagyás kérése: %1$@…"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menanyakan perangkat %1$@…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Richiesta a %1$@…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@に確認中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 기기에 묻는 중…"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klausiama įrenginio „%1$@“…"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notiek jautāšana ierīcei %1$@…"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bertanya kepada %1$@…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spør %1$@ …"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ vragen…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pytanie o zgodę na urządzeniu %1$@…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perguntando a %1$@…"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A perguntar ao dispositivo %1$@…"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se întreabă dispozitivul %1$@…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запрос к устройству %1$@…"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čaká sa na odpoveď zo zariadenia %1$@…"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čakanje na odgovor naprave %1$@ …"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frågar %1$@…"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "กำลังถามอุปกรณ์ %1$@…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ cihazına soruluyor…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запит до %1$@…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang hỏi %1$@…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在询问%1$@……"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在詢問 %1$@……"
+          }
+        }
+      }
+    },
+    "remote.devices.asks" : {
+      "comment" : "Silo Remote. On a phone or tablet, above the buttons Always allow, Allow this time and Never allow. {name}: the name of the phone, tablet or TV that asks.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يريد %1$@ تشغيل شيء هنا."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ иска да пусне нещо тук."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ vol reproduir alguna cosa aquí."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zařízení %1$@ zde chce něco přehrát."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ vil afspille noget her."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ möchte hier etwas abspielen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Η συσκευή %1$@ θέλει να αναπαραγάγει κάτι εδώ."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ wants to play something here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ quiere reproducir algo aquí."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seade %1$@ soovib siin midagi esitada."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ haluaa toistaa jotain tällä laitteella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ veut lire un contenu ici."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "המכשיר %1$@ מבקש להפעיל כאן משהו."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डिवाइस %1$@ यहाँ कुछ चलाना चाहता है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uređaj %1$@ želi ovdje nešto reproducirati."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ez az eszköz szeretne lejátszani itt valamit: %1$@."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ ingin memutar sesuatu di sini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ vuole riprodurre qualcosa qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@がこのデバイスで再生しようとしています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@에서 이 기기에 콘텐츠를 재생하려고 해요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Įrenginys „%1$@“ nori ką nors leisti čia."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ierīce %1$@ vēlas šeit kaut ko atskaņot."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ mahu memainkan sesuatu di sini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ vil spille av noe her."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ wil hier iets afspelen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Urządzenie %1$@ chce coś tutaj odtworzyć."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ quer reproduzir algo aqui."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispositivo %1$@ quer reproduzir algo aqui."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispozitivul %1$@ vrea să redea ceva aici."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Устройство %1$@ хочет что-то воспроизвести здесь."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zariadenie %1$@ tu chce niečo prehrať."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naprava %1$@ želi tukaj nekaj predvajati."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ vill spela upp något här."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ ต้องการเล่นบางอย่างที่นี่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ burada bir şey oynatmak istiyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ хоче щось відтворити тут."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ muốn phát nội dung tại đây."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@想在此处播放内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 想在這裡播放內容。"
+          }
+        }
+      }
+    },
+    "remote.devices.chooseHint" : {
+      "comment" : "Screen reader hint of the button that names where a video plays, such as \"Playing on Bedroom TV\". It opens the card with the TVs, phones and tablets to play on.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختيار الأجهزة"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Избор на устройства"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tria dispositius"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vybrat zařízení"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg enheder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geräte wählen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Επιλογή συσκευών"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose devices"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir dispositivos"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valige seadmed"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valitse laitteet"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisir les appareils"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "בחירת מכשירים"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डिवाइस चुनें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite uređaje"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eszközök kiválasztása"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih perangkat"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli i dispositivi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバイスを選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기 선택"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasirinkti įrenginius"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izvēlēties ierīces"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih peranti"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg enheter"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apparaten kiezen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz urządzenia"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher dispositivos"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher dispositivos"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alegeți dispozitivele"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбрать устройства"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vybrať zariadenia"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izberite naprave"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Välj enheter"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกอุปกรณ์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cihazları seçin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вибрати пристрої"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn thiết bị"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择设备"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇裝置"
           }
         }
       }
@@ -695701,6 +697141,486 @@
         }
       }
     },
+    "remote.devices.never" : {
+      "comment" : "Silo Remote. Button on a phone or tablet when another device of the same profile wants to play something on it. That device cannot play here from now on, and nothing asks again. Holds for every later request of that device as well, so it has to say never or permanently. A separate button, Decline, refuses just this once.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدم السماح أبدًا"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Забраняване завинаги"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No ho permetis mai"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nikdy nepovolit"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillad aldrig"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie erlauben"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Να μην επιτρέπεται ποτέ"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Never allow"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No permitir nunca"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ära luba kunagi"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Älä salli koskaan"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne jamais autoriser"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "דחייה תמיד"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कभी अनुमति न दें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nikad ne dopuštaj"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiltás mindig"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jangan pernah izinkan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non consentire mai"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今後許可しない"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "항상 거절"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niekada neleisti"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nekad neatļaut"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jangan benarkan lagi"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillat aldri"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nooit toestaan"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nigdy nie zezwalaj"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nunca permitir"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nunca permitir"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nu permiteți niciodată"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запретить всегда"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nikdy nepovoliť"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nikoli ne dovoli"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillåt aldrig"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไม่อนุญาตตลอดไป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asla izin verme"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ніколи не дозволяти"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không bao giờ cho phép"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "始终不允许"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "永不允許"
+          }
+        }
+      }
+    },
+    "remote.devices.once" : {
+      "comment" : "Silo Remote. Button on a phone or tablet when another device of the same profile wants to play something on it. It plays now, and the phone asks again the next time.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السماح هذه المرة"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешаване този път"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet aquesta vegada"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povolit tentokrát"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillad denne gang"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Mal erlauben"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Να επιτρέπεται αυτή τη φορά"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow this time"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir esta vez"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Luba seekord"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salli tämän kerran"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser cette fois"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אישור הפעם"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस बार अनुमति दें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopusti ovaj put"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Engedélyezés csak most"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izinkan kali ini"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti questa volta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今回のみ許可"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번만 허용"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leisti šį kartą"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atļaut šoreiz"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Benarkan kali ini"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillat denne gangen"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze keer toestaan"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zezwól tym razem"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir desta vez"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir desta vez"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permiteți de această dată"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить один раз"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povoliť tentoraz"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dovoli tokrat"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillåt den här gången"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อนุญาตครั้งนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu seferlik izin ver"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволити цього разу"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép lần này"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅限本次"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許這一次"
+          }
+        }
+      }
+    },
     "remote.devices.only" : {
       "comment" : "Silo Remote. Continue playback only on this screen and stop the other screens.",
       "extractionState" : "manual",
@@ -695937,6 +697857,726 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "僅在這裡"
+          }
+        }
+      }
+    },
+    "remote.devices.permissions" : {
+      "comment" : "Silo Remote settings. Title of the list of other devices whose request to start playback on this phone or tablet is always allowed or never allowed.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التشغيل من أجهزة أخرى"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Възпроизвеждане от други устройства"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reproducció des d’altres dispositius"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přehrávání z jiných zařízení"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afspilning fra andre enheder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiedergabe von anderen Geräten"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αναπαραγωγή από άλλες συσκευές"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Playback from other devices"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reproducción desde otros dispositivos"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esitus teistest seadmetest"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toisto muilta laitteilta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lecture depuis d’autres appareils"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הפעלה ממכשירים אחרים"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "दूसरे डिवाइसों से प्लेबैक"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprodukcija s drugih uređaja"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lejátszás más eszközökről"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pemutaran dari perangkat lain"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riproduzione da altri dispositivi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "他のデバイスからの再生"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 기기의 재생 요청"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atkūrimas iš kitų įrenginių"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atskaņošana no citām ierīcēm"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Main balik daripada peranti lain"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avspilling fra andre enheter"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afspelen vanaf andere apparaten"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odtwarzanie z innych urządzeń"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprodução de outros dispositivos"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprodução a partir de outros dispositivos"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redare de pe alte dispozitive"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Воспроизведение с других устройств"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prehrávanie z iných zariadení"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Predvajanje iz drugih naprav"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uppspelning från andra enheter"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การเล่นจากอุปกรณ์อื่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diğer cihazlardan oynatma"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відтворення з інших пристроїв"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phát từ các thiết bị khác"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来自其他设备的播放"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "來自其他裝置的播放"
+          }
+        }
+      }
+    },
+    "remote.devices.permissionsHint" : {
+      "comment" : "Silo Remote settings. Explains the list under Devices that can play here.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إجابتك عندما أراد جهاز آخر تشغيل شيء على هذا الجهاز."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вашият отговор, когато друго устройство е поискало да пусне нещо на това."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La teva resposta quan un altre dispositiu ha volgut reproduir alguna cosa en aquest."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaše odpověď, když jiné zařízení chtělo na tomto zařízení něco přehrát."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit svar, da en anden enhed ville afspille noget på denne."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Antwort, als ein anderes Gerät etwas auf diesem abspielen wollte."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Η απάντησή σας όταν μια άλλη συσκευή ήθελε να αναπαραγάγει κάτι σε αυτήν."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your answer when another device wanted to play something on this one."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lo que respondiste cuando otro dispositivo quiso reproducir algo en este."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teie vastus, kui mõni teine seade soovis selles seadmes midagi esitada."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vastauksesi, kun toinen laite halusi toistaa jotain tällä laitteella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre réponse lorsqu’un autre appareil a voulu lire un contenu sur celui-ci."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "התשובה שלך כשמכשיר אחר ביקש להפעיל משהו במכשיר הזה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "जब किसी दूसरे डिवाइस ने इस डिवाइस पर कुछ चलाना चाहा, तब आपने जो जवाब दिया।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaš odgovor kada je drugi uređaj želio nešto reproducirati na ovom."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Az Ön válasza, amikor egy másik eszköz lejátszást akart indítani ezen az eszközön."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jawaban Anda saat perangkat lain ingin memutar sesuatu di perangkat ini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La tua risposta quando un altro dispositivo voleva riprodurre qualcosa su questo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のデバイスがこのデバイスで再生しようとしたときの回答です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 기기에서 이 기기로 재생하려고 했을 때 선택한 응답이에요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jūsų atsakymas, kai kitas įrenginys norėjo ką nors leisti šiame įrenginyje."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jūsu atbilde, kad cita ierīce vēlējās kaut ko atskaņot šajā ierīcē."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jawapan anda apabila peranti lain mahu memainkan sesuatu pada peranti ini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Svaret ditt da en annen enhet ville spille av noe på denne."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je antwoord toen een ander apparaat iets op dit apparaat wilde afspelen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twoja odpowiedź, gdy inne urządzenie chciało coś odtworzyć na tym urządzeniu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua resposta quando outro dispositivo quis reproduzir algo neste."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A sua resposta quando outro dispositivo quis reproduzir algo neste."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Răspunsul dvs. când alt dispozitiv a vrut să redea ceva pe acesta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваш ответ, когда другое устройство хотело что-то воспроизвести на этом."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaša odpoveď, keď iné zariadenie chcelo niečo prehrať na tomto zariadení."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaš odgovor, ko je druga naprava želela nekaj predvajati v tej napravi."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ditt svar när en annan enhet ville spela upp något på den här."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คำตอบของคุณเมื่ออุปกรณ์อื่นต้องการเล่นบางอย่างบนอุปกรณ์นี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başka bir cihaz bu cihazda bir şey oynatmak istediğinde verdiğiniz yanıt."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваша відповідь, коли інший пристрій хотів щось відтворити на цьому."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Câu trả lời của bạn khi một thiết bị khác muốn phát nội dung trên thiết bị này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他设备想在此设备上播放内容时你做出的选择。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他裝置想在這部裝置上播放內容時，你所做的選擇。"
+          }
+        }
+      }
+    },
+    "remote.devices.phones" : {
+      "comment" : "Silo Remote. Heading above the other phones and tablets with Silo open, in the list where the viewer picks what to play a movie or episode on. TVs are listed above it.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الهواتف والأجهزة اللوحية"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Телефони и таблети"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telèfons i tauletes"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefony a tablety"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefoner og tablets"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Smartphones und Tablets"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Τηλέφωνα και tablet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phones and tablets"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teléfonos y tabletas"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefonid ja tahvelarvutid"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puhelimet ja tabletit"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Téléphones et tablettes"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "טלפונים וטאבלטים"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "फ़ोन और टैबलेट"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefoni i tableti"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefonok és táblagépek"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ponsel dan tablet"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefoni e tablet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スマートフォンとタブレット"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴대폰 및 태블릿"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefonai ir planšetės"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tālruņi un planšetdatori"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefon dan tablet"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefoner og nettbrett"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefoons en tablets"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefony i tablety"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Celulares e tablets"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telemóveis e tablets"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefoane și tablete"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Телефоны и планшеты"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefóny a tablety"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefoni in tablični računalniki"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefoner och surfplattor"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "โทรศัพท์และแท็บเล็ต"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefonlar ve tabletler"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Телефони й планшети"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Điện thoại và máy tính bảng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手机和平板电脑"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手機和平板電腦"
           }
         }
       }
@@ -697142,241 +699782,241 @@
       }
     },
     "remote.devices.title" : {
-      "comment" : "Silo Remote. Title of the destination list while a video is playing.",
+      "comment" : "Heading of the card that lists the TVs, phones and tablets the current video can play on, each with a switch. Also the short label of the button in the video player that opens it, beside Audio, Subtitles and Playback. Keep it as short as those.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "التشغيل على"
+            "value" : "الأجهزة"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пускане на"
+            "value" : "Устройства"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reprodueix a"
+            "value" : "Dispositius"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Přehrát na"
+            "value" : "Zařízení"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afspil på"
+            "value" : "Enheder"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abspielen auf"
+            "value" : "Geräte"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Αναπαραγωγή σε"
+            "value" : "Συσκευές"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Play on"
+            "value" : "Devices"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reproducir en"
+            "value" : "Dispositivos"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kus esitada"
+            "value" : "Seadmed"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toista laitteella"
+            "value" : "Laitteet"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lire sur"
+            "value" : "Appareils"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "הפעלה במכשיר"
+            "value" : "מכשירים"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इस पर चलाएँ"
+            "value" : "डिवाइस"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reproduciraj na"
+            "value" : "Uređaji"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lejátszás itt:"
+            "value" : "Eszközök"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Putar di"
+            "value" : "Perangkat"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Riproduci su"
+            "value" : "Dispositivi"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "再生先"
+            "value" : "デバイス"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "재생 위치"
+            "value" : "기기"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leisti"
+            "value" : "Įrenginiai"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Atskaņot ierīcē"
+            "value" : "Ierīces"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Main pada"
+            "value" : "Peranti"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Spill av på"
+            "value" : "Enheter"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Afspelen op"
+            "value" : "Apparaten"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odtwarzaj na"
+            "value" : "Urządzenia"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reproduzir em"
+            "value" : "Dispositivos"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reproduzir em"
+            "value" : "Dispositivos"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Redați pe"
+            "value" : "Dispozitive"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Где воспроизвести"
+            "value" : "Устройства"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prehrať na"
+            "value" : "Zariadenia"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Predvajaj na"
+            "value" : "Naprave"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Spela upp på"
+            "value" : "Enheter"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เล่นบน"
+            "value" : "อุปกรณ์"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Şurada oynat"
+            "value" : "Cihazlar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Відтворити на"
+            "value" : "Пристрої"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Phát trên"
+            "value" : "Thiết bị"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "播放到"
+            "value" : "设备"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "播放位置"
+            "value" : "裝置"
           }
         }
       }
@@ -698822,481 +701462,481 @@
       }
     },
     "remote.error.reconnectFailed" : {
-      "comment" : "Apple iOS: Remote Control error shown on the remote when playing from the phone could not reconnect to the last TV. 1: the TV's name.",
+      "comment" : "Apple iOS: Silo Control error shown on the remote when playing from the phone could not reconnect to the last TV. 1: the TV's name.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تعذّرت إعادة الاتصال بـ %1$@. اختر تلفزيونًا لمواصلة التشغيل عليه، أو أوقف وضع التحكم للتشغيل هنا."
+            "value" : "تعذّرت إعادة الاتصال بـ%1$@. اختر تلفزيونًا لمواصلة التشغيل عليه، أو اقطع الاتصال للتشغيل هنا."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не можа да се възстанови връзката с телевизора %1$@. Изберете телевизор, за да продължите гледането там, или изключете режима на управление, за да гледате тук."
+            "value" : "Не можа да се възстанови връзката с телевизора %1$@. Изберете телевизор, за да продължите гледането там, или прекъснете връзката, за да гледате тук."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No s’ha pogut tornar a connectar a %1$@. Tria una TV per continuar reproduint-hi, o desactiva el mode de control per reproduir aquí."
+            "value" : "No s’ha pogut tornar a connectar a %1$@. Tria una TV per continuar reproduint-hi o desconnecta per reproduir aquí."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nepodařilo se znovu připojit k televizi %1$@. Vyberte televizi, chcete-li na ní pokračovat v přehrávání, nebo vypněte režim ovládání a přehrávejte zde."
+            "value" : "Nepodařilo se znovu připojit k televizi %1$@. Vyberte televizi, chcete-li na ní pokračovat v přehrávání, nebo se odpojte a přehrávejte zde."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke genoprette forbindelsen til %1$@. Vælg et tv for at fortsætte afspilningen der, eller slå styringstilstand fra for at afspille her."
+            "value" : "Kunne ikke genoprette forbindelsen til %1$@. Vælg et tv for at fortsætte afspilningen der, eller afbryd forbindelsen for at afspille her."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Verbindung zu %1$@ konnte nicht wiederhergestellt werden. Wähle einen Fernseher, um dort weiterzuschauen, oder schalte den Steuerungsmodus aus, um hier abzuspielen."
+            "value" : "Die Verbindung zu %1$@ konnte nicht wiederhergestellt werden. Wähle einen Fernseher, um dort weiterzuschauen, oder trenne die Verbindung, um hier abzuspielen."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Δεν ήταν δυνατή η επανασύνδεση στην τηλεόραση %1$@. Επιλέξτε μια τηλεόραση για να συνεχίσετε την αναπαραγωγή εκεί ή απενεργοποιήστε τη λειτουργία ελέγχου για αναπαραγωγή εδώ."
+            "value" : "Δεν ήταν δυνατή η επανασύνδεση στην τηλεόραση %1$@. Επιλέξτε μια τηλεόραση για να συνεχιστεί η αναπαραγωγή εκεί ή αποσυνδεθείτε για αναπαραγωγή εδώ."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn't reconnect to %1$@. Choose a TV to keep playing there, or turn off control mode to play here."
+            "value" : "Couldn't reconnect to %1$@. Choose a TV to keep playing there, or disconnect to play here."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se pudo volver a conectar con %1$@. Elige una TV para seguir reproduciendo allí o desactiva el modo de control para reproducir aquí."
+            "value" : "No se pudo volver a conectar con %1$@. Elige una TV para seguir reproduciendo allí o desconéctate para reproducir aquí."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uuesti ühendamine teleriga %1$@ ebaõnnestus. Valige teler, et seal esitamist jätkata, või lülitage juhtimisrežiim välja, et esitada siin."
+            "value" : "Teleriga %1$@ ei õnnestunud uuesti ühendust luua. Valige teler, et seal esitamist jätkata, või katkestage ühendus, et esitada siin."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yhteyden palauttaminen laitteeseen %1$@ epäonnistui. Valitse tv, jos haluat jatkaa toistoa siellä, tai poista ohjaustila käytöstä toistaaksesi täällä."
+            "value" : "Yhteyden palauttaminen laitteeseen %1$@ epäonnistui. Valitse tv, jos haluat jatkaa toistoa siellä, tai katkaise yhteys toistaaksesi täällä."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossible de se reconnecter à %1$@. Choisissez une TV pour y poursuivre la lecture, ou désactivez le mode de contrôle pour lire ici."
+            "value" : "Impossible de se reconnecter à %1$@. Choisissez une TV pour y poursuivre la lecture, ou déconnectez-vous pour lire ici."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "לא ניתן היה להתחבר מחדש לטלוויזיה %1$@. יש לבחור טלוויזיה כדי להמשיך לצפות בה, או לכבות את מצב השליטה כדי להפעיל כאן."
+            "value" : "לא ניתן היה להתחבר מחדש לטלוויזיה %1$@. יש לבחור טלוויזיה כדי להמשיך בהפעלה בה, או להתנתק כדי להפעיל כאן."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "टीवी %1$@ से फिर से कनेक्ट नहीं हो सका। वहाँ चलाना जारी रखने के लिए कोई टीवी चुनें, या यहाँ चलाने के लिए कंट्रोल मोड बंद करें।"
+            "value" : "टीवी %1$@ से फिर से कनेक्ट नहीं हो सका। वहाँ चलाना जारी रखने के लिए कोई टीवी चुनें या यहाँ चलाने के लिए डिसकनेक्ट करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ponovno povezivanje s uređajem %1$@ nije uspjelo. Odaberite TV za nastavak reprodukcije na njemu ili isključite način upravljanja za reprodukciju ovdje."
+            "value" : "Ponovno povezivanje s uređajem %1$@ nije uspjelo. Odaberite TV za nastavak reprodukcije na njemu ili prekinite vezu za reprodukciju ovdje."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nem sikerült újracsatlakozni: %1$@. Válasszon egy TV-t, ha ott szeretné folytatni a lejátszást, vagy kapcsolja ki a vezérlési módot, ha itt szeretné lejátszani."
+            "value" : "Nem sikerült újracsatlakozni: %1$@. Válasszon egy TV-t, ha ott szeretné folytatni a lejátszást, vagy bontsa a kapcsolatot, ha itt szeretné lejátszani."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tidak dapat terhubung kembali ke TV %1$@. Pilih TV untuk melanjutkan pemutaran di sana, atau nonaktifkan mode kontrol untuk memutar di sini."
+            "value" : "Tidak dapat terhubung kembali ke %1$@. Pilih TV untuk melanjutkan pemutaran di sana, atau putuskan koneksi untuk memutar di sini."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossibile ricollegarsi a %1$@. Scegli una TV per continuare a guardare lì, oppure disattiva la modalità controllo per riprodurre qui."
+            "value" : "Impossibile riconnettersi a %1$@. Scegli una TV per continuare la riproduzione lì, oppure disconnettiti per riprodurre qui."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@に再接続できませんでした。そのテレビで再生を続けるにはテレビを選択し、このデバイスで再生するには操作モードをオフにしてください。"
+            "value" : "%1$@に再接続できませんでした。そのテレビで再生を続けるにはテレビを選択し、このデバイスで再生するには接続を解除してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@에 다시 연결할 수 없어요. TV에서 계속 재생하려면 TV를 선택하고, 여기에서 재생하려면 제어 모드를 끄세요."
+            "value" : "%1$@ 기기에 다시 연결할 수 없어요. 해당 TV에서 계속 재생하려면 TV를 선택하고, 여기에서 재생하려면 연결을 해제하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nepavyko vėl prisijungti prie televizoriaus „%1$@“. Pasirinkite televizorių, kad toliau leistumėte jame, arba išjunkite valdymo režimą, kad leistumėte čia."
+            "value" : "Nepavyko vėl prisijungti prie televizoriaus „%1$@“. Pasirinkite televizorių, kad toliau leistumėte jame, arba atsijunkite, kad leistumėte čia."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Neizdevās atkārtoti izveidot savienojumu ar televizoru %1$@. Izvēlieties televizoru, lai turpinātu atskaņošanu tajā, vai izslēdziet vadības režīmu, lai atskaņotu šeit."
+            "value" : "Neizdevās atkārtoti izveidot savienojumu ar televizoru %1$@. Izvēlieties televizoru, lai turpinātu atskaņošanu tajā, vai atvienojieties, lai atskaņotu šeit."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tidak dapat menyambung semula ke TV %1$@. Pilih TV untuk terus memainkan di sana, atau matikan mod kawalan untuk memainkan di sini."
+            "value" : "Tidak dapat menyambung semula ke %1$@. Pilih TV untuk meneruskan main balik di sana atau putuskan sambungan untuk memainkannya di sini."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke koble til %1$@ igjen. Velg en TV for å fortsette avspillingen der, eller slå av kontrollmodus for å spille av her."
+            "value" : "Kunne ikke koble til %1$@ igjen. Velg en TV for å fortsette avspillingen der, eller koble fra for å spille av her."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kan niet opnieuw verbinden met %1$@. Kies een tv om daar verder te kijken, of zet de bedieningsmodus uit om hier af te spelen."
+            "value" : "Kan niet opnieuw verbinden met %1$@. Kies een tv om daar verder te kijken, of verbreek de verbinding om hier af te spelen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nie udało się ponownie połączyć z telewizorem %1$@. Wybierz telewizor, aby oglądać na nim dalej, lub wyłącz tryb sterowania, aby odtwarzać tutaj."
+            "value" : "Nie udało się ponownie połączyć z telewizorem %1$@. Wybierz telewizor, aby oglądać na nim dalej, lub rozłącz się, aby odtwarzać tutaj."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não foi possível reconectar a %1$@. Escolha uma TV para continuar assistindo nela ou desative o modo de controle para reproduzir aqui."
+            "value" : "Não foi possível reconectar a %1$@. Escolha uma TV para continuar assistindo nela ou desconecte para reproduzir aqui."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não foi possível voltar a ligar à TV %1$@. Escolha uma TV para continuar a reproduzir aí, ou desative o modo de controlo para reproduzir aqui."
+            "value" : "Não foi possível voltar a ligar à TV %1$@. Escolha uma TV para continuar a reproduzir aí ou desligue para reproduzir aqui."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nu s-a putut reconecta la televizorul %1$@. Alegeți un televizor pentru a continua redarea acolo sau dezactivați modul de control pentru a reda aici."
+            "value" : "Nu s-a putut realiza reconectarea la televizorul %1$@. Alegeți un televizor pentru a continua redarea acolo sau deconectați-vă pentru a reda aici."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не удалось повторно подключиться к телевизору «%1$@». Выберите телевизор, чтобы продолжить воспроизведение на нём, или выключите режим управления, чтобы смотреть здесь."
+            "value" : "Не удалось повторно подключиться к телевизору %1$@. Выберите телевизор, чтобы продолжить воспроизведение на нём, или отключитесь, чтобы смотреть здесь."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nepodarilo sa znova pripojiť k televízoru %1$@. Ak chcete pokračovať v prehrávaní na ňom, vyberte televízor, alebo vypnite režim ovládania a prehrávajte tu."
+            "value" : "Nepodarilo sa znova pripojiť k televízoru %1$@. Vyberte televízor a pokračujte v prehrávaní na ňom alebo sa odpojte a prehrávajte tu."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ni bilo mogoče znova vzpostaviti povezave s televizorjem %1$@. Izberite televizor, da nadaljujete predvajanje na njem, ali izklopite način upravljanja, da predvajate tukaj."
+            "value" : "Ni bilo mogoče znova vzpostaviti povezave s televizorjem %1$@. Izberite televizor, da nadaljujete predvajanje na njem, ali prekinite povezavo, da predvajate tukaj."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Det gick inte att återansluta till %1$@. Välj en tv för att fortsätta spela upp där, eller stäng av styrningsläget för att spela upp här."
+            "value" : "Det gick inte att återansluta till %1$@. Välj en tv för att fortsätta spela upp där, eller koppla från för att spela upp här."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เชื่อมต่อกับทีวี %1$@ อีกครั้งไม่ได้ เลือกทีวีเพื่อเล่นต่อบนทีวีเครื่องนั้น หรือปิดโหมดควบคุมเพื่อเล่นบนเครื่องนี้"
+            "value" : "เชื่อมต่อกับ %1$@ อีกครั้งไม่ได้ เลือกทีวีเพื่อเล่นต่อบนทีวีเครื่องนั้น หรือยกเลิกการเชื่อมต่อเพื่อเล่นบนเครื่องนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ cihazına yeniden bağlanılamadı. Orada oynatmaya devam etmek için bir TV seçin veya burada oynatmak için kontrol modunu kapatın."
+            "value" : "%1$@ cihazına yeniden bağlanılamadı. Orada oynatmaya devam etmek için bir TV seçin veya burada oynatmak için bağlantıyı kesin."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не вдалося повторно під’єднатися до %1$@. Виберіть телевізор, щоб продовжити відтворення на ньому, або вимкніть режим керування, щоб відтворювати тут."
+            "value" : "Не вдалося повторно під’єднатися до %1$@. Виберіть телевізор, щоб продовжити відтворення на ньому, або від’єднайтеся, щоб відтворювати тут."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không thể kết nối lại với %1$@. Chọn một TV để tiếp tục phát trên đó, hoặc tắt chế độ điều khiển để phát tại đây."
+            "value" : "Không thể kết nối lại với %1$@. Chọn một TV để tiếp tục phát trên đó hoặc ngắt kết nối để phát tại đây."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法重新连接到%1$@。选择一台电视以继续在电视上播放，或关闭控制模式以在此处播放。"
+            "value" : "无法重新连接到%1$@。请选择一台电视以继续在电视上播放，或断开连接以在此处播放。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無法重新連線至 %1$@。選擇電視以繼續在該處播放，或關閉控制模式以在這裡播放。"
+            "value" : "無法重新連線至 %1$@。請選擇電視以繼續在該處播放，或中斷連線以在這裡播放。"
           }
         }
       }
     },
     "remote.error.reconnectFailedUnnamed" : {
-      "comment" : "Apple iOS: Remote Control error shown on the remote when playing from the phone could not reconnect to the last TV and its name is not known.",
+      "comment" : "Apple iOS: Silo Control error shown on the remote when playing from the phone could not reconnect to the last TV and its name is not known.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تعذّرت إعادة الاتصال بالتلفزيون. اختر تلفزيونًا لمواصلة التشغيل عليه، أو أوقف وضع التحكم للتشغيل هنا."
+            "value" : "تعذّرت إعادة الاتصال بالتلفزيون. اختر تلفزيونًا لمواصلة التشغيل عليه، أو اقطع الاتصال للتشغيل هنا."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не можа да се възстанови връзката с телевизора. Изберете телевизор, за да продължите гледането там, или изключете режима на управление, за да гледате тук."
+            "value" : "Не можа да се възстанови връзката с телевизора. Изберете телевизор, за да продължите гледането там, или прекъснете връзката, за да гледате тук."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No s’ha pogut tornar a connectar a la TV. Tria una TV per continuar reproduint-hi, o desactiva el mode de control per reproduir aquí."
+            "value" : "No s’ha pogut tornar a connectar a la TV. Tria una TV per continuar reproduint-hi o desconnecta per reproduir aquí."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nepodařilo se znovu připojit k televizi. Vyberte televizi, chcete-li na ní pokračovat v přehrávání, nebo vypněte režim ovládání a přehrávejte zde."
+            "value" : "Nepodařilo se znovu připojit k televizi. Vyberte televizi, chcete-li na ní pokračovat v přehrávání, nebo se odpojte a přehrávejte zde."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke genoprette forbindelsen til tv’et. Vælg et tv for at fortsætte afspilningen der, eller slå styringstilstand fra for at afspille her."
+            "value" : "Kunne ikke genoprette forbindelsen til tv’et. Vælg et tv for at fortsætte afspilningen der, eller afbryd forbindelsen for at afspille her."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Verbindung zum Fernseher konnte nicht wiederhergestellt werden. Wähle einen Fernseher, um dort weiterzuschauen, oder schalte den Steuerungsmodus aus, um hier abzuspielen."
+            "value" : "Die Verbindung zum Fernseher konnte nicht wiederhergestellt werden. Wähle einen Fernseher, um dort weiterzuschauen, oder trenne die Verbindung, um hier abzuspielen."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Δεν ήταν δυνατή η επανασύνδεση στην τηλεόραση. Επιλέξτε μια τηλεόραση για να συνεχίσετε την αναπαραγωγή εκεί ή απενεργοποιήστε τη λειτουργία ελέγχου για αναπαραγωγή εδώ."
+            "value" : "Δεν ήταν δυνατή η επανασύνδεση στην τηλεόραση. Επιλέξτε μια τηλεόραση για να συνεχιστεί η αναπαραγωγή εκεί ή αποσυνδεθείτε για αναπαραγωγή εδώ."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn't reconnect to the TV. Choose a TV to keep playing there, or turn off control mode to play here."
+            "value" : "Couldn't reconnect to the TV. Choose a TV to keep playing there, or disconnect to play here."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se pudo volver a conectar con la TV. Elige una TV para seguir reproduciendo allí o desactiva el modo de control para reproducir aquí."
+            "value" : "No se pudo volver a conectar con la TV. Elige una TV para seguir reproduciendo allí o desconéctate para reproducir aquí."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uuesti ühendamine teleriga ebaõnnestus. Valige teler, et seal esitamist jätkata, või lülitage juhtimisrežiim välja, et esitada siin."
+            "value" : "Teleriga ei õnnestunud uuesti ühendust luua. Valige teler, et seal esitamist jätkata, või katkestage ühendus, et esitada siin."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yhteyden palauttaminen tv:hen epäonnistui. Valitse tv, jos haluat jatkaa toistoa siellä, tai poista ohjaustila käytöstä toistaaksesi täällä."
+            "value" : "Yhteyden palauttaminen tv:hen epäonnistui. Valitse tv, jos haluat jatkaa toistoa siellä, tai katkaise yhteys toistaaksesi täällä."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossible de se reconnecter à la TV. Choisissez une TV pour y poursuivre la lecture, ou désactivez le mode de contrôle pour lire ici."
+            "value" : "Impossible de se reconnecter à la TV. Choisissez une TV pour y poursuivre la lecture, ou déconnectez-vous pour lire ici."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "לא ניתן היה להתחבר מחדש לטלוויזיה. יש לבחור טלוויזיה כדי להמשיך לצפות בה, או לכבות את מצב השליטה כדי להפעיל כאן."
+            "value" : "לא ניתן היה להתחבר מחדש לטלוויזיה. יש לבחור טלוויזיה כדי להמשיך בהפעלה בה, או להתנתק כדי להפעיל כאן."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "टीवी से फिर से कनेक्ट नहीं हो सका। वहाँ चलाना जारी रखने के लिए कोई टीवी चुनें, या यहाँ चलाने के लिए कंट्रोल मोड बंद करें।"
+            "value" : "टीवी से फिर से कनेक्ट नहीं हो सका। वहाँ चलाना जारी रखने के लिए कोई टीवी चुनें या यहाँ चलाने के लिए डिसकनेक्ट करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ponovno povezivanje s TV-om nije uspjelo. Odaberite TV za nastavak reprodukcije na njemu ili isključite način upravljanja za reprodukciju ovdje."
+            "value" : "Ponovno povezivanje s TV-om nije uspjelo. Odaberite TV za nastavak reprodukcije na njemu ili prekinite vezu za reprodukciju ovdje."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nem sikerült újracsatlakozni a TV-hez. Válasszon egy TV-t, ha ott szeretné folytatni a lejátszást, vagy kapcsolja ki a vezérlési módot, ha itt szeretné lejátszani."
+            "value" : "Nem sikerült újracsatlakozni a TV-hez. Válasszon egy TV-t, ha ott szeretné folytatni a lejátszást, vagy bontsa a kapcsolatot, ha itt szeretné lejátszani."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tidak dapat terhubung kembali ke TV. Pilih TV untuk melanjutkan pemutaran di sana, atau nonaktifkan mode kontrol untuk memutar di sini."
+            "value" : "Tidak dapat terhubung kembali ke TV. Pilih TV untuk melanjutkan pemutaran di sana, atau putuskan koneksi untuk memutar di sini."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossibile ricollegarsi alla TV. Scegli una TV per continuare a guardare lì, oppure disattiva la modalità controllo per riprodurre qui."
+            "value" : "Impossibile riconnettersi alla TV. Scegli una TV per continuare la riproduzione lì, oppure disconnettiti per riprodurre qui."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "テレビに再接続できませんでした。そのテレビで再生を続けるにはテレビを選択し、このデバイスで再生するには操作モードをオフにしてください。"
+            "value" : "テレビに再接続できませんでした。そのテレビで再生を続けるにはテレビを選択し、このデバイスで再生するには接続を解除してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TV에 다시 연결할 수 없어요. TV에서 계속 재생하려면 TV를 선택하고, 여기에서 재생하려면 제어 모드를 끄세요."
+            "value" : "TV에 다시 연결할 수 없어요. 해당 TV에서 계속 재생하려면 TV를 선택하고, 여기에서 재생하려면 연결을 해제하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nepavyko vėl prisijungti prie televizoriaus. Pasirinkite televizorių, kad toliau leistumėte jame, arba išjunkite valdymo režimą, kad leistumėte čia."
+            "value" : "Nepavyko vėl prisijungti prie televizoriaus. Pasirinkite televizorių, kad toliau leistumėte jame, arba atsijunkite, kad leistumėte čia."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Neizdevās atkārtoti izveidot savienojumu ar televizoru. Izvēlieties televizoru, lai turpinātu atskaņošanu tajā, vai izslēdziet vadības režīmu, lai atskaņotu šeit."
+            "value" : "Neizdevās atkārtoti izveidot savienojumu ar televizoru. Izvēlieties televizoru, lai turpinātu atskaņošanu tajā, vai atvienojieties, lai atskaņotu šeit."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tidak dapat menyambung semula ke TV. Pilih TV untuk terus memainkan di sana, atau matikan mod kawalan untuk memainkan di sini."
+            "value" : "Tidak dapat menyambung semula ke TV. Pilih TV untuk meneruskan main balik di sana atau putuskan sambungan untuk memainkannya di sini."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunne ikke koble til TV-en igjen. Velg en TV for å fortsette avspillingen der, eller slå av kontrollmodus for å spille av her."
+            "value" : "Kunne ikke koble til TV-en igjen. Velg en TV for å fortsette avspillingen der, eller koble fra for å spille av her."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kan niet opnieuw verbinden met de tv. Kies een tv om daar verder te kijken, of zet de bedieningsmodus uit om hier af te spelen."
+            "value" : "Kan niet opnieuw verbinden met de tv. Kies een tv om daar verder te kijken, of verbreek de verbinding om hier af te spelen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nie udało się ponownie połączyć z telewizorem. Wybierz telewizor, aby oglądać na nim dalej, lub wyłącz tryb sterowania, aby odtwarzać tutaj."
+            "value" : "Nie udało się ponownie połączyć z telewizorem. Wybierz telewizor, aby oglądać na nim dalej, lub rozłącz się, aby odtwarzać tutaj."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não foi possível reconectar à TV. Escolha uma TV para continuar assistindo nela ou desative o modo de controle para reproduzir aqui."
+            "value" : "Não foi possível reconectar à TV. Escolha uma TV para continuar assistindo nela ou desconecte para reproduzir aqui."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não foi possível voltar a ligar à TV. Escolha uma TV para continuar a reproduzir aí, ou desative o modo de controlo para reproduzir aqui."
+            "value" : "Não foi possível voltar a ligar à TV. Escolha uma TV para continuar a reproduzir aí ou desligue para reproduzir aqui."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nu s-a putut reconecta la televizor. Alegeți un televizor pentru a continua redarea acolo sau dezactivați modul de control pentru a reda aici."
+            "value" : "Nu s-a putut realiza reconectarea la televizor. Alegeți un televizor pentru a continua redarea acolo sau deconectați-vă pentru a reda aici."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не удалось повторно подключиться к телевизору. Выберите телевизор, чтобы продолжить воспроизведение на нём, или выключите режим управления, чтобы смотреть здесь."
+            "value" : "Не удалось повторно подключиться к телевизору. Выберите телевизор, чтобы продолжить воспроизведение на нём, или отключитесь, чтобы смотреть здесь."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nepodarilo sa znova pripojiť k televízoru. Ak chcete pokračovať v prehrávaní na ňom, vyberte televízor, alebo vypnite režim ovládania a prehrávajte tu."
+            "value" : "Nepodarilo sa znova pripojiť k televízoru. Vyberte televízor a pokračujte v prehrávaní na ňom alebo sa odpojte a prehrávajte tu."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ni bilo mogoče znova vzpostaviti povezave s televizorjem. Izberite televizor, da nadaljujete predvajanje na njem, ali izklopite način upravljanja, da predvajate tukaj."
+            "value" : "Ni bilo mogoče znova vzpostaviti povezave s televizorjem. Izberite televizor, da nadaljujete predvajanje na njem, ali prekinite povezavo, da predvajate tukaj."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Det gick inte att återansluta till tv:n. Välj en tv för att fortsätta spela upp där, eller stäng av styrningsläget för att spela upp här."
+            "value" : "Det gick inte att återansluta till tv:n. Välj en tv för att fortsätta spela upp där, eller koppla från för att spela upp här."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เชื่อมต่อกับทีวีอีกครั้งไม่ได้ เลือกทีวีเพื่อเล่นต่อบนทีวีเครื่องนั้น หรือปิดโหมดควบคุมเพื่อเล่นบนเครื่องนี้"
+            "value" : "เชื่อมต่อกับทีวีอีกครั้งไม่ได้ เลือกทีวีเพื่อเล่นต่อบนทีวีเครื่องนั้น หรือยกเลิกการเชื่อมต่อเพื่อเล่นบนเครื่องนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "TV’ye yeniden bağlanılamadı. Orada oynatmaya devam etmek için bir TV seçin veya burada oynatmak için kontrol modunu kapatın."
+            "value" : "TV’ye yeniden bağlanılamadı. Orada oynatmaya devam etmek için bir TV seçin veya burada oynatmak için bağlantıyı kesin."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не вдалося повторно під’єднатися до телевізора. Виберіть телевізор, щоб продовжити відтворення на ньому, або вимкніть режим керування, щоб відтворювати тут."
+            "value" : "Не вдалося повторно під’єднатися до телевізора. Виберіть телевізор, щоб продовжити відтворення на ньому, або від’єднайтеся, щоб відтворювати тут."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không thể kết nối lại với TV. Chọn một TV để tiếp tục phát trên đó, hoặc tắt chế độ điều khiển để phát tại đây."
+            "value" : "Không thể kết nối lại với TV. Chọn một TV để tiếp tục phát trên đó hoặc ngắt kết nối để phát tại đây."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无法重新连接到电视。选择一台电视以继续在电视上播放，或关闭控制模式以在此处播放。"
+            "value" : "无法重新连接到电视。请选择一台电视以继续在电视上播放，或断开连接以在此处播放。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無法重新連線至電視。選擇電視以繼續在該處播放，或關閉控制模式以在這裡播放。"
+            "value" : "無法重新連線至電視。請選擇電視以繼續在該處播放，或中斷連線以在這裡播放。"
           }
         }
       }
@@ -704102,241 +706742,241 @@
       }
     },
     "remote.turnOffControlMode" : {
-      "comment" : "Apple iOS: Remote Control button menu in the top bar; item that disconnects from the TV so playback happens on the phone again.",
+      "comment" : "Apple iOS: button at the bottom of the Silo Control sheet while connected to a TV. It ends the connection, so Play works on the phone again. Playback on the TV goes on.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إيقاف وضع التحكم"
+            "value" : "قطع الاتصال بالتلفزيون"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Изключване на режима на управление"
+            "value" : "Прекъсване на връзката с телевизора"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desactiva el mode de control"
+            "value" : "Desconnecta de la TV"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vypnout režim ovládání"
+            "value" : "Odpojit od televize"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Slå styringstilstand fra"
+            "value" : "Afbryd forbindelsen til tv’et"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Steuerungsmodus ausschalten"
+            "value" : "Vom Fernseher trennen"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Απενεργοποίηση λειτουργίας ελέγχου"
+            "value" : "Αποσύνδεση από την τηλεόραση"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Turn Off Control Mode"
+            "value" : "Disconnect from TV"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desactivar modo de control"
+            "value" : "Desconectar de la TV"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lülita juhtimisrežiim välja"
+            "value" : "Katkesta ühendus teleriga"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poista ohjaustila käytöstä"
+            "value" : "Katkaise yhteys tv:hen"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Désactiver le mode de contrôle"
+            "value" : "Se déconnecter de la TV"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "כיבוי מצב השליטה"
+            "value" : "ניתוק מהטלוויזיה"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "कंट्रोल मोड बंद करें"
+            "value" : "टीवी से डिसकनेक्ट करें"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Isključi način upravljanja"
+            "value" : "Prekini vezu s TV-om"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vezérlési mód kikapcsolása"
+            "value" : "Kapcsolat bontása a TV-vel"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nonaktifkan mode kontrol"
+            "value" : "Putuskan dari TV"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Disattiva modalità controllo"
+            "value" : "Disconnetti dalla TV"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "操作モードをオフにする"
+            "value" : "テレビとの接続を解除"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "제어 모드 끄기"
+            "value" : "TV 연결 해제"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Išjungti valdymo režimą"
+            "value" : "Atsijungti nuo televizoriaus"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Izslēgt vadības režīmu"
+            "value" : "Atvienot no televizora"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Matikan mod kawalan"
+            "value" : "Putuskan sambungan ke TV"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Slå av kontrollmodus"
+            "value" : "Koble fra TV-en"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bedieningsmodus uitzetten"
+            "value" : "Verbinding met tv verbreken"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wyłącz tryb sterowania"
+            "value" : "Rozłącz z telewizorem"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desativar modo de controle"
+            "value" : "Desconectar da TV"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desativar modo de controlo"
+            "value" : "Desligar da TV"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dezactivați modul de control"
+            "value" : "Deconectați-vă de la televizor"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выключить режим управления"
+            "value" : "Отключиться от телевизора"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vypnúť režim ovládania"
+            "value" : "Odpojiť od televízora"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Izklopi način upravljanja"
+            "value" : "Prekini povezavo s televizorjem"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stäng av styrningsläge"
+            "value" : "Koppla från tv:n"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ปิดโหมดควบคุม"
+            "value" : "ยกเลิกการเชื่อมต่อกับทีวี"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kontrol modunu kapat"
+            "value" : "TV bağlantısını kes"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Вимкнути режим керування"
+            "value" : "Від’єднатися від телевізора"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tắt chế độ điều khiển"
+            "value" : "Ngắt kết nối với TV"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "关闭控制模式"
+            "value" : "断开与电视的连接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "關閉控制模式"
+            "value" : "中斷與電視的連線"
           }
         }
       }
