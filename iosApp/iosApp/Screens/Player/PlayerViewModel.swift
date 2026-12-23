@@ -557,6 +557,16 @@ class PlayerViewModel {
         aetherPlaybackController.play()
     }
 
+    /// Goes on after a seek or a new stream. A screen held for others still
+    /// waits for its start. Internal for tests.
+    func playUnlessHeld() {
+        if isHeldForOthers {
+            aetherPlaybackController.holdForSync()
+        } else {
+            aetherPlaybackController.play()
+        }
+    }
+
     /// A pause in the middle of that, from the group, the sleep timer or
     /// anything else. The start that was to follow must not undo it.
     private func stopAligning() {
@@ -5965,7 +5975,7 @@ class PlayerViewModel {
         reapplyAetherGain()
 
         if aetherPlaybackController.shouldPlayWhenReady {
-            aetherPlaybackController.play()
+            playUnlessHeld()
         } else {
             aetherPlaybackController.pause()
         }
@@ -9372,7 +9382,7 @@ class PlayerViewModel {
                 // A resuming seek that was queued behind another replan may
                 // land locally after all; nothing else starts the engine then.
                 if requestedPaused == false, self.viewerWantsToPlay {
-                    self.aetherPlaybackController.play()
+                    self.playUnlessHeld()
                 }
             case .requiresReplan(let sourceSeconds):
                 if let protocolV3 = self.activePreparedProtocolV3,
@@ -9390,7 +9400,7 @@ class PlayerViewModel {
                         // The scrub asked to resume; if no Pause came since,
                         // resume where playback was.
                         if resumesOnReplan, self.aetherPlaybackController.shouldPlayWhenReady {
-                            self.aetherPlaybackController.play()
+                            self.playUnlessHeld()
                         }
                         self.showNotice(
                             title: AppLanguage.string(.playerNoticeSeekFailedTitle),

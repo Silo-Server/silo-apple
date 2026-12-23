@@ -2068,6 +2068,30 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertEqual(asked.first, "seek")
     }
 
+    /// Finding its place may take a seek that waited, or a new stream. Both go
+    /// on by themselves, but this screen still waits for its start.
+    @MainActor func testASeekOrANewStreamDoesNotEndAHold() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        model.setRemoteGroupActive(true)
+        let steps: [(String, () -> Void)] = [
+            ("a seek that waited", { model.commitQueuedSeek(to: 3, source: "test") }),
+            // What the end of every load calls.
+            ("a new stream", { model.playUnlessHeld() }),
+        ]
+        for (name, goOn) in steps {
+            model.parkRemote(at: 2)
+            goOn()
+            try await waitUntil(name) { await MainActor.run { model.remoteScreen?.isReady == true } }
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertTrue(model.isHeldForOthers, name)
+            XCTAssertEqual(model.remoteReading?.isRolling, false, name)
+            model.startRemote(at: model.remoteReading?.position ?? 0, in: 0.2)
+            try await waitUntil("starts after \(name)") { await MainActor.run { model.remoteReading?.isRolling == true } }
+        }
+    }
+
     /// One group seek is landing when the next is asked for. Until that runs,
     /// a Stop hands over where the group is going, not where it came from.
     @MainActor func testASecondGroupSeekReportsWhereTheFirstOneGoes() {
