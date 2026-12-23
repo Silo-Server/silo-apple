@@ -175,12 +175,13 @@ class ProfileSelectionViewModel {
     }
 
     private func select(_ profile: UserProfile, pin: String?, router: AppRouter) async throws {
+        let picker = router.profileFlowRevision
         guard await clearTemporaryManagementContextIfNeeded() else {
             throw ProfileManagementError.temporaryContextCleanupFailed
         }
         guard let current = profiles.first(where: { $0.id == profile.id }),
               current.hasPin == profile.hasPin else { throw ProfileTransitionError.identityChanged }
-        let picker = router.profileFlowRevision
+        guard router.profileFlowRevision == picker else { return }
         try await auth.selectProfile(
             profileId: profile.id,
             pin: pin,

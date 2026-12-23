@@ -98,9 +98,9 @@ struct ProfileSelectionView: View {
             let picker = router.profileFlowRevision
             let start = router.takePickerStart()
             if case .open(let id, let pin) = start {
-                await openChosenProfile(id, pin: pin)
+                await openChosenProfile(id, pin: pin, picker: picker)
                 isOpeningChosenProfile = false
-                guard router.authState == .needsProfile else { return }
+                guard router.authState == .needsProfile, router.profileFlowRevision == picker else { return }
                 // It didn't open: the picker asks for its PIN or says why.
                 router.uncoverApp()
             }
@@ -307,13 +307,15 @@ struct ProfileSelectionView: View {
 
     /// Opens the profile chosen in the switcher. If it can't, the picker
     /// stays, asking for the PIN when the profile has one after all.
-    private func openChosenProfile(_ id: String, pin: String?) async {
+    private func openChosenProfile(_ id: String, pin: String?, picker: Int) async {
         if pin == nil {
             // The server isn't asked again before a profile without a PIN
             // opens, so a PIN added since the list was read must show here.
             // Offline, the cached list still opens it.
             await viewModel.loadProfiles()
-            guard !viewModel.requiresPasswordChange, !Task.isCancelled else { return }
+            // A picker that replaced this one asks for its own choice.
+            guard !viewModel.requiresPasswordChange, !Task.isCancelled,
+                  router.profileFlowRevision == picker else { return }
         }
         guard let profile = viewModel.profiles.first(where: { $0.id == id }) else { return }
         if let pin, profile.hasPin {
