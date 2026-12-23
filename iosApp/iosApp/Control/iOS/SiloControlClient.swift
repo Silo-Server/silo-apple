@@ -206,7 +206,14 @@ final class SiloControlClient {
 
     /// The engaged TV's name, kept through a reconnect.
     var engagedTargetName: String? {
-        activeTarget?.name ?? lastTarget?.name
+        activeTarget?.pickerTitle ?? lastTarget?.pickerTitle
+    }
+
+    /// Where `contentId` plays now, if the engaged TV plays it. Its page then
+    /// leads to the remote and does not offer to start or resume it.
+    func targetName(playing contentId: String?) -> String? {
+        guard remotePlaybackEngaged, pendingLaunch == nil, let contentId, state?.contentId == contentId else { return nil }
+        return SiloRemoteDevices.shared.roomNames(playing: state?.sessionId) ?? engagedTargetName
     }
 
     /// The TV is playing a title. A connected TV with nothing on still

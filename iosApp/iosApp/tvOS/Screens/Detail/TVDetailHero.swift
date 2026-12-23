@@ -212,7 +212,8 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
                     url: url,
                     thumbhash: backdropThumbhash,
                     targetSize: artworkSize,
-                    contentMode: .fill
+                    contentMode: .fill,
+                    maxDecodeScale: TVBackdropArtworkLayout.maxDecodeScale
                 )
                 .frame(width: artworkSize.width, height: artworkSize.height)
                 .clipped()

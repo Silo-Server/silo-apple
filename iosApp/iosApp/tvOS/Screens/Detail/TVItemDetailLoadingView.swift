@@ -77,7 +77,8 @@ struct TVItemDetailLoadingView: View {
                         url: url,
                         thumbhash: seed?.backdropThumbhash,
                         targetSize: artworkSize,
-                        contentMode: .fill
+                        contentMode: .fill,
+                        maxDecodeScale: TVBackdropArtworkLayout.maxDecodeScale
                     )
                     .episodeSpoilerBlur(hidesEpisodeStill)
                 } else {
