@@ -508,9 +508,7 @@ struct ProfileSelectionView: View {
         }
         #else
         VStack(spacing: 4) {
-            #if os(iOS)
             manageButton
-            #endif
             // Longer translations don't fit side by side on a narrow phone;
             // stack them rather than truncate a label.
             ViewThatFits(in: .horizontal) {
