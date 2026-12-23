@@ -696662,7 +696662,7 @@
       }
     },
     "remote.devices.never" : {
-      "comment" : "Silo Remote. Button on a phone or tablet when another device of the same profile wants to play something on it. That device cannot play here from now on, and nothing asks again.",
+      "comment" : "Silo Remote. Button on a phone or tablet when another device of the same profile wants to play something on it. That device cannot play here from now on, and nothing asks again. Holds for every later request of that device as well, so it has to say never or permanently. A separate button, Decline, refuses just this once.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -696776,13 +696776,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "許可しない"
+            "value" : "今後許可しない"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "허용 안 함"
+            "value" : "항상 거절"
           }
         },
         "lt" : {
@@ -696800,7 +696800,7 @@
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Jangan benarkan"
+            "value" : "Jangan benarkan lagi"
           }
         },
         "nb" : {
@@ -696842,7 +696842,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Запретить"
+            "value" : "Запретить всегда"
           }
         },
         "sk" : {
@@ -696866,7 +696866,7 @@
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ไม่อนุญาตทุกครั้ง"
+            "value" : "ไม่อนุญาตตลอดไป"
           }
         },
         "tr" : {
