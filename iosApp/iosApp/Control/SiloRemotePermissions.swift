@@ -14,7 +14,7 @@ struct SiloRemotePermission: Codable, Equatable, Identifiable, Sendable {
     let allowed: Bool
 }
 
-/// The answers this device remembers, for each server and profile on its own.
+/// The answers this device remembers, for each account and profile on its own.
 struct SiloRemotePermissions {
     private static let key = "silo.remote.permissions"
     var defaults = UserDefaults.standard

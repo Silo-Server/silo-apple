@@ -564,7 +564,7 @@ final class SiloRemoteDevices {
     private func begin(owner: CapturedOrdinaryRequestAuth, profile: UUID) {
         self.profile = profile
         #if os(iOS)
-        permissionScope = "\(owner.account.serverId)/\(owner.profileId ?? "")"
+        permissionScope = [owner.account.serverId, owner.account.localAccountId ?? "", owner.profileId ?? ""].joined(separator: "/")
         permissions = savedPermissions.load(for: permissionScope)
         #endif
         if let kept, kept.profile == profile, kept.at.duration(to: .now) < .seconds(300) {
