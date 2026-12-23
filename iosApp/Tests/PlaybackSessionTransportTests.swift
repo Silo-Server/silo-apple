@@ -966,7 +966,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("both settled") { await MainActor.run { devices.rooms.isSettled } }
         XCTAssertEqual(devices.roomsOn, ["tv", "den"])
         let failure = try XCTUnwrap(devices.failure)
-        XCTAssertTrue(failure.message.contains("Bed") && !failure.message.contains("Den"), failure.message)
+        XCTAssertEqual(failure.message, AppLanguage.string(.remoteDevicesDeclined("Bed")))
         XCTAssertEqual(devices.rootStatus, .failed(failure))
         devices.panel(panel, isVisible: true)
         XCTAssertNil(devices.failure, "an old error must not greet the next visit")
@@ -2745,8 +2745,10 @@ final class PlaybackSessionTransportTests: XCTestCase {
                 scene.enter(.active)
                 try await waitUntil("asks") { await MainActor.run { devices.invite != nil } }
                 XCTAssertEqual(try remoteResults(h), [])
+                devices.answer(try XCTUnwrap(devices.invite), accept: false)
+                try await waitUntil("declined") { (try? self.remoteResults(h)) == ["declined"] }
             } else {
-                try await waitUntil("declined", timeout: .seconds(4)) { (try? self.remoteResults(h)) == ["declined"] }
+                try await waitUntil("nobody answered", timeout: .seconds(4)) { (try? self.remoteResults(h)) == ["failed"] }
             }
         }
     }
@@ -2914,7 +2916,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
     }
 
     #if os(tvOS)
-    @MainActor func testATVDeclinesWhileAPageWouldHideThePlayer() async throws {
+    @MainActor func testATVRefusesWhileAPageWouldHideThePlayer() async throws {
         let h = try await makeHarness()
         let devices = try await startRemote(h, remoteSnapshot(1))
         devices.screen.isCovered = { _, _ in true }
@@ -2922,7 +2924,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         {"id":"offer","action":"offer","operation_id":"op","operation_action":"move","content_id":"title","file_id":"42"}
         """))
         try await waitUntil("offer answered") { h.stub.requests.contains { $0.path == Self.remoteResponses } }
-        XCTAssertEqual(try remoteResults(h).first, "declined")
+        XCTAssertEqual(try remoteResults(h).first, "failed", "nobody said no")
     }
     #endif
 
@@ -3061,7 +3063,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         if backgroundBeforeConsent {
             try await waitUntil("phone replies to invitation") { h.stub.requests.contains { $0.path == responses } }
             let first = h.stub.requests.first { $0.path == responses }
-            XCTAssertEqual(try body(first)["result"] as? String, "declined")
+            XCTAssertEqual(try body(first)["result"] as? String, "failed", "the viewer had said yes")
             XCTAssertNil(router.presentedPlayer)
             run.cancel()
             await run.value

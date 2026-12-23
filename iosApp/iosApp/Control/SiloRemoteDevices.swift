@@ -405,6 +405,7 @@ final class SiloRemoteDevices {
         let before = rooms.problems
         let problem: SiloRemoteRooms.Problem = operation.reason?.contains("limit") == true ? .noStreams
             : operation.reason == "version_unsupported" ? .unsupported
+            : operation.reason == "declined" ? .declined
             : change.action == .remove ? .failed : .didNotStart
         rooms.finished(operation.id, problem: problem) { room in
             guard operation.reason == "cancelled", let device = result.devices.first(where: { $0.id == room }) else { return false }
@@ -464,6 +465,7 @@ final class SiloRemoteDevices {
         let names = names.formatted(.list(type: .and).locale(AppLanguage.formattingLocale))
         return switch problem {
         case .didNotStart: AppLanguage.string(.remoteDevicesSkipped(names))
+        case .declined: AppLanguage.string(.remoteDevicesDeclined(names))
         case .unsupported: AppLanguage.string(.remoteDevicesUnsupported(names))
         case .noStreams: AppLanguage.string(.remoteDevicesLimit)
         case .failed: AppLanguage.string(.remoteDevicesFailed)
@@ -1494,7 +1496,8 @@ final class SiloRemoteDevices {
         inviteTimeout?.cancel()
         let ready = accept && idle
         if ready { accepted = command.operationId }
-        deliver(.init(commandId: command.id, result: ready ? "ready" : "declined"))
+        // The sender reads "declined" as somebody here saying no.
+        deliver(.init(commandId: command.id, result: ready ? "ready" : accept ? "failed" : "declined"))
     }
 
     private func handle(_ command: SiloRemoteCommand, serverMs: Int64) {
@@ -1546,11 +1549,11 @@ final class SiloRemoteDevices {
         }
         switch command.action {
         case "offer":
-            guard idle, invite == nil else { return .init(commandId: command.id, result: "declined") }
+            guard idle, invite == nil else { return failed }
             #if os(tvOS)
             // Accepting would stop the source for a player that cannot open
             // over this page.
-            guard !screen.isCovered(router, false) else { return .init(commandId: command.id, result: "declined") }
+            guard !screen.isCovered(router, false) else { return failed }
             #else
             // Turning this device on in its own picker is the consent.
             if sent[command.operationId]?.targetIds?.contains(snapshot?.selfId ?? "") != true {

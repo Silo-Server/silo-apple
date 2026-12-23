@@ -10,7 +10,7 @@ struct SiloRemoteRooms: Equatable {
     enum Action: String { case add, remove, move }
 
     /// Why a room's check went out again.
-    enum Problem: Equatable { case didNotStart, unsupported, noStreams, failed }
+    enum Problem: Equatable { case didNotStart, declined, unsupported, noStreams, failed }
 
     struct Change: Equatable {
         let action: Action
