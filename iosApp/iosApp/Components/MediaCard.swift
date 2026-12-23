@@ -591,13 +591,13 @@ private struct FocusableMediaCard<Content: View>: View {
         .accessibilityLabel(accessibilityDescription)
 
         button.mediaCardMenu(
-            hasStateActions: stateMenu != nil,
             playTitle: contextPlayTitle,
             play: playAction,
             detailTitle: contextDetailTitle,
             openDetail: onOpenContextDetail,
             removalTitle: removalTitle,
-            remove: onRemoveFromContinueWatching
+            remove: onRemoveFromContinueWatching,
+            locale: locale
         ) { stateMenu }
     }
 

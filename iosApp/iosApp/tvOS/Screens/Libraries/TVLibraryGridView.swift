@@ -110,15 +110,11 @@ struct TVLibraryGridView: View {
             }
         }
         .environment(\.browseLibraryId, libraryId)
-        // A cover gives Sort and Filter their own focus environment. With
-        // an overlay the bar could take focus behind the panel while the
-        // grid disabled its buttons, even after the panel claimed a row.
-        .fullScreenCover(item: $openPanel) { panel in
+        .tvFocusCover(item: openPanel) { panel in
             ZStack {
                 Color.black.opacity(0.55).ignoresSafeArea()
                 panelOverlay(panel)
             }
-            .presentationBackground(.clear)
         }
         .siloBackground()
         .task {

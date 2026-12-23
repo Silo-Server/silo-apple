@@ -50,6 +50,29 @@ struct MediaStateMenuItems: View {
         .disabled(isUpdating)
     }
 
+    #if os(tvOS)
+    /// The same actions, in the same order, for the Apple TV card menu. They
+    /// stay while a change is being saved; `MediaActionFeedback` ignores a
+    /// second one until then.
+    func actions(locale: Locale) -> [TVCardMenuAction] {
+        func row(
+            _ title: LocalizedStringResource, _ image: String, _ action: (() -> Void)?
+        ) -> TVCardMenuAction? {
+            action.map { TVCardMenuAction(title: AppLanguage.string(title, locale: locale), systemImage: image, action: $0) }
+        }
+        return [
+            row(isWatched ? .detailMoreMarkUnwatched : .detailMoreMarkWatched,
+                isWatched ? "circle" : "checkmark.circle", onToggleWatched),
+            row(isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
+                isFavorite ? "heart.slash" : "heart", onToggleFavorite),
+            row(inWatchlist ? .detailWatchlistRemove : .detailWatchlistAdd,
+                inWatchlist ? "bookmark.slash" : "bookmark", onToggleWatchlist),
+            row(isNotInterested ? .cardMenuShowInRecommendations : .cardMenuNotInterested,
+                isNotInterested ? "hand.thumbsup" : "hand.thumbsdown", onToggleNotInterested),
+        ].compactMap { $0 }
+    }
+    #endif
+
     private var watchedTitle: String {
         let subject = watchedSubject ?? "as"
         return isWatched ? "Mark \(subject) Unwatched" : "Mark \(subject) Watched"
@@ -106,6 +129,43 @@ extension MediaCardPersonalState {
     }
 }
 
+#if os(tvOS)
+extension View {
+    /// The card's long-press menu, in the order the other platforms use. The
+    /// modifier stays attached when there is nothing to offer yet, so user
+    /// state arriving never remounts a focused card.
+    func mediaCardMenu(
+        playTitle: String? = nil,
+        play: (() -> Void)? = nil,
+        detailTitle: String? = nil,
+        openDetail: (() -> Void)? = nil,
+        removalTitle: LocalizedStringResource = .cardMenuRemoveContinueWatching,
+        remove: (() -> Void)? = nil,
+        locale: Locale,
+        stateMenu: @escaping () -> MediaStateMenuItems?
+    ) -> some View {
+        tvCardMenu {
+            var actions: [TVCardMenuAction] = []
+            if let playTitle, let play {
+                actions.append(TVCardMenuAction(title: playTitle, systemImage: "play.fill", action: play))
+            }
+            if let detailTitle, let openDetail {
+                actions.append(TVCardMenuAction(title: detailTitle, systemImage: "info.circle", action: openDetail))
+            }
+            actions += stateMenu()?.actions(locale: locale) ?? []
+            if let remove {
+                actions.append(TVCardMenuAction(
+                    title: AppLanguage.string(removalTitle, locale: locale),
+                    systemImage: "xmark.circle",
+                    isDestructive: true,
+                    action: remove
+                ))
+            }
+            return actions
+        }
+    }
+}
+#else
 extension View {
     /// A card without actions should not respond to a long press. Build its
     /// state buttons only when SwiftUI requests the menu.
@@ -143,3 +203,4 @@ extension View {
         }
     }
 }
+#endif

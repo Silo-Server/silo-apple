@@ -51,9 +51,6 @@ struct CollectionDetailView: View {
             Task { await loadItems() }
         }
         .shuffleFailureAlert(shuffleLauncher)
-        #if os(tvOS)
-        .tvActionPopoverHost()
-        #endif
     }
 
     private func actionBar(showsShuffle: Bool) -> some View {

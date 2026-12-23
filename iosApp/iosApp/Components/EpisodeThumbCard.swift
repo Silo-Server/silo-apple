@@ -409,32 +409,48 @@ struct EpisodeThumbCard: View {
 
     private func withMenu(_ button: some View) -> some View {
         let partyRemoval = watchPartyCardRemoval?(item.contentId, true)
+        let removalTitle = partyRemoval == nil ? HomeDismissal.menuTitle(for: item) : .watchPartyNextHide
+        #if os(tvOS)
+        // The TV episode menu has neither collection nor Not interested actions.
+        return button.mediaCardMenu(
+            playTitle: contextPlayTitle,
+            play: playAction,
+            detailTitle: contextDetailTitle,
+            openDetail: onOpenContextDetail,
+            removalTitle: removalTitle,
+            remove: partyRemoval ?? onRemoveFromContinueWatching,
+            locale: locale
+        ) {
+            personalState.menuItems(
+                contentId: item.contentId,
+                userState: item.userState,
+                mediaType: nil,
+                allowsWatched: !item.isAudiobook,
+                seriesId: item.seriesId,
+                onSetWatched: onSetWatched
+            )
+        }
+        #else
         return button.mediaCardMenu(
             hasStateActions: item.userState != nil || onSetWatched != nil,
             playTitle: contextPlayTitle,
             play: playAction,
             detailTitle: contextDetailTitle,
             openDetail: onOpenContextDetail,
-            removalTitle: partyRemoval == nil ? HomeDismissal.menuTitle(for: item) : .watchPartyNextHide,
+            removalTitle: removalTitle,
             remove: partyRemoval ?? onRemoveFromContinueWatching
         ) {
-            #if os(tvOS)
-            // The TV episode menu has neither collection nor Not interested actions.
-            let add: (() -> Void)? = nil
-            let type: String? = nil
-            #else
             let add: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
-            let type = item.type
-            #endif
             return personalState.menuItems(
                 contentId: item.contentId,
                 userState: item.userState,
-                mediaType: type,
+                mediaType: item.type,
                 allowsWatched: !item.isAudiobook,
                 seriesId: item.seriesId,
                 onSetWatched: onSetWatched,
                 onAddToCollection: add
             )
         }
+        #endif
     }
 }

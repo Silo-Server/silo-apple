@@ -63,8 +63,7 @@ struct TVGeneralSettingsPane: View {
             presentPicker(TVSettingsPickerRequest(
                 title: .settingsControlProfileSelection,
                 options: TVSettingsOptions.profileLaunch,
-                selection: $launchPreferences.behaviorID,
-                returnFocus: .generalProfileLaunch
+                selection: $launchPreferences.behaviorID
             ))
         }
         .focused(detailFocus, equals: .generalProfileLaunch)
@@ -105,12 +104,11 @@ struct TVGeneralSettingsPane: View {
                     selection: Binding(
                         get: { appLanguage.currentChoice?.tag ?? "" },
                         set: { id in Task { await appLanguage.select(id.isEmpty ? nil : id) } }
-                    ),
-                    returnFocus: .generalAppLanguage
+                    )
                 ))
             }
             .focused(detailFocus, equals: .generalAppLanguage)
-            .disabled(appLanguage.isBusy)
+            .disabledWhileBusy(appLanguage.isBusy)
 
             if let message = appLanguage.errorMessage {
                 TVSettingsWarningFooter(message)
@@ -132,8 +130,7 @@ struct TVGeneralSettingsPane: View {
                     selection: Binding(
                         get: { viewModel.prefs.preferredMetadataLanguage },
                         set: { value in Task { await viewModel.prefs.setPreferredMetadataLanguage(value) } }
-                    ),
-                    returnFocus: .generalMetadataLanguage
+                    )
                 ))
             }
             .focused(detailFocus, equals: .generalMetadataLanguage)

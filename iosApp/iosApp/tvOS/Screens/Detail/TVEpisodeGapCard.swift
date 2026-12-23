@@ -138,37 +138,7 @@ struct TVEpisodeGapRunCard: View {
             }
         }
         .buttonStyle(TVEpisodeGapButtonStyle())
-        .contextMenu {
-            if !isUnfolded {
-                switch requestState {
-                case .requestable:
-                    Button(
-                        AppLanguage.string(.detailMissingRequestSeason(stack.seasonNumber), locale: locale),
-                        systemImage: "plus"
-                    ) {
-                        Task { await store.request(stack.first) }
-                    }
-                case .notifyMe:
-                    // A menu shows no off state, so an unchecked "Notifying"
-                    // would read as on: offer the action instead.
-                    Button(AppLanguage.string(.detailMissingNotifyMe, locale: locale), systemImage: "bell") {
-                        Task { await store.toggleFollow(stack.first) }
-                    }
-                case .notifying:
-                    // Checked while on; choosing it stops following.
-                    Toggle(
-                        AppLanguage.string(.detailMissingNotifying, locale: locale),
-                        systemImage: "bell.and.waves.left.and.right.fill",
-                        isOn: Binding(
-                            get: { true },
-                            set: { _ in Task { await store.toggleFollow(stack.first) } }
-                        )
-                    )
-                case .none, .pending, .requested, .notifyPending:
-                    EmptyView()
-                }
-            }
-        }
+        .tvCardMenu(menuActions)
         .accessibilityElement(children: .ignore)
         // Label and value, so the screen reader pauses between them in
         // every language: "Fold" / "100 missing episodes", or
@@ -176,6 +146,40 @@ struct TVEpisodeGapRunCard: View {
         .accessibilityLabel(isUnfolded ? Text(.detailMissingFold) : Text(stack.countText(locale: locale)))
         .accessibilityValue(isUnfolded ? stack.countText(locale: locale) : stack.rangeCode(locale: locale))
         .accessibilityHint(isUnfolded ? "" : AppLanguage.string(.detailMissingShowAll, locale: locale))
+    }
+
+    /// What the folded stack offers: request the season, or follow someone
+    /// else's request for it. The Fold cards have no menu.
+    private func menuActions() -> [TVCardMenuAction] {
+        guard !isUnfolded else { return [] }
+        switch store.requestState(for: stack.first) {
+        case .requestable:
+            return [TVCardMenuAction(
+                title: AppLanguage.string(.detailMissingRequestSeason(stack.seasonNumber), locale: locale),
+                systemImage: "plus"
+            ) {
+                Task { await store.request(stack.first) }
+            }]
+        case .notifyMe:
+            // A menu shows no off state, so an unchecked "Notifying" would
+            // read as on: offer the action instead.
+            return [TVCardMenuAction(
+                title: AppLanguage.string(.detailMissingNotifyMe, locale: locale), systemImage: "bell"
+            ) {
+                Task { await store.toggleFollow(stack.first) }
+            }]
+        case .notifying:
+            // Checked while on; choosing it stops following.
+            return [TVCardMenuAction(
+                title: AppLanguage.string(.detailMissingNotifying, locale: locale),
+                systemImage: "bell.and.waves.left.and.right.fill",
+                isSelected: true
+            ) {
+                Task { await store.toggleFollow(stack.first) }
+            }]
+        case .none, .pending, .requested, .notifyPending:
+            return []
+        }
     }
 }
 
@@ -186,12 +190,15 @@ struct TVEpisodeGapRunCard: View {
 /// caption, so the row keeps its height.
 private struct TVEpisodeGapStackLabel: View {
     @Environment(\.locale) private var locale
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isFocused) private var hasFocus
+    @Environment(\.isTVMenuOpen) private var isMenuOpen
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let stack: EpisodeGapStack
     let requestState: EpisodeGapRequestState
     let cardWidth: CGFloat
     let stillHeight: CGFloat
+
+    private var isFocused: Bool { hasFocus || isMenuOpen }
 
     var body: some View {
         VStack(alignment: .leading, spacing: TVEpisodeCardCaptionMetrics.gap - 2 * TVEpisodeGapMetrics.edgeHeight) {

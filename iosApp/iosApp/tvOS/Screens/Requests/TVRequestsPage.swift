@@ -350,21 +350,25 @@ struct TVRequestsPage: View {
             RequestMediaCard(record: record, onTap: { router.openRequestRecord(record) })
                 .cardWidth(SiloTheme.Skyline.densePosterCardWidth)
                 .focused(focus, id: key)
-                .contextMenu {
+                .tvCardMenu {
+                    var actions: [TVCardMenuAction] = []
                     if mine.canCancel(record) {
-                        Button(role: .destructive) {
+                        actions.append(TVCardMenuAction(
+                            title: AppLanguage.string(.requestsActionCancel, locale: locale),
+                            systemImage: "xmark.circle", isDestructive: true
+                        ) {
                             Task { await mine.cancel(record, refresh: actionRefresh) }
-                        } label: {
-                            Label(.requestsActionCancel, systemImage: "xmark.circle")
-                        }
+                        })
                     }
                     if mine.canRemove(record) {
-                        Button(role: .destructive) {
+                        actions.append(TVCardMenuAction(
+                            title: AppLanguage.string(.requestsRowRemoveRequest, locale: locale),
+                            systemImage: "trash", isDestructive: true
+                        ) {
                             pendingRemoval = record
-                        } label: {
-                            Label(.requestsRowRemoveRequest, systemImage: "trash")
-                        }
+                        })
                     }
+                    return actions
                 }
         case .result(let result):
             RequestMediaCard(result: result, onTap: { router.openRequestResult(result) })

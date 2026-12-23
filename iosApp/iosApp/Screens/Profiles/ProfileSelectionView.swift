@@ -176,29 +176,18 @@ struct ProfileSelectionView: View {
         .onChange(of: acceptsFocus) { _, accepts in
             if accepts { restoreFocus() }
         }
-        .alert(
-            Text(rememberOfferTitle),
-            isPresented: Binding(
-                get: { viewModel.rememberOffer != nil },
-                set: { presented in
-                    guard !presented, let id = viewModel.rememberOffer?.id else { return }
-                    // Menu can dismiss the alert without running its cancel action.
-                    // Let an explicit button answer first, then default to Ask.
-                    Task { @MainActor in
-                        guard viewModel.rememberOffer?.id == id else { return }
-                        answerRememberOffer(remember: false)
-                    }
-                }
+        // Not a system alert: over the launch picker one opened with nothing
+        // focused until the viewer pressed a direction.
+        .tvFocusCover(isPresented: viewModel.rememberOffer != nil) {
+            TVSettingsConfirmationOverlay(
+                title: rememberOfferTitle,
+                message: .profilesRememberOfferBodyAppleTv,
+                cancelTitle: .launchOfferAsk,
+                confirmTitle: .launchOfferRemember,
+                isDestructive: false,
+                cancel: { answerRememberOffer(remember: false) },
+                confirm: { answerRememberOffer(remember: true) }
             )
-        ) {
-            Button(.launchOfferRemember) {
-                answerRememberOffer(remember: true)
-            }
-            Button(.launchOfferAsk, role: .cancel) {
-                answerRememberOffer(remember: false)
-            }
-        } message: {
-            Text(.profilesRememberOfferBodyAppleTv)
         }
         #endif
     }

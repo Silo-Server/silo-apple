@@ -153,39 +153,27 @@ struct HUDVideoPane: View {
             guard activePicker == nil, !showStats else { return }
             focusedField = firstField
         })
-        .onChange(of: viewModel.tvPlaybackDetail) { old, new in
-            guard let old, new == nil, viewModel.isHUDPresented else { return }
-            restoreFocus(old == .chapters && viewModel.chapters.isEmpty ? firstField : .detail(old))
+        .hiddenBehindPlayerDialog(activePicker != nil || showStats)
+        .tvFocusCover(isPresented: showStats) {
+            HUDStatsPane(stats: viewModel.playbackStats)
+                .padding(28)
+                .frame(width: 1040)
+                .tvPlayerGlassPanel()
+                .onExitCommand { showStats = false }
+                .playerMenuPosition()
+                .ignoresSafeArea()
         }
         .sheet(isPresented: $showingDevices, onDismiss: { focusedField = .devices }) {
             SiloRemoteTVPicker(preferredSession: viewModel.currentRemoteSessionId)
         }
-        .disabled(activePicker != nil || showStats)
-        .opacity(activePicker != nil || showStats ? 0 : 1)
-        .overlay(alignment: .bottomTrailing) {
-            if showStats {
-                HUDStatsPane(stats: viewModel.playbackStats)
-                    .padding(28)
-                    .frame(width: 1040)
-                    .tvPlayerGlassPanel()
-                    .onExitCommand {
-                        showStats = false
-                        restoreFocus(.stats)
-                    }
-            } else if let activePicker {
-                HUDPickerDialog(presentation: activePicker, onClose: closePicker) {
-                    // A refused switch leaves its error on the Quality row.
-                    // That error can outlive the picker that produced it.
-                    if activePicker.returnField == .quality, viewModel.qualitySwitchError != nil {
-                        closePicker()
-                    } else {
-                        viewModel.closeHUD()
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .onDisappear {
-                    // The picker covers the return row until its transition ends.
-                    if viewModel.isHUDPresented { restoreFocus(activePicker.returnField) }
+        .playerDialogCover(item: activePicker) { picker in
+            HUDPickerDialog(presentation: picker, onClose: closePicker) {
+                // A refused switch leaves its error on the Quality row.
+                // That error can outlive the picker that produced it.
+                if picker.returnField == .quality, viewModel.qualitySwitchError != nil {
+                    closePicker()
+                } else {
+                    viewModel.closeHUD()
                 }
             }
         }
@@ -218,13 +206,6 @@ struct HUDVideoPane: View {
 
     private func closePicker() {
         activePicker = nil
-    }
-
-    private func restoreFocus(_ field: Field) {
-        DispatchQueue.main.async {
-            guard !showStats, activePicker == nil else { return }
-            focusedField = field == .quality && !viewModel.hasQualityChoice ? .aspect : field
-        }
     }
 
     private func speedID(_ value: Double) -> String {

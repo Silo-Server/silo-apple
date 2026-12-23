@@ -452,6 +452,8 @@ struct WatchPartyLobbyView: View {
     @FocusState private var focused: LobbyFocus?
     private enum LobbyFocus: Hashable { case code, primary, secondary, more }
     @State private var showsHostControls = false
+    /// End was chosen in the options; its confirmation opens once they close.
+    @State private var opensEndConfirmation = false
     #endif
 
     var body: some View {
@@ -463,16 +465,15 @@ struct WatchPartyLobbyView: View {
                     isPoster: displayedItem?.backdropUrl == nil,
                     hidesStill: backdropHidesStill)
                 #if os(tvOS)
-                // The options overlay is the only focus owner while it is up;
-                // closing it returns focus to the Options button that opened it.
                 tvLobby(room)
-                    .disabled(showsHostControls)
-                if showsHostControls {
-                    WatchPartyHostControlsOverlay(session: session, room: room, onEnd: { openSheet(.end) },
-                        dismiss: { showsHostControls = false; focused = .more })
-                        .transition(.opacity)
-                        .zIndex(1)
-                }
+                    .tvFocusCover(isPresented: showsHostControls, onDismiss: {
+                        guard opensEndConfirmation else { return }
+                        opensEndConfirmation = false
+                        openSheet(.end)
+                    }) {
+                        WatchPartyHostControlsOverlay(session: session, room: room, onEnd: { opensEndConfirmation = true },
+                            dismiss: { showsHostControls = false })
+                    }
                 #else
                 phoneLobby(room)
                 #endif
@@ -1176,6 +1177,7 @@ private struct WatchPartySuggestionCard: View {
     let queuesSelection: Bool
     let onQueue: (WatchPartySuggestion) -> Void
     @FocusState private var isFocused: Bool
+    @Environment(\.locale) private var locale
 
     private static let poster = CGSize(width: 120, height: 180)
 
@@ -1200,10 +1202,8 @@ private struct WatchPartySuggestionCard: View {
             .disabled(!canQueue && !session.canRemoveSuggestion(suggestion))
             .accessibilityLabel(canQueue ? Text(suggestion.queueAccessibilityLabel(queuesSelection: queuesSelection))
                                 : Text(suggestion.title))
-            .contextMenu {
-                if session.canRemoveSuggestion(suggestion) {
-                    Button(role: .destructive) { Task { await session.deleteSuggestion(id: suggestion.id) } } label: { Text(.watchPartyBallotRemove) }
-                }
+            .tvCardMenu {
+                session.canRemoveSuggestion(suggestion) ? [session.removeMenuAction(for: suggestion, locale: locale)] : []
             }
             Text(suggestion.title).font(.system(size: 20, weight: .semibold)).lineLimit(1)
                 .foregroundStyle(Color.siloOnSurface)
@@ -1359,6 +1359,17 @@ private struct WatchPartyCandidateRow: View {
 #endif
 
 #if os(tvOS)
+private extension WatchPartySession {
+    func removeMenuAction(for suggestion: WatchPartySuggestion, locale: Locale) -> TVCardMenuAction {
+        TVCardMenuAction(
+            title: AppLanguage.string(.watchPartyBallotRemove, locale: locale),
+            systemImage: "trash", isDestructive: true
+        ) {
+            Task { await self.deleteSuggestion(id: suggestion.id) }
+        }
+    }
+}
+
 private struct WatchPartyCandidateCard: View {
     let session: WatchPartySession
     let room: WatchPartyRoom
@@ -1400,13 +1411,19 @@ private struct WatchPartyCandidateCard: View {
             .disabled(personalVote == nil || session.locksControls || session.connection != .connected)
             .accessibilityLabel(personalVote == nil ? LocalizedStringResource.watchPartyBallotLoadingVote
                                 : personalVote == true ? .watchPartyBallotRemoveVote(suggestion.title) : .watchPartyBallotVote(suggestion.title))
-            .contextMenu {
+            .tvCardMenu {
+                var actions: [TVCardMenuAction] = []
                 if room.selfCanManageRoom, session.capabilities?.voteHostOverride == true || room.selectionMode == .hostPick {
-                    Button { Task { await session.promoteSuggestion(id: suggestion.id) } } label: { Text(.watchPartyBallotStartThis) }
+                    actions.append(TVCardMenuAction(
+                        title: AppLanguage.string(.watchPartyBallotStartThis, locale: locale), systemImage: "play.fill"
+                    ) {
+                        Task { await session.promoteSuggestion(id: suggestion.id) }
+                    })
                 }
                 if session.canRemoveSuggestion(suggestion) {
-                    Button(role: .destructive) { Task { await session.deleteSuggestion(id: suggestion.id) } } label: { Text(.watchPartyBallotRemove) }
+                    actions.append(session.removeMenuAction(for: suggestion, locale: locale))
                 }
+                return actions
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(suggestion.title).font(.system(size: 26, weight: .semibold)).lineLimit(1)

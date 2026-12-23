@@ -27,6 +27,8 @@ struct TVBrowseControlRow: View {
     var isShuffleStarting = false
 
     @FocusState private var focusedControl: TVBrowseControlFocus?
+    /// Up from the grid returns to the pill the viewer left.
+    @State private var lastControl: TVBrowseControlFocus = .sort
     @State private var lastAppliedFocusRequest = 0
     @Environment(\.locale) private var locale
 
@@ -80,6 +82,10 @@ struct TVBrowseControlRow: View {
         }
         .font(.system(size: 24, weight: .medium))
         .focusSection()
+        .defaultFocus($focusedControl, lastControl, priority: .userInitiated)
+        .onChange(of: focusedControl) { _, control in
+            if let control { lastControl = control }
+        }
         .onAppear { applyFocusRequest(focusRequest) }
         .onChange(of: focusRequest) { _, request in applyFocusRequest(request) }
     }
@@ -95,7 +101,11 @@ struct TVBrowseControlRow: View {
         case .up:
             onMoveUp?()
         case .down:
-            onMoveDown?()
+            // The engine moves to the card below first. Claim the grid only
+            // when it found none, or focus lands twice for one press.
+            DispatchQueue.main.async {
+                if focusedControl != nil { onMoveDown?() }
+            }
         default:
             break
         }

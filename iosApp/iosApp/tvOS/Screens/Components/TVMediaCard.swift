@@ -90,7 +90,7 @@ struct TVMediaCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Self.captionSpacing) {
             posterButton
-                .mediaCardMenu(hasStateActions: contentId != nil && userState != nil) {
+                .mediaCardMenu(locale: locale) {
                     personalState.menuItems(
                         contentId: contentId,
                         userState: userState,

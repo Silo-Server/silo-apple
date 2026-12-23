@@ -100,7 +100,6 @@ struct TVPlaybackActionSelectors: View {
             title: AppLanguage.string(.detailEdition, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailEditionSpoken(editionValue), locale: locale),
             stabilizesFocusMotion: true,
-            menuTitle: AppLanguage.string(.detailEdition, locale: locale),
             items: {
                 editions.map { edition in
                     TVActionPopoverItem(
@@ -127,7 +126,6 @@ struct TVPlaybackActionSelectors: View {
             title: AppLanguage.string(.detailVersion, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailVersionSpoken(versionValue), locale: locale),
             stabilizesFocusMotion: true,
-            menuTitle: AppLanguage.string(.detailVersion, locale: locale),
             items: {
                 [
                     TVActionPopoverItem(
@@ -162,7 +160,6 @@ struct TVPlaybackActionSelectors: View {
             title: AppLanguage.string(.detailAudio, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailAudioSpoken(audioValue), locale: locale),
             stabilizesFocusMotion: true,
-            menuTitle: AppLanguage.string(.detailAudio, locale: locale),
             items: {
                 [
                     TVActionPopoverItem(
@@ -197,7 +194,6 @@ struct TVPlaybackActionSelectors: View {
             title: AppLanguage.string(.detailSubtitles, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailSubtitlesSpoken(subtitleValue), locale: locale),
             stabilizesFocusMotion: true,
-            menuTitle: AppLanguage.string(.detailSubtitles, locale: locale),
             items: {
                 [
                     TVActionPopoverItem(

@@ -819,12 +819,14 @@ struct TVSettingsWarningFooter: View {
 
 // MARK: - Confirmation overlay
 
-/// Settings-styled destructive confirmation used instead of the native tvOS
-/// alert, whose app-wide tint can leave focused Cancel text without contrast.
+/// Settings-styled confirmation used instead of the native tvOS alert, whose
+/// app-wide tint can leave focused Cancel text without contrast.
 struct TVSettingsConfirmationOverlay: View {
     let title: LocalizedStringResource
     var message: LocalizedStringResource? = nil
+    var cancelTitle: LocalizedStringResource = .commonCancel
     let confirmTitle: LocalizedStringResource
+    var isDestructive = true
     var additionalDestructiveTitle: LocalizedStringResource? = nil
     let cancel: () -> Void
     let confirm: () -> Void
@@ -856,9 +858,11 @@ struct TVSettingsConfirmationOverlay: View {
 
                 HStack(spacing: 16) {
                     Button(action: cancel) {
-                        Text(.commonCancel)
+                        Text(cancelTitle)
                             .font(.system(size: 24, weight: .semibold))
                             .frame(maxWidth: .infinity, alignment: .center)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
                     }
                     .buttonStyle(TVSettingsPaneRowStyle())
                     .frame(width: buttonWidth)
@@ -871,7 +875,7 @@ struct TVSettingsConfirmationOverlay: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.72)
                     }
-                    .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
+                    .buttonStyle(TVSettingsPaneRowStyle(isDestructive: isDestructive))
                     .frame(width: buttonWidth)
                     .focused($focusedAction, equals: .confirm)
 
