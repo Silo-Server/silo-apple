@@ -138,6 +138,11 @@ struct CardOverlayPrefs: Hashable {
     /// "use registry order".
     var order: [OverlayId]
     var items: [OverlayId: OverlayItemConfig]
+
+    /// Whether any badge may draw one of the server's uploaded `images`.
+    func drawsUploadedImages(from images: [String: OverlayImageAsset]) -> Bool {
+        !images.isEmpty && items.values.contains { $0.image != nil || !$0.valueImages.isEmpty }
+    }
 }
 
 /// Flat data bag passed to overlay renderers. Each field is optional —

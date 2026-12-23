@@ -43,6 +43,17 @@ struct TVCatalogGrid: View {
     @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
     @Environment(AppRouter.self) private var router
 
+    private let cardInputs = TVFocusInputs()
+
+    /// Values `card(for:at:columnCount:)` reads that can change without a
+    /// new grid from the parent.
+    private struct CardContext: Equatable {
+        let columnCount: Int
+        let locale: Locale
+        let playbackLibraryId: Int?
+        let allowsDirectPlayback: Bool
+    }
+
     private let columnSpacing: CGFloat = 40
     private let rowSpacing: CGFloat = 60
 
@@ -67,7 +78,19 @@ struct TVCatalogGrid: View {
             rowSpacing: rowSpacing,
             onRowVisibilityChange: onRowVisibilityChange
         ) { index, item in
-            card(for: item, at: index, columnCount: count)
+            TVFocusContent(
+                inputs: cardInputs,
+                context: CardContext(
+                    columnCount: count,
+                    locale: locale,
+                    playbackLibraryId: playbackLibraryId,
+                    allowsDirectPlayback: allowsDirectPlayback
+                ),
+                isFocused: focusedItemId == item.contentId
+            ) {
+                card(for: item, at: index, columnCount: count)
+            }
+            .equatable()
         }
         .focusScope(gridFocusNamespace)
         .focusSection()

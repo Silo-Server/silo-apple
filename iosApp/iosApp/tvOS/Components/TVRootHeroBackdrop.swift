@@ -51,6 +51,9 @@ struct TVBackdropArtworkFadeMask: View {
                 endPoint: .bottom
             )
         }
+        // The fade never changes, so draw the two gradients into one image
+        // instead of blending them again in every frame of an artwork fade.
+        .drawingGroup()
     }
 }
 

@@ -316,7 +316,7 @@ struct TVEpisodeRail: View {
             episodeLabels: episodeLabels,
             baseCardWidth: baseCardWidth,
             posterSize: uiCustomization.cardPresentation.posterSize,
-            onSelect: { onSelect(episode.contentId) },
+            onSelect: onSelect,
             onPlay: onPlay,
             onSetWatched: onSetWatched,
             initialIsFavorite: favoriteStates[episode.contentId] ?? false,
@@ -649,11 +649,12 @@ private extension View {
     func episodeHomeHoverEffect(
         enabled: Bool,
         isFocused: Bool,
+        cornerRadius: CGFloat,
         reduceMotion: Bool
     ) -> some View {
         if enabled {
             self
-                .tvCardLift(isFocused: isFocused)
+                .tvCardLift(isFocused: isFocused, cornerRadius: cornerRadius)
                 .animation(
                     reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0),
                     value: isFocused
@@ -673,7 +674,7 @@ struct TVEpisodeCard: View {
     var episodeLabels: String? = nil
     var baseCardWidth: CGFloat = 480
     var posterSize: CardPosterSize = .standard
-    let onSelect: () -> Void
+    let onSelect: (String) -> Void
     var onPlay: ((String) -> Void)? = nil
     var onSetWatched: ((_ contentId: String, _ played: Bool) async -> PersonalStateOutcome)? = nil
     var initialIsFavorite = false
@@ -697,7 +698,9 @@ struct TVEpisodeCard: View {
 
     var body: some View {
         let metadata = EpisodeRailMetadata(episode, locale: locale)
-        let button = Button(action: onSelect) {
+        let button = Button {
+            onSelect(episode.contentId)
+        } label: {
             EpisodeCardLabel(
                 episode: episode,
                 isPlayed: isPlayed,
@@ -997,6 +1000,7 @@ private struct EpisodeCardLabel: View {
         .episodeHomeHoverEffect(
             enabled: usesAnchoredStyle,
             isFocused: isFocused,
+            cornerRadius: stillCornerRadius,
             reduceMotion: reduceMotion
         )
     }

@@ -16,6 +16,7 @@ struct TVSkylineSectionFeed: View {
     let sections: [ResolvedSection]
     /// The app language, so a switch gives the marquee the row's current title.
     @Environment(\.locale) private var locale
+    @Environment(\.displayScale) private var displayScale
     /// Marquee scale. Every Skyline landing currently uses `.home` so the
     /// pages render identically; kept as a parameter for explicit variants.
     var marqueeScale: TVFocusMarquee.Scale = .home
@@ -265,7 +266,8 @@ struct TVSkylineSectionFeed: View {
     }
 
     /// Decode the leading cards of the rows below one that came into view,
-    /// so a Down press reveals painted artwork rather than thumbhashes.
+    /// so a Down press reveals painted artwork rather than thumbhashes, and
+    /// draw their badges so mounting the row takes less of a frame.
     private func warmRows(after index: Int) -> [CardArtwork] {
         let next = sections.dropFirst(index + 1).prefix(ArtworkLookahead.rowsAhead)
         let titles = ArtworkLookahead.warmRows(next, items: \.items) { section, item in
@@ -278,6 +280,16 @@ struct TVSkylineSectionFeed: View {
         }
         let collections = ArtworkLookahead.warmRows(next, items: \.collections) { _, card in
             TVCollectionsRow.cardArtwork(for: card, cardWidth: SiloTheme.Skyline.denseCardWidth(for: .poster))
+        }
+        for section in next {
+            let layout = SectionRow.layout(for: section)
+            TVCardBadges.shared.prepare(
+                section.items.prefix(ArtworkLookahead.cardsAhead),
+                layout: layout,
+                size: MediaRow.artworkSize(layout: layout, cardWidth: SiloTheme.Skyline.denseCardWidth(for: layout)),
+                scale: displayScale,
+                locale: locale
+            )
         }
         return titles + collections
     }

@@ -37,6 +37,14 @@ struct TVCollectionsRow: View {
     /// A library page's Movies or Shows filter, kept by the collections it opens.
     @Environment(\.browseMediaScope) private var mediaScope
 
+    private let cardInputs = TVFocusInputs()
+
+    /// A card can still be on screen when the library scope changes.
+    private struct CardDestination: Equatable {
+        let router: ObjectIdentifier
+        let scope: LibraryVideoScope?
+    }
+
     /// The focused card's `rowKey`.
     @FocusState private var focusedKey: String?
     /// Each focus token is applied once, on appear or on change, so a row
@@ -99,13 +107,20 @@ struct TVCollectionsRow: View {
             // count line, and centring would drop its poster below the others.
             LazyHStack(alignment: .top, spacing: 40) {
                 ForEach(cards, id: \.rowKey) { card in
-                    TVCollectionPosterCard(
-                        collection: card.libraryCollection,
-                        action: { router.navigate(to: card.route(mediaScope: mediaScope)) },
-                        cardWidth: posterWidth,
-                        focusBinding: $focusedKey,
-                        focusContentId: card.rowKey
-                    )
+                    TVFocusContent(
+                        inputs: cardInputs,
+                        context: CardDestination(router: ObjectIdentifier(router), scope: mediaScope),
+                        isFocused: focusedKey == card.rowKey
+                    ) {
+                        TVCollectionPosterCard(
+                            collection: card.libraryCollection,
+                            action: { router.navigate(to: card.route(mediaScope: mediaScope)) },
+                            cardWidth: posterWidth,
+                            focusBinding: $focusedKey,
+                            focusContentId: card.rowKey
+                        )
+                    }
+                    .equatable()
                 }
             }
             .padding(.vertical, cardVerticalPadding ?? 24)

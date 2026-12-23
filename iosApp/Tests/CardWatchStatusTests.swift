@@ -62,7 +62,7 @@ final class CardWatchStatusTests: XCTestCase {
             episode: episode,
             spoilers: .off,
             baseCardWidth: cardWidth,
-            onSelect: {},
+            onSelect: { _ in },
             cardHeightRatio: stillHeight / cardWidth
         )
         .environment(\.layoutDirection, .rightToLeft)

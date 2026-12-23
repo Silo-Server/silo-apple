@@ -1030,7 +1030,8 @@ final class AetherPlaybackController {
     /// Bind a picker row to a stream already in the current demuxer. Validate
     /// the actual inventory before replacing a possible extracted-file alias.
     @discardableResult
-    func registerEmbeddedSubtitleTrack(streamIndex: Int, codec: String, appTrackID: Int64) -> Bool {
+    func registerEmbeddedSubtitleTrack(streamIndex: Int, codec: String, appTrackID: Int64,
+                                       fontRequest: URLRequest? = nil) -> Bool {
         guard containsEmbeddedSubtitleTrack(streamIndex: streamIndex, codec: codec) else { return false }
         if let previous = aetherSubtitleIDByAppID[appTrackID], previous != streamIndex {
             appSubtitleIDByAetherID.removeValue(forKey: previous)
@@ -1041,6 +1042,10 @@ final class AetherPlaybackController {
         aetherSubtitleIDByAppID[appTrackID] = streamIndex
         appSubtitleIDByAetherID[streamIndex] = appTrackID
         externalSubtitleSources[appTrackID] = nil
+        if let fontRequest {
+            assSubtitles.registerFontRequest(fontRequest, trackID: streamIndex,
+                                            authorization: activeSpec?.subtitleRequestAuthorization(for: fontRequest.url))
+        }
         return true
     }
 
