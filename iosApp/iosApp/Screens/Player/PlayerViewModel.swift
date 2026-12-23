@@ -7176,7 +7176,7 @@ class PlayerViewModel {
         }
         #endif
         #if os(tvOS)
-        PosterImageCache.trimDecodedMemory()
+        PosterImageCache.trimDecodedMemoryForPlayback()
         #endif
         isNextUpTransitioning = origin == .autoplay && showNextUpScreen
         freshLoadPlayIntent = initialPlayIntent
