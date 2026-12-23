@@ -17,7 +17,7 @@ The authoritative dependency lock is
 
 | Component | Exact revision | Shipped form | License |
 | --- | --- | --- | --- |
-| AetherEngine 7.82.0 and upstream `main` through `9f61a88a` + Silo subtitle, HLS authorization and playback recovery patches, every optional component off | `4d3bdfff5f0985c4aeef643d0a761ab9c8995590` | Swift package target linked into each host app | LGPL-3.0-only with AetherEngine's Apple Store / DRM exception |
+| AetherEngine 7.82.0 and upstream `main` through `9f61a88a` + Silo subtitle, HLS authorization and playback recovery patches, every optional component off | `cede20d201ece364d2b554abae005cf69a594ada` | Swift package target linked into each host app | LGPL-3.0-only with AetherEngine's Apple Store / DRM exception |
 | FFmpegBuild 4.1.4 | `1a76a7b839aaf3c1ae226e081c789767b8008084` | Nine separately embedded dynamic frameworks | See the component table below |
 | LibDovi 2.2.0 | `caff700968700467c089a3f38c8b4180620518b5` | Static `Dovi.xcframework` linked through AetherEngine | MIT packaging; embedded libdovi is MIT |
 | Nuke and NukeUI 13.2.3 | `9e37a277bdb527bf3ae71156ded1423f495f5168` | Swift package targets linked into each host app | MIT |
@@ -58,7 +58,7 @@ published under the LGPL at the exact source revision below. The bundled
 acknowledgements include AetherEngine's complete license and exception plus
 the GNU GPL version 3 text incorporated by LGPLv3.
 
-- Exact source: <https://github.com/Silo-Server/AetherEngine/tree/4d3bdfff5f0985c4aeef643d0a761ab9c8995590>
+- Exact source: <https://github.com/Silo-Server/AetherEngine/tree/cede20d201ece364d2b554abae005cf69a594ada>
   (engine pull requests: <https://github.com/Silo-Server/AetherEngine/pull/2>,
   <https://github.com/Silo-Server/AetherEngine/pull/6>,
   <https://github.com/Silo-Server/AetherEngine/pull/15>,
@@ -103,7 +103,7 @@ Restore CNN (S) in its Metal shaders, even when the player uses another
 scaler. The app bundles bloc97's MIT notice in `Anime4K-MIT.txt`.
 
 - [Anime4K source](https://github.com/bloc97/Anime4K/tree/7684e9586f8dcc738af08a1cdceb024cc184f426)
-- [Generated shaders and license](https://github.com/Silo-Server/AetherEngine/blob/4d3bdfff5f0985c4aeef643d0a761ab9c8995590/Sources/AetherEngine/Video/Metal/LineArtShaderSource.swift)
+- [Generated shaders and license](https://github.com/Silo-Server/AetherEngine/blob/cede20d201ece364d2b554abae005cf69a594ada/Sources/AetherEngine/Video/Metal/LineArtShaderSource.swift)
 
 ## FFmpegBuild and its component libraries
 
