@@ -223,7 +223,7 @@ struct SiloRemoteRoomsButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityHint(Text(.remoteDevicesTitle))
+        .accessibilityHint(Text(.remoteDevicesChooseHint))
         .accessibilityIdentifier("remote.rooms")
     }
 }

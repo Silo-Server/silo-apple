@@ -330,7 +330,7 @@ final class DetailSeedTests: XCTestCase {
         )
         XCTAssertEqual(
             DetailRemoteControlAction.forTap(detail: movie, isProvisional: true, remotePlaybackEngaged: true),
-            .showRemote
+            .pickTV
         )
         XCTAssertEqual(
             DetailRemoteControlAction.forTap(detail: nil, isProvisional: false, remotePlaybackEngaged: false),
@@ -339,12 +339,12 @@ final class DetailSeedTests: XCTestCase {
         // An engaged TV takes Play, so its Remote button never casts.
         XCTAssertEqual(
             DetailRemoteControlAction.forTap(detail: movie, isProvisional: false, remotePlaybackEngaged: true),
-            .showRemote
+            .pickTV
         )
         // Containers never cast.
         XCTAssertEqual(
             DetailRemoteControlAction.forTap(detail: series, isProvisional: false, remotePlaybackEngaged: true),
-            .showRemote
+            .pickTV
         )
     }
 
