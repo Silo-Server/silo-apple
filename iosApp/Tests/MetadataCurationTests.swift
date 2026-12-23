@@ -94,6 +94,10 @@ final class MetadataCurationTests: XCTestCase {
         XCTAssertFalse(locks.isEmpty)
         XCTAssertEqual(try JSONSerialization.jsonObject(with: JSONEncoder().encode(locks)) as? [String: [Int]],
                        ["lock_fields": [14], "unlock_fields": [0]])
+        for (json, supported) in [(#"{"lock_changes":true}"#, true), ("{}", nil)] as [(String, Bool?)] {
+            let capabilities = try HTTPClient.makeJSONDecoder().decode(MetadataCatalogCapabilities.self, from: Data(json.utf8))
+            XCTAssertEqual(capabilities.lockChanges, supported)
+        }
 
         // Untouched fields must be absent so PATCH stays diff-only.
         XCTAssertFalse(json.keys.contains("overview"))
