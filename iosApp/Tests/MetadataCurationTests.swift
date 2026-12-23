@@ -404,6 +404,8 @@ final class MetadataCurationTests: XCTestCase {
         XCTAssertNotNil(model.errorMessage)
         let locks = try XCTUnwrap(model.buildPatch().lockedFields)
         XCTAssertEqual(model.reconciledLocks(locks, latest: [15]), [0, 15])
+        XCTAssertEqual(model.lockChanges(locks).lock, [0])
+        XCTAssertEqual(model.lockChanges(locks).unlock, [])
         model.toggleLock(.name)
         XCTAssertEqual(model.reconciledLocks(try XCTUnwrap(model.buildPatch().lockedFields), latest: [0, 15]), [15])
     }
@@ -529,6 +531,9 @@ final class MetadataCurationTests: XCTestCase {
         // Another edit removed 92 and pinned the backdrop while this draft was open.
         XCTAssertEqual(model.reconciledLocks([92], latest: [14, 15]), [15])
         XCTAssertEqual(model.reconciledLocks([0, 14, 92], latest: [15, 99]), [0, 15, 99])
+        // A server that takes single changes gets only the ones this draft made.
+        XCTAssertEqual(model.lockChanges([92]).lock, [])
+        XCTAssertEqual(model.lockChanges([92]).unlock, [2, 6, 14])
         XCTAssertEqual(MetadataFieldLock.lock(forFieldKey: "title", mediaType: " TVSHOWS "), .name)
         XCTAssertEqual(MetadataFieldLock.supportedLocks(for: "episodes").last, .still)
     }
