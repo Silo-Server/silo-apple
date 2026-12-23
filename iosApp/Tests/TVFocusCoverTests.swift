@@ -148,8 +148,8 @@ final class TVFocusCoverTests: XCTestCase {
     }
 
     /// Watch Party opens its End confirmation from `onDismiss`, so the choice
-    /// must arrive even when something else closes the options first.
-    func testClosingADialogThatIsAlreadyGoneStillReportsIt() async throws {
+    /// must arrive even when the player has hidden the options.
+    func testClosingADialogHiddenByThePlayerStillReportsIt() async throws {
         let previousKeyWindow = TVFocusSystemProbe.keyWindow
         let page = DialogPage()
         let root = UIHostingController(rootView: DialogPageView(page: page))
@@ -160,17 +160,20 @@ final class TVFocusCoverTests: XCTestCase {
             window.isHidden = true
             previousKeyWindow?.makeKeyAndVisible()
         }
+        func isPlayer(_ controller: UIViewController?) -> Bool {
+            controller.map { !($0 is TVOverlayHostingController<AnyView>) } ?? false
+        }
 
-        await wait { root.presentedViewController != nil }
-        XCTAssertNotNil(root.presentedViewController, "The dialog never opened.")
+        await wait { root.presentedViewController?.isBeingPresented == false }
+        page.showsPlayer = true
+        await wait { isPlayer(root.presentedViewController) }
+        XCTAssertTrue(isPlayer(root.presentedViewController), "The player never opened.")
+        XCTAssertEqual(page.dismissals, 0)
 
-        root.dismiss(animated: false)
-        try await Task.sleep(for: .milliseconds(100))
         page.showsDialog = false
         await wait { page.dismissals > 0 }
-        try await Task.sleep(for: .milliseconds(600))
         XCTAssertEqual(page.dismissals, 1)
-        XCTAssertNil(root.presentedViewController)
+        XCTAssertTrue(isPlayer(root.presentedViewController), "The player closed.")
     }
 
     /// Playback can start from another device while a dialog is open.
