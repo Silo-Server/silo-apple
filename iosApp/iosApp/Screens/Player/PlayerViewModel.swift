@@ -11930,8 +11930,18 @@ class PlayerViewModel {
               let streamIndex = selection.embeddedStreamIndex(for: track, in: plan),
               let codec = track.codec else { return false }
         return aetherPlaybackController.registerEmbeddedSubtitleTrack(
-            streamIndex: streamIndex, codec: codec, appTrackID: track.trackId
+            streamIndex: streamIndex, codec: codec, appTrackID: track.trackId,
+            fontRequest: protocolV3FontRequest(for: selection.inventoryItem(in: plan))
         )
+    }
+
+    /// The request for the font bundle the server publishes for an inventory
+    /// row. An embedded ASS row needs it too: the load skips the container's
+    /// own fonts when the server serves them.
+    private func protocolV3FontRequest(for item: PlaybackV3SubtitleInventoryItem?) -> URLRequest? {
+        item?.fontBundleUrl
+            .flatMap { resolveServerUrl($0, serverUrl: resolvedServerUrl) }
+            .map(makeSubtitleFontRequest)
     }
 
     /// Prefer the open original file's embedded stream. Download an inventory
@@ -11964,10 +11974,8 @@ class PlayerViewModel {
                 formatHint: ["vtt", "ass", "ssa", "srt", "sup"].contains(url.pathExtension.lowercased())
                     ? url.pathExtension.lowercased() : track.codec
             ),
-            activePreparedProtocolV3?.plan.subtitle.inventory
-                .first(where: { $0.combinedIndex == track.srcId })?
-                .fontBundleUrl.flatMap { resolveServerUrl($0, serverUrl: resolvedServerUrl) }
-                .map(makeSubtitleFontRequest)
+            protocolV3FontRequest(for: activePreparedProtocolV3?.plan.subtitle.inventory
+                .first(where: { $0.combinedIndex == track.srcId }))
         )
     }
 

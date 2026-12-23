@@ -137,9 +137,11 @@ final class ASSSubtitleSession {
 
     func registerFontRequest(_ request: URLRequest, trackID: Int, authorization: HTTPRequestAuthorization? = nil) {
         let resource = FontRequest(request: request, authorization: authorization)
-        guard fontRequests[trackID] != resource else { return }
+        let isFirst = fontRequests[trackID] == nil
         fontRequests[trackID] = resource
-        if fontSelection == trackID { clearSelection(showing: engine.activeSubtitleTrackIndex) }
+        // A showing track that already asked for its fonts keeps its cues up:
+        // a later registration only renews the request a retry would use.
+        if isFirst, fontSelection == trackID { clearSelection(showing: engine.activeSubtitleTrackIndex) }
     }
 
     private func clearSelection(showing trackID: Int?) {
