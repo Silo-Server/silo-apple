@@ -147,6 +147,9 @@ engine puts focus back on the exact control that opened it, a frame later. So:
   want it back on, and rebuilds the whole page twice.
 - Don't use `.contextMenu` or `Menu`. The system closes them with an animation
   of about a second, and nothing on screen is focused until it ends.
+- An overlay belongs to its page. `tvFocusCover` hides it while something else
+  is on top, such as a page opened from a link or a system dialog, and shows it
+  again afterwards.
 - Don't use `fullScreenCover` for a small overlay. Menu closes it through the
   same slow animation. It is fine for a full screen that slides in, such as
   the player.

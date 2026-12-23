@@ -18,6 +18,10 @@ extension View {
     /// Present the next sheet or cover from `onDismiss`: until then this one
     /// is still up, and nothing else can be presented.
     ///
+    /// The overlay belongs to its page. Whatever covers the page, such as a
+    /// link that opens another one or a system dialog, hides it, and it shows
+    /// again when the page is back on top.
+    ///
     /// The overlay handles Menu itself (`onExitCommand`). It inherits only
     /// the locale and layout direction; pass it any model it needs.
     func tvFocusCover<Item: Identifiable, Overlay: View>(
@@ -56,9 +60,14 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> UIView { UIView() }
+    func makeUIView(context: Context) -> TVFocusCoverAnchor {
+        let anchor = TVFocusCoverAnchor()
+        context.coordinator.anchor = anchor
+        anchor.onWindowChange = { [coordinator = context.coordinator] in coordinator.scheduleUpdate() }
+        return anchor
+    }
 
-    func updateUIView(_ view: UIView, context: Context) {
+    func updateUIView(_ view: TVFocusCoverAnchor, context: Context) {
         let environment = context.environment
         context.coordinator.onDismiss = onDismiss
         context.coordinator.show(
@@ -74,7 +83,7 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
         )
     }
 
-    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+    static func dismantleUIView(_ view: TVFocusCoverAnchor, coordinator: Coordinator) {
         coordinator.onDismiss = nil
         coordinator.show(nil, nil)
     }
@@ -82,9 +91,11 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
     @MainActor
     final class Coordinator {
         var onDismiss: (() -> Void)?
+        weak var anchor: TVFocusCoverAnchor?
         private var overlay: AnyView?
-        private var controller: UIHostingController<AnyView>?
+        private var controller: TVOverlayHostingController<AnyView>?
         private var isUpdateScheduled = false
+        private var focusObserver: NSObjectProtocol?
 
         func show(_ itemId: AnyHashable?, _ overlay: AnyView?) {
             self.overlay = itemId == nil ? nil : overlay
@@ -95,9 +106,12 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
             }
         }
 
+        /// A page pushed over this one takes its views out of the window.
+        private var visibleOverlay: AnyView? { anchor?.window == nil ? nil : overlay }
+
         /// UIKit can't present or dismiss from inside a SwiftUI update.
-        private func scheduleUpdate() {
-            guard !isUpdateScheduled, (overlay == nil) != (controller == nil) else { return }
+        func scheduleUpdate() {
+            guard !isUpdateScheduled, (visibleOverlay == nil) != (controller == nil) else { return }
             isUpdateScheduled = true
             DispatchQueue.main.async { [self] in
                 isUpdateScheduled = false
@@ -106,25 +120,84 @@ private struct TVFocusCoverHost<Overlay: View>: UIViewRepresentable {
         }
 
         private func update() {
-            if let overlay, controller == nil {
-                guard let presenting = TVFocusSystemProbe.topViewController() else { return }
+            if let visibleOverlay, controller == nil {
+                guard let presenting = TVFocusSystemProbe.topViewController(),
+                      anchor?.isDescendant(of: presenting.view) == true else {
+                    updateWhenFocusMoves()
+                    return
+                }
                 // Another screen is on its way in or out. Wait for it.
                 guard !presenting.isBeingPresented, !presenting.isBeingDismissed else {
                     scheduleUpdate()
                     return
                 }
-                let controller = UIHostingController(rootView: overlay)
-                controller.view.backgroundColor = .clear
-                controller.modalPresentationStyle = .overFullScreen
+                let controller = TVOverlayHostingController(rootView: visibleOverlay)
+                controller.onClosed = { [weak self, weak controller] in
+                    guard let self, let controller, self.controller === controller else { return }
+                    self.controller = nil
+                    self.scheduleUpdate()
+                }
                 self.controller = controller
                 presenting.present(controller, animated: false)
-            } else if overlay == nil, let controller {
+            } else if visibleOverlay == nil, let controller {
                 self.controller = nil
                 // Ask the presenter: a controller that has presented another,
                 // such as a picker over a dialog, dismisses only that one.
                 (controller.presentingViewController ?? controller)
-                    .dismiss(animated: false) { [self] in onDismiss?() }
+                    .dismiss(animated: false) { [self] in
+                        // Still wanted when only its page went away.
+                        if overlay == nil { onDismiss?() }
+                    }
             }
+        }
+
+        /// Something else is on top. Focus moves when it goes.
+        private func updateWhenFocusMoves() {
+            guard focusObserver == nil else { return }
+            focusObserver = NotificationCenter.default.addObserver(
+                forName: UIFocusSystem.didUpdateNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let observer = self.focusObserver else { return }
+                    NotificationCenter.default.removeObserver(observer)
+                    self.focusObserver = nil
+                    self.scheduleUpdate()
+                }
+            }
+        }
+    }
+}
+
+private final class TVFocusCoverAnchor: UIView {
+    var onWindowChange: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindowChange?()
+    }
+}
+
+/// Hosts an overlay above the page, and reports when it closes. That can be
+/// without its owner asking: SwiftUI closes whatever is up before it presents
+/// a system dialog or the player.
+final class TVOverlayHostingController<Content: View>: UIHostingController<Content> {
+    var onClosed: (() -> Void)?
+
+    override init(rootView: Content) {
+        super.init(rootView: rootView)
+        view.backgroundColor = .clear
+        modalPresentationStyle = .overFullScreen
+    }
+
+    @available(*, unavailable)
+    @MainActor required dynamic init?(coder: NSCoder) { fatalError("Not used from a storyboard.") }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // A long-press menu is drawn in the window before it is presented, and
+        // that hand-over looks like a dismissal here. Ask once it is done.
+        DispatchQueue.main.async { [self] in
+            if presentingViewController == nil { onClosed?() }
         }
     }
 }

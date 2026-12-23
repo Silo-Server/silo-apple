@@ -90,7 +90,7 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
         let menu = Menu(
             id: id, anchor: anchor, items: items, onSelect: onSelect, onFocusReturned: onFocusReturned
         )
-        let controller = UIHostingController(
+        let controller = TVOverlayHostingController(
             rootView: TVActionMenuScreen(
                 menu: menu,
                 layoutDirection: layoutDirection,
@@ -99,8 +99,12 @@ final class TVActionMenuPresenter: NSObject, UIGestureRecognizerDelegate {
             )
             .environment(\.locale, locale)
         )
-        controller.view.backgroundColor = .clear
-        controller.modalPresentationStyle = .overFullScreen
+        controller.onClosed = { [weak self, weak controller] in
+            guard let self, let controller, self.controller === controller, menu.hasFocus else { return }
+            self.menu = nil
+            self.controller = nil
+            menu.onFocusReturned()
+        }
         self.menu = menu
         self.controller = controller
         if isSelectHeld {
