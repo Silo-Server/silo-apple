@@ -45,7 +45,7 @@ struct ProfileDraft {
 
     mutating func chooseAvatar(_ preset: ProfileAvatarCatalog.Preset?) {
         avatar = preset?.ref ?? ""
-        avatarURL = preset?.url
+        avatarURL = preset?.pictureURL
         photo = nil
     }
 
