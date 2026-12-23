@@ -171,6 +171,10 @@ struct MobilePlayerControls: View {
                             MobilePlayerTimeline(
                                 viewModel: viewModel,
                                 showsRemainingTime: $showsRemainingTime,
+                                // Standing as a tent puts the Duo's camera at
+                                // the bottom of its status column, beside the
+                                // buttons but below the track.
+                                cameraColumn: verticalSizeClass == .compact ? statusColumn : nil,
                                 open: { activeSheet = $0 }
                             )
                             // The Duo's status indicators occupy the top of one
@@ -663,6 +667,8 @@ struct MobilePlayerControls: View {
 private struct MobilePlayerTimeline: View {
     let viewModel: PlayerViewModel
     @Binding var showsRemainingTime: Bool
+    /// The side column the buttons stay out of; the track runs across it.
+    let cameraColumn: StatusColumnLayout?
     let open: (PlayerSheet) -> Void
     /// Set only while a finger drags the scrub bar. Skip buttons and
     /// hold-seek also set `isScrubbing`, but they shouldn't play chapter ticks
@@ -703,6 +709,7 @@ private struct MobilePlayerTimeline: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .mediaLayoutDirection()
+            .padding(cameraColumn?.edgeSet ?? [], cameraColumn?.width)
             .opacity(viewModel.showsScrubPreview ? 0.12 : 1)
         }
         .onAppear {

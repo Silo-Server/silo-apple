@@ -482,9 +482,16 @@ enum PhoneDetailHeroLayout {
     /// push the overview off the first screen. A book cover keeps the full
     /// height: its cover stands above the title, and the shorter band would
     /// put the two on top of each other.
-    static func foldedDuoArtworkHeight(fullHeight: CGFloat, style: PhoneDetailArtworkStyle) -> CGFloat {
+    ///
+    /// Turned to landscape (Tent Mode) the screen is 466pt tall, so the band
+    /// is shorter still to keep Play on the first screen.
+    static func foldedDuoArtworkHeight(
+        fullHeight: CGFloat,
+        style: PhoneDetailArtworkStyle,
+        verticalSizeClass: UserInterfaceSizeClass? = .regular
+    ) -> CGFloat {
         guard case .backdrop = style else { return fullHeight }
-        return min(fullHeight, 340)
+        return min(fullHeight, verticalSizeClass == .compact ? 240 : 340)
     }
 
     /// How far a split page's sidebar floats in from the window's edges.
@@ -681,7 +688,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 }
             } else if usesCenteredColumn {
                 centeredHeader
-            } else if usesExpandedLayout {
+            } else if usesExpandedLayout || usesDuoCoverLandscapeBookHeader {
                 expandedHeader
             } else {
                 compactHeader
@@ -713,6 +720,12 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
             horizontalSizeClass: horizontalSizeClass,
             verticalSizeClass: verticalSizeClass
         )
+    }
+
+    /// A book cover above its title fills the iPhone Duo's cover display in
+    /// landscape (Tent Mode), so the cover goes beside the title there.
+    private var usesDuoCoverLandscapeBookHeader: Bool {
+        isCoverArtwork && isBesideStatusColumn && verticalSizeClass == .compact
     }
 
     // MARK: - Compact iPhone layout
@@ -817,7 +830,11 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         )
         #if os(iOS)
         if statusColumn != nil, horizontalSizeClass == .compact {
-            return PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: height, style: artworkStyle)
+            return PhoneDetailHeroLayout.foldedDuoArtworkHeight(
+                fullHeight: height,
+                style: artworkStyle,
+                verticalSizeClass: verticalSizeClass
+            )
         }
         #endif
         return height
@@ -1142,6 +1159,9 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         .padding(.top, max(76, detailPageTopSafeArea + 68))
         .padding(.bottom, 28)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        // The wash runs under the iPhone Duo's status column; the text stays
+        // on the page beside it.
+        .padding(statusColumnEdge, statusColumnWidth)
         .background {
             PhoneDetailCoverArtwork(
                 url: resolvedArtworkURL,
@@ -1166,6 +1186,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
             .allowsHitTesting(false)
         }
         .modifier(DetailHeroTopCardClip())
+        .padding(statusColumnEdge, -statusColumnWidth)
     }
 
     private var expandedText: some View {

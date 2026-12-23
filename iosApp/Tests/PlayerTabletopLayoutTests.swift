@@ -141,163 +141,52 @@ final class PlayerTabletopLayoutTests: XCTestCase {
         )
     }
 
+    /// iPhone Duo browses in landscape in every pose; other iPhones don't.
     @MainActor
-    func testAudioTentLandscapeUnlockAndOrientationCoordinator() {
-        // Cover screen propped open (partially open, no inner division fold) unlocks Tent landscape.
-        XCTAssertTrue(AudioFullPlayerLayout.allowsTentLandscape(
-            isPhoneIdiom: true,
-            isHingePartiallyOpen: true,
-            hasActiveDivisionFold: false,
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular
-        ))
-        // Stays unlocked once rotated into Tent landscape (compact height).
-        XCTAssertTrue(AudioFullPlayerLayout.allowsTentLandscape(
-            isPhoneIdiom: true,
-            isHingePartiallyOpen: true,
-            hasActiveDivisionFold: false,
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .compact
-        ))
-        // Flat Closed Duo stays portrait-locked.
-        XCTAssertFalse(AudioFullPlayerLayout.allowsTentLandscape(
-            isPhoneIdiom: true,
-            isHingePartiallyOpen: false,
-            hasActiveDivisionFold: false,
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular
-        ))
-        // Inner unfolded bent posture (Laptop / Book) never triggers Tent unlock.
-        XCTAssertFalse(AudioFullPlayerLayout.allowsTentLandscape(
-            isPhoneIdiom: true,
-            isHingePartiallyOpen: true,
-            hasActiveDivisionFold: true,
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular
-        ))
-        XCTAssertFalse(AudioFullPlayerLayout.allowsTentLandscape(
-            isPhoneIdiom: false,
-            isHingePartiallyOpen: true,
-            hasActiveDivisionFold: false,
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular
-        ))
+    func testHingeUnlocksLandscapeBrowsingOnlyOnDuo() {
+        XCTAssertEqual(PlayerOrientationCoordinator.browsingOrientations(isPad: false, hasHinge: true), .allButUpsideDown)
+        XCTAssertEqual(PlayerOrientationCoordinator.browsingOrientations(isPad: false, hasHinge: false), .portrait)
+    }
 
-        // Coordinator unlocks landscape for Tent posture on iPhone, relocks when off,
-        // and always gives an active video player priority.
-        XCTAssertEqual(
-            PlayerOrientationCoordinator.orientationMask(
-                isPlayerActive: false,
-                allowsTentLandscape: false,
-                browsingOrientations: .portrait
-            ),
-            .portrait
-        )
-        XCTAssertEqual(
-            PlayerOrientationCoordinator.orientationMask(
-                isPlayerActive: false,
-                allowsTentLandscape: true,
-                browsingOrientations: .portrait
-            ),
-            .allButUpsideDown
-        )
+    /// A video that starts with the Duo upright locks to one landscape side,
+    /// but a tent can need the other: the lock must allow both there. Other
+    /// iPhones keep the exact side.
+    @MainActor
+    func testLandscapeLockAllowsBothSidesOnDuoSoATentIsNeverUpsideDown() {
+        for side: UIInterfaceOrientationMask in [.landscapeLeft, .landscapeRight] {
+            XCTAssertEqual(PlayerOrientationCoordinator.lockMask(at: side, hasHinge: true), .landscape)
+            XCTAssertEqual(PlayerOrientationCoordinator.lockMask(at: side, hasHinge: false), side)
+        }
+        XCTAssertEqual(PlayerOrientationCoordinator.lockMask(at: .portrait, hasHinge: true), .portrait)
+
+        var state = PlayerRotationState()
+        state.activate(lockedOrientation: PlayerOrientationCoordinator.lockMask(at: .landscapeRight, hasHinge: true))
+        XCTAssertEqual(state.persistedOrientationMode, .landscapeLocked)
         XCTAssertEqual(
             PlayerOrientationCoordinator.geometryMask(
-                isPlayerActive: false,
-                preferredOrientation: .landscapeRight,
-                allowsTentLandscape: true,
-                browsingOrientations: .portrait
-            ),
-            .landscapeRight
-        )
-        XCTAssertEqual(
-            PlayerOrientationCoordinator.orientationMask(
                 isPlayerActive: true,
-                lockedOrientation: .landscapeLeft,
-                allowsTentLandscape: true,
-                browsingOrientations: .portrait
+                preferredOrientation: .landscapeLeft,
+                lockedOrientation: state.lockedOrientation,
+                browsingOrientations: .allButUpsideDown
             ),
             .landscapeLeft
         )
+    }
 
-        // Exiting video while Tent Mode landscape is active preserves the propped
-        // device orientation instead of snapping back to portrait; covering the
-        // player on iPad preserves `.allButUpsideDown` without rotating to portrait.
-        XCTAssertEqual(
-            PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
-                allowsTentLandscape: true,
-                deviceOrientation: .landscapeLeft,
-                preferPortrait: true,
-                browsingOrientations: .portrait
-            ),
-            .landscapeLeft
-        )
-        XCTAssertEqual(
-            PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
-                allowsTentLandscape: false,
-                deviceOrientation: .landscapeLeft,
-                preferPortrait: true,
-                browsingOrientations: .portrait
-            ),
-            .portrait
-        )
-        XCTAssertEqual(
-            PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
-                allowsTentLandscape: false,
-                deviceOrientation: .landscapeLeft,
-                preferPortrait: false,
-                browsingOrientations: .allButUpsideDown
-            ),
-            .allButUpsideDown
-        )
-
-        // Closing Tent through an unfolded state stores `false` without
-        // requesting portrait; once folded to compact browsing while still
-        // landscape, the follow-up disable call still requests portrait.
-        XCTAssertEqual(
-            PlayerOrientationCoordinator.tentLandscapeUpdateAction(
-                wasAllowed: true,
-                isAllowed: false,
-                requestPortraitOnDisable: false,
-                isPlayerActive: false,
-                currentInterfaceOrientation: .landscapeLeft,
-                browsingOrientations: .portrait
-            ),
-            .notifyControllersOnly
-        )
-        XCTAssertEqual(
-            PlayerOrientationCoordinator.tentLandscapeUpdateAction(
-                wasAllowed: false,
-                isAllowed: false,
-                requestPortraitOnDisable: true,
-                isPlayerActive: false,
-                currentInterfaceOrientation: .landscapeLeft,
-                browsingOrientations: .portrait
-            ),
-            .requestOrientation(.portrait)
-        )
-        XCTAssertEqual(
-            PlayerOrientationCoordinator.tentLandscapeUpdateAction(
-                wasAllowed: false,
-                isAllowed: false,
-                requestPortraitOnDisable: true,
-                isPlayerActive: false,
-                currentInterfaceOrientation: .portrait,
-                browsingOrientations: .portrait
-            ),
-            .none
-        )
-        XCTAssertEqual(
-            PlayerOrientationCoordinator.tentLandscapeUpdateAction(
-                wasAllowed: false,
-                isAllowed: false,
-                requestPortraitOnDisable: true,
-                isPlayerActive: false,
-                currentInterfaceOrientation: .landscapeLeft,
-                browsingOrientations: .allButUpsideDown
-            ),
-            .none
-        )
+    /// Leaving video lets iOS choose the Duo's orientation, so a tent stays in
+    /// landscape; other iPhones go back to portrait, and covering an iPad
+    /// player doesn't turn it.
+    @MainActor
+    func testLeavingVideoDoesNotForceTheDuoToPortrait() {
+        XCTAssertEqual(PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
+            hasHinge: true, preferPortrait: true, browsingOrientations: .allButUpsideDown
+        ), .allButUpsideDown)
+        XCTAssertEqual(PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
+            hasHinge: false, preferPortrait: true, browsingOrientations: .portrait
+        ), .portrait)
+        XCTAssertEqual(PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
+            hasHinge: false, preferPortrait: false, browsingOrientations: .allButUpsideDown
+        ), .allButUpsideDown)
     }
 
     func testAudioPlayerPresentationCoversWindowAndLatchesAcrossTransitions() {
@@ -753,7 +642,7 @@ final class PlayerTabletopLayoutTests: XCTestCase {
         let host = UIHostingController(
             rootView: AudioFullPlayerView()
                 .environment(store)
-                .modifier(DuoTentOrientationModifier())
+                .unlocksLandscapeOnHingedPhone()
         )
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
         window.rootViewController = host
