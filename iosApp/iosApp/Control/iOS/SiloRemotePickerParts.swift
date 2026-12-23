@@ -449,4 +449,18 @@ struct SiloRemoteGroupEditor: View {
         .onAppear { naming = draft.groupId == nil }
     }
 }
+
+extension SiloRemoteDevices {
+    /// Everything that plays on this profile. `source` is one of them, and is
+    /// only chosen once the picker opens.
+    var activeSources: [SiloRemoteDevice] { roster?.sources ?? [] }
+
+    var hasActivePlayback: Bool { !activeSources.isEmpty }
+
+    func roomNames(for source: SiloRemoteDevice) -> String {
+        if let names = roomNames(playing: source.sessionId) { return names }
+        if source.id == roster?.selfId { return AppLanguage.string(.remoteDevicesThisDevice) }
+        return source.name
+    }
+}
 #endif

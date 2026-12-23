@@ -31,36 +31,12 @@ struct SiloRemotePicker: View {
     private static let stop = "stop"
 
     private var content: some View {
-        GeometryReader { proxy in
-            let fold = ActiveFoldDivision.from(proxy)
-            let layout = SiloRemotePickerLayout(size: proxy.size, fold: fold, typeSize: typeSize)
-            layout.arrangement {
-                if !layout.headerScrolls {
-                    header(layout)
-                        .frame(width: layout.headerWidth, height: layout.headerHeight)
-                }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if layout.headerScrolls {
-                            header(layout)
-                                .padding(.horizontal, -SiloRemotePickerLayout.margin)
-                                .padding(.bottom, 12)
-                        }
-                        rooms(layout)
-                    }
-                    .padding(.horizontal, SiloRemotePickerLayout.margin)
-                    .padding(.top, layout.isColumn ? 4 : 20)
-                    .padding(.bottom, 24)
-                }
-                // The rows bring their own, in line with the header.
-                .contentMargins(.horizontal, 0, for: .scrollContent)
-                .scrollBounceBehavior(.basedOnSize)
-                .mask { SiloRemotePickerFade() }
+        Group {
+            if let source = devices.source {
+                playingContent(source)
+            } else {
+                idleContent
             }
-            .animation(motion, value: layout)
-            // Set up like a laptop, the sheet has to reach well above the
-            // crease for the header to fit there.
-            .onChange(of: ActiveFoldDivision.isTabletop(proxy), initial: true) { _, isTabletop in setTall(isTabletop) }
         }
         .background { backdrop }
         .overlay(alignment: .bottom) { failure }
@@ -78,6 +54,91 @@ struct SiloRemotePicker: View {
         // The player this device is about to open needs the screen.
         .onChange(of: devices.joining?.id) { _, id in if id != nil { dismiss() } }
         .onChange(of: devices.isAvailable) { _, available in if !available { dismiss() } }
+        // Nothing is left to choose. A player that restarts is away for a moment.
+        .task(id: isOver) {
+            guard isOver else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { dismiss() }
+        }
+    }
+
+    private func playingContent(_ source: SiloRemoteDevice) -> some View {
+        GeometryReader { proxy in
+            let fold = ActiveFoldDivision.from(proxy)
+            let layout = SiloRemotePickerLayout(size: proxy.size, fold: fold, typeSize: typeSize)
+            layout.arrangement {
+                if !layout.headerScrolls {
+                    SiloRemotePickerHeader(source: source, devices: devices, artwork: artwork, style: layout.header)
+                        .frame(width: layout.headerWidth, height: layout.headerHeight)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if layout.headerScrolls {
+                            SiloRemotePickerHeader(source: source, devices: devices, artwork: artwork, style: layout.header)
+                                .padding(.horizontal, -SiloRemotePickerLayout.margin)
+                                .padding(.bottom, 12)
+                        }
+                        rooms(layout, source: source)
+                    }
+                    .padding(.horizontal, SiloRemotePickerLayout.margin)
+                    .padding(.top, layout.isColumn ? 4 : 20)
+                    .padding(.bottom, 24)
+                }
+                // The rows bring their own, in line with the header.
+                .contentMargins(.horizontal, 0, for: .scrollContent)
+                .scrollBounceBehavior(.basedOnSize)
+                .mask { SiloRemotePickerFade() }
+            }
+            .animation(motion, value: layout)
+            // Set up like a laptop, the sheet has to reach well above the
+            // crease for the header to fit there.
+            .onChange(of: ActiveFoldDivision.isTabletop(proxy), initial: true) { _, isTabletop in setTall(isTabletop) }
+        }
+    }
+
+    private var isOver: Bool { !devices.hasActivePlayback && devices.failure == nil && editing == nil }
+
+    /// What the sheet was about has ended. Other rooms may still play.
+    private var idleContent: some View {
+        let others = devices.activeSources
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                if !others.isEmpty {
+                    Text(.remoteDevicesTitle)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(Color.siloOnSurface)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer()
+                closeButton
+            }
+            .frame(minHeight: 44)
+            .padding(.horizontal, SiloRemotePickerLayout.margin)
+            .padding(.top, 20)
+
+            if !others.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(others) { device in
+                            SiloRemoteOtherPlaybackRow(device: device, name: devices.title(device), suffix: suffix(device)) {
+                                taps += 1
+                                withAnimation(motion) { devices.choose(device) }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, SiloRemotePickerLayout.margin)
+                    .padding(.bottom, 24)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                ContentUnavailableView {
+                    Label(.remoteDevicesTitle, systemImage: "play.tv")
+                } description: {
+                    Text(.castRemoteIdleHint)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
     }
 
     private var motion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.2) }
@@ -116,27 +177,6 @@ struct SiloRemotePicker: View {
         .animation(motion, value: devices.failure)
     }
 
-    // MARK: Header
-
-    @ViewBuilder private func header(_ layout: SiloRemotePickerLayout) -> some View {
-        if let source = devices.source {
-            SiloRemotePickerHeader(source: source, devices: devices, artwork: artwork, style: layout.header)
-        } else {
-            VStack(spacing: 10) {
-                Image(systemName: "play.tv")
-                    .font(.title)
-                    .foregroundStyle(Color.siloSecondaryText)
-                Text(.castRemoteIdleHint)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.siloSecondaryText)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.horizontal, 32)
-            .padding(.vertical, 28)
-            .frame(maxWidth: .infinity)
-        }
-    }
-
     // MARK: Rooms
 
     private func arrange() {
@@ -159,15 +199,14 @@ struct SiloRemotePicker: View {
         return order.compactMap { id in known.first { $0.id == id } }
     }
 
-    @ViewBuilder private func rooms(_ layout: SiloRemotePickerLayout) -> some View {
-        let isPlaying = devices.source != nil
-        let shown = listed.filter { !isPlaying || !devices.playsSomethingElse($0) }
-        let others = isPlaying ? listed.filter(devices.playsSomethingElse) : []
+    @ViewBuilder private func rooms(_ layout: SiloRemotePickerLayout, source: SiloRemoteDevice) -> some View {
+        let shown = listed.filter { !devices.playsSomethingElse($0) }
+        let others = listed.filter(devices.playsSomethingElse)
         let tvs = devices.availableTVs
         title(layout)
-        if isPlaying, tvs.count > 1 { everywhere(tvs) }
-        if isPlaying, let groups = devices.snapshot?.groups, !groups.isEmpty { saved(groups) }
-        ForEach(shown) { row($0, isPlaying: isPlaying) }
+        if tvs.count > 1 { everywhere(tvs) }
+        if let groups = devices.snapshot?.groups, !groups.isEmpty { saved(groups) }
+        ForEach(shown) { row($0) }
         ForEach(others) { device in
             SiloRemoteOtherPlaybackRow(device: device, name: devices.title(device), suffix: suffix(device)) {
                 taps += 1
@@ -180,7 +219,7 @@ struct SiloRemotePicker: View {
                 .foregroundStyle(Color.siloSecondaryText)
                 .padding(.vertical, 12)
         }
-        if let source = devices.source { footer(source) }
+        footer(source)
     }
 
     /// A sheet that rises from the bottom closes with a pull. One that fills
@@ -193,22 +232,26 @@ struct SiloRemotePicker: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             if !layout.isColumn {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.bold))
-                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                        .foregroundStyle(Color.siloSecondaryText)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(.white.opacity(0.08)))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, -9)
-                .accessibilityLabel(Text(.commonDone))
+                closeButton
             }
         }
         .frame(minHeight: layout.isColumn ? 28 : 44)
+    }
+
+    private var closeButton: some View {
+        Button { dismiss() } label: {
+            Image(systemName: "xmark")
+                .font(.footnote.weight(.bold))
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .foregroundStyle(Color.siloSecondaryText)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(.white.opacity(0.08)))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, -9)
+        .accessibilityLabel(Text(.commonDone))
     }
 
     /// Tells two rooms of the same name apart.
@@ -228,29 +271,25 @@ struct SiloRemotePicker: View {
         return (Text(paused ? LocalizedStringResource.playerStatsPhasePaused : .playerStatsPhasePlaying), false)
     }
 
-    private func row(_ device: SiloRemoteDevice, isPlaying: Bool) -> some View {
+    private func row(_ device: SiloRemoteDevice) -> some View {
         let isOn = devices.roomsOn.contains(device.id)
         let isJoining = isOn && devices.rooms.joining.contains(device.id)
         let status = status(device, isOn: isOn, isJoining: isJoining)
         return VStack(spacing: 0) {
             SiloRemoteRoomRow(
                 symbol: device.symbol, name: devices.title(device), suffix: suffix(device), status: status?.text,
-                isProblem: status?.isProblem == true, isOn: isOn, isJoining: isJoining, hasCheck: isPlaying,
-                action: { if isPlaying { toggle(device) } }
+                isProblem: status?.isProblem == true, isOn: isOn, isJoining: isJoining,
+                action: { toggle(device) }
             )
-            .contextMenu { if isPlaying { actions(device, isOn: isOn) } }
+            .contextMenu { actions(device, isOn: isOn) }
             // One switch for VoiceOver, not a row and a check.
             .accessibilityRepresentation {
                 let label = suffix(device).map { devices.title(device) + Text(verbatim: " \($0)") } ?? devices.title(device)
-                if isPlaying {
-                    Toggle(isOn: Binding(get: { isOn }, set: { _ in toggle(device) })) {
-                        label
-                        if let status { status.text }
-                    }
-                    .accessibilityActions { actions(device, isOn: isOn) }
-                } else {
+                Toggle(isOn: Binding(get: { isOn }, set: { _ in toggle(device) })) {
                     label
+                    if let status { status.text }
                 }
+                .accessibilityActions { actions(device, isOn: isOn) }
             }
             if isOn, !isJoining, let control = devices.control, let session = device.sessionId,
                control.state?.sessionId == session, !control.volumeIsMuteOnly {
@@ -371,6 +410,7 @@ struct SiloRemotePicker: View {
         footerButton(devices.roomsOn.count > 1 ? .remoteDevicesStopAll : .castRemoteStopPlayback, isLit: pointsAtStop) {
             taps += 1
             devices.perform("stop_all", from: source)
+            dismiss()
         }
         .id(Self.stop)
     }

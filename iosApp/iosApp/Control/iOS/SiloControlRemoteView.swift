@@ -305,8 +305,13 @@ struct SiloControlRemoteView: View {
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.siloSecondaryText)
-            if devices.isAvailable {
-                SiloRemoteRoomsButton(label: Text(.remoteDevicesTitle), action: showRooms)
+            if devices.isAvailable, let active = devices.activeSources.first {
+                let label = devices.activeSources.count == 1
+                    ? Text(.castPlayingOn(devices.roomNames(for: active)))
+                    : Text(.remoteDevicesTitle)
+                SiloRemoteRoomsButton(label: label) {
+                    SiloRemotePickerPresenter.present(session: active.sessionId)
+                }
             }
         }
         .padding(32)

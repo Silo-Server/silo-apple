@@ -88,7 +88,8 @@ struct SiloControlMiniBar: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if SiloRemoteDevices.shared.isAvailable, !controller.isReconnecting, !isStartingOrSwitching {
+                if SiloRemoteDevices.shared.isAvailable, !controller.isReconnecting, !isStartingOrSwitching,
+                   isPlayingTitle || SiloRemoteDevices.shared.hasActivePlayback {
                     Button { SiloRemotePickerPresenter.present(session: controller.state?.sessionId) } label: {
                         Image(systemName: SiloRemoteRoomsButton.symbol)
                             .font(.system(size: 16, weight: .semibold))

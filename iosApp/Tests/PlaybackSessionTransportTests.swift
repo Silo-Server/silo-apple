@@ -2776,6 +2776,24 @@ final class PlaybackSessionTransportTests: XCTestCase {
         try await waitUntil("says why") { await MainActor.run { devices.failure?.message.contains("This device") == true } }
     }
 
+    /// Remote Control offers Play on only while something plays, and needs to
+    /// know that before the picker has chosen one of several.
+    @MainActor func testEveryPlaybackIsListedBeforeThePickerOpens() async throws {
+        let h = try await makeHarness()
+        func snapshot(_ revision: Int, _ rooms: String) -> String {
+            #"{"self_id":"a","revision":\#(revision),"server_ms":100,"groups":[],"commands":[],"operations":[],"devices":[{"id":"a","name":"iPhone","platform":"ios"},\#(rooms)]}"#
+        }
+        func tv(_ id: String, plays: Bool) -> String {
+            #"{"id":"\#(id)","name":"\#(id)","platform":"tvos""# + (plays ? #","session_id":"\#(id)-1","content_id":"\#(id)-title","file_id":"1"}"# : "}")
+        }
+        let devices = try await startRemote(h, snapshot(1, tv("den", plays: true) + "," + tv("bed", plays: true)))
+        XCTAssertNil(devices.source, "neither has been chosen")
+        XCTAssertEqual(devices.activeSources.map(devices.roomNames(for:)), ["den", "bed"])
+        h.stub.reply(path: Self.remoteSync, 200, snapshot(2, tv("den", plays: false) + "," + tv("bed", plays: false)))
+        try await waitUntil("nothing plays") { await MainActor.run { !devices.hasActivePlayback } }
+        XCTAssertTrue(devices.isAvailable, "the TVs are still there")
+    }
+
     /// All screens play the same version, so the viewer has to pick another one.
     @MainActor func testATVThatCannotPlayTheVersionIsNamed() async throws {
         let h = try await makeHarness()

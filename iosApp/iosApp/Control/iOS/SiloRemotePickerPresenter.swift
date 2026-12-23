@@ -11,18 +11,25 @@ import UIKit
 enum SiloRemotePickerPresenter {
     /// - Parameter session: The playback to show, or whatever plays here.
     static func present(session: String?, onDismiss: @escaping () -> Void = {}) {
-        guard let root = SiloRemoteScreen.scene?.keyWindow?.rootViewController else { return }
-        var top = root
-        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-        guard !(top is SiloRemotePickerHost) else { return }
+        guard let top, !(top is SiloRemotePickerHost) else { return }
         top.present(SiloRemotePickerHost(session: session, onDismiss: onDismiss), animated: true)
+    }
+
+    private static var top: UIViewController? {
+        guard var top = SiloRemoteScreen.scene?.keyWindow?.rootViewController else { return nil }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        return top
     }
 
     /// The same, from a sheet that gives way to the picker.
     static func present(replacing dismiss: DismissAction, session: String?) {
+        let sheet = top
         dismiss()
         Task {
-            try? await Task.sleep(for: .milliseconds(UIAccessibility.isReduceMotionEnabled ? 50 : 350))
+            // UIKit ignores a sheet presented while another one still closes.
+            for _ in 0..<60 where sheet?.presentingViewController != nil {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
             present(session: session)
         }
     }
