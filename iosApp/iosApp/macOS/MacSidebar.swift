@@ -64,7 +64,6 @@ struct MacSidebar: View {
                 showsName: true,
                 onOpenSettings: { openSettings() },
                 onOpenRequests: { onSelect(.app(.requests)) },
-                onSwitchProfile: { router.switchProfile() },
                 onSignOut: { router.signOutAndReset() }
             )
             .menuIndicator(.hidden)

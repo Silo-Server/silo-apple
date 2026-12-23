@@ -19,6 +19,24 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
         XCTAssertFalse(player.isScrubbing)
     }
 
+    /// Controls shown on the way back to the video would take the next Back
+    /// press, so leaving the player from Up Next would need three.
+    func testReturningFromUpNextKeepsTheControlsHidden() throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        player.aetherPlaybackController.beginLoad(
+            try AetherLoadSpec(offlineURL: URL(fileURLWithPath: "/tmp/episode.mkv"), startPosition: 0, audioOnly: false)
+        )
+        player.isLoading = false
+        player.isPlaying = true
+        player.showNextUpScreen = true
+
+        XCTAssertTrue(player.keepWatchingCurrentEpisode())
+
+        XCTAssertFalse(player.showNextUpScreen)
+        XCTAssertFalse(player.showControls)
+    }
+
     func testTransportMenusFollowTheCurrentItem() {
         let player = PlayerViewModel()
         XCTAssertEqual(TVPlayerMenu.controls(for: player), [.playback])

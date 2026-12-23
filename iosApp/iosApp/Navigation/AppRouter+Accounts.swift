@@ -73,6 +73,8 @@ struct AddProfileRequest: Identifiable, Equatable {
     /// The server, account and profile the row was chosen under. What
     /// follows a create belongs to that session only.
     let session: AccountScope?
+    /// The account's profiles when Add Profile was chosen.
+    var profileIDs: Set<String> = []
 
     /// What choosing Add Profile does.
     enum Start: Equatable {
@@ -90,18 +92,24 @@ struct AddProfileRequest: Identifiable, Equatable {
     /// - Parameters:
     ///   - profiles: the account's profiles, fresh when the server answered.
     ///   - openProfileID: the profile that is open.
-    static func start(profiles: [UserProfile], openProfileID: String?) -> Start {
-        guard profiles.count <= 1 else { return .picker }
+    ///   - allowsSeveral: Add was chosen beside the account's profiles, so
+    ///     having several is expected: the form opens when the primary one
+    ///     is open. Any other has to borrow it, which the picker does.
+    static func start(profiles: [UserProfile], openProfileID: String?, allowsSeveral: Bool = false) -> Start {
+        if profiles.count > 1 {
+            guard allowsSeveral, let primary = profiles.first(where: \.isPrimary),
+                  primary.id == openProfileID else { return .picker }
+            return .form(primary: primary)
+        }
         guard let only = profiles.first, only.id == openProfileID else { return .unavailable }
         return .form(primary: only)
     }
 
     /// Whether the picker shows once the form has closed after a create that
-    /// succeeded or whose answer never arrived. Only a fresh list that holds
-    /// one profile shows nothing was added; a list that couldn't be read
-    /// doesn't.
-    static func showsPicker(afterCreateWith freshProfileCount: Int?) -> Bool {
-        freshProfileCount != 1
+    /// succeeded or whose answer never arrived. Only a fresh list of the same
+    /// profiles shows nothing was added; one that couldn't be read doesn't.
+    static func showsPicker(afterCreateWith fresh: Set<String>?, previous: Set<String>) -> Bool {
+        fresh != previous
     }
 
     /// Whether a step that waited on the server may go on. The session it
@@ -118,6 +126,14 @@ struct AddProfileRequest: Identifiable, Equatable {
         guard request == nil, let started, started.profileId != nil else { return false }
         return started == current
     }
+}
+
+/// What the picker does as soon as it opens, chosen in the switcher.
+enum PickerStart: Equatable {
+    /// Opens a profile, with the PIN the person already entered.
+    case open(profileID: String, pin: String?)
+    case manage
+    case add
 }
 
 /// Where the app goes when the active server has no signed-in account.
@@ -229,7 +245,10 @@ extension AppRouter {
     /// Opens profile creation from the profile menu by the picker's rules:
     /// the account's primary profile manages its profiles, and its PIN is
     /// asked first when it has one.
-    func beginAddProfile() {
+    ///
+    /// `allowsSeveral` is for the switcher, which lists the profiles beside
+    /// Add (`AddProfileRequest.start`).
+    func beginAddProfile(allowsSeveral: Bool = false) {
         guard addProfileRequest == nil, authState == .authenticated else { return }
         let session = AccountScope.current
         Task { @MainActor in
@@ -245,11 +264,15 @@ extension AppRouter {
                   AddProfileRequest.mayProceed(
                       startedIn: session, now: AccountScope.current, onScreen: addProfileRequest
                   ) else { return }
-            switch AddProfileRequest.start(profiles: profiles, openProfileID: session?.profileId) {
+            switch AddProfileRequest.start(
+                profiles: profiles, openProfileID: session?.profileId, allowsSeveral: allowsSeveral
+            ) {
             case .form(let primary):
-                addProfileRequest = AddProfileRequest(primary: primary, session: session)
+                addProfileRequest = AddProfileRequest(
+                    primary: primary, session: session, profileIDs: Set(profiles.map(\.id))
+                )
             case .picker:
-                switchProfile()
+                showPicker(starting: allowsSeveral ? .add : nil)
             case .unavailable:
                 accountActionError = AppLanguage.string(.profilesErrorNoPrimaryCreate)
             }
@@ -285,12 +308,14 @@ extension AppRouter {
     func finishAddProfile(_ request: AddProfileRequest) {
         closeAddProfile(request)
         Task { @MainActor in
-            let freshCount = (try? await StartupContentPrefetcher.fetchProfiles())?.count
+            let fresh = (try? await StartupContentPrefetcher.fetchProfiles()).map { Set($0.map(\.id)) }
             guard authState == .authenticated,
                   AddProfileRequest.mayProceed(
                       startedIn: request.session, now: AccountScope.current, onScreen: addProfileRequest
                   ),
-                  AddProfileRequest.showsPicker(afterCreateWith: freshCount) else { return }
+                  AddProfileRequest.showsPicker(
+                      afterCreateWith: fresh, previous: request.profileIDs
+                  ) else { return }
             switchProfile()
         }
     }
