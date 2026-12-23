@@ -220,6 +220,14 @@ struct MobilePlayerControls: View {
                     .transition(.opacity)
             }
             if usesTrailingInspectorDrawer, let sheet = activeSheet {
+                // Fades in place. Sliding with the drawer would sweep its
+                // straight edge across the picture.
+                Color.black.opacity(0.18)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { activeSheet = nil }
+                    .transition(.opacity)
+                    .zIndex(19)
                 trailingInspectorDrawer(for: sheet)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                     .zIndex(20)
@@ -315,28 +323,22 @@ struct MobilePlayerControls: View {
     }
 
     private func trailingInspectorDrawer(for sheet: PlayerSheet) -> some View {
-        ZStack(alignment: .trailing) {
-            Color.black.opacity(0.18)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { activeSheet = nil }
-
-            menuContent(for: sheet)
-                .scrollContentBackground(.hidden)
-                .preferredColorScheme(.dark)
-                .frame(width: MobilePlayerInspectorLayout.drawerWidth)
-                .frame(maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), tint: .black.opacity(0.38))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                        .allowsHitTesting(false)
-                )
-                .shadow(color: .black.opacity(0.45), radius: 26, x: -8, y: 0)
-                .padding(.trailing, MobilePlayerInspectorLayout.drawerInset)
-                .padding(.vertical, 12)
-        }
+        menuContent(for: sheet)
+            .scrollContentBackground(.hidden)
+            .preferredColorScheme(.dark)
+            .frame(width: MobilePlayerInspectorLayout.drawerWidth)
+            .frame(maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), tint: .black.opacity(0.38))
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 26, x: -8, y: 0)
+            .padding(.trailing, MobilePlayerInspectorLayout.drawerInset)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     /// Top strip, center cluster and action row fade out of the way while
