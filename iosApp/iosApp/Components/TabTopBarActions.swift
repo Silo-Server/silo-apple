@@ -488,7 +488,11 @@ struct ProfileAvatarMenu: View {
     private var switcherButton: some View {
         Button {
             opensSwitcherOnClose = true
-            isPresented = false
+            // The menu's closing animation takes over a second to settle, long
+            // after it looks closed, and the switcher would wait for all of it.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { isPresented = false }
         } label: {
             HStack(spacing: 12) {
                 ProfileAvatarView(
