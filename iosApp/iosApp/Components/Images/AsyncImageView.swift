@@ -35,6 +35,14 @@ struct AsyncImageView: View {
     /// Called when a load that was made fails; retries carry on as for any
     /// other caller. Not called for a cancelled or unstarted load.
     var onLoadFailed: ((Error) -> Void)? = nil
+    /// Caps the display scale the artwork is decoded at, for large artwork
+    /// drawn where full resolution can't be seen (the tvOS hero backdrop).
+    var maxDecodeScale: CGFloat? = nil
+    /// Whether a smaller decode of the artwork already in memory stands in
+    /// while the full one loads. Off for the tvOS root hero's first artwork:
+    /// a card's decode stretched to about three times its size looks
+    /// pixelated, where the ThumbHash is a smooth blur.
+    var showsSmallerDecodeWhileLoading = true
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -223,12 +231,15 @@ struct AsyncImageView: View {
     }
 
     private func resolveArtwork(drawnAt pointSize: CGSize) -> ResolvedArtwork {
+        let decodeScale = maxDecodeScale.map { min($0, displayScale) } ?? displayScale
         guard let url = URL(string: url),
-              let pixelSize = PosterImageCache.decodePixelSize(forPointSize: pointSize, scale: displayScale) else {
+              let pixelSize = PosterImageCache.decodePixelSize(forPointSize: pointSize, scale: decodeScale) else {
             return ResolvedArtwork()
         }
-        let request = PosterImageCache.displayRequest(url: url, pointSize: pointSize, scale: displayScale)
-        if let cached = PosterImageCache.cachedVariant(of: url, for: pixelSize) {
+        let request = PosterImageCache.displayRequest(url: url, pointSize: pointSize, scale: decodeScale)
+        if let cached = PosterImageCache.cachedVariant(
+            of: url, for: pixelSize, allowsSmaller: showsSmallerDecodeWhileLoading
+        ) {
             return ResolvedArtwork(request: request, cached: cached)
         }
         // Another URL's decode is never enough: `url` still loads over it.
