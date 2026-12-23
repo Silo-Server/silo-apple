@@ -173,6 +173,22 @@ final class PlayerTabletopLayoutTests: XCTestCase {
         )
     }
 
+    /// A video opened at launch can lock before iOS reports the hinge; the
+    /// lock widens then, even while a panel covers the player.
+    func testHingeReportedAfterTheVideoOpensWidensItsLandscapeLock() {
+        for covered in [false, true] {
+            var state = PlayerRotationState()
+            state.activate(lockedOrientation: .landscapeRight)
+            state.setPlayerCovered(covered)
+            state.hingeDetected()
+            XCTAssertEqual(state.lockedOrientation, .landscape)
+        }
+        var unlocked = PlayerRotationState()
+        unlocked.activate()
+        unlocked.hingeDetected()
+        XCTAssertNil(unlocked.lockedOrientation)
+    }
+
     /// Leaving video lets iOS choose the Duo's orientation, so a tent stays in
     /// landscape; other iPhones go back to portrait, and covering an iPad
     /// player doesn't turn it.

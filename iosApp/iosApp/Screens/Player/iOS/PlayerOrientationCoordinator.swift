@@ -79,6 +79,14 @@ struct PlayerRotationState {
         guard isPlayerActive, isLocked else { return }
         lockedOrientation = orientation
     }
+
+    /// A player can open before iOS reports the hinge. Its lock, held through
+    /// a covering panel too, then widens as one taken afterwards would.
+    mutating func hingeDetected() {
+        lockedOrientation = lockedOrientation.map {
+            PlayerOrientationCoordinator.lockMask(at: $0, hasHinge: true)
+        }
+    }
 }
 
 /// Centralized orientation policy for the iOS app and player shell. Playback code
@@ -90,8 +98,8 @@ final class PlayerOrientationCoordinator {
     static let shared = PlayerOrientationCoordinator()
 
     /// Browsing is portrait-only on iPhone. iPhone Duo rotates in every pose,
-    /// and iPad keeps every orientation its Info.plist advertises so the split
-    /// view and detail deck can rotate.
+    /// and iPad rotates so the split view and detail deck can. Neither turns
+    /// upside down.
     static func browsingOrientations(isPad: Bool, hasHinge: Bool) -> UIInterfaceOrientationMask {
         isPad || hasHinge ? .allButUpsideDown : .portrait
     }
@@ -115,7 +123,7 @@ final class PlayerOrientationCoordinator {
     ///
     /// Tent posture can't be told apart from a closed phone by status: the
     /// cover display reports `.closed` at every hinge angle.
-    @ObservationIgnored private(set) var hasHinge = false
+    private(set) var hasHinge = false
     var isPlayerActive: Bool { rotationState.isPlayerActive }
     var isRotationLocked: Bool { rotationState.isLocked }
 
@@ -158,7 +166,7 @@ final class PlayerOrientationCoordinator {
     /// Duo up as a tent puts its hinge on top, which can be the opposite
     /// landscape side from the one the video started on, so a landscape lock
     /// there allows both sides.
-    static func lockMask(
+    nonisolated static func lockMask(
         at orientation: UIInterfaceOrientationMask,
         hasHinge: Bool
     ) -> UIInterfaceOrientationMask {
@@ -225,6 +233,7 @@ final class PlayerOrientationCoordinator {
     func hingeDetected() {
         guard !hasHinge else { return }
         hasHinge = true
+        rotationState.hingeDetected()
         for scene in activeWindowScenes() {
             notifyOrientationChange(in: scene)
         }
