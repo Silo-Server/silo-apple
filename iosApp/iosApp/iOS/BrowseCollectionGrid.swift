@@ -55,7 +55,8 @@ struct BrowseCollectionGrid: View {
                     posterSize: uiCustomization.cardPresentation.posterSize,
                     forcesThreeColumnsOnPhone: forcesThreeColumnsOnPhone,
                     usesSquareArtwork: usesSquareArtwork,
-                    trailingPadding: trailingPadding
+                    trailingPadding: trailingPadding,
+                    hasHinge: PlayerOrientationCoordinator.shared.hasHinge
                 ),
                 topInset: proxy.safeAreaInsets.top,
                 bottomInset: proxy.safeAreaInsets.bottom,
@@ -104,6 +105,8 @@ struct BrowseGridLayoutInputs: Equatable {
     var forcesThreeColumnsOnPhone = false
     var usesSquareArtwork = false
     var trailingPadding: CGFloat = SiloTheme.padding
+    /// iPhone Duo, which also browses in landscape on its cover display.
+    var hasHinge = false
 }
 
 /// The grid's columns for a width, by `CatalogGrid`'s rules on iPhone and
@@ -119,6 +122,7 @@ struct BrowseGridMetrics: Equatable {
         Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: columnCount)
     }
 
+    @MainActor
     static func resolve(
         containerWidth: CGFloat,
         horizontalSizeClass: UserInterfaceSizeClass?,
@@ -135,7 +139,8 @@ struct BrowseGridMetrics: Equatable {
                 verticalSizeClass: verticalSizeClass,
                 isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
                 posterSize: posterSize,
-                forcesThreeColumnsOnPhone: forcesThreeColumnsOnPhone
+                forcesThreeColumnsOnPhone: forcesThreeColumnsOnPhone,
+                hasHinge: PlayerOrientationCoordinator.shared.hasHinge
             )
         )
     }
@@ -156,7 +161,8 @@ struct BrowseGridMetrics: Equatable {
             ? AdaptiveColumns.widePhonePosterFit(
                 containerWidth: containerWidth,
                 posterSize: inputs.posterSize,
-                verticalSizeClass: inputs.verticalSizeClass
+                verticalSizeClass: inputs.verticalSizeClass,
+                hasHinge: inputs.hasHinge
             )
             : AdaptiveColumns.widthFittedPosters(
                 containerWidth: containerWidth,

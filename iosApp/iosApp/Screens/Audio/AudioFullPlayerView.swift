@@ -67,20 +67,6 @@ enum AudioFullPlayerLayout {
             + StatusColumnLayout.bottomMargin
     }
 
-    /// Unlocks landscape strictly for Tent Mode (cover display active with the
-    /// hinge partially open and no active inner-display fold division), while
-    /// keeping flat Closed Duo portrait-locked.
-    static func allowsTentLandscape(
-        isPhoneIdiom: Bool,
-        isHingePartiallyOpen: Bool,
-        hasActiveDivisionFold: Bool,
-        horizontalSizeClass: UserInterfaceSizeClass?,
-        verticalSizeClass: UserInterfaceSizeClass?
-    ) -> Bool {
-        guard isPhoneIdiom, isHingePartiallyOpen, !hasActiveDivisionFold else { return false }
-        return horizontalSizeClass == .compact || verticalSizeClass == .compact
-    }
-
     /// True on unfolded iPhone Duo landscape, where top-level player controls
     /// (Minimize, Chapters, dynamic Sleep/Speed menus, Stop) move into iOS
     /// 27.1+'s native vertical side toolbar instead of floating along the top.
@@ -600,6 +586,7 @@ private struct AudioFullPlayerNavigationHost: View {
                 TentAudioPlayerLayout(
                     player: player,
                     isPreparing: player.isLoading,
+                    statusColumn: statusColumn,
                     onShowChapters: onShowChapters,
                     onMinimize: onMinimize,
                     onStop: onStop
