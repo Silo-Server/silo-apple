@@ -179,7 +179,7 @@ final class SiloControlBrowser {
     /// and Bonjour share only a name and platform, and TVs may share a name
     /// too, so a second candidate means no answer.
     nonisolated static func match(_ device: SiloRemoteDevice, in targets: [SiloControlTarget],
-                                  leaving source: String) -> SiloControlTarget? {
+                                  leaving source: String? = nil) -> SiloControlTarget? {
         let candidates = targets.filter {
             $0.id != source && $0.isPlaying && ($0.name == device.name || $0.pickerTitle == device.name) &&
                 $0.transport.isRoku == (device.platform == "roku")

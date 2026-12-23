@@ -11559,7 +11559,7 @@ class PlayerViewModel {
 
     /// A Remote change that failed while its panel was closed.
     func showRemoteFailure(_ message: String) {
-        showNotice(title: AppLanguage.string(.remoteDevicesTitle), message: message, tone: .warning, duration: 6)
+        showNotice(title: AppLanguage.string(.castPickerRemoteControl), message: message, tone: .warning, duration: 6)
     }
 
     private func showNotice(

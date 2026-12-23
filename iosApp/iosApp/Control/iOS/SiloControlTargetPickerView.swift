@@ -20,7 +20,7 @@ struct SiloControlTargetPickerView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if !displayedTargets.isEmpty || !activePlaybacks.isEmpty || !phones.isEmpty {
+                if !displayedTargets.isEmpty || !activePlaybacks.isEmpty || !phones.isEmpty || canDisconnect {
                     foundList
                 } else if searchTimedOut {
                     emptyState
@@ -30,7 +30,7 @@ struct SiloControlTargetPickerView: View {
             }
             .siloSheetBackground()
             .statusColumnSheetWidth()
-            .navigationTitle(Text(request == nil ? .castPickerRemoteControl : .remoteDevicesTitle))
+            .navigationTitle(Text(request == nil ? .castPickerRemoteControl : .castPickerPlayOnSiloTv))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -51,6 +51,9 @@ struct SiloControlTargetPickerView: View {
         .preferredColorScheme(.dark)
         .presentationDetents((!activePlaybacks.isEmpty || displayedTargets.count + phones.count > 3) ? [.medium, .large] : [.medium])
     }
+
+    /// Play goes to a TV until the viewer lets go of it.
+    private var canDisconnect: Bool { request == nil && controller.remotePlaybackEngaged }
 
     private var activePlaybacks: [SiloRemoteDevice] {
         guard request == nil, SiloRemoteDevices.shared.isAvailable else { return [] }
@@ -96,9 +99,7 @@ struct SiloControlTargetPickerView: View {
             if !playbacks.isEmpty {
                 Section {
                     ForEach(playbacks) { source in
-                        SiloControlActivePlaybackRow(source: source) {
-                            SiloRemotePickerPresenter.present(replacing: dismiss, session: source.sessionId)
-                        }
+                        SiloControlActivePlaybackRow(source: source) { control(source, among: targets) }
                         .listRowBackground(Color.siloChromeRestingFill)
                     }
                 } header: {
@@ -133,6 +134,13 @@ struct SiloControlTargetPickerView: View {
                 } header: {
                     Text(.remoteDevicesPhones)
                 }
+            }
+
+            if canDisconnect {
+                Button(role: .destructive) { controller.disconnect() } label: {
+                    Text(.remoteTurnOffControlMode).frame(maxWidth: .infinity)
+                }
+                .listRowBackground(Color.siloChromeRestingFill)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -181,6 +189,8 @@ struct SiloControlTargetPickerView: View {
                     controller.startPlay(on: target, request: request, presentRemote: true)
                     dismiss()
                 }
+            } else if target.isPlaying || controller.activeTarget?.id == target.id {
+                showRemote(for: target)
             } else {
                 Task {
                     await controller.connect(to: target)
@@ -227,6 +237,33 @@ struct SiloControlTargetPickerView: View {
                   || (target.transport.isRoku && !target.targetsActiveServer)
                   || (controller.isConnecting && controller.activeTarget?.id == target.id))
         .listRowBackground(Color.siloChromeRestingFill)
+    }
+
+    /// A TV this phone can't reach by itself is still controlled through the
+    /// server.
+    private func control(_ source: SiloRemoteDevice, among targets: [SiloControlTarget]) {
+        let screens = SiloRemoteDevices.shared.snapshot?.participants(source) ?? [source]
+        let tv = ([source] + screens).filter(\.isTV).lazy
+            .compactMap { SiloControlBrowser.match($0, in: targets) }
+            .first { $0.transport != .sealed || pairingKeys.key(for: $0) != nil }
+        if let tv {
+            showRemote(for: tv, otherwise: source.sessionId)
+        } else {
+            SiloRemotePickerPresenter.present(replacing: dismiss, session: source.sessionId)
+        }
+    }
+
+    /// Shows the full remote for `target`, connecting to it first if needed.
+    /// - Parameter session: What to show instead if that fails.
+    private func showRemote(for target: SiloControlTarget, otherwise session: String? = nil) {
+        let controller = controller
+        SiloRemotePickerPresenter.close(dismiss) {
+            if await controller.connect(to: target) {
+                controller.showRemoteControl()
+            } else if let session {
+                SiloRemotePickerPresenter.present(session: session)
+            }
+        }
     }
 
     private func statusText(for target: SiloControlTarget) -> Text? {
@@ -308,7 +345,6 @@ private struct SiloControlActivePlaybackRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint(Text(.remoteDevicesTitle))
         .task(id: source.contentId) {
             await artwork.resolve(contentId: source.contentId)
         }
