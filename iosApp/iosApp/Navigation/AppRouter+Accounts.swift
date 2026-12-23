@@ -73,8 +73,8 @@ struct AddProfileRequest: Identifiable, Equatable {
     /// The server, account and profile the row was chosen under. What
     /// follows a create belongs to that session only.
     let session: AccountScope?
-    /// How many profiles the account had when Add Profile was chosen.
-    var profileCount = 1
+    /// The account's profiles when Add Profile was chosen.
+    var profileIDs: Set<String> = []
 
     /// What choosing Add Profile does.
     enum Start: Equatable {
@@ -106,10 +106,10 @@ struct AddProfileRequest: Identifiable, Equatable {
     }
 
     /// Whether the picker shows once the form has closed after a create that
-    /// succeeded or whose answer never arrived. Only a fresh list as long as
-    /// before shows nothing was added; a list that couldn't be read doesn't.
-    static func showsPicker(afterCreateWith freshProfileCount: Int?, previousCount: Int = 1) -> Bool {
-        freshProfileCount != previousCount
+    /// succeeded or whose answer never arrived. Only a fresh list of the same
+    /// profiles shows nothing was added; one that couldn't be read doesn't.
+    static func showsPicker(afterCreateWith fresh: Set<String>?, previous: Set<String>) -> Bool {
+        fresh != previous
     }
 
     /// Whether a step that waited on the server may go on. The session it
@@ -269,7 +269,7 @@ extension AppRouter {
             ) {
             case .form(let primary):
                 addProfileRequest = AddProfileRequest(
-                    primary: primary, session: session, profileCount: profiles.count
+                    primary: primary, session: session, profileIDs: Set(profiles.map(\.id))
                 )
             case .picker:
                 showPicker(starting: allowsSeveral ? .add : nil)
@@ -308,13 +308,13 @@ extension AppRouter {
     func finishAddProfile(_ request: AddProfileRequest) {
         closeAddProfile(request)
         Task { @MainActor in
-            let freshCount = (try? await StartupContentPrefetcher.fetchProfiles())?.count
+            let fresh = (try? await StartupContentPrefetcher.fetchProfiles()).map { Set($0.map(\.id)) }
             guard authState == .authenticated,
                   AddProfileRequest.mayProceed(
                       startedIn: request.session, now: AccountScope.current, onScreen: addProfileRequest
                   ),
                   AddProfileRequest.showsPicker(
-                      afterCreateWith: freshCount, previousCount: request.profileCount
+                      afterCreateWith: fresh, previous: request.profileIDs
                   ) else { return }
             switchProfile()
         }

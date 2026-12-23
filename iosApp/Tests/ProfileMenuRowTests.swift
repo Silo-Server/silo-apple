@@ -89,9 +89,6 @@ final class ProfileMenuRowTests: XCTestCase {
         XCTAssertEqual(start("p-main"), .form(primary: primary))
         XCTAssertEqual(start("p-child"), .picker)
         XCTAssertEqual(start(nil), .picker)
-        // Nothing was added: the list is as long as before.
-        XCTAssertFalse(AddProfileRequest.showsPicker(afterCreateWith: 2, previousCount: 2))
-        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: 3, previousCount: 2))
     }
 
     /// The switcher belongs to the open profile, and an error alert can't
@@ -197,11 +194,13 @@ final class ProfileMenuRowTests: XCTestCase {
 
     /// After a create, the picker shows unless a fresh list positively shows
     /// that nothing was added.
-    func testPickerShowsAfterACreateUnlessAFreshListHoldsOneProfile() {
-        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: 2))
-        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: 5))
+    func testPickerShowsAfterACreateUnlessAFreshListHoldsTheSameProfiles() {
+        let before: Set = ["main", "child"]
+        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: ["main", "child", "new"], previous: before))
+        // Another device removed one meanwhile: as many as before, but not the same.
+        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: ["main", "new"], previous: before))
         // The list could not be read: the profile was, or may have been, created.
-        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: nil))
-        XCTAssertFalse(AddProfileRequest.showsPicker(afterCreateWith: 1))
+        XCTAssertTrue(AddProfileRequest.showsPicker(afterCreateWith: nil, previous: before))
+        XCTAssertFalse(AddProfileRequest.showsPicker(afterCreateWith: before, previous: before))
     }
 }

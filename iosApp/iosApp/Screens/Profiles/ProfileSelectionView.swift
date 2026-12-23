@@ -95,6 +95,7 @@ struct ProfileSelectionView: View {
             MarqueeScene.shared.focus = .profiles
             requestedByPerson = router.pickerRequestedByPerson
             router.pickerRequestedByPerson = false
+            let picker = router.profileFlowRevision
             let start = router.takePickerStart()
             if case .open(let id, let pin) = start {
                 await openChosenProfile(id, pin: pin)
@@ -103,8 +104,10 @@ struct ProfileSelectionView: View {
             }
             async let account: Void = viewModel.loadAccount()
             await loadProfilesAndSettle()
-            // The password change, or another route, takes over instead.
-            if !viewModel.requiresPasswordChange, router.authState == .needsProfile {
+            // The password change, or another route, takes over instead. That
+            // can be another account's picker, which this choice isn't for.
+            if !viewModel.requiresPasswordChange, !Task.isCancelled,
+               router.authState == .needsProfile, router.profileFlowRevision == picker {
                 switch start {
                 case .manage: managing = true
                 case .add: beginManagement()
@@ -303,6 +306,13 @@ struct ProfileSelectionView: View {
     /// Opens the profile chosen in the switcher. If it can't, the picker
     /// stays, asking for the PIN when the profile has one after all.
     private func openChosenProfile(_ id: String, pin: String?) async {
+        if pin == nil {
+            // The server isn't asked again before a profile without a PIN
+            // opens, so a PIN added since the list was read must show here.
+            // Offline, the cached list still opens it.
+            await viewModel.loadProfiles()
+            guard !viewModel.requiresPasswordChange, !Task.isCancelled else { return }
+        }
         guard let profile = viewModel.profiles.first(where: { $0.id == id }) else { return }
         if let pin, profile.hasPin {
             do {
