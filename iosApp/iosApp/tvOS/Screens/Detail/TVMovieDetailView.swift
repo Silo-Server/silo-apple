@@ -6,6 +6,7 @@ import SwiftUI
 /// the movie's collections, recommendations and details rails.
 struct TVMovieDetailView: View {
     let detail: ItemDetail
+    var libraryId: Int? = nil
     let isFavorite: Bool
     let inWatchlist: Bool
     let isWatched: Bool
@@ -196,6 +197,7 @@ struct TVMovieDetailView: View {
             onFocusChange: { focused in
                 if focused { pageScroller.scrollToTop() }
             },
+            playTarget: .init(contentId: detail.contentId, libraryId: libraryId),
             playbackSelectors: { focus in
                 TVPlaybackActionSelectors(
                     versions: availableVersions,

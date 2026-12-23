@@ -1084,14 +1084,41 @@ final class AetherPlaybackController {
         return sources
     }
 
-    func seek(toSourceTime sourceSeconds: Double) async -> SeekResult {
+    private var preconnectedAt: ContinuousClock.Instant?
+
+    /// Opens the stream's connections while the server still plans the start.
+    /// A pinned local route has its own origin and trust, and is close enough
+    /// not to need this.
+    func preconnect() {
+        guard LocalRoute.active == nil,
+              preconnectedAt.map({ ContinuousClock.now - $0 > .seconds(10) }) ?? true,
+              let server = ServerRegistry.shared.activeServer.flatMap({ URL(string: $0.url) }) else { return }
+        preconnectedAt = .now
+        AetherEngine.preconnect(to: server.appending(path: ConnectionMonitor.healthPath))
+    }
+
+    /// Starts the TV's mode switch for `version` before its plan and source
+    /// are open, so the switch runs beside them instead of after them. The
+    /// load that follows takes the switch over, and corrects it if the source
+    /// turns out different; `stop()` puts the display back if none follows.
+    func prepareDisplay(for version: FileVersion, dolbyVisionHandling: DolbyVisionHandling, hdrEnabled: Bool) {
+        #if os(tvOS)
+        guard hdrEnabled, AetherDisplayContext.matchContentEnabled,
+              let expected = ExpectedVideoPresentation(version) else { return }
+        engine.prepareDisplay(for: expected, options: LoadOptions(dolbyVisionHandling: dolbyVisionHandling))
+        #endif
+    }
+
+    /// `tolerance` lets a skip land on a nearby picture that needs no decode
+    /// run-up; 0 lands on the exact position.
+    func seek(toSourceTime sourceSeconds: Double, tolerance: Double = 0) async -> SeekResult {
         guard let timeline = activeSpec?.timeline else {
             return .requiresReplan(sourceSeconds: max(0, sourceSeconds))
         }
         switch timeline.seekDisposition(forSourceTime: sourceSeconds) {
         case .local(let playerSeconds):
             let seekGeneration = generation
-            await engine.seek(to: playerSeconds)
+            await engine.seek(to: playerSeconds, tolerance: tolerance)
             guard seekGeneration == generation else {
                 return .requiresReplan(sourceSeconds: max(0, sourceSeconds))
             }

@@ -202,3 +202,19 @@ enum RelativeSeek {
         return max(0, raw)
     }
 }
+
+/// When a skip seeks right away, and how exactly it has to land.
+enum SkipBurst {
+    /// Taps closer together than this are one burst.
+    static let window: Duration = .milliseconds(350)
+    /// Seconds a skip may land from its target. A picture that starts its own
+    /// group of frames within this shows at once; the exact one can need
+    /// seconds of 4K decoded first.
+    static let landingTolerance = 1.0
+
+    /// A Watch Party skip is a request to the room, so its burst stays one.
+    static func seeksAtOnce(sinceLastSkip: Duration?, isScrubbing: Bool, isWatchParty: Bool) -> Bool {
+        guard !isScrubbing, !isWatchParty else { return false }
+        return sinceLastSkip.map { $0 >= window } ?? true
+    }
+}

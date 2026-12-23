@@ -22,6 +22,13 @@ struct TVDetailPlayback: Hashable {
 
     var isCurrentOwner: Bool { owner == TokenStore.shared.ownerSnapshot }
 
+    /// The file this page would play, before fresh progress is in.
+    @MainActor
+    var expectedVersion: FileVersion? {
+        let start = start(using: .unavailable)
+        return source?.selectableVersions.first { $0.fileId == start.fileId }
+    }
+
     @MainActor
     func start(using state: DetailResumeState) -> DetailVersionSelection.PageStart {
         let position = startFromBeginning ? nil : state.resumePosition(cached: cached)
@@ -475,6 +482,7 @@ struct TVItemDetailView: View {
         } else {
             TVMovieDetailView(
                 detail: detail,
+                libraryId: libraryId,
                 isFavorite: viewModel.isFavorite,
                 inWatchlist: viewModel.inWatchlist,
                 isWatched: viewModel.isWatched,

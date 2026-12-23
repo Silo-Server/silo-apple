@@ -1,16 +1,38 @@
 import XCTest
 @testable import Silo
 
-/// A skip sets `isScrubbing` while its seek waits, but the scrub preview
-/// (bubble, faded controls, taller bar) belongs to scrubs the viewer drives.
+/// The first skip seeks at once; a burst's later skips set `isScrubbing` while
+/// their one seek waits. The scrub preview (bubble, faded controls, taller bar)
+/// belongs to scrubs the viewer drives, never to a skip.
 @MainActor
 final class SkipScrubPreviewTests: XCTestCase {
-    func testASkipMovesThePlayheadWithoutThePreview() {
+    func testTheFirstSkipSeeksAtOnce() {
         let player = makePlayer(at: 100)
         player.skipForward(10)
-        XCTAssertTrue(player.isScrubbing)
-        XCTAssertEqual(player.scrubPreviewTime, 110)
+        XCTAssertFalse(player.isScrubbing)
+        XCTAssertEqual(player.currentTime, 110)
         XCTAssertFalse(player.showsScrubPreview)
+    }
+
+    func testABurstAddsUpAndWaitsWithoutThePreview() {
+        let player = makePlayer(at: 100)
+        player.skipForward(10)
+        player.skipForward(10)
+        player.skipForward(10)
+        XCTAssertTrue(player.isScrubbing)
+        XCTAssertEqual(player.scrubPreviewTime, 130)
+        XCTAssertFalse(player.showsScrubPreview)
+    }
+
+    func testOnlyASkipOnItsOwnSeeksAtOnce() {
+        func atOnce(_ since: Duration?, scrubbing: Bool = false, party: Bool = false) -> Bool {
+            SkipBurst.seeksAtOnce(sinceLastSkip: since, isScrubbing: scrubbing, isWatchParty: party)
+        }
+        XCTAssertTrue(atOnce(nil))
+        XCTAssertTrue(atOnce(SkipBurst.window))
+        XCTAssertFalse(atOnce(.milliseconds(120)))
+        XCTAssertFalse(atOnce(nil, scrubbing: true))
+        XCTAssertFalse(atOnce(nil, party: true))
     }
 
     func testADragShowsThePreview() {
@@ -24,6 +46,7 @@ final class SkipScrubPreviewTests: XCTestCase {
     func testADragDuringAPendingSkipShowsThePreviewAndHoldsTheSeek() async throws {
         let player = makePlayer(at: 100)
         player.skipForward(10)
+        player.skipForward(10)
         player.beginScrub(fraction: 0.5)
         XCTAssertTrue(player.showsScrubPreview)
         // Past the skip's 200 ms debounce.
@@ -35,6 +58,7 @@ final class SkipScrubPreviewTests: XCTestCase {
     #if os(iOS) || os(macOS)
     func testATrackpadSwipeAfterASkipShowsThePreview() {
         let player = makePlayer(at: 100)
+        player.skipForward(10)
         player.skipForward(10)
         player.trackpadScrubBegan()
         player.trackpadScrubMoved(by: CGSize(width: 40, height: 0))
