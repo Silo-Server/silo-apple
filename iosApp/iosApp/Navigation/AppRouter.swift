@@ -252,7 +252,7 @@ final class AppRouter {
 
     /// Uncovers Home once `content` has loaded. A slow server can't hold it
     /// back past `limit`: Home then shows what it has and fills in.
-    func uncoverApp(after content: Task<Void, Never>, limit: Duration = .seconds(2.5)) {
+    func uncoverApp(after content: Task<Void, Never>, limit: Duration = .seconds(5)) {
         guard let id = profileCover?.id else { return }
         func uncover() {
             if profileCover?.id == id { profileCover = nil }
