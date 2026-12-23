@@ -86,6 +86,14 @@ final class MetadataCurationTests: XCTestCase {
         XCTAssertTrue(json.keys.contains("rating_tmdb"))
         XCTAssertTrue(json["rating_tmdb"] is NSNull)
         XCTAssertEqual(json["locked_fields"] as? [Int], [0, 6, 13])
+        XCTAssertNil(json["lock_fields"])
+
+        var locks = AdminItemMetadataPatch()
+        locks.lockFields = [14]
+        locks.unlockFields = [0]
+        XCTAssertFalse(locks.isEmpty)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: JSONEncoder().encode(locks)) as? [String: [Int]],
+                       ["lock_fields": [14], "unlock_fields": [0]])
 
         // Untouched fields must be absent so PATCH stays diff-only.
         XCTAssertFalse(json.keys.contains("overview"))

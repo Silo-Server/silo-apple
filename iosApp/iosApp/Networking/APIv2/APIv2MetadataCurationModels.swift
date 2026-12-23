@@ -109,8 +109,8 @@ struct AdminItemMetadataPatch: Encodable, Equatable, Sendable {
     var tvdbId: String?
     var seasonNumber: Int?
     var episodeNumber: Int?
-    /// Replaces the whole lock list. Servers that report `lock_changes` take
-    /// the single changes below instead, and refuse both in one request.
+    /// Replaces the whole lock list. Servers that report `lock_changes` also
+    /// accept the single changes below, but not both in one request.
     var lockedFields: [Int]?
     var lockFields: [Int]?
     var unlockFields: [Int]?

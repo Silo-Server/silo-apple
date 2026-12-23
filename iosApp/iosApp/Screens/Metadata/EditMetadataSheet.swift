@@ -213,8 +213,7 @@ final class EditMetadataViewModel {
         commitTag("countries", to: \.countries)
     }
 
-    /// The locks this draft sets and clears. Every other stored lock belongs to
-    /// someone else's edit.
+    /// The locks this draft sets and clears. Other stored locks are left alone.
     func lockChanges(_ proposed: [Int]) -> (lock: Set<Int>, unlock: Set<Int>) {
         let intended = Set(proposed)
         let changed = intended.symmetricDifference(original?.lockedFields ?? [])
