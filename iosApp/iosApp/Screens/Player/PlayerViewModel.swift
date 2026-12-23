@@ -4748,7 +4748,11 @@ class PlayerViewModel {
         } else if !isPlaying {
             aetherPlaybackController.play()
         }
+        #if !os(tvOS)
+        // On tvOS, controls shown here would take the next Back press, so
+        // leaving the player from Up Next would need three.
         scheduleHideControls()
+        #endif
         return true
     }
 
