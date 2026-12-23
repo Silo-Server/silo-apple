@@ -63,8 +63,8 @@ struct SiloControlEngagedMenuItems: View {
             Button(action: onShowRemote) {
                 Label(.castPickerRemoteControl, systemImage: "slider.horizontal.3")
             }
-            if SiloRemoteDevices.shared.isAvailable,
-               controller.hasRemotePlayback || SiloRemoteDevices.shared.hasActivePlayback {
+            // A TV whose Silo has no Remote plays without being in the list.
+            if SiloRemoteDevices.shared.hasActivePlayback {
                 Button { SiloRemotePickerPresenter.present(session: controller.state?.sessionId) } label: {
                     Label(.remoteDevicesTitle, systemImage: SiloRemoteRoomsButton.symbol)
                 }
