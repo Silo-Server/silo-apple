@@ -35,7 +35,6 @@ private struct ProfileSwitcherSheet: View {
     @State private var viewModel = ProfileSelectionViewModel()
     @State private var accounts = ChangeAccountModel.shared
     @State private var directory = AccountDirectory.shared
-    @State private var openingProfileID: String?
     /// Another choice is on its way to the screen that replaces this one.
     @State private var isLeaving = false
     @State private var pinProfile: UserProfile?
@@ -46,7 +45,7 @@ private struct ProfileSwitcherSheet: View {
 
     private static let avatarSize: CGFloat = 60
 
-    private var isBusy: Bool { isLeaving || openingProfileID != nil || accounts.isBusy }
+    private var isBusy: Bool { isLeaving || accounts.isBusy }
 
     var body: some View {
         NavigationStack {
@@ -171,7 +170,6 @@ private struct ProfileSwitcherSheet: View {
                     ProfileTile(
                         profile: profile,
                         isCurrent: profile.id == AccountScope.current?.profileId,
-                        isOpening: profile.id == openingProfileID,
                         size: Self.avatarSize
                     ) {
                         choose(profile)
@@ -201,9 +199,11 @@ private struct ProfileSwitcherSheet: View {
         }
     }
 
-    /// The route change closes this sheet, and so does an error.
+    /// The cover shows the profile while the picker opens it underneath.
     private func open(_ profile: UserProfile, pin: String?) {
-        openingProfileID = profile.id
+        isLeaving = true
+        router.coverApp(opening: profile)
+        close()
         router.showPicker(starting: .open(profileID: profile.id, pin: pin))
     }
 

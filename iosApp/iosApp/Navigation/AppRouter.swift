@@ -87,6 +87,9 @@ final class AppRouter {
                 choosesAccountFirst = false
             }
             if authState != .needsProfile || showsChangeAccountRoot { pickerStart = nil }
+            // The cover belongs to one profile opening. Any other route, such
+            // as a picker that asks again, has something to show.
+            if authState != .authenticated, !opensProfileFromPicker { profileCover = nil }
             guard oldValue != authState else { return }
             recordAuthStateBreadcrumb(from: oldValue, to: authState, reason: reason)
             // Leaving the authenticated state is an identity boundary: a video
@@ -221,6 +224,49 @@ final class AppRouter {
         defer { pickerStart = nil }
         return pickerStart
     }
+
+    private var opensProfileFromPicker: Bool {
+        if case .open = pickerStart { return true }
+        return false
+    }
+
+    /// The profile being opened, drawn over the app until its Home is ready
+    /// (`ProfileOpeningCoverModifier`; not on Apple TV).
+    struct ProfileCover: Identifiable {
+        let id = UUID()
+        let profile: UserProfile
+    }
+
+    static let profileCoverFade = 0.2
+    private(set) var profileCover: ProfileCover?
+
+    /// Keeps a cover already up for the same profile, so it doesn't redraw.
+    func coverApp(opening profile: UserProfile) {
+        guard profileCover?.profile.id != profile.id else { return }
+        profileCover = ProfileCover(profile: profile)
+    }
+
+    func uncoverApp() {
+        profileCover = nil
+    }
+
+    /// Uncovers Home once `content` has loaded. A slow server can't hold it
+    /// back past `limit`: Home then shows what it has and fills in.
+    func uncoverApp(after content: Task<Void, Never>, limit: Duration = .seconds(2.5)) {
+        guard let id = profileCover?.id else { return }
+        func uncover() {
+            if profileCover?.id == id { profileCover = nil }
+        }
+        Task {
+            await content.value
+            uncover()
+        }
+        Task {
+            try? await Task.sleep(for: limit)
+            uncover()
+        }
+    }
+
     /// The person asked for the picker (Switch Profile), so it shows even
     /// when there is only one profile to choose.
     var pickerRequestedByPerson = false
@@ -1360,13 +1406,19 @@ final class AppRouter {
             let place = tvShellPlace
             #endif
             let scope = start == nil ? nil : AccountScope.current
+            // Closing the profile resets its cards, so the cover goes first.
+            if profileCover != nil { try? await Task.sleep(for: .seconds(Self.profileCoverFade)) }
             let result = await completeRequestedProfileSwitch(from: scope)
             if let scope {
                 let now = AccountScope.current
                 guard authState == .authenticated, now?.serverId == scope.serverId,
-                      now?.localAccountId == scope.localAccountId else { return }
+                      now?.localAccountId == scope.localAccountId else {
+                    uncoverApp()
+                    return
+                }
             }
             guard result.switched else {
+                uncoverApp()
                 // A refusal here leaves the user on the current screen with no
                 // visible change, which reads as "the app ignored me".
                 Self.recordAuthActionBreadcrumb(reason: "switchProfile", outcome: "refused")

@@ -141,6 +141,7 @@ struct ContentView: View {
         .modifier(AccountRemovalConfirmationModifier(router: router))
         .modifier(AddProfileFromMenuModifier(router: router))
         #if !os(tvOS)
+        .modifier(ProfileOpeningCoverModifier(router: router))
         .modifier(ProfileSwitcherModifier(router: router))
         .alert(LegacyDownloadStorage.noticeMessage, isPresented: Binding(
             get: {

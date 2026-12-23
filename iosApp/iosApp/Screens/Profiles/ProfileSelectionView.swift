@@ -101,6 +101,8 @@ struct ProfileSelectionView: View {
                 await openChosenProfile(id, pin: pin)
                 isOpeningChosenProfile = false
                 guard router.authState == .needsProfile else { return }
+                // It didn't open: the picker asks for its PIN or says why.
+                router.uncoverApp()
             }
             async let account: Void = viewModel.loadAccount()
             await loadProfilesAndSettle()

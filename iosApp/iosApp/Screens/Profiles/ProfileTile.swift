@@ -60,7 +60,6 @@ struct ProfileTile: View {
     var isEditing = false
     /// The open profile, ringed in the switcher.
     var isCurrent = false
-    var isOpening = false
     /// Avatar diameter. The picker sizes avatars to the household; badges
     /// and text scale with it.
     var size: CGFloat = tileSize
@@ -83,13 +82,6 @@ struct ProfileTile: View {
             VStack(spacing: 0) {
                 avatar
                     .frame(width: size, height: size)
-                    .overlay {
-                        if isOpening {
-                            ProgressView()
-                                .frame(width: size, height: size)
-                                .background(Circle().fill(.black.opacity(0.5)))
-                        }
-                    }
                     .overlay {
                         if isCurrent {
                             Circle().strokeBorder(Color.siloOnSurface, lineWidth: 2).padding(-5)

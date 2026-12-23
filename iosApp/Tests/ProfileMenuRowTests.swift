@@ -109,6 +109,39 @@ final class ProfileMenuRowTests: XCTestCase {
         XCTAssertEqual(router.accountActionError, "failure")
     }
 
+    /// The cover hides one profile changing to another. It lifts when Home
+    /// has loaded or the limit passes, and any other screen removes it.
+    @MainActor
+    func testProfileCoverLiftsWhenHomeIsReadyOrAnotherScreenShows() async throws {
+        let router = AppRouter()
+        router.sessionOwner = { nil }
+        let kids = UserProfile(id: "kids", name: "Kids", avatarEmoji: nil, hasPin: false, isChild: true)
+        router.coverApp(opening: kids)
+        router.setAuthState(.authenticated, reason: "test")
+        let id = try XCTUnwrap(router.profileCover?.id)
+        router.coverApp(opening: kids)
+        XCTAssertEqual(router.profileCover?.id, id)
+
+        let (loaded, finish) = AsyncStream.makeStream(of: Void.self)
+        router.uncoverApp(after: Task { for await _ in loaded {} }, limit: .seconds(60))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNotNil(router.profileCover)
+        finish.finish()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(router.profileCover)
+
+        router.coverApp(opening: kids)
+        let stuck = Task { _ = try? await Task.sleep(for: .seconds(60)) }
+        defer { stuck.cancel() }
+        router.uncoverApp(after: stuck, limit: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(router.profileCover)
+
+        router.coverApp(opening: kids)
+        router.setAuthState(.needsProfile, reason: "test")
+        XCTAssertNil(router.profileCover)
+    }
+
     /// The PIN prompt and the form belong to the profile that was open when
     /// Add Profile was chosen. A route change closes them, including Home
     /// committed again under another account or profile.

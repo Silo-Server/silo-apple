@@ -189,13 +189,15 @@ class ProfileSelectionViewModel {
         #if os(iOS)
         // Identity is committed at this point, so reveal Home immediately.
         // Optional settings and content warm-up must never hold the profile
-        // card on screen behind a slow server request.
+        // card on screen behind a slow server request: the cover waits for
+        // the first screen only briefly.
         guard router.canOpenHome(fromPicker: picker) else { return }
+        router.coverApp(opening: profile)
         router.resetToHome()
-        StartupContentPrefetcher.prefetchAuthenticatedContent()
+        router.uncoverApp(after: StartupContentPrefetcher.prefetchAuthenticatedContent())
         Task { await PlayerSettings.shared.refreshFromServer() }
         #else
-        StartupContentPrefetcher.prefetchAuthenticatedContent()
+        let content = StartupContentPrefetcher.prefetchAuthenticatedContent()
         await PlayerSettings.shared.refreshFromServer()
         guard router.canOpenHome(fromPicker: picker) else { return }
         #if os(tvOS)
@@ -204,6 +206,8 @@ class ProfileSelectionViewModel {
             return
         }
         #endif
+        router.coverApp(opening: profile)
+        router.uncoverApp(after: content)
         router.resetToHome()
         #endif
     }
