@@ -152,8 +152,8 @@ struct SiloRemoteCommand: Decodable, Identifiable, Equatable, Sendable {
     let executeAtMs: Int64?
     let expiresAtMs: Int64?
     let sourceName: String?
-    /// The device whose viewer asks for this. Stays the same for as long as it
-    /// uses this profile. An older server does not say.
+    /// The device whose viewer asks for this, for as long as it stays signed
+    /// in. Not its ID in the roster. An older server does not say.
     var requestedBy: String?
     var requestedByName: String?
 

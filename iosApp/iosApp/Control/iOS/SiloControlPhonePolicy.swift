@@ -101,6 +101,7 @@ enum SiloControlRokuLaunch {
         if let ffmpegIndex = subtitle, ffmpegIndex >= 0 {
             subtitle = version.flatMap {
                 ApplePlaybackV3PlanAdapter.serverCombinedSubtitleIndex(ffmpegStreamIndex: ffmpegIndex, in: $0)
+                    ?? ApplePlaybackV3PlanAdapter.serverCombinedSubtitleIndex(externalSelectionIndex: ffmpegIndex, in: $0)
             }
         }
         return SiloControlPlaybackRequest(

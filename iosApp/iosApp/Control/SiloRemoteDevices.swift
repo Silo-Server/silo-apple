@@ -924,15 +924,21 @@ final class SiloRemoteDevices {
         func track(_ index: Int?, _ kind: String) -> String? {
             index.flatMap { $0 >= 0 ? "file:\(file):\(kind):\($0)" : nil }
         }
-        let request = SiloRemoteOperation(
+        var request = SiloRemoteOperation(
             action: "launch", targetIds: [device.id], position: title.startFromBeginning ? 0 : title.resumePosition ?? 0,
             contentId: title.contentId, fileId: String(file), audioTrackId: track(title.audioTrackIndex, "audio"),
-            subtitleTrackId: track(title.subtitleTrackIndex, "subtitle"),
             subtitlesOff: title.subtitleTrackIndex.flatMap { $0 < 0 ? true : nil }
         )
         dismissFailure()
         asking = (request, device)
-        submit(request, via: api)
+        let epoch = generation
+        Task {
+            // The film page counts subtitles by their stream in the file.
+            let numbered = try? await SiloControlClient.rokuPlayback(title) {}
+            guard epoch == generation, asking?.request.id == request.id else { return }
+            request.subtitleTrackId = track(numbered?.subtitleTrackIndex, "subtitle")
+            submit(request, via: api)
+        }
     }
 
     /// The next request of that device is put to the viewer again.
@@ -956,7 +962,7 @@ final class SiloRemoteDevices {
         }
         #if os(iOS)
         // It plays, so this phone can control it from here on.
-        guard isWatched, !hasPlayer, panels.isEmpty,
+        guard isWatched, !hasPlayer, panels.isEmpty, rooms.isSettled,
               let session = result.devices.first(where: { $0.id == device.id })?.sessionId else { return }
         openPicker(session)
         #endif

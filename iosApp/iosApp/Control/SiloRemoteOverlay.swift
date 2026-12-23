@@ -203,6 +203,7 @@ private struct SiloRemoteOverlay: View {
                 Button(.remoteDevicesAlways) { devices.answer(invitation, .always) }
                 Button(.remoteDevicesOnce) { devices.answer(invitation, .once) }
                 Button(.remoteDevicesNever, role: .destructive) { devices.answer(invitation, .never) }
+                Button(.remoteDevicesDecline, role: .cancel) { devices.answer(invitation, .decline) }
             } else {
                 // An older server does not say who asks, so there is nothing
                 // to remember.

@@ -1190,7 +1190,7 @@ final class SiloControlRokuTargetTests: XCTestCase {
           "audio_tracks": [{ "index": 1, "codec": "aac" }, { "index": 2, "codec": "ac3" }],
           "subtitle_tracks": [
             { "index": 3, "codec": "subrip", "language": "eng" },
-            { "codec": "srt", "language": "fra", "external": true, "external_path": "movie.fr.srt" },
+            { "index": 6, "codec": "srt", "language": "fra", "external": true, "external_path": "movie.fr.srt" },
             { "index": 5, "codec": "ass", "language": "spa" }
           ]
         }
@@ -1206,6 +1206,7 @@ final class SiloControlRokuTargetTests: XCTestCase {
         XCTAssertEqual(converted.resumePosition, 42)
         XCTAssertEqual(converted.pinsVersion, true)
         XCTAssertEqual(SiloControlRokuLaunch.playback(launch(subtitle: 3), version: version).subtitleTrackIndex, 1)
+        XCTAssertEqual(SiloControlRokuLaunch.playback(launch(subtitle: 6), version: version).subtitleTrackIndex, 0, "an external one")
         XCTAssertEqual(SiloControlRokuLaunch.playback(launch(subtitle: -1), version: version).subtitleTrackIndex, -1, "off")
         XCTAssertNil(SiloControlRokuLaunch.playback(launch(subtitle: nil), version: version).subtitleTrackIndex)
         XCTAssertNil(SiloControlRokuLaunch.playback(launch(subtitle: 9), version: version).subtitleTrackIndex,
