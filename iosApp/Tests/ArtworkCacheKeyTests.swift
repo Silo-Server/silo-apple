@@ -17,6 +17,13 @@ final class ArtworkCacheKeyTests: XCTestCase {
         )
     }
 
+    func testBuiltInProfilePictureDropsItsSignature() throws {
+        for base in ["https://silo.test", "https://silo.test/media"] {
+            let picture = base + "/api/v2/profile-avatars/farm-cow.0a.png"
+            XCTAssertEqual(ArtworkCacheKey.stableImageID(for: try url(picture + "?exp=1800000000&sig=abc")), picture)
+        }
+    }
+
     func testUnsignedIdentityMatchesOnlyTheSameObject() throws {
         // A re-signed upload compares equal; another object or host does not.
         let avatar = "https://bucket.test/profile-avatars/1/p1/w256.webp"

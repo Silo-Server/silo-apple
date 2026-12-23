@@ -67,6 +67,7 @@ struct ProfileTile: View {
     let action: () -> Void
 
     @FocusState private var isFocused: Bool
+    @State private var failedPictureURL: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var tint: Color {
@@ -155,12 +156,10 @@ struct ProfileTile: View {
     private var avatarContent: some View {
         let avatar = profile.avatarEmoji?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if let serverURL = ProfileAvatarResolver.serverResolvedImageURL(profile.avatarImageUrl) {
-            AsyncImageView(url: serverURL, contentMode: .fill)
-                .frame(width: size, height: size)
+            picture(serverURL)
         } else if ProfileAvatarResolver.isImage(avatar) {
             if let url = ProfileAvatarResolver.imageURL(for: avatar) {
-                AsyncImageView(url: url, contentMode: .fill)
-                    .frame(width: size, height: size)
+                picture(url)
             } else {
                 initialFallback
             }
@@ -170,6 +169,21 @@ struct ProfileTile: View {
                 .font(.system(size: emojiSize * scale))
         } else {
             initialFallback
+        }
+    }
+
+    /// The initial stands in once the picture fails, until a retry loads it.
+    private func picture(_ url: String) -> some View {
+        ZStack {
+            if failedPictureURL == url { initialFallback }
+            AsyncImageView(
+                url: url,
+                contentMode: .fill,
+                placeholderStyle: .clear,
+                onImageLoaded: { failedPictureURL = nil },
+                onLoadFailed: { _ in failedPictureURL = url }
+            )
+            .frame(width: size, height: size)
         }
     }
 
