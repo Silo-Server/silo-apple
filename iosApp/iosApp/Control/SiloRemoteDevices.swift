@@ -81,6 +81,8 @@ final class SiloRemoteDevices {
     /// How many others played along at last, or nil if this screen did not.
     @ObservationIgnored private var companions: Int?
 
+    private typealias Launch = (request: SiloRemoteOperation, device: SiloRemoteDevice)
+
     /// A play, pause or seek for `group`, or for one screen on its own.
     struct Transport {
         let request: SiloRemoteOperation
@@ -122,7 +124,7 @@ final class SiloRemoteDevices {
     #endif
     /// Another device was asked to play something, and has not said yet
     /// whether it does.
-    private var asking: (request: SiloRemoteOperation, device: SiloRemoteDevice)?
+    private var asking: Launch?
     private var queuedTransport: [Transport] = []
     /// A room has been joining long enough to say so outside the picker.
     private var showsProgress = false
@@ -148,6 +150,8 @@ final class SiloRemoteDevices {
     /// Counts the times the app came to the screen, for one that leaves late.
     @ObservationIgnored private var visit = 0
     @ObservationIgnored private var lingering: Task<Void, Never>?
+    /// How long it goes on without its viewer. Internal for tests.
+    @ObservationIgnored var longestLinger = Duration.seconds(90)
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
     /// What was still wanted when the system stopped the app, or went wrong
     /// while it was off the screen.
@@ -156,6 +160,8 @@ final class SiloRemoteDevices {
     @ObservationIgnored private var owesTransportFailure = false
     /// Why a title did not start on another phone, if nobody saw it yet.
     @ObservationIgnored private var owedLaunchFailure: String?
+    /// The message on screen that says so. It counts as seen once it is gone.
+    @ObservationIgnored private var launchFailure: UUID?
     @ObservationIgnored private var poll: Task<SiloRemoteSnapshot, Error>?
     /// When ``poll`` went out, if the server answers it at once.
     @ObservationIgnored private var shortPollSent: ContinuousClock.Instant?
@@ -466,6 +472,7 @@ final class SiloRemoteDevices {
     /// switcher.
     private func keepUnreadProblems() {
         if failure != nil, !rooms.problems.isEmpty { owesProblems = true }
+        if let failure, failure.id == launchFailure { owedLaunchFailure = failure.message }
     }
 
     private func reportOwedProblems() {
@@ -473,7 +480,7 @@ final class SiloRemoteDevices {
         if owesTransportFailure { reportTransportFailure() }
         if let message = owedLaunchFailure {
             owedLaunchFailure = nil
-            report(message)
+            showLaunchFailure(message)
         }
         guard owesProblems else { return }
         owesProblems = false
@@ -565,10 +572,12 @@ final class SiloRemoteDevices {
             rooms.resume(at: Date())
             selection = kept.selection
             handover = kept.handover
+            asking = kept.asking
             owedLaunchFailure = kept.launchFailure
             owesProblems = !rooms.problems.isEmpty
             // Any that ended in the meantime is not in the first snapshot.
             underWay = Set(rooms.changes.keys)
+            if let asking { underWay.insert(asking.request.id) }
         }
         kept = nil
         let epoch = generation
@@ -590,7 +599,7 @@ final class SiloRemoteDevices {
             MainActor.assumeIsolated { self?.suspend() }
         }
         lingering = Task {
-            try? await Task.sleep(for: .seconds(90))
+            try? await Task.sleep(for: longestLinger)
             if !Task.isCancelled { suspend() }
         }
     }
@@ -599,9 +608,9 @@ final class SiloRemoteDevices {
 
     /// Done, or out of time. The rest waits for the app to come back.
     private func suspend() {
-        if let profile, !rooms.isSettled || owesProblems || owedLaunchFailure != nil {
+        if let profile, !rooms.isSettled || owesProblems || asking != nil || owedLaunchFailure != nil {
             kept = Kept(profile: profile, rooms: rooms, selection: selection, handover: handover,
-                        launchFailure: owedLaunchFailure, at: .now)
+                        asking: asking, launchFailure: owedLaunchFailure, at: .now)
         }
         end()
     }
@@ -619,6 +628,7 @@ final class SiloRemoteDevices {
         let rooms: SiloRemoteRooms
         let selection: SiloRemoteSnapshot.Selection?
         let handover: SiloRemoteOperation?
+        let asking: Launch?
         let launchFailure: String?
         let at: ContinuousClock.Instant
     }
@@ -966,21 +976,28 @@ final class SiloRemoteDevices {
     /// their return.
     private func reportLaunchFailure(_ problem: SiloRemoteRooms.Problem, on device: SiloRemoteDevice) {
         let message = Self.message(for: problem, [device.name])
-        if isWatched { report(message) } else { owedLaunchFailure = message }
+        if isWatched { showLaunchFailure(message) } else { owedLaunchFailure = message }
     }
 
-    private func finishLaunching(_ device: SiloRemoteDevice, _ operation: SiloRemoteSnapshot.Operation,
+    private func showLaunchFailure(_ message: String) {
+        report(message)
+        launchFailure = failure?.id
+    }
+
+    private func finishLaunching(_ launch: Launch, _ operation: SiloRemoteSnapshot.Operation,
                                  in result: SiloRemoteSnapshot) {
         asking = nil
         if operation.status == "failed" {
             guard operation.reason != "cancelled" else { return }
             // Nothing here shows the phone that was asked, so it is named.
-            return reportLaunchFailure(.init(reason: operation.reason), on: device)
+            return reportLaunchFailure(.init(reason: operation.reason), on: launch.device)
         }
         #if os(iOS)
-        // It plays, so this phone can control it from here on.
+        // It plays, so this phone can control it from here on, unless the other
+        // one went on to something else.
         guard isWatched, !hasPlayer, panels.isEmpty, rooms.isSettled,
-              let session = result.devices.first(where: { $0.id == device.id })?.sessionId else { return }
+              let device = result.devices.first(where: { $0.id == launch.device.id }),
+              device.contentId == launch.request.contentId, let session = device.sessionId else { return }
         openPicker(session)
         #endif
     }
@@ -1118,7 +1135,7 @@ final class SiloRemoteDevices {
         } else if let change = rooms.changes[operation.id] {
             finishRooms(operation, change, in: result)
         } else if let asking, asking.request.id == operation.id {
-            finishLaunching(asking.device, operation, in: result)
+            finishLaunching(asking, operation, in: result)
         } else if sent.removeValue(forKey: operation.id) != nil, failed {
             report(AppLanguage.string(.remoteDevicesFailed))
         }
@@ -1660,6 +1677,8 @@ final class SiloRemoteDevices {
         if ["offer", "restore"].contains(command.action) {
             guard await waitForViewer(command, before: deadline) else { return nil }
         }
+        // Another profile may be here since. Its viewer must not be asked.
+        if command.action == "offer", Task.isCancelled { return nil }
         switch command.action {
         case "offer":
             guard idle, invite == nil else { return failed }
