@@ -753,25 +753,25 @@ actor DiagnosticsCoordinator {
         if report.binding.binding.destinationChoice == .selfHosted {
             return pendingStore.delete(report)
         }
-        // Without an installation credential, and with no upload under way, the
-        // collector can't hold this report and no request could reach it.
-        let mayReachCollector = await hostedAPI.hasInstallationCredential()
-            || hostedUploadsInFlight[report.id] != nil
-            || hostedNetworkCandidates[report.id] != nil
+        let mayHaveBeenSent: Bool
         do {
-            // Explicit deletion of a hosted report stages its UUID, including
-            // an unsent report and a report whose READY response just removed
-            // local evidence. The collector records a bounded preemptive
-            // tombstone for a not-yet-created UUID.
-            try pendingStore.stageHostedDeletionAndDelete(
+            // Explicit deletion of a hosted report always stages its UUID,
+            // including an unsent report and a report whose READY response just
+            // removed local evidence. The collector records a bounded
+            // preemptive tombstone for a not-yet-created UUID.
+            mayHaveBeenSent = try pendingStore.stageHostedDeletionAndDelete(
                 report,
-                forceRemoteIntent: mayReachCollector
+                forceRemoteIntent: true
             )
-            // A report that got as far as an envelope keeps its intent even
-            // without a credential: an earlier installation may have sent it.
-            guard try pendingStore.hostedDeletionIntents().contains(report.id) else { return true }
         } catch {
             return false
+        }
+        // The first upload registers this device with the collector. Before
+        // that the collector has nothing to delete and would refuse to be
+        // asked. Checked after staging, which stops an upload under way.
+        if !mayHaveBeenSent, hostedUploadsInFlight[report.id] == nil, hostedNetworkCandidates[report.id] == nil,
+           !(await hostedAPI.hasInstallationCredential()) {
+            return pendingStore.completeHostedDeletion(reportID: report.id)
         }
         let erased = await deleteHostedReport(report.id)
         if erased {
@@ -1844,18 +1844,19 @@ actor DiagnosticsCoordinator {
     /// exit marker are the device's and describe the session in use, so they
     /// go only when `wasInUse`.
     ///
-    /// An account the server never named (`serverUserId` nil) can't be told
-    /// apart from the others, so its sign-out still erases the whole server's.
+    /// Capture needs the server to have named the account's user, which also
+    /// fills in `serverUserId`. The last status saved for the account covers
+    /// one whose record was never updated.
     func purgeDiagnostics(forSignedOut account: Account, wasInUse: Bool) -> Bool {
         let serverId = account.serverId
-        guard let userID = account.serverUserId else {
-            return purgeDiagnosticsForServerRegistryID(serverId)
-        }
-        let hosted = DiagnosticsBinding.hosted(serverRegistryID: serverId, accountUserID: userID)
-        // As for a server: an index with no entry means the registry ID was used.
-        let indexed = Self.ServerBindingIndex.serverInstanceIDs(for: serverId)
-        let bindings = [hosted] + (indexed.isEmpty ? [serverId] : indexed).compactMap {
-            DiagnosticsBinding.selfHosted(serverInstanceID: $0, accountUserID: userID)
+        var bindings = Self.LastKnownStatusStore.bindings(ofAccount: account.localAccountId, onServer: serverId)
+        if let userID = account.serverUserId {
+            bindings.insert(.hosted(serverRegistryID: serverId, accountUserID: userID))
+            // As for a server: an index with no entry means the registry ID was used.
+            let indexed = Self.ServerBindingIndex.serverInstanceIDs(for: serverId)
+            bindings.formUnion((indexed.isEmpty ? [serverId] : indexed).compactMap {
+                DiagnosticsBinding.selfHosted(serverInstanceID: $0, accountUserID: userID)
+            })
         }
         if wasInUse {
             statusRefreshEpoch.invalidate()
@@ -1871,11 +1872,10 @@ actor DiagnosticsCoordinator {
         }
         var erasedAll = true
         for binding in bindings {
-            if eraseReports(for: binding) {
-                consentStore.remove(binding: binding)
-            } else {
-                erasedAll = false
-            }
+            // The choice goes even when a report can't be deleted: signing in
+            // again must not send what is left under an old Always.
+            consentStore.remove(binding: binding)
+            if !eraseReports(for: binding) { erasedAll = false }
         }
         scheduleHostedDeletionMaintenance()
         return erasedAll
@@ -3270,6 +3270,17 @@ actor DiagnosticsCoordinator {
                 return nil
             }
             return unlockedSnapshot(for: serverId, destination: destination)
+        }
+
+        /// The bindings of the snapshots that were fetched for `account`.
+        static func bindings(ofAccount account: String, onServer serverId: String) -> Set<DiagnosticsBinding> {
+            lock.lock()
+            defer { lock.unlock() }
+            let accounts = loadAccounts()
+            return Set(DiagnosticsDestinationChoice.allCases.compactMap { destination in
+                guard accounts[key(serverId: serverId, destination: destination)] == account else { return nil }
+                return unlockedSnapshot(for: serverId, destination: destination)?.binding
+            })
         }
 
         private static func key(

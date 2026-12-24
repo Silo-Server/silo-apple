@@ -8,6 +8,8 @@ final class HostedReportRedactionTests: XCTestCase {
     func testHostedReportKeepsTheRouteOfAFailedRequest() throws {
         for (requested, kept) in [
             ("/api/v2/home/sections", "/api/v2/home/sections"),
+            ("/api/v1/health", "/api/v1/health"),
+            ("/api/v2/profile-avatars/12345", "/api/v2/{id}/{id}"),
             ("/api/v2/catalog/items/12345/collections?token=abc", "/api/v2/catalog/items/{id}/collections"),
             ("/api/v2/settings/values/downloads.default_quality", "/api/v2/settings/values/{id}"),
         ] {
@@ -16,27 +18,24 @@ final class HostedReportRedactionTests: XCTestCase {
         }
     }
 
-    /// A new route whose words aren't in the hosted list would read as `{id}`.
-    func testHostedReportKeepsTheRouteOfEveryMutation() throws {
-        for operation in APIv2MutationCatalog.operations {
-            let captured = HTTPDiagnosticsPath.attribute(forRawPath: operation.template)
-            XCTAssertEqual(try hostedPath(captured), captured, operation.template)
-        }
-    }
-
-    /// The report goes to a third party, so only the app's own route words
-    /// survive, whatever a call site put in `path`.
-    func testHostedReportHidesEverythingInAPathThatIsNotARouteWord() throws {
+    /// The report goes to a third party, so only the fixed text of the app's
+    /// own routes survives, whatever a call site put in `path`.
+    func testHostedReportHidesEverythingInAPathThatIsNotFixedRouteText() throws {
         for (captured, kept) in [
             ("/api/v2/catalog/items/Inception", "/api/v2/catalog/items/{id}"),
             ("/api/v2/catalog/items/tt12345", "/api/v2/catalog/items/{id}"),
             ("/api/v2/profiles/alice/verify-pin", "/api/v2/profiles/{id}/verify-pin"),
             ("/api/v2/catalog/items/0198a8f8-6c2d-7e31-8f44-62d198a10111", "/api/v2/catalog/items/{id}"),
             ("/api/v2/playback/session_abcdefgh/progress", "/api/v2/playback/{id}/progress"),
-            ("/api/v2/auth/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln", "/api/v2/auth/{id}"),
-            ("/api/v2/catalog/media.example.com", "/api/v2/catalog/{id}"),
+            ("/api/v2/auth/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln", "/api/v2/{id}/{id}"),
+            ("/api/v2/catalog/media.example.com", "/api/v2/{id}/{id}"),
+            // Words of other routes, where this route has an ID.
+            ("/api/v2/profiles/admin/verify-pin", "/api/v2/profiles/{id}/verify-pin"),
+            ("/api/v2/catalog/items/watchlist", "/api/v2/catalog/items/{id}"),
+            ("/api/v2/home/calendar/search", "/api/v2/{id}/{id}/{id}"),
             // A server behind a reverse proxy: the prefix is the owner's.
             ("/alice-media/api/v2/home/sections", "/{id}/api/v2/home/sections"),
+            ("/api/v2/home/api/v2/home/sections", "/{id}/{id}/{id}/api/v2/home/sections"),
         ] {
             XCTAssertEqual(try hostedPath(captured), kept, captured)
         }

@@ -581,18 +581,21 @@ final class PendingReportStore {
     /// Makes a hosted erasure request durable before removing the evidence it
     /// refers to. The collector DELETE endpoint is idempotent, so a response
     /// lost after acceptance can be retried safely without retaining logs.
+    /// Returns whether the collector may hold the report, whatever
+    /// `forceRemoteIntent` staged.
+    @discardableResult
     func stageHostedDeletionAndDelete(
         _ report: PendingReport,
         forceRemoteIntent: Bool = false,
         now: Date = Date()
-    ) throws {
+    ) throws -> Bool {
         guard report.binding.binding.destinationChoice == .hosted else {
             throw DiagnosticsStoreError.invalidHostedEnvelope
         }
         lock.lock()
         defer { lock.unlock() }
 
-        try stageHostedDeletionAndDeleteLocked(
+        return try stageHostedDeletionAndDeleteLocked(
             report,
             forceRemoteIntent: forceRemoteIntent,
             now: now
@@ -603,20 +606,21 @@ final class PendingReportStore {
     /// retention. Any report that may have crossed the collector create
     /// boundary gets a UUID-only deletion intent before its evidence leaves
     /// disk, so expiry and capacity eviction cannot destroy the erasure handle.
+    @discardableResult
     private func stageHostedDeletionAndDeleteLocked(
         _ report: PendingReport,
         forceRemoteIntent: Bool = false,
         now: Date
-    ) throws {
+    ) throws -> Bool {
         let erasureState = try loadHostedErasureLedgersLocked()
         let current = loadReport(from: report.directoryURL)
         let deletionCandidate = current ?? report
         let readyReceipt = erasureState.readyReceipts[report.id.uuidString.lowercased()]
-        let crossedCreateBoundary = deletionCandidate.binding.binding.destinationChoice == .hosted
-            && (forceRemoteIntent
-                || deletionCandidate.state.hostedEnvelopeGeneration != nil
+        let isHosted = deletionCandidate.binding.binding.destinationChoice == .hosted
+        let crossedCreateBoundary = isHosted
+            && (deletionCandidate.state.hostedEnvelopeGeneration != nil
                 || deletionCandidate.state.hostedRemoteShortID != nil)
-        if readyReceipt != nil || crossedCreateBoundary {
+        if readyReceipt != nil || crossedCreateBoundary || (forceRemoteIntent && isHosted) {
             var intents = erasureState.deletionIntents
             intents[deletionCandidate.id.uuidString.lowercased()] = DiagnosticsTimestamp.string(from: now)
             try saveHostedDeletionIntentsLocked(intents)
@@ -624,6 +628,8 @@ final class PendingReportStore {
         if let current {
             try fileManager.removeItem(at: current.directoryURL)
         }
+        // A report that can't be read any more may have been sent since.
+        return current == nil || readyReceipt != nil || crossedCreateBoundary
     }
 
     /// Stages every potentially remote hosted report before clearing a

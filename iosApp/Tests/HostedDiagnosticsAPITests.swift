@@ -1486,6 +1486,24 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertTrue(try fixture.store.hostedDeletionIntents().isEmpty)
     }
 
+    /// Without readable evidence nothing says the report was never sent, and
+    /// its files are still on the device, so the deletion has to be retried.
+    func testDeletingAnUnreadableReportIsNotReportedAsDone() async throws {
+        let fixture = try makePendingHostedReport(label: "unreadable-delete")
+        try Data("damaged".utf8).write(to: fixture.report.directoryURL.appendingPathComponent("binding.json"))
+        let api = HostedDiagnosticsAPI(
+            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
+            session: makeSession(),
+            credentialStore: HostedTestCredentialStore(credential: nil)
+        )
+        let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
+
+        let erased = await coordinator.delete(report: fixture.report)
+
+        XCTAssertFalse(erased)
+        XCTAssertEqual(try fixture.store.hostedDeletionIntents(), [fixture.report.id])
+    }
+
     /// The first upload can be registering this device when its report is
     /// deleted. The collector may get the report after that, so the deletion
     /// has to stay queued.
