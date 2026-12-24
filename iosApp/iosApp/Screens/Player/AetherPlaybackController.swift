@@ -539,6 +539,16 @@ final class AetherPlaybackController {
         configureExternalPlaybackPolicy()
         refreshExternalPlaybackState()
         publishSystemMediaChanged()
+        publishFirstFrameOnceVisible(isReady: engine.hasFirstFrameReadyForDisplay)
+    }
+
+    /// The engine can have the first frame while the TV is still changing its
+    /// display mode and shows nothing. The load waits for that change, so the
+    /// frame counts, and the loading spinner ends, once the load is committed.
+    private func publishFirstFrameOnceVisible(isReady: Bool) {
+        guard isReady, hasCommittedActiveLoad, !didPublishFirstFrame else { return }
+        didPublishFirstFrame = true
+        publish(.firstFrame)
     }
 
     func play() {
@@ -1420,9 +1430,7 @@ final class AetherPlaybackController {
 
         engine.$hasFirstFrameReadyForDisplay
             .sink { [weak self] ready in
-                guard let self, ready, !didPublishFirstFrame else { return }
-                didPublishFirstFrame = true
-                publish(.firstFrame)
+                self?.publishFirstFrameOnceVisible(isReady: ready)
             }
             .store(in: &subscriptions)
 
