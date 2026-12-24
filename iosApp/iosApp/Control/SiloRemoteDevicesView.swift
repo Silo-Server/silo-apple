@@ -8,8 +8,10 @@ import SwiftUI
 struct SiloRemoteTVPicker: View {
     let preferredSession: String?
     var devices = SiloRemoteDevices.shared
+    /// Also called when playback comes here or Remote goes away.
+    let onClose: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var panel = UUID()
     @State private var order: [String] = []
@@ -22,26 +24,24 @@ struct SiloRemoteTVPicker: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(.remoteDevicesTitle)
-                    .font(.title3.weight(.semibold))
-                    .padding(.bottom, 14)
-                if devices.source != nil { playing } else { idle }
-            }
-            .frame(width: 780)
-            .padding(60)
+        SiloRemoteTVPanel {
+            Text(.remoteDevicesTitle)
+                .font(.title3.weight(.semibold))
+                .padding(.bottom, 14)
+            if devices.source != nil { playing } else { idle }
         }
-        .scrollClipDisabled()
         .overlay(alignment: .bottom) { failure }
-        .preferredColorScheme(.dark)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: devices.rooms)
-        .sheet(item: $editing) { SiloRemoteTVGroupEditor(group: $0.group, rooms: $0.rooms, devices: devices) }
+        .onExitCommand(perform: onClose)
+        .hiddenBehindPlayerDialog(editing != nil)
+        .tvFocusCover(item: editing) {
+            SiloRemoteTVGroupEditor(group: $0.group, rooms: $0.rooms, devices: devices) { editing = nil }
+        }
         .onAppear { devices.panel(panel, isVisible: true, session: preferredSession) }
         .onDisappear { devices.panel(panel, isVisible: false) }
         .onChange(of: devices.snapshot?.devices.map(\.id), initial: true) { arrange() }
-        .onChange(of: devices.joining?.id) { _, id in if id != nil { dismiss() } }
-        .onChange(of: devices.isAvailable) { _, available in if !available { dismiss() } }
+        .onChange(of: devices.joining?.id) { _, id in if id != nil { onClose() } }
+        .onChange(of: devices.isAvailable) { _, available in if !available { onClose() } }
     }
 
     private var failure: some View {
@@ -53,7 +53,10 @@ struct SiloRemoteTVPicker: View {
     }
 
     private var idle: some View {
-        Label(.castRemoteIdleHint, systemImage: "play.tv").foregroundStyle(.secondary)
+        Label(.castRemoteIdleHint, systemImage: "play.tv")
+            .foregroundStyle(.secondary)
+            // There are no rows then, and Back only reaches what has focus.
+            .focusable()
     }
 
     private func arrange() {
@@ -74,13 +77,16 @@ struct SiloRemoteTVPicker: View {
             let rooms = Set(listed.map(\.id)).intersection(group.deviceIds)
             SiloRemoteTVRow(symbol: "rectangle.3.group", name: Text(verbatim: group.name),
                             isOn: !rooms.isEmpty && devices.roomsOn == rooms) { devices.play(in: rooms) }
-                .contextMenu {
-                    Button { editing = .init(group: group, rooms: Set(group.deviceIds)) } label: {
-                        Label(.remoteDevicesSave, systemImage: "pencil")
-                    }
-                    Button(role: .destructive) { devices.perform("delete_group", groupId: group.id) } label: {
-                        Label(.remoteDevicesRemove, systemImage: "trash")
-                    }
+                .tvCardMenu {
+                    [
+                        TVCardMenuAction(title: AppLanguage.string(.remoteDevicesSave, locale: locale), systemImage: "pencil") {
+                            editing = .init(group: group, rooms: Set(group.deviceIds))
+                        },
+                        TVCardMenuAction(title: AppLanguage.string(.remoteDevicesRemove, locale: locale),
+                                         systemImage: "trash", isDestructive: true) {
+                            devices.perform("delete_group", groupId: group.id)
+                        },
+                    ]
                 }
         }
         ForEach(listed) { row($0) }
@@ -111,15 +117,35 @@ struct SiloRemoteTVPicker: View {
         return SiloRemoteTVRow(
             symbol: device.symbol, name: devices.title(device), status: status, isOn: isOn, isJoining: isJoining
         ) { devices.toggle(device.id) }
-            .contextMenu {
-                Button { devices.play(in: [device.id]) } label: {
-                    if isOn || devices.roomsOn.count > 1 {
-                        Label(.remoteDevicesOnly, systemImage: "1.circle")
-                    } else {
-                        Label(.remoteDevicesMove, systemImage: "arrow.right")
-                    }
-                }
+            .tvCardMenu {
+                let isOnly = isOn || devices.roomsOn.count > 1
+                return [TVCardMenuAction(
+                    title: AppLanguage.string(isOnly ? .remoteDevicesOnly : .remoteDevicesMove, locale: locale),
+                    systemImage: isOnly ? "1.circle" : "arrow.right"
+                ) { devices.play(in: [device.id]) }]
             }
+    }
+}
+
+/// The centered panel of the picker and its group editor. It hugs a short list
+/// and scrolls a long one. The rows are narrow enough for a row's menu to open
+/// beside it.
+private struct SiloRemoteTVPanel<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var contentHeight: CGFloat?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10, content: content)
+                .frame(width: 672)
+                .padding(60)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .frame(width: 792, height: min(contentHeight ?? 960, 960))
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .tvPlayerGlassPanel()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
     }
 }
 
@@ -159,18 +185,21 @@ private struct SiloRemoteTVRow: View {
 
 private struct SiloRemoteTVJoiningRing: View {
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.isTVMenuOpen) private var isMenuOpen
 
     var body: some View {
         // The focused row is light.
-        let color = isFocused ? Color.siloBackground : .siloOnSurface
+        let color = isFocused || isMenuOpen ? Color.siloBackground : .siloOnSurface
         SiloControlLoadingRing(diameter: 58, lineWidth: 3, color: color, trackColor: color.opacity(0.18))
     }
 }
 
 private struct SiloRemoteTVRowStyle: ButtonStyle {
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.isTVMenuOpen) private var isMenuOpen
 
     func makeBody(configuration: Configuration) -> some View {
+        let isFocused = isFocused || isMenuOpen
         configuration.label
             .foregroundStyle(isFocused ? Color.siloBackground : Color.siloOnSurface)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -183,13 +212,14 @@ private struct SiloRemoteTVRowStyle: ButtonStyle {
 private struct SiloRemoteTVGroupEditor: View {
     let group: SiloRemoteSnapshot.Group?
     let devices: SiloRemoteDevices
+    let onClose: () -> Void
     @State private var name: String
     @State private var rooms: Set<String>
-    @Environment(\.dismiss) private var dismiss
 
-    init(group: SiloRemoteSnapshot.Group?, rooms: Set<String>, devices: SiloRemoteDevices) {
+    init(group: SiloRemoteSnapshot.Group?, rooms: Set<String>, devices: SiloRemoteDevices, onClose: @escaping () -> Void) {
         self.group = group
         self.devices = devices
+        self.onClose = onClose
         _name = State(initialValue: group?.name ?? "")
         _rooms = State(initialValue: rooms)
     }
@@ -198,25 +228,21 @@ private struct SiloRemoteTVGroupEditor: View {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let known = devices.snapshot?.devices ?? []
         let chosen = known.map(\.id).filter(rooms.contains)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                TextField(text: $name) { Text(.remoteDevicesName) }.padding(.bottom, 14)
-                ForEach(known) { device in
-                    SiloRemoteTVRow(
-                        symbol: device.symbol, name: devices.title(device), isOn: rooms.contains(device.id)
-                    ) { rooms.formSymmetricDifference([device.id]) }
-                }
-                Button(.remoteDevicesSave) {
-                    devices.perform("save_group", targets: chosen, name: trimmed, groupId: group?.id)
-                    dismiss()
-                }
-                .disabled(trimmed.isEmpty || trimmed.count > 80 || !(2...16).contains(chosen.count))
-                .padding(.top, 14)
+        SiloRemoteTVPanel {
+            TextField(text: $name) { Text(.remoteDevicesName) }.padding(.bottom, 14)
+            ForEach(known) { device in
+                SiloRemoteTVRow(
+                    symbol: device.symbol, name: devices.title(device), isOn: rooms.contains(device.id)
+                ) { rooms.formSymmetricDifference([device.id]) }
             }
-            .frame(width: 780)
-            .padding(60)
+            Button(.remoteDevicesSave) {
+                devices.perform("save_group", targets: chosen, name: trimmed, groupId: group?.id)
+                onClose()
+            }
+            .disabled(trimmed.isEmpty || trimmed.count > 80 || !(2...16).contains(chosen.count))
+            .padding(.top, 14)
         }
-        .scrollClipDisabled()
+        .onExitCommand(perform: onClose)
     }
 }
 #endif

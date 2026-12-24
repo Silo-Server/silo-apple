@@ -3027,6 +3027,74 @@ final class PlaybackSessionTransportTests: XCTestCase {
     }
 
     #if os(tvOS)
+    @Observable @MainActor final class DevicesPage {
+        var showsPicker = false
+    }
+
+    private struct DevicesPageView: View {
+        let page: DevicesPage
+        let devices: SiloRemoteDevices
+        @FocusState private var focused: Int?
+
+        var body: some View {
+            VStack {
+                Button("Info") {}.focused($focused, equals: 0)
+                Button {} label: { Text("Devices").frame(width: 700) }.focused($focused, equals: 1)
+            }
+            .defaultFocus($focused, 1)
+            .tvFocusCover(isPresented: page.showsPicker) {
+                SiloRemoteTVPicker(preferredSession: nil, devices: devices) { page.showsPicker = false }
+            }
+        }
+    }
+
+    /// Opens the picker from the second button of a page, and returns the
+    /// frame of that button.
+    @MainActor private func openDevicesPicker(_ devices: SiloRemoteDevices, on page: DevicesPage) async throws -> CGRect {
+        let previousKeyWindow = TVFocusSystemProbe.keyWindow
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIHostingController(rootView: DevicesPageView(page: page, devices: devices))
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+        try await waitUntil("Devices has focus") {
+            await MainActor.run { TVFocusSystemProbe.focusedItemFrame().map { $0.width >= 700 } == true }
+        }
+        let opener = try XCTUnwrap(TVFocusSystemProbe.focusedItemFrame())
+        page.showsPicker = true
+        try await waitUntil("picker has focus") {
+            await MainActor.run { devices.showsPicker && TVFocusSystemProbe.focusedItemFrame().map { $0 != opener } == true }
+        }
+        return opener
+    }
+
+    /// The picker has no button for this. Its page has to take it down, and
+    /// focus goes back to the row that opened it.
+    @MainActor func testTheDevicesPickerClosesWhenRemoteGoesAway() async throws {
+        let h = try await makeHarness()
+        let devices = try await startRemote(h, groupRoster(1))
+        let page = DevicesPage()
+        let opener = try await openDevicesPicker(devices, on: page)
+
+        devices.end()
+        try await waitUntil("focus is back") { await MainActor.run { TVFocusSystemProbe.focusedItemFrame() == opener } }
+        XCTAssertFalse(page.showsPicker)
+    }
+
+    /// Back goes to whatever has focus, so the picker needs something that has
+    /// it when nothing plays.
+    @MainActor func testTheDevicesPickerTakesFocusWithNothingPlaying() async throws {
+        let h = try await makeHarness()
+        let devices = try await startRemote(h, """
+        {"self_id":"a","revision":1,"server_ms":100,"groups":[],"operations":[],"commands":[],
+         "devices":[{"id":"a","name":"This device","platform":"tvos"}]}
+        """)
+        _ = try await openDevicesPicker(devices, on: DevicesPage())
+        XCTAssertNil(devices.source)
+    }
+
     @MainActor func testATVRefusesWhileAPageWouldHideThePlayer() async throws {
         let h = try await makeHarness()
         let devices = try await startRemote(h, remoteSnapshot(1))
