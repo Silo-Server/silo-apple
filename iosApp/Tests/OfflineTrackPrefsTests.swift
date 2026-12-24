@@ -201,12 +201,14 @@ final class OfflineTrackPrefsTests: XCTestCase {
         XCTAssertNil(OfflineTrackPrefs.subtitleRequest(track: untitled),
                      "mode always with no language or title would turn on whichever track ranks first")
 
-        let untagged = [AudioTrack(index: nil, codec: "aac", channels: 2, channelLayout: "stereo", bitrate: nil,
-                                   sampleRate: nil, language: nil, title: nil, embeddedTitle: nil, isDefault: true)]
-        XCTAssertNil(OfflineTrackPrefs.audioRequest(tracks: untagged, ordinal: 0, sourceOrdinals: false),
-                     "an empty row on a prepared file would clear the series audio choice")
-        XCTAssertNil(OfflineTrackPrefs.audioRequest(tracks: untagged, ordinal: 0, sourceOrdinals: true),
-                     "a saved index is honored only when its track has the saved language, so it could never come back")
+        for language in [nil, "und"] {
+            let untagged = [AudioTrack(index: nil, codec: "aac", channels: 2, channelLayout: "stereo", bitrate: nil,
+                                       sampleRate: nil, language: language, title: nil, embeddedTitle: nil, isDefault: true)]
+            XCTAssertNil(OfflineTrackPrefs.audioRequest(tracks: untagged, ordinal: 0, sourceOrdinals: false),
+                         "an empty row on a prepared file would clear the series audio choice")
+            XCTAssertNil(OfflineTrackPrefs.audioRequest(tracks: untagged, ordinal: 0, sourceOrdinals: true),
+                         "a saved index is honored only when its track has the saved language, so it could never come back")
+        }
     }
 
     // MARK: - Store

@@ -305,7 +305,7 @@ struct PlayerSettingsSheet: View {
                 }
 
                 Picker(selection: appearanceEnumBinding(\.fontFamily, SubtitleFontFamilyPreset.self)) {
-                    ForEach(SubtitleFontFamilyPreset.allCases) { option in
+                    ForEach(SubtitleFontFamilyPreset.choices(including: viewModel.settings.subtitleAppearance.fontFamily)) { option in
                         Text(option.label).tag(option.rawValue)
                     }
                 } label: {

@@ -122,10 +122,11 @@ enum TVSettingsOptions {
     static let subtitleSize: [TVSettingsOption] =
         SubtitleFontSizePreset.allCases.map { .init(id: $0.rawValue, label: $0.labelResource) }
 
-    static let fontFamily: [TVSettingsOption] =
-        SubtitleFontFamilyPreset.allCases.map {
+    static func fontFamily(including current: SubtitleFontFamilyPreset) -> [TVSettingsOption] {
+        SubtitleFontFamilyPreset.choices(including: current).map {
             .init(id: $0.rawValue, label: .verbatim($0.label), previewFontName: $0.assFontName)
         }
+    }
 
     static func colorOptions(
         _ colors: [(hex: String, label: String)],

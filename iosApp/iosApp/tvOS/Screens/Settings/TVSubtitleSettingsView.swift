@@ -129,7 +129,7 @@ struct TVSubtitleSettingsPane: View {
                 .settingsSubtitlesFontFamily,
                 focus: .subtitleFontFamily,
                 selection: appearanceEnumBinding(\.fontFamily)
-            ) { TVSettingsOptions.fontFamily }
+            ) { TVSettingsOptions.fontFamily(including: viewModel.subtitleAppearance.fontFamily) }
 
             TVSettingsSwatchRow(
                 title: .settingsSubtitlesFontColor,

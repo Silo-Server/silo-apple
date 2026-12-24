@@ -118,6 +118,9 @@ struct HUDSubtitlesPane: View {
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showAITranslateMenu)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showSubtitleSearchMenu)
         .onAppear { viewModel.refreshSubtitleSync() }
+        // Search and AI Subtitles open on the preferred language. Playback
+        // started from a Top Shelf link shows no page that loads it first.
+        .task { await ProfilePrefsStore.shared.hydrateIfNeeded() }
         .onChange(of: viewModel.subtitleTracks.isEmpty) { _, empty in
             if empty && (trackPicker != nil || focusedOption == .primary) {
                 trackPicker = nil
