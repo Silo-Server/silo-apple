@@ -344,7 +344,7 @@ struct TVLoginView: View {
                 .padding(.top, 44)
             MarqueeTVBody(qrVM.status == .noDeviceSignIn && networkProvider == nil
                 ? AppLanguage.string(.tvSignInPasswordOnly)
-                : AppLanguage.string(.signInBody(server.serverName)))
+                : AppLanguage.string(.signInLead(server.serverName)))
                 .padding(.top, 22)
 
             // A server without device sign-in lands here directly, so the
@@ -357,7 +357,7 @@ struct TVLoginView: View {
             VStack(spacing: 20) {
                 MarqueeTVField(
                     systemImage: "person",
-                    placeholder: AppLanguage.string(.tvSignInFormUsernamePlaceholder),
+                    placeholder: AppLanguage.string(.signInForgotLoginPlaceholder),
                     text: $loginVM.username,
                     focus: $focusedField,
                     equals: .username,
