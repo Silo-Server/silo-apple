@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs summarize-what-to-test.sh against a fake curl that records the request
-# and replays a canned response.
+# and replays a canned response, and against the real curl for its retry.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 script="${here}/summarize-what-to-test.sh"
@@ -14,12 +14,15 @@ mkdir "$tmp/bin"
 cat > "$tmp/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$FAKE_DIR/args"
-for arg in "$@"; do
+output=/dev/stdout
+while (($#)); do
   # The key header arrives as @<file descriptor>.
-  [[ "$arg" == @/dev/fd/* ]] && cat "${arg#@}" > "$FAKE_DIR/key-header"
+  [[ "$1" == @/dev/fd/* ]] && cat "${1#@}" > "$FAKE_DIR/key-header"
+  [[ "$1" == --output ]] && output="$2"
+  shift
 done
 cat > "$FAKE_DIR/request"
-cat "$FAKE_DIR/response"
+cat "$FAKE_DIR/response" > "$output"
 exit "${FAKE_EXIT:-0}"
 CURL
 chmod +x "$tmp/bin/curl"
@@ -78,6 +81,57 @@ echo '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}
 out="$(FAKE_EXIT=22 run 2>&1)" && fail "an API error fails"
 [[ "$out" == *"request failed: Overloaded"* ]] || fail "API error message: $out"
 ok "API errors fall back"
+
+# The real curl, sent to a local server that answers 503 and then 200.
+mkdir "$tmp/local"
+cat > "$tmp/local/curl" <<'CURL'
+#!/usr/bin/env bash
+args=()
+for arg in "$@"; do
+  [[ "$arg" == https://api.anthropic.com/* ]] && arg="http://127.0.0.1:$(cat "$FAKE_DIR/port")/"
+  args+=("$arg")
+done
+exec "$REAL_CURL" "${args[@]}"
+CURL
+chmod +x "$tmp/local/curl"
+cat > "$tmp/server.py" <<'SERVER'
+import http.server, os, sys
+
+folder = sys.argv[1]
+replies = [(503, "error"), (200, "response")]
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        status, name = replies.pop(0)
+        with open(os.path.join(folder, name), "rb") as file:
+            body = file.read()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with open(os.path.join(folder, "port.new"), "w") as file:
+        file.write(str(server.server_port))
+    os.rename(os.path.join(folder, "port.new"), os.path.join(folder, "port"))
+    for _ in range(len(replies)):
+        server.handle_request()
+SERVER
+mv "$tmp/response" "$tmp/error"
+reply $'New\n• Skip recaps automatically'
+python3 "$tmp/server.py" "$tmp" &
+trap 'kill %1 2>/dev/null; rm -rf "$tmp"' EXIT
+for _ in {1..100}; do [[ -s "$tmp/port" ]] && break; sleep 0.1; done
+out="$(REAL_CURL="$(command -v curl)" PATH="$tmp/local:$PATH" FAKE_DIR="$tmp" ANTHROPIC_API_KEY="test-key" \
+  "$script" "$tmp/notes.md" 2> "$tmp/stderr")" || fail "a retry that succeeds: $(cat "$tmp/stderr")"
+[[ "$out" == $'New\n• Skip recaps automatically' ]] || fail "prints only the retried reply: $out"
+ok "a failed first reply is retried"
 
 out="$(PATH="$tmp/bin:$PATH" FAKE_DIR="$tmp" ANTHROPIC_API_KEY="" "$script" "$tmp/notes.md" 2>&1)" && fail "a missing key fails"
 [[ "$out" == *"not set"* ]] || fail "missing key message: $out"
