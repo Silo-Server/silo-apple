@@ -449,8 +449,8 @@ struct DiagnosticsBundleBuilder {
     }
 
     /// Applies container-safe transformations that do not rewrite canonical
-    /// report, capture, log-run, or MetricKit binary UUID fields. JSON members
-    /// receive bare private-ID redaction structurally before this final pass.
+    /// report, capture, log-run, or MetricKit binary UUID fields. Bare private
+    /// IDs are redacted separately, in `sanitizeHostedMessage`.
     private static func sanitizeHostedContainerText(_ value: String) -> String {
         let hostsNormalized = replaceMatches(
             of: hostedStableHostTokenRegex,

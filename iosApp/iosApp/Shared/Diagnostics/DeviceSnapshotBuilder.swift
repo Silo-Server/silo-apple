@@ -21,6 +21,7 @@ struct DeviceSnapshotBuilder {
     func build(provenance: Provenance) -> DeviceSnapshotPayload {
         let identity = identityProvider()
         let playback = playbackSnapshotProvider()
+        let audio = audioSnapshotProvider()
 
         return DeviceSnapshotPayload(
             capturedAt: DiagnosticsTimestamp.string(from: dateProvider()),
@@ -32,7 +33,7 @@ struct DeviceSnapshotBuilder {
                 "platform": .string(identity.platform),
             ]),
             display: playback.display,
-            audio: audioSnapshotProvider(),
+            audio: audio,
             videoCodecs: playback.videoCodecs,
             network: playback.network
         )
