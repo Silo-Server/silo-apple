@@ -1865,8 +1865,12 @@ final class SettingValuesAPITests: XCTestCase {
     }
 
     func testScopedRefreshPersistsServerAccountRotationAcrossProfileChange() async throws {
-        let (tokenStore, identity) = try await makeRefreshAccount(testName: "RefreshProfile")
+        let (tokenStore, _) = try await makeRefreshAccount(testName: "RefreshProfile")
         await tokenStore.setProfileToken("example")
+        let accountValue = await tokenStore.refreshAccountIdentity()
+        let account = try XCTUnwrap(accountValue)
+        let refreshValue = await tokenStore.captureRefreshCredential(expected: account)
+        let refresh = try XCTUnwrap(refreshValue)
 
         // The account refresh began under profile A, but profile B became
         // active before the server returned its rotated account credentials.
@@ -1875,9 +1879,7 @@ final class SettingValuesAPITests: XCTestCase {
         let stored = await tokenStore.saveRefreshedTokens(
             "placeholder",
             "redacted",
-            replacing: "dummy",
-            expected: identity,
-            credentialOwner: .persistentServer(serverId: identity.serverId)
+            replacing: refresh
         )
 
         XCTAssertTrue(stored)
@@ -1903,9 +1905,7 @@ final class SettingValuesAPITests: XCTestCase {
         let wrongURLStored = await tokenStore.saveRefreshedTokens(
             "example",
             "sample",
-            replacing: "dummy",
-            expected: identity,
-            credentialOwner: .persistentServer(serverId: identity.serverId)
+            replacing: originalRefresh
         )
         let refreshAfterWrongURL = await tokenStore.getRefreshToken()
         XCTAssertFalse(wrongURLStored)
@@ -1934,9 +1934,7 @@ final class SettingValuesAPITests: XCTestCase {
         let staleStored = await tokenStore.saveRefreshedTokens(
             "not-a-real",
             "changeme",
-            replacing: "dummy",
-            expected: identity,
-            credentialOwner: .persistentServer(serverId: identity.serverId)
+            replacing: afterReturnCredential
         )
         let refreshAfterStale = await tokenStore.getRefreshToken()
         XCTAssertFalse(staleStored)
@@ -1970,9 +1968,9 @@ final class SettingValuesAPITests: XCTestCase {
         let temporaryStored = await tokenStore.saveRefreshedTokens(
             "test-token-placeholder",
             "token-oversized",
-            replacing: "redacted",
-            expected: temporaryIdentity,
-            credentialOwner: capturedTemporary.credentialOwner
+            replacing: CapturedRefreshCredential(
+                account: capturedTemporary.account, refreshToken: "redacted", owner: capturedTemporary.credentialOwner
+            )
         )
         let refreshAfterTemporary = await tokenStore.getRefreshToken()
         XCTAssertFalse(temporaryStored)
@@ -1995,9 +1993,7 @@ final class SettingValuesAPITests: XCTestCase {
         let crossServerStored = await tokenStore.saveRefreshedTokens(
             "clawrouter-e2e-secret",
             "very-long-browser-token-0123456789",
-            replacing: "redacted",
-            expected: identity,
-            credentialOwner: .persistentServer(serverId: identity.serverId)
+            replacing: serverARefresh
         )
         let crossServerDisposition = await tokenStore.invalidateRejectedRefresh(serverARefresh)
         let serverBAccess = await tokenStore.getAccessToken()

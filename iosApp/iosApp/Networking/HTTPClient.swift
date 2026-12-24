@@ -97,9 +97,8 @@ struct HTTPIdentityTransitionLease: Hashable, Sendable {
 ///   token. Semantics mirror silo-android's `AuthInterceptorImpl.kt`
 ///   (Mutex + double-check).
 /// - Decode responses with `.convertFromSnakeCase`, so Swift models can use
-///   plain camelCase properties without any `CodingKeys` boilerplate. The
-///   `.convertToSnakeCase` encoder is used only for the token-refresh request
-///   body. Only add an explicit `CodingKeys` entry when the wire field name
+///   plain camelCase properties without any `CodingKeys` boilerplate. Only
+///   add an explicit `CodingKeys` entry when the wire field name
 ///   is NOT a clean snake_case of the Swift property (e.g. server sends
 ///   `title` where Swift has `name`). Explicit `CodingKeys` override the
 ///   strategy per-field.
@@ -119,7 +118,6 @@ actor HTTPClient {
     private let longWaitSession: URLSession
     private let tokenStore: TokenStore
     private let decoder: JSONDecoder
-    private let encoder: JSONEncoder
     private let refreshFlightJoinObserver: (@Sendable (RefreshFlightJoinKind) -> Void)?
     /// Test barrier used to make overlapping cancellation attempts
     /// deterministic. Production passes nil.
@@ -247,11 +245,6 @@ actor HTTPClient {
         self.localRoute = localRoute
 
         self.decoder = Self.makeJSONDecoder()
-
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.dateEncodingStrategy = .iso8601
-        self.encoder = encoder
     }
 
     static func makeJSONDecoder(artworkServerURL: URL? = nil) -> JSONDecoder {
@@ -1993,19 +1986,7 @@ actor HTTPClient {
     ) async throws -> Bool {
         guard !isRequestDispatchBlocked,
               requestDispatchRevision == dispatchRevision else { return false }
-        let ownerMatchesExpectedServer = switch auth.credentialOwner {
-        case .temporary:
-            true
-        case .persistentServer(let credentialServerId):
-            credentialServerId == expected.serverId
-        }
-        guard ownerMatchesExpectedServer,
-              auth.account.serverId == expected.serverId,
-              auth.account.serverURL == ServerRegistry.normalize(url: expected.serverURL),
-              let refreshValue = auth.refreshToken, !refreshValue.isEmpty,
-              URL(string: auth.serverURL + Self.refreshPath) != nil else {
-            return false
-        }
+        guard auth.refreshToken?.isEmpty == false else { return false }
         if await scopedCredentialsChanged(since: auth, expected: expected) {
             return true
         }
@@ -2021,13 +2002,12 @@ actor HTTPClient {
             return await scopedCredentialsChanged(since: auth, expected: expected)
         }
 
-        let task = Task<RefreshFlightFailure?, Never> { [tokenStore, session, decoder, encoder] in
+        let task = Task<RefreshFlightFailure?, Never> { [tokenStore, session, decoder] in
             await Self.performScopedRefresh(
                 auth: auth,
                 tokenStore: tokenStore,
                 session: session,
-                decoder: decoder,
-                encoder: encoder
+                decoder: decoder
             )
         }
         let flightId = UUID()
@@ -2064,11 +2044,10 @@ actor HTTPClient {
         auth: CapturedHTTPRequestAuth,
         tokenStore: TokenStore,
         session: URLSession,
-        decoder: JSONDecoder,
-        encoder: JSONEncoder
+        decoder: JSONDecoder
     ) async -> RefreshFlightFailure? {
         guard let refreshValue = auth.refreshToken,
-              let request = makeRefreshRequest(serverURL: auth.serverURL, refreshToken: refreshValue, encoder: encoder) else {
+              let request = makeRefreshRequest(serverURL: auth.serverURL, refreshToken: refreshValue) else {
             return nil
         }
         let captured = CapturedRefreshCredential(
@@ -2265,13 +2244,12 @@ actor HTTPClient {
             return await rotatedAuth(since: expected)
         }
 
-        let task = Task<RefreshFlightFailure?, Never> { [tokenStore, session, decoder, encoder] in
+        let task = Task<RefreshFlightFailure?, Never> { [tokenStore, session, decoder] in
             await Self.performRefresh(
                 expected: key,
                 tokenStore: tokenStore,
                 session: session,
-                decoder: decoder,
-                encoder: encoder
+                decoder: decoder
             )
         }
         let flightId = UUID()
@@ -2313,8 +2291,7 @@ actor HTTPClient {
         expected: RefreshAccountIdentity,
         tokenStore: TokenStore,
         session: URLSession,
-        decoder: JSONDecoder,
-        encoder: JSONEncoder
+        decoder: JSONDecoder
     ) async -> RefreshFlightFailure? {
         guard let captured = await tokenStore.captureRefreshCredential(expected: expected) else {
             Self.logger.error("Refresh skipped: no refresh token stored")
@@ -2322,7 +2299,7 @@ actor HTTPClient {
         }
 
         guard let request = makeRefreshRequest(
-            serverURL: expected.serverURL, refreshToken: captured.refreshToken, encoder: encoder
+            serverURL: expected.serverURL, refreshToken: captured.refreshToken
         ) else {
             Self.logger.error("Refresh skipped: invalid server URL or body")
             return nil
@@ -2405,9 +2382,9 @@ actor HTTPClient {
     /// The request every refresh path sends: `POST <server>/api/v2/auth/refresh`
     /// with the refresh token as a JSON body, the device identity headers, and
     /// no bearer. Nil when the server URL or the body is unusable.
-    static func makeRefreshRequest(serverURL: String, refreshToken: String, encoder: JSONEncoder) -> URLRequest? {
+    static func makeRefreshRequest(serverURL: String, refreshToken: String) -> URLRequest? {
         guard let url = URL(string: serverURL + refreshPath),
-              let body = try? encoder.encode(RefreshRequest(refreshToken: refreshToken)) else { return nil }
+              let body = try? APIv2Client.snakeCaseEncoder.encode(RefreshRequest(refreshToken: refreshToken)) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -2544,7 +2521,7 @@ actor HTTPClient {
         func fallback(_ failure: ApproverBearer) -> ApproverBearer {
             Self.hasExpired(access) ? failure : .token(access)
         }
-        guard let request = Self.makeRefreshRequest(serverURL: origin, refreshToken: refresh, encoder: encoder),
+        guard let request = Self.makeRefreshRequest(serverURL: origin, refreshToken: refresh),
               let (data, response) = try? await Self.performRefreshTransport(request: request, session: session),
               let http = response as? HTTPURLResponse else { return fallback(.unreachable) }
         guard (200..<300).contains(http.statusCode) else {
