@@ -16,6 +16,7 @@ final class SiloControlTests: XCTestCase {
         XCTAssertEqual(den.name, "Apple TV")
         XCTAssertEqual(den.pickerTitle, "Den")
         XCTAssertEqual(den.deviceLabel, "Apple TV")
+        XCTAssertEqual(SiloControlClient.unreachableMessage(for: den), "Couldn't reach Den.")
         let renamed = try target("Bedroom")
         XCTAssertEqual(den.id, renamed.id)
         XCTAssertNotEqual(den, renamed)

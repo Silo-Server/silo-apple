@@ -25,7 +25,7 @@ struct SiloControlTarget: Identifiable, Equatable {
     /// picking it ends this.
     var isFollowed = false
 
-    /// Keep the room name local to the picker, out of saved connection records.
+    /// What the phone calls this TV. Saved connection records keep `name`.
     var pickerTitle: String {
         guard !transport.isRoku, name == "Apple TV",
               case let .service(instance, _, _, _) = endpoint else { return name }

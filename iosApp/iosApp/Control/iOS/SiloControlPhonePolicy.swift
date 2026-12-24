@@ -353,16 +353,9 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
                 : nil
             let subtitle: String?
             if isEpisode {
-                let tag: String?
-                if let date = EpisodeLabel.airDate(labels: detail.episodeLabels, airDate: detail.airDate) {
-                    tag = date
-                } else {
-                    let parts = [
-                        detail.seasonNumber.map { "S\($0)" },
-                        detail.episodeNumber.map { "E\($0)" },
-                    ].compactMap { $0 }
-                    tag = parts.isEmpty ? nil : parts.joined(separator: " · ")
-                }
+                let tag = EpisodeLabel.airDate(labels: detail.episodeLabels, airDate: detail.airDate)
+                    ?? PreparedPlayback.episodeTag(
+                        season: detail.seasonNumber, episode: detail.episodeNumber, style: .caption, labels: nil, airDate: nil)
                 let line = [clean(detail.seriesTitle), tag].compactMap { $0 }.joined(separator: " · ")
                 subtitle = line.isEmpty ? nil : line
             } else {
