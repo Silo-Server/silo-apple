@@ -74,7 +74,10 @@ final class PlayerNextUpFinishedTests: XCTestCase {
 
     /// A local trailer returns to the page it was started from.
     func testAnExtraClosesAtItsEndInsteadOfOfferingOnDeck() throws {
-        let model = try endedModel(type: "extra", title: "Trailer", seriesTitle: nil)
+        // Next Up off closes any item, so the extra has to close with it on.
+        let harness = try PlayerSettingsHarness()
+        XCTAssertTrue(harness.settings.showsNextUp)
+        let model = try endedModel(type: "extra", title: "Trailer", seriesTitle: nil, settings: harness.settings)
         defer { model.cleanup() }
         model.showNextUpScreen = false
         model.nextUpScreenVideoEnded = false
@@ -107,7 +110,9 @@ final class PlayerNextUpFinishedTests: XCTestCase {
         return model.nextUpFinishedTitle
     }
 
-    private func endedModel(type: String, title: String, seriesTitle: String?) throws -> PlayerViewModel {
+    private func endedModel(
+        type: String, title: String, seriesTitle: String?, settings: PlayerSettings = .shared
+    ) throws -> PlayerViewModel {
         let isEpisode = SiloMediaType.isEpisode(type)
         let detail = WatchDetail(
             contentId: "playing", type: type, title: title, year: nil, overview: nil,
@@ -118,7 +123,7 @@ final class PlayerNextUpFinishedTests: XCTestCase {
             effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
             effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil
         )
-        let model = PlayerViewModel()
+        let model = PlayerViewModel(settings: settings)
         model.bindMarkerReconciliationForTesting(sessionId: "session", detail: detail, version: try fileVersion())
         model.metadata = PlayerMetadata(
             seriesTitle: seriesTitle, episodeTag: nil, primaryTitle: title, year: nil, overview: nil, badges: []
