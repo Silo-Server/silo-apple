@@ -1145,9 +1145,13 @@ final class AuthService: @unchecked Sendable {
         }
         if let serverID {
             let localAccountID = signedOut.localAccountId ?? directAccountID
-            // With no other account there, everything of the server's can go.
-            diagnosticsRemoved = await purgeDiagnostics(
-                serverID, savedAccounts.count > 1 ? savedAccounts.first { $0.localAccountId == localAccountID } : nil)
+            let signedOutAccount = savedAccounts.first { $0.localAccountId == localAccountID }
+            diagnosticsRemoved = await purgeDiagnostics(serverID, signedOutAccount)
+            // With no other account there, anything left of the server's goes too.
+            if signedOutAccount != nil, savedAccounts.count == 1 {
+                let serverCleared = await purgeDiagnostics(serverID, nil)
+                diagnosticsRemoved = diagnosticsRemoved && serverCleared
+            }
         }
         await clearAllCaches()
         await httpClient.endIdentityTransition(lease)
