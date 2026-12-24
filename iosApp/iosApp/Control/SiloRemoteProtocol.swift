@@ -130,6 +130,24 @@ struct SiloRemoteSnapshot: Decodable, Sendable {
         return sources.filter { $0.id != selfId && $0.plays(command) && members($0) > 0 }.max { members($0) < members($1) }
     }
 
+    /// The members to save for `group`, as its editor opened it, with `rooms`
+    /// chosen. Saving replaces them all, and the server lists no device for one
+    /// that is asleep. The editor cannot show it, so it stays unless it was
+    /// turned off before it fell asleep.
+    func members(_ rooms: Set<String>, editing group: Group?) -> [String] {
+        let awake = devices.map(\.id)
+        let turnedOff = Set(group?.deviceIds ?? []).subtracting(rooms)
+        let asleep = (groups.first { $0.id == group?.id }?.deviceIds ?? [])
+            .filter { !awake.contains($0) && !turnedOff.contains($0) }
+        return awake.filter(rooms.contains) + asleep
+    }
+
+    /// Tells two rooms of the same name apart.
+    func suffix(_ device: SiloRemoteDevice) -> String? {
+        guard device.id != selfId, devices.contains(where: { $0.name == device.name && $0.id != device.id }) else { return nil }
+        return String(device.id.suffix(4))
+    }
+
     func participants(_ source: SiloRemoteDevice) -> [SiloRemoteDevice] {
         devices.filter { $0.id == source.id || (source.groupId != nil && $0.groupId == source.groupId) }
     }

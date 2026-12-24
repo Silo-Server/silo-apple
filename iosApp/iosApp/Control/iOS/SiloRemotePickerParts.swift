@@ -166,6 +166,9 @@ struct SiloRemotePickerHeader: View {
                     scrubbed = nil
                     seek(to: target)
                 }
+                // A finger still on it as the next episode starts lets go, or
+                // it would take that one to where it stood in this one.
+                .id(source.contentId)
                 .tint(Color.siloOnSurface)
                 .modifier(SiloRemoteQuietSlider())
                 .frame(height: 44)
@@ -187,6 +190,7 @@ struct SiloRemotePickerHeader: View {
             }
         }
         .mediaLayoutDirection()
+        .onChange(of: source.contentId) { scrubbed = nil }
     }
 }
 
@@ -333,7 +337,7 @@ struct SiloRemoteOtherPlaybackRow: View {
     @State private var artwork = SiloControlArtworkResolver()
 
     var body: some View {
-        SiloRemoteRoomRow(symbol: device.isTV ? "play.tv" : "iphone", name: name, suffix: suffix,
+        SiloRemoteRoomRow(symbol: device.isTV ? "play.tv" : device.symbol, name: name, suffix: suffix,
                           status: artwork.detail.map { Text(verbatim: $0.title) } ?? Text(.castPickerPlayingNow),
                           isOn: false, hasCheck: false, action: action)
             .overlay(alignment: .trailing) {
@@ -384,14 +388,14 @@ struct SiloRemoteVolume: View {
 
 struct SiloRemoteGroupDraft: Identifiable {
     let id = UUID()
-    var groupId: String?
+    var group: SiloRemoteSnapshot.Group?
     var name = ""
     var rooms: Set<String> = []
 
     init(rooms: Set<String>) { self.rooms = rooms }
 
     init(_ group: SiloRemoteSnapshot.Group) {
-        groupId = group.id
+        self.group = group
         name = group.name
         rooms = Set(group.deviceIds)
     }
@@ -407,7 +411,7 @@ struct SiloRemoteGroupEditor: View {
     var body: some View {
         let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let known = devices.snapshot?.devices ?? []
-        let rooms = known.map(\.id).filter(draft.rooms.contains)
+        let rooms = devices.snapshot?.members(draft.rooms, editing: draft.group) ?? []
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -423,7 +427,8 @@ struct SiloRemoteGroupEditor: View {
                         let isOn = draft.rooms.contains(device.id)
                         let toggle = { draft.rooms.formSymmetricDifference([device.id]) }
                         SiloRemoteRoomRow(
-                            symbol: device.symbol, name: devices.title(device), isOn: isOn, action: toggle)
+                            symbol: device.symbol, name: devices.title(device), suffix: devices.snapshot?.suffix(device),
+                            isOn: isOn, action: toggle)
                             .accessibilityElement(children: .combine)
                             .accessibilityAddTraits(isOn ? .isSelected : [])
                     }
@@ -437,7 +442,7 @@ struct SiloRemoteGroupEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button(.commonCancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(.commonSave) {
-                        devices.perform("save_group", targets: rooms, name: name, groupId: draft.groupId)
+                        devices.perform("save_group", targets: rooms, name: name, groupId: draft.group?.id)
                         dismiss()
                     }
                     .disabled(name.isEmpty || name.count > 80 || !(2...16).contains(rooms.count))
@@ -446,7 +451,7 @@ struct SiloRemoteGroupEditor: View {
         }
         .preferredColorScheme(.dark)
         .presentationDetents([.medium, .large])
-        .onAppear { naming = draft.groupId == nil }
+        .onAppear { naming = draft.group == nil }
     }
 }
 

@@ -115,7 +115,8 @@ struct SiloRemoteTVPicker: View {
             nil
         }
         return SiloRemoteTVRow(
-            symbol: device.symbol, name: devices.title(device), status: status, isOn: isOn, isJoining: isJoining
+            symbol: device.symbol, name: devices.title(device), suffix: devices.roster?.suffix(device),
+            status: status, isOn: isOn, isJoining: isJoining
         ) { devices.toggle(device.id) }
             .tvCardMenu {
                 let isOnly = isOn || devices.roomsOn.count > 1
@@ -152,6 +153,7 @@ private struct SiloRemoteTVPanel<Content: View>: View {
 private struct SiloRemoteTVRow: View {
     let symbol: String
     let name: Text
+    var suffix: String?
     var status: Text?
     /// Nil for a plain button.
     let isOn: Bool?
@@ -163,7 +165,10 @@ private struct SiloRemoteTVRow: View {
             HStack(spacing: 24) {
                 Image(systemName: symbol).frame(width: 48)
                 VStack(alignment: .leading, spacing: 2) {
-                    name.font(.headline)
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        name.font(.headline)
+                        if let suffix { Text(verbatim: suffix).font(.caption.monospaced()).opacity(0.7) }
+                    }
                     if let status { status.font(.caption).opacity(0.7) }
                 }
                 Spacer()
@@ -227,12 +232,13 @@ private struct SiloRemoteTVGroupEditor: View {
     var body: some View {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let known = devices.snapshot?.devices ?? []
-        let chosen = known.map(\.id).filter(rooms.contains)
+        let chosen = devices.snapshot?.members(rooms, editing: group) ?? []
         SiloRemoteTVPanel {
             TextField(text: $name) { Text(.remoteDevicesName) }.padding(.bottom, 14)
             ForEach(known) { device in
                 SiloRemoteTVRow(
-                    symbol: device.symbol, name: devices.title(device), isOn: rooms.contains(device.id)
+                    symbol: device.symbol, name: devices.title(device), suffix: devices.snapshot?.suffix(device),
+                    isOn: rooms.contains(device.id)
                 ) { rooms.formSymmetricDifference([device.id]) }
             }
             Button(.remoteDevicesSave) {
