@@ -509,7 +509,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
 
             PhoneLabeledActionRow(toggles: actionToggles) {
                 if DownloadManager.shared.selectedAccess == .usable {
-                    SeriesDownloadButton(isMonitored: isSeriesMonitored, action: showSeriesDownload)
+                    SeriesDownloadButton(seriesId: seriesId, isMonitored: isSeriesMonitored, action: showSeriesDownload)
                 } else if DownloadManager.shared.selectedAccess == .restricted {
                     DownloadUnavailableButton()
                 } else if DownloadManager.shared.showsDownloads {
@@ -987,6 +987,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                 trailingText: episodeCountSubtitle
             )
             .padding(.horizontal, SiloTheme.safePadding)
+
+            SeasonDownloadStrip(seriesId: seriesId, seasonNumber: selectedSeason?.seasonNumber)
+                .padding(.horizontal, SiloTheme.safePadding)
 
             ZStack(alignment: .topLeading) {
                 PhoneEpisodeRailSkeleton()

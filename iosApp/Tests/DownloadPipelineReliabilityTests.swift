@@ -71,6 +71,52 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
         )
     }
 
+    /// The server registers a season within one millisecond, so the times are
+    /// equal and only the position tells the episodes apart (#1548).
+    func testSeasonRegisteredAtOneInstantRunsInEpisodeOrder() {
+        let ids = ["z", "m", "a", "k"]
+        let season = ids.enumerated().map { index, id in
+            var episode = record(.queued, id: id)
+            episode.batchPosition = index
+            return episode
+        }
+        let earlier = record(.queued, id: "zz-movie", age: 10)
+        let sorted = (season.reversed() + [earlier]).sorted(by: DownloadManager.queuesBefore)
+        XCTAssertEqual(sorted.map(\.id), ["zz-movie"] + ids)
+    }
+
+    func testMonitoredEpisodesRunInOrderOnceNumbered() {
+        let sorted = [(2, 1), (1, 10), (1, 2)].map { season, number in
+            var episode = record(.queued, id: "\(season)-\(number)")
+            episode.seasonNumber = season
+            episode.episodeNumber = number
+            return episode
+        }.sorted(by: DownloadManager.queuesBefore)
+        XCTAssertEqual(sorted.map(\.id), ["1-2", "1-10", "2-1"])
+    }
+
+    /// A list the server answered before a cancel landed must not bring the
+    /// download back, nor fail one created meanwhile.
+    func testListAnswerIsIgnoredForEntriesChangedSinceItWasAsked() {
+        let asked = ContinuousClock.now
+        let changes = ["before": asked - .seconds(1), "meanwhile": asked + .milliseconds(200)]
+        XCTAssertEqual(DownloadManager.changed(changes, since: asked), ["meanwhile"])
+    }
+
+    /// Retrying the same entry can only fail again once the server has given
+    /// up on it (#1308); a transfer that broke off carries on.
+    func testRetryAsksForANewDownloadOnlyWhenTheServerEndedTheOldOne() {
+        func ended(_ error: String?) -> Bool {
+            var failed = record(.failed)
+            failed.lastError = error
+            return DownloadManager.endedOnServer(failed)
+        }
+        XCTAssertTrue(ended("server_failed"))
+        XCTAssertTrue(ended("removed_on_server"))
+        XCTAssertFalse(ended("storage_full"))
+        XCTAssertFalse(ended("size_mismatch"))
+    }
+
     func testInProgressListLeadsWithWhatIsTransferring() {
         let sorted = DownloadManager.sortedByActivity([
             record(.queued, id: "queued-old", age: 50),

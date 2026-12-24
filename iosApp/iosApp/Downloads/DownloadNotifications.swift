@@ -31,6 +31,17 @@ enum DownloadNotifier {
         )
     }
 
+    /// The end of a season's downloads.
+    static func batchEnded(id: String, title: String, ready: Int, failed: Int) {
+        post(id: "download-batch-\(id)", body: failed == 0
+            ? AppLanguage.string(.downloadsNotificationSeasonCompleted(count: ready, title, LocaleFormat.integer(ready)))
+            : AppLanguage.string(.downloadsNotificationSeasonPartial(title, LocaleFormat.integer(ready), LocaleFormat.integer(failed))))
+    }
+
+    static func seriesName(for record: DownloadRecord) -> String {
+        record.seriesTitle ?? record.shownTitle() ?? AppLanguage.string(.downloadsNotificationDefaultTitle)
+    }
+
     /// One notification per monitoring-sync batch. When every queued
     /// episode belongs to one series the body names the show; a
     /// multi-series batch falls back to a count-only summary.
@@ -54,7 +65,7 @@ enum DownloadNotifier {
         // matchup, so two games of one league on one day stay apart, also
         // before the manifest gives the episode numbers.
         if let game = record.datedGameName() { return game }
-        let base = record.seriesTitle ?? record.shownTitle() ?? AppLanguage.string(.downloadsNotificationDefaultTitle)
+        let base = seriesName(for: record)
         if let season = record.seasonNumber, let episode = record.episodeNumber {
             return AppLanguage.string(.downloadsNotificationEpisodeName(base, LocaleFormat.codeNumber(season), LocaleFormat.codeNumber(episode)))
         }

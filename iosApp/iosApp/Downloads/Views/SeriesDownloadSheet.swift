@@ -788,10 +788,11 @@ struct SeriesDownloadSheet: View {
                     // Every episode follows the selected version template when supported.
                     try await manager.downloadSeason(
                         seriesId: seriesId, seasonNumber: targetSeason.seasonNumber, fileId: targetFileId,
-                        quality: targetBatchQuality)
+                        quality: targetBatchQuality, seriesTitle: seriesTitle, posterThumbhash: posterThumbhash)
                 case .all:
                     try await manager.downloadSeries(
-                        seriesId: seriesId, fileId: targetFileId, quality: targetBatchQuality)
+                        seriesId: seriesId, fileId: targetFileId, quality: targetBatchQuality,
+                        seriesTitle: seriesTitle, posterThumbhash: posterThumbhash)
                 }
                 dismiss()
             } catch DownloadError.registrationAlreadyInFlight {

@@ -111,17 +111,15 @@ struct DownloadSectionHeader: View {
 
 /// The storage card at the top of the Downloads Manager: a big "used of
 /// device" figure over a breakdown bar in the Silo wordmark's colors
-/// (series / movies / in progress / other).
+/// (series / movies / audiobooks / other).
 struct DownloadsStorageHeader: View {
     let used: Int64
     let breakdown: DownloadStorageBreakdown
-    var activeCount: Int = 0
     @Environment(\.locale) private var locale
 
     private static let seriesColor = Color.siloBrandBlue
     private static let moviesColor = Color.siloBrandRed
     private static let audiobooksColor = Color.purple
-    private static let inProgressColor = Color.siloBrandOrange
     private static let otherColor = Color.siloOnSurface.opacity(0.3)
 
     var body: some View {
@@ -134,13 +132,9 @@ struct DownloadsStorageHeader: View {
                 .foregroundColor(.siloSecondaryText)
             Text("\(amount)\(context)") // i18n-ignore: joins two Text values
 
-            if activeCount > 0 {
-                Text(inProgressLine)
-                    .font(.footnote)
-                    .foregroundColor(.siloSecondaryText)
-            }
-
-            if breakdown.total > 0 {
+            // The bar splits what is used, so a few kilobytes of artwork
+            // would fill it.
+            if breakdown.total >= 1_000_000 {
                 breakdownBar
                 legend
             }
@@ -157,17 +151,6 @@ struct DownloadsStorageHeader: View {
         return "  " + AppLanguage.string(suffix, locale: locale)
     }
 
-    /// Mid-flight transfers are invisible to `used` (partial media sits in
-    /// the session's staging area), so this line keeps the hero honest
-    /// while something is downloading.
-    private var inProgressLine: String {
-        var parts = [AppLanguage.string(.downloadsStorageInProgress(count: activeCount, LocaleFormat.integer(activeCount, locale: locale)), locale: locale)]
-        if breakdown.inProgress > 0 {
-            parts.append(AppLanguage.string(.downloadsStorageSoFar(DownloadFormatting.bytes(breakdown.inProgress)), locale: locale))
-        }
-        return parts.joined(separator: " · ")
-    }
-
     private var breakdownBar: some View {
         GeometryReader { geo in
             let total = max(CGFloat(breakdown.total), 1)
@@ -176,7 +159,6 @@ struct DownloadsStorageHeader: View {
                 segment(width: width * CGFloat(breakdown.series) / total, color: Self.seriesColor)
                 segment(width: width * CGFloat(breakdown.movies) / total, color: Self.moviesColor)
                 segment(width: width * CGFloat(breakdown.audiobooks) / total, color: Self.audiobooksColor)
-                segment(width: width * CGFloat(breakdown.inProgress) / total, color: Self.inProgressColor)
                 segment(width: width * CGFloat(breakdown.other) / total, color: Self.otherColor)
             }
         }
@@ -200,7 +182,6 @@ struct DownloadsStorageHeader: View {
             legendItem(color: Self.seriesColor, bytes: breakdown.series, label: .downloadsStorageSeries)
             legendItem(color: Self.moviesColor, bytes: breakdown.movies, label: .downloadsStorageMovies)
             legendItem(color: Self.audiobooksColor, bytes: breakdown.audiobooks, label: .libraryKindAudiobooks)
-            legendItem(color: Self.inProgressColor, bytes: breakdown.inProgress, label: .downloadsStorageInProgressLegend)
             legendItem(color: Self.otherColor, bytes: breakdown.other, label: .downloadsStorageOtherLegend)
         }
     }

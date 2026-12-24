@@ -53,6 +53,8 @@ struct DownloadsView: View {
     /// finished list's items.
     @State private var activeSelection: Set<String> = []
     @State private var showReclaim = false
+    @State private var finishedUnits: [DownloadUnit] = []
+    @State private var finishFeedback = 0
     /// Confirmation gate for the bulk/context-menu deletes — downloads are
     /// costly to re-fetch, so a stray tap must not remove them outright.
     @State private var pendingDeletion: PendingDeletion?
@@ -98,6 +100,7 @@ struct DownloadsView: View {
         .safeAreaInset(edge: .bottom) { bottomBar }
         .sheet(isPresented: $showReclaim) { DownloadReclaimSheet() }
         .task { await AutoDownloadSchedule.shared.refresh() }
+        .sensoryFeedback(.success, trigger: finishFeedback)
         // An alert, not a confirmation dialog: on iPhone the dialog anchors
         // to this whole page and appears at its top, far from the row or
         // bottom bar that asked for it.
@@ -183,14 +186,13 @@ struct DownloadsView: View {
         // Each manager accessor walks every record, and this body re-runs on
         // every progress publish, so read each list once.
         let inProgress = manager.inProgressRecords
-        let failed = manager.failedRecords
+        let units = shownUnits
         let items = listItems
         return ScrollView {
             LazyVStack(spacing: 0) {
                 DownloadsStorageHeader(
                     used: manager.totalBytesUsed,
-                    breakdown: manager.storageBreakdown,
-                    activeCount: inProgress.count
+                    breakdown: manager.storageBreakdown
                 )
                 .downloadGroupedRow(showReclaimBanner ? .first : .only)
                 .padding(.top, 6)
@@ -214,9 +216,9 @@ struct DownloadsView: View {
                     .padding(.top, 12)
                 }
 
-                if !inProgress.isEmpty {
-                    DownloadSectionHeader(title: .downloadsManagerSectionDownloading, count: inProgress.count)
-                    if isSelecting {
+                if !units.isEmpty {
+                    DownloadSectionHeader(title: .downloadsManagerSectionDownloading, count: units.count)
+                    if isSelecting, !inProgress.isEmpty {
                         Button {
                             if allActiveSelected { activeSelection.removeAll() }
                             else { activeSelection = Set(inProgress.map(\.id)) }
@@ -228,50 +230,19 @@ struct DownloadsView: View {
                         .padding(.horizontal, 32)
                         .padding(.bottom, 8)
                     }
-                    #if os(iOS)
-                    if manager.canShowProgressOnLockScreen, !isSelecting {
-                        Button {
-                            manager.showProgressOnLockScreen()
-                        } label: {
-                            Label(.downloadsManagerLockScreenProgress, systemImage: "lock.iphone")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundColor(.siloOnSurface)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(Capsule().fill(Color.siloChromeSelectedFill))
-                        }
-                        .buttonStyle(.plain)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
+                    ForEach(units) { unit in
+                        DownloadUnitCard(
+                            unit: unit,
+                            selecting: isSelecting,
+                            selected: !unit.active.isEmpty && unit.active.allSatisfy { activeSelection.contains($0.id) },
+                            onSelectToggle: { toggleActive(unit) }
+                        )
                         .padding(.bottom, 10)
-                    }
-                    #endif
-                    ForEach(Array(inProgress.enumerated()), id: \.element.id) { index, record in
-                        // Re-reads the rate each second: a stalled transfer
-                        // sends no progress that would otherwise redraw the
-                        // row and clear its last speed. Only transferring rows
-                        // show a rate, so the others tick hourly; one view type
-                        // keeps the row's identity when its status changes.
-                        TimelineView(.periodic(from: .now, by: record.localStatus == .downloading ? 1 : 3600)) { context in
-                            DownloadActiveRow(
-                                record: record,
-                                bytesPerSecond: manager.transferRate(id: record.id, at: context.date),
-                                wait: manager.wait(for: record),
-                                selecting: isSelecting,
-                                selected: activeSelection.contains(record.id),
-                                groupPosition: DownloadGroupPosition(index: index, count: inProgress.count),
-                                onSelectToggle: { toggleActive(record.id) },
-                                onPauseResume: {
-                                    if record.localStatus == .paused { manager.resumeDownload(id: record.id) }
-                                    else { manager.pauseDownload(id: record.id) }
-                                },
-                                onCancel: { manager.deleteDownload(id: record.id) }
-                            )
-                        }
                         .downloadGroupInset()
+                        .transition(.opacity)
                     }
                     #if os(iOS)
-                    if !isSelecting {
+                    if !isSelecting, inProgress.contains(where: { $0.localStatus != .paused }) {
                         Text(.downloadsManagerBackgroundFootnote)
                             .font(.footnote)
                             .foregroundColor(.siloSecondaryText)
@@ -280,18 +251,6 @@ struct DownloadsView: View {
                             .padding(.top, 7)
                     }
                     #endif
-                }
-
-                if !failed.isEmpty {
-                    DownloadSectionHeader(title: .downloadsManagerSectionNeedsAttention, count: failed.count)
-                    ForEach(Array(failed.enumerated()), id: \.element.id) { index, record in
-                        DownloadAttentionRow(
-                            record: record,
-                            onRetry: { manager.retryDownload(id: record.id) },
-                            onDelete: { manager.deleteDownload(id: record.id) }
-                        )
-                        .downloadGroupedRow(DownloadGroupPosition(index: index, count: failed.count))
-                    }
                 }
 
                 if !items.isEmpty {
@@ -307,6 +266,33 @@ struct DownloadsView: View {
             }
             .padding(.bottom, 8)
             .animation(.easeInOut(duration: 0.2), value: isSelecting)
+            .animation(.spring(duration: 0.36, bounce: 0), value: units.map(\.id))
+        }
+        .onChange(of: manager.downloadUnits) { old, new in holdFinished(old: old, new: new) }
+    }
+
+    /// What is on its way, and for a moment what just finished.
+    private var shownUnits: [DownloadUnit] {
+        let current = manager.downloadUnits
+        let ids = Set(current.map(\.id))
+        return (current + finishedUnits.filter { !ids.contains($0.id) })
+            .sorted { DownloadManager.queuesBefore($0.lead, $1.lead) }
+    }
+
+    /// A finished download shows its full green bar before it joins the list
+    /// below. One that was cancelled, even in part, just goes.
+    private func holdFinished(old: [DownloadUnit], new: [DownloadUnit]) {
+        let remaining = Set(new.map(\.id))
+        for unit in old where !remaining.contains(unit.id) {
+            let records = unit.records.compactMap { manager.record(id: $0.id) }
+            guard records.count == unit.records.count, records.allSatisfy(\.isOnDevice) else { continue }
+            let finished = DownloadUnit(id: unit.id, members: records) { _ in 1 }
+            finishedUnits.append(finished)
+            finishFeedback += 1
+            Task {
+                try? await Task.sleep(for: .seconds(1.8))
+                finishedUnits.removeAll { $0 == finished }
+            }
         }
     }
 
@@ -496,8 +482,9 @@ struct DownloadsView: View {
         if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
     }
 
-    private func toggleActive(_ id: String) {
-        if activeSelection.contains(id) { activeSelection.remove(id) } else { activeSelection.insert(id) }
+    private func toggleActive(_ unit: DownloadUnit) {
+        let ids = Set(unit.active.map(\.id))
+        if ids.isSubset(of: activeSelection) { activeSelection.subtract(ids) } else { activeSelection.formUnion(ids) }
     }
 
     private func toggleSelectAll() {
