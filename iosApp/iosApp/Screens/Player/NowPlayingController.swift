@@ -163,7 +163,7 @@ final class NowPlayingController {
     private var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
     private var nowPlayingInfo: [String: Any] = [:]
     private var preferredSkipIntervals = SkipIntervals()
-    private var artworkURL: URL?
+    private var artworkURLs: [URL] = []
     private var artworkFetchTask: Task<Void, Never>?
 
     #if os(iOS)
@@ -289,7 +289,7 @@ final class NowPlayingController {
         destination = .none
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
-        artworkURL = nil
+        artworkURLs = []
         nowPlayingInfo = [:]
     }
 
@@ -342,30 +342,34 @@ final class NowPlayingController {
     }
 
     static func preferredArtworkURL(poster: String?, backdrop: String?) -> URL? {
-        for candidate in [poster, backdrop] {
-            if let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !text.isEmpty, let url = URL(string: text) { return url }
-        }
-        return nil
+        artworkURL(from: poster) ?? artworkURL(from: backdrop)
     }
 
-    static func preferredArtworkURL(for detail: ItemDetail, spoilers: EpisodeSpoilerSettings) -> URL? {
-        guard SiloMediaType.isEpisode(detail.type), spoilers.hidesImages else {
-            return preferredArtworkURL(poster: detail.posterUrl, backdrop: detail.backdropUrl)
-        }
-        // System artwork has no blur treatment. Use safe parent artwork if
-        // both of the episode's own images would be hidden.
-        let state = EpisodeWatchState(detail.userData, playedOverride: detail.userData?.played ?? detail.userState?.played)
-        return preferredArtworkURL(
-            poster: spoilers.hidesImage(for: state, isEpisodeStill: detail.posterIsEpisodeStill) ? nil : detail.posterUrl,
-            backdrop: spoilers.hidesImage(for: state, isEpisodeStill: detail.backdropIsEpisodeStill) ? nil : detail.backdropUrl
-        ) ?? preferredArtworkURL(poster: detail.seriesPosterUrl, backdrop: detail.seriesBackdropUrl)
+    private static func artworkURL(from candidate: String?) -> URL? {
+        guard let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        return URL(string: text)
     }
 
-    /// A URL alone cannot tell us whether an unwatched episode's image is
-    /// a still. Clear it until the catalog supplies the image provenance.
-    func applyArtworkHint(_ url: URL?, for watch: WatchDetail, spoilers: EpisodeSpoilerSettings) -> Bool {
-        if SiloMediaType.isEpisode(watch.type), spoilers.hidesImage(for: EpisodeWatchState(watch.userData)) {
+    static func artworkCandidates(for detail: ItemDetail) -> [URL] {
+        guard SiloMediaType.isEpisode(detail.type) else {
+            guard let url = preferredArtworkURL(poster: detail.posterUrl, backdrop: detail.backdropUrl) else { return [] }
+            return [url]
+        }
+        var seen = Set<URL>()
+        return [
+            detail.seriesPosterUrl,
+            detail.seriesBackdropUrl,
+            detail.seasonPosterUrl,
+            detail.posterIsEpisodeStill == false ? detail.posterUrl : nil,
+            detail.backdropIsEpisodeStill == false ? detail.backdropUrl : nil,
+        ].compactMap { artworkURL(from: $0) }.filter { seen.insert($0).inserted }
+    }
+
+    /// Episode hints can be stills. Wait for the catalog's parent artwork
+    /// rather than publishing an unverified image first.
+    func applyArtworkHint(_ url: URL?, for watch: WatchDetail) -> Bool {
+        if SiloMediaType.isEpisode(watch.type) {
             setArtworkURL(nil)
             return false
         }
@@ -375,48 +379,58 @@ final class NowPlayingController {
     }
 
     func setArtwork(from detail: ItemDetail) {
-        setArtworkURL(Self.preferredArtworkURL(for: detail, spoilers: EpisodeSpoilerPreferences.shared.settings))
+        setArtworkURLs(Self.artworkCandidates(for: detail))
     }
 
     func setArtworkURL(_ url: URL?) {
-        guard handlers != nil, artworkURL != url else { return }
-        artworkURL = url
+        setArtworkURLs(url.map { [$0] } ?? [])
+    }
+
+    private func setArtworkURLs(_ urls: [URL]) {
+        guard handlers != nil, artworkURLs != urls else { return }
+        artworkURLs = urls
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
 
         if nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyArtwork) != nil {
             publishNowPlayingInfo()
         }
-        guard let url else { return }
+        guard !urls.isEmpty else { return }
 
         artworkFetchTask = Task { [weak self] in
-            await self?.fetchArtwork(from: url)
+            await self?.fetchArtwork(from: urls)
         }
     }
 
     /// Loads through the shared Nuke pipeline, so a poster already in its disk
     /// cache is not downloaded again. macOS publishes no artwork, so it skips
     /// the fetch.
-    private func fetchArtwork(from url: URL) async {
+    private func fetchArtwork(from urls: [URL]) async {
         #if canImport(UIKit)
-        do {
-            let image = try await ImagePipeline.shared.image(
-                for: PosterImageCache.nowPlayingArtworkRequest(for: url)
-            )
-            try Task.checkCancellation()
-            guard artworkURL == url, handlers != nil else { return }
-            nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
-                boundsSize: image.size
-            ) { _ in image }
-            publishNowPlayingInfo()
-        } catch is CancellationError {
-            return
-        } catch ImagePipeline.Error.cancelled {
-            return
-        } catch {
-            Self.logger.warning(
-                "Artwork fetch failed: \(String(describing: error), privacy: .private)"
-            )
+        for url in urls {
+            do {
+                try Task.checkCancellation()
+                guard artworkURLs == urls, handlers != nil else { return }
+                let image = try await ImagePipeline.shared.image(
+                    for: PosterImageCache.nowPlayingArtworkRequest(for: url)
+                )
+                try Task.checkCancellation()
+                guard artworkURLs == urls, handlers != nil else { return }
+                nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
+                    boundsSize: image.size
+                ) { _ in image }
+                publishNowPlayingInfo()
+                return
+            } catch is CancellationError {
+                return
+            } catch ImagePipeline.Error.cancelled {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                Self.logger.warning(
+                    "Artwork fetch failed: \(String(describing: error), privacy: .private)"
+                )
+            }
         }
         #endif
     }

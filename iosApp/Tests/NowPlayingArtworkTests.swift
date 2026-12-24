@@ -99,7 +99,7 @@ final class NowPlayingArtworkTests: XCTestCase {
 
     #if os(iOS)
     @MainActor
-    func testRemoteTitleClearsArtworkWhileItsDetailLoads() async throws {
+    func testRemoteEpisodeFallsBackToSeriesBackdropAndClearsArtworkForNextTitle() async throws {
         func state(_ id: String?) -> SiloControlPlaybackState {
             SiloControlPlaybackState(
                 contentId: id, sessionId: nil, title: id ?? "", subtitle: nil,
@@ -112,10 +112,15 @@ final class NowPlayingArtworkTests: XCTestCase {
         }
         let first = UUID().uuidString
         let second = UUID().uuidString
+        let rejected = try LoopbackHTTPListener(status: 403)
+        defer { rejected.stop() }
+        let port = try await rejected.start()
         let url = try XCTUnwrap(URL(string: "https://example.test/\(first).jpg"))
         let request = cacheCover(url)
         let detail = try HTTPClient.makeJSONDecoder().decode(ItemDetail.self, from: Data("""
-            {"content_id":"\(first)","type":"movie","title":"First","poster_url":"\(url.absoluteString)"}
+            {"content_id":"\(first)","type":"episode","title":"First",
+             "series_poster_url":"http://127.0.0.1:\(port)/\(first).jpg",
+             "series_backdrop_url":"\(url.absoluteString)"}
             """.utf8))
         let key = CacheKey.itemDetail(first)
         ResponseCache.shared.set(detail, for: key)
@@ -127,9 +132,10 @@ final class NowPlayingArtworkTests: XCTestCase {
             ImagePipeline.shared.cache[request] = nil
         }
         client.updateNowPlaying(for: state(first))
-        try await waitUntil("remote cover published") {
+        try await waitUntil("remote fallback cover published") {
             info.nowPlayingInfo?[MPMediaItemPropertyArtwork] != nil
         }
+        XCTAssertFalse(rejected.requestLines().isEmpty)
         client.updateNowPlaying(for: state(second))
         XCTAssertNil(info.nowPlayingInfo?[MPMediaItemPropertyArtwork])
         XCTAssertEqual(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, second)
@@ -157,7 +163,7 @@ final class NowPlayingArtworkTests: XCTestCase {
     }
 
     @MainActor
-    func testUnverifiedEpisodeHintClearsPublishedCoverWhenStillsAreHidden() async throws {
+    func testEpisodeHintClearsPublishedCoverWhileCatalogArtworkLoads() async throws {
         let watch = try WatchDetail(v2: HTTPClient.makeJSONDecoder().decode(APIv2CatalogRead.WatchDetail.self, from: Data(
             #"{"content_id":"episode:1","type":"episode","title":"Pilot","versions":[],"subtitles":[]}"#.utf8)))
         let url = try XCTUnwrap(URL(string: "https://example.test/\(UUID().uuidString).jpg"))
@@ -169,29 +175,34 @@ final class NowPlayingArtworkTests: XCTestCase {
             ImagePipeline.shared.cache[request] = nil
         }
         player.update(title: watch.title, duration: 60, position: 0, isPlaying: true)
-        XCTAssertTrue(player.applyArtworkHint(url, for: watch, spoilers: .off))
-        try await waitUntil("hint published") {
+        player.setArtworkURL(url)
+        try await waitUntil("cover published") {
             info.nowPlayingInfo?[MPMediaItemPropertyArtwork] != nil
         }
-        let hidden = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)
-        XCTAssertFalse(player.applyArtworkHint(url, for: watch, spoilers: hidden))
+        XCTAssertFalse(player.applyArtworkHint(url, for: watch))
         XCTAssertNil(info.nowPlayingInfo?[MPMediaItemPropertyArtwork])
     }
 
     @MainActor
-    func testUnwatchedEpisodeUsesSafeArtworkWhenStillsAreHidden() throws {
-        let hidden = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)
-        func artwork(played: Bool, spoilers: EpisodeSpoilerSettings) throws -> String? {
+    func testNowPlayingPrefersParentArtworkOverEpisodeStills() throws {
+        func artwork(type: String = "episode", posterIsStill: Bool? = true, parentFields: String = "") throws -> String? {
             let detail = try HTTPClient.makeJSONDecoder().decode(ItemDetail.self, from: Data("""
-                {"content_id":"ep-1","type":"episode","title":"Pilot","user_data":{"played":\(played)},
-                 "poster_url":"https://example.test/still.jpg","poster_is_episode_still":true,
-                 "series_poster_url":"https://example.test/series.jpg"}
+                {"content_id":"item","type":"\(type)","title":"Title","user_data":{"played":true},
+                 "poster_url":"https://example.test/poster.jpg","poster_is_episode_still":\(posterIsStill.map(String.init) ?? "null"),
+                 "backdrop_url":"https://example.test/still.jpg","backdrop_is_episode_still":true\(parentFields)}
                 """.utf8))
-            return NowPlayingController.preferredArtworkURL(for: detail, spoilers: spoilers)?.lastPathComponent
+            return NowPlayingController.artworkCandidates(for: detail).first?.lastPathComponent
         }
-        XCTAssertEqual(try artwork(played: false, spoilers: hidden), "series.jpg")
-        XCTAssertEqual(try artwork(played: true, spoilers: hidden), "still.jpg")
-        XCTAssertEqual(try artwork(played: false, spoilers: .off), "still.jpg")
+        let seriesPoster = #", "series_poster_url":"https://example.test/series.jpg""#
+        let seriesBackdrop = #", "series_backdrop_url":"https://example.test/series-backdrop.jpg""#
+        let seasonPoster = #", "season_poster_url":"https://example.test/season.jpg""#
+        XCTAssertEqual(try artwork(parentFields: seriesPoster + seriesBackdrop + seasonPoster), "series.jpg")
+        XCTAssertEqual(try artwork(parentFields: seriesBackdrop + seasonPoster), "series-backdrop.jpg")
+        XCTAssertEqual(try artwork(parentFields: seasonPoster), "season.jpg")
+        XCTAssertEqual(try artwork(posterIsStill: false), "poster.jpg")
+        XCTAssertNil(try artwork())
+        XCTAssertNil(try artwork(posterIsStill: nil))
+        XCTAssertEqual(try artwork(type: "movie"), "poster.jpg")
     }
 
     func testCoverIsDrawnAtTheRequestedSizeForSharpScreens() {

@@ -6479,9 +6479,7 @@ class PlayerViewModel {
         #if canImport(UIKit)
         guard !contentId.isEmpty, lastLoadRequest?.contentId == contentId,
               let watch = currentWatchDetail, watch.contentId == contentId else { return }
-        if nowPlaying.applyArtworkHint(
-            lastLoadRequest?.artworkURLHint, for: watch, spoilers: EpisodeSpoilerPreferences.shared.settings
-        ) { return }
+        if nowPlaying.applyArtworkHint(lastLoadRequest?.artworkURLHint, for: watch) { return }
         Task { [weak self, libraryId, freshLoadGeneration] in
             let detail: ItemDetail
             do {
