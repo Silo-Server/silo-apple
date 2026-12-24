@@ -4506,6 +4506,11 @@ class PlayerViewModel {
         nextUpOnDeckTask?.cancel()
         nextUpOnDeckTask = nil
         nextUpOnDeckItems = []
+        // Without On Deck an extra has no Next Up button either.
+        guard !SiloMediaType.isExtra(detail.type) else {
+            isLoadingNextUpOnDeck = false
+            return
+        }
         isLoadingNextUpOnDeck = true
 
         nextUpOnDeckTask = Task { @MainActor [weak self] in
@@ -4773,17 +4778,19 @@ class PlayerViewModel {
         beginNextUpPostroll(videoEnded: false, source: .hud)
     }
 
-    /// Show Next Up is off: no Next Up before or at the end, and the player
+    /// Show Next Up is off, or the item is a trailer or other extra, which
+    /// nothing follows: no Next Up before or at the end, and the player
     /// closes when the item ends. A shuffle still moves on, and a Watch
     /// Together room decides for everyone.
     private var closesAtEndInsteadOfNextUp: Bool {
-        !settings.showsNextUp && shuffleState == nil && !isWatchPartyPlayback
+        let isExtra = currentWatchDetail.map { SiloMediaType.isExtra($0.type) } ?? false
+        return (!settings.showsNextUp || isExtra) && shuffleState == nil && !isWatchPartyPlayback
     }
 
     /// The prompt window that counts an item as finished. With Show Next Up
-    /// off there is no prompt, so only the end (or a credits skip) finishes
-    /// it, as with Next Up at the end; a Next Up the viewer opens by hand
-    /// doesn't.
+    /// off, or for an extra, there is no prompt, so only the end (or a credits
+    /// skip) finishes it, as with Next Up at the end; a Next Up the viewer
+    /// opens by hand doesn't.
     private var completionPromptSeconds: Int {
         closesAtEndInsteadOfNextUp ? 0 : settings.nextUpPromptSeconds
     }
@@ -6721,7 +6728,8 @@ class PlayerViewModel {
             playShufflePart(nextPart)
             return
         }
-        // Off closes at the natural end even if the viewer opened Next Up.
+        // Off, or an extra, closes at the natural end even if the viewer
+        // opened Next Up.
         // A premature end still offers recovery through the postroll.
         if !isPremature, closesAtEndInsteadOfNextUp {
             // Ends the session here and closes however the player is shown,

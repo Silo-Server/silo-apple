@@ -72,6 +72,21 @@ final class PlayerNextUpFinishedTests: XCTestCase {
         XCTAssertTrue(player.needsReplacementForPresentation)
     }
 
+    /// A local trailer returns to the page it was started from.
+    func testAnExtraClosesAtItsEndInsteadOfOfferingOnDeck() throws {
+        let model = try endedModel(type: "extra", title: "Trailer", seriesTitle: nil)
+        defer { model.cleanup() }
+        model.showNextUpScreen = false
+        model.nextUpScreenVideoEnded = false
+        model.duration = 120
+        model.currentTime = 119.8
+
+        model.handleEndOfFile()
+
+        XCTAssertFalse(model.showNextUpScreen)
+        XCTAssertTrue(model.needsReplacementForPresentation)
+    }
+
     // MARK: - Fixtures
 
     private func titleAfterEndOfFile(at position: Double) throws -> String? {
