@@ -383,7 +383,7 @@ final class SeasonGapTests: XCTestCase {
         )
         let seasonsList = Task { await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today) }
         let gapRead = Task { await self.load(store, Self.missing(2, aired: 1)) }
-        while probes.calls.isEmpty { await Task.yield() }
+        guard await eventually({ !probes.calls.isEmpty }) else { return XCTFail("neither read probed the server") }
         for _ in 0..<20 { await Task.yield() }
         seasonsList.cancel()
         await gate.open()
@@ -516,7 +516,7 @@ final class SeasonGapTests: XCTestCase {
             requests: requests
         )
         let first = Task { await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today) }
-        while probes.calls.isEmpty { await Task.yield() }
+        guard await eventually({ !probes.calls.isEmpty }) else { return XCTFail("the first read never probed the server") }
         first.cancel()
         let second = Task { await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today) }
         for _ in 0..<20 { await Task.yield() }
@@ -558,7 +558,7 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(store.seasonPicker([Self.have(1)]).count, 6)
 
         let other = Task { await store.loadUnavailableSeasons(seriesId: "series-b", libraryId: nil, today: Self.today) }
-        while !calls.calls.contains("series-b") { await Task.yield() }
+        guard await eventually({ calls.calls.contains("series-b") }) else { return XCTFail("the other series' list was never read") }
         XCTAssertEqual(store.unavailableSeasons, [])
         XCTAssertFalse(store.unavailableSeasonsSettled)
         XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1"])
@@ -884,7 +884,7 @@ final class SeasonGapTests: XCTestCase {
         )
         await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
         let retry = Task { await load(store, Self.missing(2, aired: 2)) }
-        while reads.calls.isEmpty { await Task.yield() }
+        guard await eventually({ !reads.calls.isEmpty }) else { return XCTFail("the retry never read the season") }
         let revisit = Task { await load(store, Self.missing(2, aired: 2)) }
         for _ in 0..<20 { await Task.yield() }
         // The viewer leaves the season again before the read answers.
@@ -925,7 +925,7 @@ final class SeasonGapTests: XCTestCase {
         )
         await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
         let left = Task { await load(store, Self.missing(2, aired: 2)) }
-        while await gate.waiterCount == 0 { await Task.yield() }
+        guard await eventually({ await gate.waiterCount > 0 }) else { return XCTFail("the gap read never started") }
         left.cancel()
         await gate.open()
         await left.value
@@ -1017,7 +1017,7 @@ final class SeasonGapTests: XCTestCase {
         )
         await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
         let left = Task { await load(store, Self.missing(2, aired: 2)) }
-        while await gate.waiterCount == 0 { await Task.yield() }
+        guard await eventually({ await gate.waiterCount > 0 }) else { return XCTFail("the request capability was never read") }
         left.cancel()
         await gate.open()
         await left.value
@@ -1057,7 +1057,7 @@ final class SeasonGapTests: XCTestCase {
             )
         }
         let first = Task { await store.load(season("/a.webp")) }
-        while await gate.waiterCount == 0 { await Task.yield() }
+        guard await eventually({ await gate.waiterCount > 0 }) else { return XCTFail("the first gap read never started") }
         // On the main actor the second load runs without a break from this
         // mark to joining the read, so once the mark shows it has joined.
         let started = ListCalls()
@@ -1065,7 +1065,10 @@ final class SeasonGapTests: XCTestCase {
             started.calls.append("second")
             await store.load(season("/b.webp"))
         }
-        while started.calls.isEmpty { await Task.yield() }
+        guard await eventually({ !started.calls.isEmpty }) else {
+            await gate.open()
+            return XCTFail("the second load never started")
+        }
         await gate.open()
         await first.value
         await second.value

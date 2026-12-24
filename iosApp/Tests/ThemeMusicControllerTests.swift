@@ -171,7 +171,7 @@ final class ThemeMusicControllerTests: XCTestCase {
         let music = makeController()
         holdNextGrant = true
         music.select(set(), loop: false)
-        while heldGrant == nil { await Task.yield() }
+        guard await eventually({ heldGrant != nil }) else { return XCTFail("the grant was never requested") }
 
         music.stop()
         heldGrant?.resume()

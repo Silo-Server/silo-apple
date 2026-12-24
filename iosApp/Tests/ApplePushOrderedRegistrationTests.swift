@@ -722,7 +722,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
 
         pause.isOn = true
         let retry = Task { await registrar.retryPendingRetirements() }
-        while await gate.waiterCount == 0 { await Task.yield() }
+        guard await eventually({ await gate.waiterCount > 0 }) else { return XCTFail("the retry never looked up its address's deployment") }
         pause.isOn = false
         // The second address now reaches another server and registers there.
         h.identities.set("deployment-z", for: Self.otherServerID)
@@ -753,7 +753,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
             await registrar.registerSavedServers(Self.body(token: Self.tokenB), among: [Self.otherServerID],
                                                  skipping: nil)
         }
-        while await gate.waiterCount == 0 { await Task.yield() }
+        guard await eventually({ await gate.waiterCount > 0 }) else { return XCTFail("the saved server never asked for its capability") }
         h.identities.set("deployment-z", for: Self.otherServerID)
         await gate.open()
         await pass.value
@@ -774,7 +774,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         let owner = try await h.owner()
 
         let pass = Task { await registrar.register(Self.body(token: Self.tokenB), owner: owner) }
-        while await gate.waiterCount == 0 { await Task.yield() }
+        guard await eventually({ await gate.waiterCount > 0 }) else { return XCTFail("the active server never asked for its capability") }
         h.identities.set("deployment-z", for: Self.otherServerID)
         await gate.open()
         let result = await pass.value
@@ -961,9 +961,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         let lapsing = segment(#"{"alg":"HS256"}"#) + "." + segment(#"{"exp":\#(issued + 10),"iat":\#(issued)}"#) + ".sig"
         let registrar = try await joinSecondAddress(h, accessToken: lapsing)
         let key = try XCTUnwrap(h.record()?.installationKey)
-        while !MediaAccessTokenExpiry.isExpired(lapsing, now: Date()) {
-            try await Task.sleep(for: .milliseconds(200))
-        }
+        guard await eventually(timeout: .seconds(30), { MediaAccessTokenExpiry.isExpired(lapsing, now: Date()) }) else { return XCTFail("the second address's access token never lapsed") }
         await h.tokens.switchActiveServer(serverId: Self.serverID)
         await h.tokens.setServerUrl(Self.serverURL)
         let sent = h.server.registrations.count
@@ -1144,7 +1142,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         let sent = h.server.handler.requests.count
         pause.isOn = true
         let removal = Task { await registrar.unregister(serverID: Self.serverID, activeOwner: owner) }
-        while await gate.waiterCount == 0 { await Task.yield() }
+        guard await eventually({ await gate.waiterCount > 0 }) else { return XCTFail("the removal never looked up its address's deployment") }
         pause.isOn = false
 
         _ = await registrar.restore(serverID: Self.serverID)
@@ -1170,7 +1168,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         h.server.enqueueRetirement(.gated(gate, status: 503))
         let sent = h.server.handler.requests.count
         let removal = Task { await registrar.unregister(serverID: Self.otherServerID, activeOwner: holder) }
-        while h.server.retirements.isEmpty { await Task.yield() }
+        guard await eventually({ !h.server.retirements.isEmpty }) else { return XCTFail("the removal never sent its retirement") }
 
         let taken = await registrar.register(Self.body(token: Self.tokenB), savedServer: firstOwner)
         await gate.open()
@@ -1192,13 +1190,16 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         let gate = StubURLProtocol.Gate()
         h.server.gateCapability(gate)
         let pending = Task { await registrar.register(Self.body(token: Self.tokenB), owner: second) }
-        while await gate.waiterCount == 0 { await Task.yield() }
+        guard await eventually({ await gate.waiterCount > 0 }) else { return XCTFail("the registration never asked for its capability") }
         let sent = h.server.registrations.count
         h.identities.set("deployment-z", for: Self.otherServerID)
         let maintenance = Task {
             await registrar.registerSavedServers(Self.body(), among: [Self.serverID], skipping: nil)
         }
-        while try h.journal.recordSlot(for: Self.otherServerID) != Self.otherServerID { await Task.yield() }
+        guard await eventually({ (try? h.journal.recordSlot(for: Self.otherServerID)) == Self.otherServerID }) else {
+            await gate.open()
+            return XCTFail("maintenance never ended the moved address's link")
+        }
 
         await gate.open()
         let result = await pending.value
@@ -1221,12 +1222,15 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         let gate = StubURLProtocol.Gate()
         h.server.enqueue(.gated(gate))
         let pending = Task { await registrar.register(Self.body(token: Self.tokenB), owner: second) }
-        while await gate.waiterCount == 0 { await Task.yield() }
+        guard await eventually({ await gate.waiterCount > 0 }) else { return XCTFail("the registration was never sent") }
         h.identities.set("deployment-z", for: Self.otherServerID)
         let maintenance = Task {
             await registrar.registerSavedServers(Self.body(), among: [Self.serverID], skipping: nil)
         }
-        while try h.journal.recordSlot(for: Self.otherServerID) != Self.otherServerID { await Task.yield() }
+        guard await eventually({ (try? h.journal.recordSlot(for: Self.otherServerID)) == Self.otherServerID }) else {
+            await gate.open()
+            return XCTFail("maintenance never ended the moved address's link")
+        }
 
         await gate.open()
         _ = await pending.value
@@ -1253,10 +1257,13 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
         h.server.enqueueRetirement(.gated(retirementGate, status: 503))
         let sent = h.server.handler.requests.count
         let removal = Task { await registrar.unregister(serverID: Self.otherServerID, activeOwner: holder) }
-        while h.server.retirements.isEmpty { await Task.yield() }
+        guard await eventually({ !h.server.retirements.isEmpty }) else { return XCTFail("the removal never sent its retirement") }
         pause.isOn = true
         let taking = Task { await registrar.register(Self.body(token: Self.tokenB), savedServer: firstOwner) }
-        while await lookup.waiterCount == 0 { await Task.yield() }
+        guard await eventually({ await lookup.waiterCount > 0 }) else {
+            await retirementGate.open()
+            return XCTFail("the other address never looked up the saved servers")
+        }
         pause.isOn = false
         await retirementGate.open()
         try await Task.sleep(for: .milliseconds(300))

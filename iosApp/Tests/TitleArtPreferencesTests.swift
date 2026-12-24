@@ -533,7 +533,7 @@ final class TitleArtPreferencesTests: XCTestCase {
         let store = makeStore()
         await store.refresh()
         store.setAppliesToAllDevices(false)
-        while !gate.hasWaiter { await Task.yield() }
+        guard await eventually({ gate.hasWaiter }) else { return XCTFail("the device write never started") }
 
         transport.capabilities = .available(titleArtCapabilities(revision: 15))
         await store.refresh()
@@ -554,7 +554,7 @@ final class TitleArtPreferencesTests: XCTestCase {
         let store = makeStore()
         await store.refresh()
         store.setAppliesToAllDevices(false)
-        while !gate.hasWaiter { await Task.yield() }
+        guard await eventually({ gate.hasWaiter }) else { return XCTFail("the device write never started") }
 
         transport.capabilities = .available(titleArtCapabilities(revision: 15))
         await store.refresh()

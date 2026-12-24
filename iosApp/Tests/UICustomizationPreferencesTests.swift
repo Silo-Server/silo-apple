@@ -1064,7 +1064,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
 
         preferences.useFamilySettings()
-        while preferences.isSaving { await Task.yield() }
+        guard await eventually({ !preferences.isSaving }) else { return XCTFail("the device delete never settled") }
 
         XCTAssertTrue(
             preferences.cardPresentationUsesDeviceOverride,
@@ -1120,7 +1120,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
         // The delete lands, but the read of the value underneath it fails.
         await transport.fail(.reads, times: 1)
         preferences.useFamilySettings()
-        while preferences.isSaving { await Task.yield() }
+        guard await eventually({ !preferences.isSaving }) else { return XCTFail("the device delete never settled") }
 
         XCTAssertTrue(
             preferences.cardPresentationUsesDeviceOverride,

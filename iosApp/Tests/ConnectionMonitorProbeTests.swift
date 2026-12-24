@@ -26,9 +26,12 @@ final class ConnectionMonitorProbeTests: XCTestCase {
         await tokens.switchActiveServer(serverId: "server")
         await tokens.setServerUrl(Self.serverURL)
         await tokens.setProfileId("profile")
-        await tokens.setProfileToken("profile-token")
         let saved = await tokens.saveTokens(accessToken: "expired", refreshToken: "revoked")
         XCTAssertTrue(saved)
+        // A profile proof belongs to a signed-in account: set before the sign-in
+        // it is refused, and the probe would have none to leak.
+        let kept = await tokens.setProfileToken("profile-token")
+        XCTAssertTrue(kept)
         let http = HTTPClient(session: stub.makeSession(), tokenStore: tokens, localRoute: { route })
         await MainActor.run { ConnectionMonitor.shared.healthClientProvider = { http } }
         return http

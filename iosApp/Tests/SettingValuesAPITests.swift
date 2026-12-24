@@ -668,24 +668,37 @@ final class SettingValuesAPITests: XCTestCase {
     }
 
     func testTransientScopedRefreshFailurePreservesCredentialsWithoutExpiryAndCanRetry() async throws {
-        let harness = try await makeRefreshHarness(testName: "TransientRefresh")
+        // The refresh answers only once the ordinary 401 has joined it; a 401
+        // that came later would start a second refresh.
+        let joins = LockedCounter()
+        let (tokenStore, identity) = try await makeRefreshAccount(testName: "TransientRefresh")
+        let http = HTTPClient(
+            session: stub.makeSession(),
+            tokenStore: tokenStore,
+            refreshFlightJoinObserver: { if case .ordinary = $0 { joins.increment() } }
+        )
         let (sessionExpiredCount, observer) = observeSessionExpiry()
         defer { NotificationCenter.default.removeObserver(observer) }
 
         for status in [429, 503] {
             stub.reset()
-            routeMixedRefreshFlight(refresh: .json(SettingsWire.temporarilyUnavailable, status: status))
-            async let scoped: HTTPRawResponse = harness.http.requestData(
+            let release = StubURLProtocol.Gate()
+            let earlierJoins = joins.value
+            routeMixedRefreshFlight(refresh: .json(SettingsWire.temporarilyUnavailable, status: status), heldBy: release)
+            async let scoped: HTTPRawResponse = http.requestData(
                 method: "GET",
                 path: "/api/v2/settings/contract/capabilities",
                 headers: ["X-Test-Refresh-Flow": "scoped"],
-                requestIdentity: harness.identity
+                requestIdentity: identity
             )
-            async let ordinary: HTTPRawResponse = harness.http.requestData(
+            async let ordinary: HTTPRawResponse = http.requestData(
                 method: "GET",
                 path: "/api/v2/settings/contract/capabilities",
                 headers: ["X-Test-Refresh-Flow": "ordinary"]
             )
+
+            try await waitUntil("the ordinary 401 to join the scoped refresh, HTTP \(status)") { joins.value > earlierJoins }
+            await release.open()
 
             do {
                 _ = try await ordinary
@@ -702,8 +715,8 @@ final class SettingValuesAPITests: XCTestCase {
 
             XCTAssertEqual(requestCount(SettingsWire.refresh), 1)
             XCTAssertEqual(requestCount(SettingsWire.capabilities), 2)
-            let accessToken = await harness.tokenStore.getAccessToken()
-            let refreshToken = await harness.tokenStore.getRefreshToken()
+            let accessToken = await tokenStore.getAccessToken()
+            let refreshToken = await tokenStore.getRefreshToken()
             XCTAssertEqual(accessToken, "fake", "HTTP \(status) must preserve the access token")
             XCTAssertEqual(refreshToken, "dummy", "HTTP \(status) must preserve the refresh token")
             XCTAssertEqual(sessionExpiredCount.value, 0)
@@ -713,15 +726,15 @@ final class SettingValuesAPITests: XCTestCase {
         // and rotate the account credentials normally.
         stub.reset()
         routeMixedRefreshFlight(refresh: .json(SettingsWire.rotatedTokens))
-        let retried = try await harness.http.requestData(
+        let retried = try await http.requestData(
             method: "GET",
             path: "/api/v2/settings/contract/capabilities",
             headers: ["X-Test-Refresh-Flow": "scoped"],
-            requestIdentity: harness.identity
+            requestIdentity: identity
         )
         XCTAssertEqual(retried.statusCode, 200)
-        let accessToken = await harness.tokenStore.getAccessToken()
-        let refreshToken = await harness.tokenStore.getRefreshToken()
+        let accessToken = await tokenStore.getAccessToken()
+        let refreshToken = await tokenStore.getRefreshToken()
         XCTAssertEqual(accessToken, "placeholder")
         XCTAssertEqual(refreshToken, "redacted")
         XCTAssertEqual(sessionExpiredCount.value, 0)

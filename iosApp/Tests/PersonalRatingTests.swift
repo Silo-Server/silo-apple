@@ -369,8 +369,8 @@ private final class RatingSender {
         return outcomes.isEmpty ? .applied : outcomes.removeFirst()
     }
 
-    func waitForSends(_ count: Int) async {
-        while sent.count < count { await Task.yield() }
+    func waitForSends(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        await expectEventually("\(count) rating(s) sent, saw \(sent.count)", file: file, line: line) { sent.count >= count }
     }
 
     func release() {
