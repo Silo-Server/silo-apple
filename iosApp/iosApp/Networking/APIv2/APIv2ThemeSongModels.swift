@@ -9,19 +9,12 @@ struct ThemeSongSet: Codable, Equatable, Hashable, Sendable {
 
 struct ThemeSong: Codable, Equatable, Hashable, Sendable {
     let id: String
-    let title: String?
-    let durationSeconds: Int?
-    let container: String?
 }
 
 /// `GET /api/v2/catalog/themes/capabilities`.
 struct APIv2ThemeSongsCapability: Decodable, Equatable, Sendable {
     let state: String
     let allowed: Bool?
-    /// `routed` (audio may come from a proxy origin) or `local_direct_play`.
-    let delivery: String?
-    /// Whether the server can convert a theme this client cannot decode.
-    let transcode: Bool?
 
     var isAvailable: Bool { state == "available" && allowed != false }
 }
@@ -37,7 +30,6 @@ struct APIv2ThemeAudioFormat: Encodable, Equatable, Sendable {
 struct APIv2ThemePlayback: Decodable, Sendable {
     let url: String
     let delivery: String?
-    let contentType: String?
 }
 
 /// Where to play one theme. The signed URL lives only here and in the audio

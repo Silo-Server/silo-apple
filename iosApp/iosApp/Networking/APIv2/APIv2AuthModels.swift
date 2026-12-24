@@ -50,8 +50,6 @@ struct APIv2DeviceCapability: Decodable {
     /// Whether the device can withdraw its own request
     /// (`POST /api/v2/auth/device/cancel`). Absent from older servers.
     var cancel: Bool? = nil
-    /// Whether polls report `opened` once an approver looked the request up.
-    var openedSignal: Bool? = nil
     /// Whether start takes `binding` and poll checks `binding_secret`
     /// (pairing-session binding). Absent from older servers.
     var sessionBinding: Bool? = nil
@@ -61,7 +59,6 @@ struct APIv2DeviceCapability: Decodable {
     /// and `unsupported` mean password sign-in only.
     var offersDeviceSignIn: Bool { state == "available" }
     var supportsCancel: Bool { offersDeviceSignIn && cancel == true }
-    var supportsOpenedSignal: Bool { offersDeviceSignIn && openedSignal == true }
     var supportsSessionBinding: Bool { sessionBinding == true }
 
     /// Whether this server accepts a remote-playback handoff speaking

@@ -184,7 +184,7 @@ final class TrackSelectionPersistenceTests: XCTestCase {
         """)
         let detail = WatchDetail(
             contentId: "ep-2", type: "episode", title: "Two", year: nil, overview: nil,
-            versions: [version], subtitles: nil, intro: nil, credits: nil, userData: nil,
+            versions: [version], userData: nil,
             seriesId: "series-9", seriesTitle: nil, seasonNumber: 1, episodeNumber: 2,
             effectiveSubtitleLanguage: "en", effectiveSubtitleMode: "always",
             effectiveShowForcedSubtitles: false,
@@ -359,7 +359,7 @@ final class TrackSelectionPersistenceTests: XCTestCase {
     private func watchDetail(version: FileVersion, subtitleLanguage: String?) -> WatchDetail {
         WatchDetail(
             contentId: "ep-2", type: "episode", title: "Two", year: nil, overview: nil,
-            versions: [version], subtitles: nil, intro: nil, credits: nil, userData: nil,
+            versions: [version], userData: nil,
             seriesId: "series-9", seriesTitle: nil, seasonNumber: 1, episodeNumber: 2,
             effectiveSubtitleLanguage: subtitleLanguage, effectiveSubtitleMode: "auto",
             effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil

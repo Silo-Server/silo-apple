@@ -11,7 +11,7 @@ enum PlaybackSequencedContract {
 
 /// One progress sample of a playback session. `sequence` orders the samples
 /// of one session: a higher sequence wins even when the position moves back.
-struct PlaybackSequencedSample: Codable, Equatable, Sendable {
+struct PlaybackSequencedSample: Encodable, Equatable, Sendable {
     let sequence: Int64
     let position: Double
     let isPaused: Bool
@@ -21,14 +21,6 @@ struct PlaybackSequencedSample: Codable, Equatable, Sendable {
         self.sequence = sequence
         self.position = position
         self.isPaused = isPaused
-    }
-
-    enum CodingKeys: String, CodingKey { case sequence, position, isPaused = "is_paused" }
-
-    init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(sequence: values.decode(Int64.self, forKey: .sequence),
-            position: values.decode(Double.self, forKey: .position), isPaused: values.decode(Bool.self, forKey: .isPaused))
     }
 }
 

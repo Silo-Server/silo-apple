@@ -303,7 +303,6 @@ final class BufferingQualityContractTests: XCTestCase {
         XCTAssertEqual(full.connection, "remote")
         XCTAssertEqual(full.learnedLimit?.kbps, 44_100)
         XCTAssertEqual(full.learnedLimit?.observedAt, ISO8601DateFormatter().date(from: "2026-10-17T16:21:40Z"))
-        XCTAssertEqual(full.learnedLimit?.expiresAt, ISO8601DateFormatter().date(from: "2026-10-24T16:21:40Z"))
         XCTAssertEqual(full.probe?.kbps, 48_000)
         XCTAssertEqual(full.probe?.transport, "wifi")
         XCTAssertEqual(full.autoBudgetKbps, 35_280)

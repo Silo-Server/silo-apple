@@ -142,14 +142,6 @@ struct CatalogResponse: Codable {
     init(catalogPage page: APIv2CatalogPage) {
         self.init(items: page.items, total: page.total, totalExact: page.totalExact, hasMore: page.page.hasMore)
     }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        total = try c.decodeIfPresent(Int.self, forKey: .total)
-        totalExact = try c.decodeIfPresent(Bool.self, forKey: .totalExact)
-        hasMore = try c.decodeIfPresent(Bool.self, forKey: .hasMore)
-        items = try c.decodeIfPresent([BrowseItem].self, forKey: .items) ?? []
-    }
 }
 
 // MARK: - Home Sections
@@ -563,8 +555,7 @@ struct SectionCollectionCard: Codable, Hashable, Identifiable {
             itemCount: itemCount,
             posterUrl: posterUrl,
             posterThumbhash: posterThumbhash,
-            kind: isPersonal ? .userCollections : .regular,
-            creatorProfileId: creatorProfileId
+            kind: isPersonal ? .userCollections : .regular
         )
     }
 
@@ -803,12 +794,10 @@ struct ItemDetail: Codable {
     @ArtworkURL var seasonPosterUrl: String? = nil
     var seasonPosterThumbhash: String? = nil
     @ArtworkURL var logoUrl: String? = nil
-    let seasonCount: Int?
     let seriesId: String?
     let seriesTitle: String?
     let seasonNumber: Int?
     let episodeNumber: Int?
-    let episodeCount: Int?
     let airDate: String?
     /// Series broadcast time and IANA timezone from v2 detail reads.
     var airTime: String? = nil
@@ -824,9 +813,6 @@ struct ItemDetail: Codable {
     let userData: LeafItemUserData?
     let versions: [FileVersion]?
     var playbackVariants: [PlaybackVariant]? = nil
-    let subtitles: [SubtitleInfoBasic]?
-    let intro: TimeRange?
-    let credits: TimeRange?
     /// Server-resolved subtitle policy, folded in from the watch detail
     /// during playback enrichment (absent on the raw catalog payload).
     /// The signature is only present when an explicit per-series /
@@ -900,70 +886,21 @@ struct ItemVideo: Codable, Hashable {
     let site: String
     let siteKey: String
     let name: String?
-    let language: String?
-    let isOfficial: Bool
-
-    init(
-        kind: String,
-        site: String,
-        siteKey: String,
-        name: String? = nil,
-        language: String? = nil,
-        isOfficial: Bool = false
-    ) {
-        self.kind = kind
-        self.site = site
-        self.siteKey = siteKey
-        self.name = name
-        self.language = language
-        self.isOfficial = isOfficial
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        kind = try c.decode(String.self, forKey: .kind)
-        site = try c.decode(String.self, forKey: .site)
-        siteKey = try c.decode(String.self, forKey: .siteKey)
-        name = try c.decodeIfPresent(String.self, forKey: .name)
-        language = try c.decodeIfPresent(String.self, forKey: .language)
-        // Defensive: a missing `is_official` must not fail the whole item
-        // detail decode.
-        isOfficial = try c.decodeIfPresent(Bool.self, forKey: .isOfficial) ?? false
-    }
 }
 
 /// A local extras file (server `ItemExtraInfo`). `contentId` is a playable
-/// watch target like any other item; `fileId` backs direct-stream affordances.
+/// watch target like any other item.
 struct ItemExtra: Codable, Hashable, Identifiable {
     let contentId: String
     let kind: String
     let title: String?
-    /// `durationSeconds` and `fileId` are `omitempty` server-side: absent at zero.
+    /// `omitempty` server-side: absent at zero.
     let durationSeconds: Int?
-    let fileId: Int?
     /// 16:9 card image: a sidecar beside the extra's file or a frame of the
     /// video. Absent when the server has none yet.
     @ArtworkURL var stillUrl: String? = nil
     var stillThumbhash: String? = nil
     var id: String { contentId }
-
-    init(
-        contentId: String,
-        kind: String,
-        title: String? = nil,
-        durationSeconds: Int? = nil,
-        fileId: Int? = nil,
-        stillUrl: String? = nil,
-        stillThumbhash: String? = nil
-    ) {
-        self.contentId = contentId
-        self.kind = kind
-        self.title = title
-        self.durationSeconds = durationSeconds
-        self.fileId = fileId
-        self.stillUrl = stillUrl
-        self.stillThumbhash = stillThumbhash
-    }
 }
 
 struct AudiobookDetail: Codable, Hashable {
@@ -998,23 +935,11 @@ struct AudiobookPerson: Codable, Identifiable, Hashable {
 struct AudiobookSeriesGroup: Codable, Hashable {
     let name: String?
     let entries: [AudiobookRelatedItem]
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = try c.decodeIfPresent(String.self, forKey: .name)
-        entries = try c.decodeIfPresent([AudiobookRelatedItem].self, forKey: .entries) ?? []
-    }
 }
 
 struct AudiobookRelatedContent: Codable, Hashable {
     let alsoByAuthor: [AudiobookRelatedItem]
     let similar: [AudiobookRelatedItem]
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        alsoByAuthor = try c.decodeIfPresent([AudiobookRelatedItem].self, forKey: .alsoByAuthor) ?? []
-        similar = try c.decodeIfPresent([AudiobookRelatedItem].self, forKey: .similar) ?? []
-    }
 }
 
 struct AudiobookRelatedItem: Codable, Identifiable, Hashable {
@@ -1039,9 +964,6 @@ struct CastMember: Codable, Identifiable, Hashable {
     let character: String?
     let order: Int?
     let personId: String?
-    let tmdbId: String?
-    let tvdbId: String?
-    let imdbId: String?
     @ArtworkURL var photoUrl: String? = nil
     let photoThumbhash: String?
     var id: String { personId ?? "\(name)-\(character ?? "")" }
@@ -1051,11 +973,6 @@ struct CrewMember: Codable, Identifiable, Hashable {
     let name: String
     let job: String?
     let personId: String?
-    let tmdbId: String?
-    let tvdbId: String?
-    let imdbId: String?
-    @ArtworkURL var photoUrl: String? = nil
-    let photoThumbhash: String?
     var id: String { "\(personId ?? name)-\(job ?? "")" }
 }
 
@@ -1078,14 +995,10 @@ struct Season: Codable, Identifiable, Hashable {
     let seasonNumber: Int
     let isSpecials: Bool?
     let title: String?
-    let overview: String?
-    let airDate: String?
     let episodeCount: Int
     @ArtworkURL var posterUrl: String? = nil
     let posterThumbhash: String?
     let userData: SeasonUserData?
-    /// Localized fields ("overview") machine-translated by AI.
-    var machineTranslatedFields: [String]? = nil
     var id: String { contentId }
 
     init(from decoder: Decoder) throws {
@@ -1094,19 +1007,16 @@ struct Season: Codable, Identifiable, Hashable {
         seasonNumber = try c.decode(Int.self, forKey: .seasonNumber)
         isSpecials = try c.decodeIfPresent(Bool.self, forKey: .isSpecials)
         title = try c.decodeIfPresent(String.self, forKey: .title)
-        overview = try c.decodeIfPresent(String.self, forKey: .overview)
-        airDate = try c.decodeIfPresent(String.self, forKey: .airDate)
         episodeCount = try c.decodeIfPresent(Int.self, forKey: .episodeCount) ?? 0
         posterUrl = try c.decode(ArtworkURL.self, forKey: .posterUrl).wrappedValue
         posterThumbhash = try c.decodeIfPresent(String.self, forKey: .posterThumbhash)
         userData = try c.decodeIfPresent(SeasonUserData.self, forKey: .userData)
-        machineTranslatedFields = try c.decodeIfPresent([String].self, forKey: .machineTranslatedFields)
     }
 }
 
 extension Array where Element == Season {
-    /// Seasons the library holds, not counting Specials. The series' own
-    /// `seasonCount` is the metadata provider's total, which can name
+    /// Seasons the library holds, not counting Specials. The server's
+    /// `season_count` is the metadata provider's total, which can name
     /// seasons the library does not have.
     var librarySeasonCount: Int {
         filter { $0.isSpecials != true && $0.seasonNumber != 0 }.count
@@ -1165,16 +1075,7 @@ extension Array where Element == EpisodeListItem {
 struct SeasonUserData: Codable, Hashable {
     let played: Bool
     let watchedCount: Int?
-    let unplayedCount: Int?
     let inProgressCount: Int?
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        played = try c.decodeIfPresent(Bool.self, forKey: .played) ?? false
-        watchedCount = try c.decodeIfPresent(Int.self, forKey: .watchedCount)
-        unplayedCount = try c.decodeIfPresent(Int.self, forKey: .unplayedCount)
-        inProgressCount = try c.decodeIfPresent(Int.self, forKey: .inProgressCount)
-    }
 }
 
 struct EpisodeListItem: Codable, Identifiable, Hashable {
@@ -1185,9 +1086,6 @@ struct EpisodeListItem: Codable, Identifiable, Hashable {
     let overview: String?
     let airDate: String?
     let runtime: Int?
-    let imdbId: String?
-    let tmdbId: String?
-    let tvdbId: String?
     var stillIsEpisodeStill: Bool? = nil
     @ArtworkURL var stillUrl: String? = nil
     let stillThumbhash: String?
@@ -1223,7 +1121,6 @@ struct EpisodeFile: Codable, Hashable {
     let resolution: String?
     let codecVideo: String?
     let hdr: Bool?
-    let audioChannels: Int?
     let container: String?
     let fileSize: Int64?
 }
@@ -1331,21 +1228,15 @@ struct FileVersion: Codable, Identifiable, Hashable {
 }
 
 struct PlaybackVariant: Codable, Hashable {
-    let variantId: String
     let editionRaw: String?
     let editionKey: String?
-    let presentationKind: String?
-    let presentationGroupKey: String?
     let partCount: Int
     let totalDuration: Double?
-    let defaultFileId: Int?
     let parts: [PlaybackVariantPart]
 }
 
 struct PlaybackVariantPart: Codable, Hashable {
     let partIndex: Int
-    let defaultFileId: Int?
-    let totalDuration: Double?
     let versions: [FileVersion]
 }
 
@@ -1359,22 +1250,13 @@ struct VersionChapter: Codable, Hashable {
     let thumbnailThumbhash: String?
 }
 
-struct VideoTrack: Codable, Identifiable, Hashable {
-    let index: Int?
+struct VideoTrack: Codable, Hashable {
     let codec: String?
-    let width: Int?
-    let height: Int?
     let interlaced: Bool?
     /// Server emits this as a string (e.g. "23.976"), not a number.
     let frameRate: String?
-    let bitrate: Int?
     let profile: String?
-    let level: Int?
     let bitDepth: Int?
-    let colorRange: String?
-    let colorSpace: String?
-    let colorPrimaries: String?
-    let colorTransfer: String?
     let videoRange: String?
     /// The server's finer class of the range ("HDR10", "HDR10Plus", "HLG",
     /// "DOVIWithHDR10", …); `videoRange` only tells HDR from Dolby Vision.
@@ -1383,9 +1265,6 @@ struct VideoTrack: Codable, Identifiable, Hashable {
     /// The stream carries HDR10+ dynamic metadata, on its own or beside
     /// Dolby Vision.
     let hdr10Plus: Bool?
-    let title: String?
-    let language: String?
-    var id: Int { index ?? 0 }
 }
 
 struct AudioTrack: Codable, Identifiable, Hashable {
@@ -1473,14 +1352,6 @@ struct SubtitleTrack: Codable, Identifiable, Hashable {
     }
 }
 
-struct SubtitleInfoBasic: Codable, Hashable {
-    let source: String?
-    let language: String?
-    let codec: String?
-    let forced: Bool?
-    let title: String?
-}
-
 struct TimeRange: Codable, Hashable {
     let start: Double
     let end: Double
@@ -1503,17 +1374,6 @@ struct LeafItemUserData: Codable, Hashable {
     var hasResumePoint: Bool {
         PlaybackResumePoint.position(positionSeconds, duration: durationSeconds) != nil
     }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        played = try c.decodeIfPresent(Bool.self, forKey: .played) ?? false
-        isInProgress = try c.decodeIfPresent(Bool.self, forKey: .isInProgress)
-        positionSeconds = try c.decodeIfPresent(Double.self, forKey: .positionSeconds)
-        durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)
-        lastFileId = try c.decodeIfPresent(Int.self, forKey: .lastFileId)
-        lastResolution = try c.decodeIfPresent(String.self, forKey: .lastResolution)
-        lastEditionKey = try c.decodeIfPresent(String.self, forKey: .lastEditionKey)
-    }
 }
 
 // MARK: - Playback
@@ -1532,39 +1392,9 @@ struct PlaybackSessionResponse {
     let streamUrl: String
     let audioTrackIndex: Int?
     let durationSeconds: Double?
-    var timelineOffsetSeconds: Double
+    var timelineOffsetSeconds: Double = 0
     let subtitleUrls: [SubtitleUrl]?
     let playbackInfo: PlaybackInfo?
-
-    init(
-        sessionId: String,
-        userId: Int?,
-        profileId: String?,
-        mediaFileId: Int?,
-        playMethod: String,
-        position: Double,
-        isPaused: Bool?,
-        streamUrl: String,
-        audioTrackIndex: Int?,
-        durationSeconds: Double?,
-        timelineOffsetSeconds: Double = 0,
-        subtitleUrls: [SubtitleUrl]?,
-        playbackInfo: PlaybackInfo?
-    ) {
-        self.sessionId = sessionId
-        self.userId = userId
-        self.profileId = profileId
-        self.mediaFileId = mediaFileId
-        self.playMethod = playMethod
-        self.position = position
-        self.isPaused = isPaused
-        self.streamUrl = streamUrl
-        self.audioTrackIndex = audioTrackIndex
-        self.durationSeconds = durationSeconds
-        self.timelineOffsetSeconds = timelineOffsetSeconds
-        self.subtitleUrls = subtitleUrls
-        self.playbackInfo = playbackInfo
-    }
 }
 
 struct PlaybackInfo: Codable, Hashable {
@@ -1621,10 +1451,6 @@ struct WatchDetail {
     let year: Int?
     let overview: String?
     var versions: [FileVersion]
-    let subtitles: [SubtitleInfoBasic]?
-    let intro: TimeRange?
-    let credits: TimeRange?
-    var recap: TimeRange? = nil
     let userData: LeafItemUserData?
     let seriesId: String?
     let seriesTitle: String?
@@ -1667,17 +1493,14 @@ struct UserCollection: Codable, Identifiable {
     let id: String
     let name: String
     let collectionType: String?
-    let createdAt: String?
     let description: String?
     let groupId: String?
     let sortOrder: Int?
     let itemCount: Int?
     @ArtworkURL var posterUrl: String? = nil
     let posterThumbhash: String?
-    let includeInServerCollections: Bool?
     var isShared: Bool? = nil
     var creatorProfileId: String? = nil
-    var profileId: String? = nil
     var contains: Bool? = nil
 
     /// True when the acting profile created this collection and can mutate it.
@@ -1694,8 +1517,6 @@ struct UserCollection: Codable, Identifiable {
 struct CollectionGroup: Codable, Identifiable, Hashable {
     let id: String
     let name: String
-    let slug: String?
-    let defaultSortMode: String?
     let sortOrder: Int?
 }
 
@@ -1743,7 +1564,7 @@ enum LibraryCollectionKind: String, Codable, Hashable {
     }
 }
 
-struct LibraryCollection: Codable, Identifiable, Hashable {
+struct LibraryCollection: Identifiable, Hashable {
     let id: String
     let name: String
     let collectionType: String?
@@ -1753,8 +1574,6 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
     /// Set from the Collections tab group that holds the card. Nil means
     /// regular.
     let kind: LibraryCollectionKind?
-    /// Creator profile id, populated only for [LibraryCollectionKind.userCollections].
-    let creatorProfileId: String?
     /// Library IDs that contain this curated server collection when reported by the server.
     let libraryIds: [String]?
 
@@ -1762,23 +1581,6 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
         Set((libraryIds ?? []).compactMap(Int.init))
     }
 
-    /// Server emits `title`, not `name`. All other fields go through the
-    /// shared `.convertFromSnakeCase` strategy — camelCase raw values
-    /// match the strategy-converted wire keys.
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name = "title"
-        case collectionType
-        case itemCount
-        case posterUrl
-        case posterThumbhash
-        case kind
-        case creatorProfileId
-        case libraryIds
-    }
-
-    /// Convenience initializer for code that constructs from a wire
-    /// payload (e.g. flat fallback path) without round-tripping JSON.
     init(
         id: String,
         name: String,
@@ -1787,7 +1589,6 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
         posterUrl: String? = nil,
         posterThumbhash: String? = nil,
         kind: LibraryCollectionKind? = nil,
-        creatorProfileId: String? = nil,
         libraryIds: [String]? = nil
     ) {
         self.id = id
@@ -1797,28 +1598,7 @@ struct LibraryCollection: Codable, Identifiable, Hashable {
         self.posterUrl = posterUrl
         self.posterThumbhash = posterThumbhash
         self.kind = kind
-        self.creatorProfileId = creatorProfileId
         self.libraryIds = libraryIds
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        name = try c.decode(String.self, forKey: .name)
-        collectionType = try c.decodeIfPresent(String.self, forKey: .collectionType)
-        itemCount = try c.decodeIfPresent(Int.self, forKey: .itemCount)
-        posterUrl = try c.decode(ArtworkURL.self, forKey: .posterUrl).wrappedValue
-        posterThumbhash = try c.decodeIfPresent(String.self, forKey: .posterThumbhash)
-        // Tolerate unknown raw values by decoding through String first —
-        // unrecognized kinds become nil rather than aborting the whole
-        // collection decode.
-        if let raw = try c.decodeIfPresent(String.self, forKey: .kind) {
-            kind = LibraryCollectionKind(rawValue: raw)
-        } else {
-            kind = nil
-        }
-        creatorProfileId = try c.decodeIfPresent(String.self, forKey: .creatorProfileId)
-        libraryIds = try c.decodeIfPresent([String].self, forKey: .libraryIds)
     }
 }
 
@@ -1839,7 +1619,6 @@ struct LibraryCollectionsResponse {
         return [LibraryCollectionSection(
             id: "__flat__",
             name: "",
-            kind: .regular,
             collections: collections
         )]
     }
@@ -1849,14 +1628,10 @@ struct LibraryCollectionsResponse {
 
 struct SeasonsResponse {
     let seasons: [Season]
-
-    init(seasons: [Season]) { self.seasons = seasons }
 }
 
 struct EpisodesResponse {
     let episodes: [EpisodeListItem]
-
-    init(episodes: [EpisodeListItem]) { self.episodes = episodes }
 }
 
 // MARK: - Collection Create
@@ -1882,11 +1657,6 @@ struct UserInfo: Sendable {
 struct CollectionsResponse {
     let collections: [UserCollection]?
     let groups: [CollectionGroup]?
-
-    init(collections: [UserCollection]?, groups: [CollectionGroup]?) {
-        self.collections = collections
-        self.groups = groups
-    }
 }
 
 // MARK: - Collection group requests

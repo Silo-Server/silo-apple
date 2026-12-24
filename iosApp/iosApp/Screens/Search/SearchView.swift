@@ -1158,9 +1158,6 @@ private extension CastMember {
             character: nil,
             order: nil,
             personId: person.id,
-            tmdbId: person.tmdbId,
-            tvdbId: person.tvdbId,
-            imdbId: person.imdbId,
             photoUrl: person.photoUrl,
             photoThumbhash: person.photoThumbhash
         )

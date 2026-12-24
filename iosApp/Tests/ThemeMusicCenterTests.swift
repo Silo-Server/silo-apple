@@ -64,7 +64,7 @@ final class ThemeMusicCenterTests: XCTestCase {
     }
 
     private func themes(_ owner: String, _ id: String = "7") -> ThemeSongSet {
-        ThemeSongSet(ownerId: owner, items: [ThemeSong(id: id, title: nil, durationSeconds: nil, container: "mp3")])
+        ThemeSongSet(ownerId: owner, items: [ThemeSong(id: id)])
     }
 
     private func page(_ themes: ThemeSongSet?, season: String? = nil, enabled: Bool = true, loop: Bool = false,

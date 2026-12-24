@@ -97,8 +97,7 @@ final class PlayerMarkerOccurrenceTests: XCTestCase {
             sessionId: "session-1",
             detail: WatchDetail(
                 contentId: "episode-1", type: "episode", title: "Episode", year: nil, overview: nil,
-                versions: [version], subtitles: nil,
-                intro: nil, credits: nil, userData: nil,
+                versions: [version], userData: nil,
                 seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
                 effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
                 effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil

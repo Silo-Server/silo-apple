@@ -112,48 +112,16 @@ struct APIv2SectionOverride: Codable, Hashable, Sendable {
     /// Nil keeps the admin order.
     var position: Int?
     var hidden: Bool
-    var removed: Bool
-    var sectionType: String
-    var title: String
+    var removed = false
+    var sectionType = ""
+    var title = ""
     var featured: Bool?
     var itemLimit: Int?
-    var isUserAdded: Bool
-    var userSectionType: String
-    var userTitle: String
+    var isUserAdded = false
+    var userSectionType = ""
+    var userTitle = ""
     var config: [String: SettingJSONValue]?
     var userConfig: [String: SettingJSONValue]?
-
-    init(
-        id: String,
-        sectionId: String,
-        position: Int?,
-        hidden: Bool,
-        removed: Bool = false,
-        sectionType: String = "",
-        title: String = "",
-        featured: Bool? = nil,
-        itemLimit: Int? = nil,
-        isUserAdded: Bool = false,
-        userSectionType: String = "",
-        userTitle: String = "",
-        config: [String: SettingJSONValue]? = nil,
-        userConfig: [String: SettingJSONValue]? = nil
-    ) {
-        self.id = id
-        self.sectionId = sectionId
-        self.position = position
-        self.hidden = hidden
-        self.removed = removed
-        self.sectionType = sectionType
-        self.title = title
-        self.featured = featured
-        self.itemLimit = itemLimit
-        self.isUserAdded = isUserAdded
-        self.userSectionType = userSectionType
-        self.userTitle = userTitle
-        self.config = config
-        self.userConfig = userConfig
-    }
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -170,24 +138,6 @@ struct APIv2SectionOverride: Codable, Hashable, Sendable {
         case userTitle = "user_title"
         case config
         case userConfig = "user_config"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        sectionId = try c.decode(String.self, forKey: .sectionId)
-        position = try c.decodeIfPresent(Int.self, forKey: .position)
-        hidden = try c.decode(Bool.self, forKey: .hidden)
-        removed = try c.decode(Bool.self, forKey: .removed)
-        sectionType = try c.decode(String.self, forKey: .sectionType)
-        title = try c.decode(String.self, forKey: .title)
-        featured = try c.decodeIfPresent(Bool.self, forKey: .featured)
-        itemLimit = try c.decodeIfPresent(Int.self, forKey: .itemLimit)
-        isUserAdded = try c.decode(Bool.self, forKey: .isUserAdded)
-        userSectionType = try c.decode(String.self, forKey: .userSectionType)
-        userTitle = try c.decode(String.self, forKey: .userTitle)
-        config = try c.decodeIfPresent([String: SettingJSONValue].self, forKey: .config)
-        userConfig = try c.decodeIfPresent([String: SettingJSONValue].self, forKey: .userConfig)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -223,7 +173,6 @@ struct APIv2ProfileLayoutRead: Sendable {
 struct APIv2RecipePreset: Decodable, Hashable, Identifiable, Sendable {
     let key: String
     let displayName: String
-    let icon: String
     let descriptionShort: String
     let descriptionLong: String
     let defaultParams: [String: SettingJSONValue]
@@ -233,14 +182,12 @@ struct APIv2RecipePreset: Decodable, Hashable, Identifiable, Sendable {
     init(
         key: String,
         displayName: String,
-        icon: String,
         descriptionShort: String,
         descriptionLong: String = "",
         defaultParams: [String: SettingJSONValue] = [:]
     ) {
         self.key = key
         self.displayName = displayName
-        self.icon = icon
         self.descriptionShort = descriptionShort
         self.descriptionLong = descriptionLong
         self.defaultParams = defaultParams
@@ -249,7 +196,6 @@ struct APIv2RecipePreset: Decodable, Hashable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case key
         case displayName = "display_name"
-        case icon
         case descriptionShort = "description_short"
         case descriptionLong = "description_long"
         case defaultParams = "default_params"
@@ -259,7 +205,6 @@ struct APIv2RecipePreset: Decodable, Hashable, Identifiable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = try c.decode(String.self, forKey: .key)
         displayName = try c.decode(String.self, forKey: .displayName)
-        icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? ""
         descriptionShort = try c.decodeIfPresent(String.self, forKey: .descriptionShort) ?? ""
         descriptionLong = try c.decodeIfPresent(String.self, forKey: .descriptionLong) ?? ""
         defaultParams = try c.decodeIfPresent([String: SettingJSONValue].self, forKey: .defaultParams) ?? [:]
@@ -268,46 +213,31 @@ struct APIv2RecipePreset: Decodable, Hashable, Identifiable, Sendable {
 
 struct APIv2RecipeDefinition: Decodable, Hashable, Identifiable, Sendable {
     let type: String
-    let category: String
     let presets: [APIv2RecipePreset]
-    let avoidDuplicates: Bool
-    let supportsRotation: Bool
     let adminOnly: Bool
 
     var id: String { type }
 
     init(
         type: String,
-        category: String,
         presets: [APIv2RecipePreset],
-        avoidDuplicates: Bool = false,
-        supportsRotation: Bool = false,
         adminOnly: Bool = false
     ) {
         self.type = type
-        self.category = category
         self.presets = presets
-        self.avoidDuplicates = avoidDuplicates
-        self.supportsRotation = supportsRotation
         self.adminOnly = adminOnly
     }
 
     private enum CodingKeys: String, CodingKey {
         case type
-        case category
         case presets
-        case avoidDuplicates = "avoid_duplicates"
-        case supportsRotation = "supports_rotation"
         case adminOnly = "admin_only"
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         type = try c.decode(String.self, forKey: .type)
-        category = try c.decode(String.self, forKey: .category)
         presets = try c.decodeIfPresent([APIv2RecipePreset].self, forKey: .presets) ?? []
-        avoidDuplicates = try c.decodeIfPresent(Bool.self, forKey: .avoidDuplicates) ?? false
-        supportsRotation = try c.decodeIfPresent(Bool.self, forKey: .supportsRotation) ?? false
         adminOnly = try c.decodeIfPresent(Bool.self, forKey: .adminOnly) ?? false
     }
 }
@@ -325,89 +255,79 @@ struct APIv2RecipeCatalog: Decodable, Sendable {
     /// Curated built-in recipes used if `/api/v2/sections/recipes` is unreachable.
     static let curatedFallback = APIv2RecipeCatalog(categories: [
         APIv2RecipeCategory(category: "keep_watching", recipes: [
-            APIv2RecipeDefinition(type: "continue_watching", category: "keep_watching", presets: [
+            APIv2RecipeDefinition(type: "continue_watching", presets: [
                 APIv2RecipePreset(
                     key: "continue_watching",
                     displayName: "Continue Watching",
-                    icon: "play.circle.fill",
                     descriptionShort: "Pick up movies and episodes where you left off."
                 ),
             ]),
-            APIv2RecipeDefinition(type: "next_up", category: "keep_watching", presets: [
+            APIv2RecipeDefinition(type: "next_up", presets: [
                 APIv2RecipePreset(
                     key: "next_up",
                     displayName: "Next Up",
-                    icon: "forward.end.fill",
                     descriptionShort: "The next unwatched episode for series you're watching."
                 ),
             ]),
-            APIv2RecipeDefinition(type: "watchlist", category: "keep_watching", presets: [
+            APIv2RecipeDefinition(type: "watchlist", presets: [
                 APIv2RecipePreset(
                     key: "watchlist",
                     displayName: "My Watchlist",
-                    icon: "bookmark.fill",
                     descriptionShort: "Titles you saved to watch later."
                 ),
             ]),
-            APIv2RecipeDefinition(type: "favorites", category: "keep_watching", presets: [
+            APIv2RecipeDefinition(type: "favorites", presets: [
                 APIv2RecipePreset(
                     key: "favorites",
                     displayName: "Favorites",
-                    icon: "heart.fill",
                     descriptionShort: "Movies and shows you've hearted."
                 ),
             ]),
         ]),
         APIv2RecipeCategory(category: "whats_new", recipes: [
-            APIv2RecipeDefinition(type: "recently_added", category: "whats_new", presets: [
+            APIv2RecipeDefinition(type: "recently_added", presets: [
                 APIv2RecipePreset(
                     key: "recently_added",
                     displayName: "Recently Added",
-                    icon: "sparkles",
                     descriptionShort: "Newest additions across your libraries."
                 ),
             ]),
-            APIv2RecipeDefinition(type: "recently_released", category: "whats_new", presets: [
+            APIv2RecipeDefinition(type: "recently_released", presets: [
                 APIv2RecipePreset(
                     key: "recently_released",
                     displayName: "Recently Released",
-                    icon: "calendar.badge.clock",
                     descriptionShort: "Fresh theatrical and streaming releases in your library."
                 ),
             ]),
         ]),
         APIv2RecipeCategory(category: "popular", recipes: [
-            APIv2RecipeDefinition(type: "trending_on_server", category: "popular", presets: [
+            APIv2RecipeDefinition(type: "trending_on_server", presets: [
                 APIv2RecipePreset(
                     key: "trending_on_server",
                     displayName: "Trending on Server",
-                    icon: "flame.fill",
                     descriptionShort: "What people on this server are watching right now."
                 ),
             ]),
-            APIv2RecipeDefinition(type: "most_watched", category: "popular", presets: [
+            APIv2RecipeDefinition(type: "most_watched", presets: [
                 APIv2RecipePreset(
                     key: "most_watched",
                     displayName: "Most Watched",
-                    icon: "chart.bar.fill",
                     descriptionShort: "All-time favorites with the most plays on this server."
                 ),
             ]),
         ]),
         APIv2RecipeCategory(category: "for_you", recipes: [
-            APIv2RecipeDefinition(type: "recommended_for_you", category: "for_you", presets: [
+            APIv2RecipeDefinition(type: "recommended_for_you", presets: [
                 APIv2RecipePreset(
                     key: "recommended_for_you",
                     displayName: "Recommended for You",
-                    icon: "wand.and.stars",
                     descriptionShort: "Tailored picks based on your watch history."
                 ),
             ]),
-            APIv2RecipeDefinition(type: "because_you_watched", category: "for_you", presets: [
+            APIv2RecipeDefinition(type: "because_you_watched", presets: [
                 APIv2RecipePreset(
                     key: "because_you_watched",
                     displayName: "Because You Watched",
-                    icon: "sparkles.tv",
                     descriptionShort: "Similar titles inspired by something you recently enjoyed."
                 ),
             ]),

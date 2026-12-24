@@ -31,10 +31,9 @@ final class ExpectedVideoPresentationTests: XCTestCase {
         range: String?, rate: String?, dolbyVision: String? = nil, interlaced: Bool? = nil
     ) -> ExpectedVideoPresentation? {
         let track = VideoTrack(
-            index: nil, codec: "hevc", width: 3840, height: 2160, interlaced: interlaced, frameRate: rate, bitrate: nil,
-            profile: nil, level: nil, bitDepth: nil, colorRange: nil, colorSpace: nil,
-            colorPrimaries: nil, colorTransfer: nil, videoRange: nil, videoRangeType: range,
-            dolbyVision: dolbyVision, hdr10Plus: nil, title: nil, language: nil
+            codec: "hevc", interlaced: interlaced, frameRate: rate,
+            profile: nil, bitDepth: nil, videoRange: nil, videoRangeType: range,
+            dolbyVision: dolbyVision, hdr10Plus: nil
         )
         return ExpectedVideoPresentation(FileVersion(
             fileId: 1, fileName: nil, resolution: nil, codecVideo: "hevc", codecAudio: nil, hdr: nil, container: "mkv",

@@ -346,8 +346,8 @@ final class SeriesDownloadVersionTests: XCTestCase {
 
     func testValidatedEpisodeFileIdPreservesEpisodeFilePinBeforeWatchDetailLoads() {
         let epFiles = [
-            EpisodeFile(fileId: 176, resolution: "1080p", codecVideo: "h264", hdr: false, audioChannels: 6, container: "mkv", fileSize: 7_342_499_891),
-            EpisodeFile(fileId: 113, resolution: "1080p", codecVideo: "h264", hdr: false, audioChannels: 2, container: "mkv", fileSize: 984_332_049),
+            EpisodeFile(fileId: 176, resolution: "1080p", codecVideo: "h264", hdr: false, container: "mkv", fileSize: 7_342_499_891),
+            EpisodeFile(fileId: 113, resolution: "1080p", codecVideo: "h264", hdr: false, container: "mkv", fileSize: 984_332_049),
         ]
 
         // Before watch detail arrives, a pin belonging to episode.files is preserved.

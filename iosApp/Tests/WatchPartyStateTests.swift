@@ -84,7 +84,7 @@ final class WatchPartyStateTests: XCTestCase {
         let season = query()
         let changedOwner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
         let changedProfile = CredentialOwnerSnapshot(credentialGenerationID: owner.credentialGenerationID, profileId: "two")
-        let response = WatchPartyMemberState(members: [], items: [.init(contentId: "episode", members: [])])
+        let response = WatchPartyMemberState(items: [.init(contentId: "episode", members: [])])
         var history = WatchPartyMemberHistory()
         let first = history.begin(season)
         let replacement = history.begin(season)
@@ -103,7 +103,7 @@ final class WatchPartyStateTests: XCTestCase {
     }
 
     func testHideAndUndoRequireAFreshPickerForTheCorrectShelf() throws {
-        var picker = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode", "other"], watchlistUnion: [])
+        var picker = WatchPartyPicker(continueTogether: [], hiddenPersonal: ["episode", "other"], watchlistUnion: [])
         let hide = WatchPartyVisibilityChange(id: "episode", personal: true, hidden: true)
         let undo = WatchPartyVisibilityChange(id: "episode", personal: true, hidden: false)
         let shared = WatchPartyVisibilityChange(id: "episode", personal: false, hidden: true)
@@ -131,8 +131,8 @@ final class WatchPartyStateTests: XCTestCase {
     func testPickerCompletionBeforeTheFirstReadQueuesOneFollowUpWithoutReplacingTheReader() {
         var read = visibilityRead()
         let scope = read.scope
-        let stale = WatchPartyPicker(members: [], continueTogether: [], watchlistUnion: [])
-        let saved = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode"], watchlistUnion: [])
+        let stale = WatchPartyPicker(continueTogether: [], watchlistUnion: [])
+        let saved = WatchPartyPicker(continueTogether: [], hiddenPersonal: ["episode"], watchlistUnion: [])
         XCTAssertFalse(read.requestRetry(in: scope, after: "hide"), "The first read already owns the request")
         XCTAssertFalse(read.requestRetry(in: scope, after: nil), "Coalesce a simultaneous reconnect")
         XCTAssertEqual(read.didRead(stale), .retry)
@@ -143,12 +143,12 @@ final class WatchPartyStateTests: XCTestCase {
     func testStaleReconnectReadRetainsTheWriteUntilTheMatchingShelfArrives() {
         var read = visibilityRead()
         let scope = read.scope
-        let stale = WatchPartyPicker(members: [], continueTogether: [], watchlistUnion: [])
+        let stale = WatchPartyPicker(continueTogether: [], watchlistUnion: [])
         XCTAssertEqual(read.didRead(nil), .waiting, "The first HTTP read failed while offline")
         XCTAssertTrue(read.requestRetry(in: scope, after: nil))
         XCTAssertEqual(read.didRead(stale), .waiting, "Reconnecting alone cannot confirm the write")
         XCTAssertTrue(read.requestRetry(in: scope, after: "hide"))
-        let saved = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode"], watchlistUnion: [])
+        let saved = WatchPartyPicker(continueTogether: [], hiddenPersonal: ["episode"], watchlistUnion: [])
         XCTAssertEqual(read.didRead(saved), .confirmed)
     }
 

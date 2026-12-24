@@ -106,11 +106,6 @@ struct APIv2SubtitleCreateResponse: Decodable {
     let liveDeliveryAttached: Bool
 }
 
-struct SubtitleCreationResult {
-    let job: SubtitleJob
-    let liveDeliveryAttached: Bool
-}
-
 /// A subtitle job request that ended without an answer from the server.
 enum SubtitleCreationError: LocalizedError, Equatable {
     /// An identical earlier request has no confirmed outcome, so this one was

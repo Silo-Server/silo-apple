@@ -22,8 +22,6 @@ enum JSONMemberSlice {
         let bytes: UnsafeBufferPointer<UInt8>
         var index = 0
 
-        init(bytes: UnsafeBufferPointer<UInt8>) { self.bytes = bytes }
-
         private var current: UInt8? { index < bytes.count ? bytes[index] : nil }
 
         private mutating func skipWhitespace() {

@@ -529,9 +529,6 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 character: AppLanguage.string(role, locale: locale),
                 order: order,
                 personId: entry.person.personId,
-                tmdbId: nil,
-                tvdbId: nil,
-                imdbId: nil,
                 photoUrl: entry.person.photoUrl,
                 photoThumbhash: entry.person.photoThumbhash
             )

@@ -48,8 +48,6 @@ struct APIv2NotificationSyncPage: Decodable, Equatable {
 
 struct APIv2NotificationSyncItem: Decodable, Equatable, Identifiable {
     let id: String
-    let type: String?
     let profileId: String
-    let createdAt: Date?
 }
 #endif

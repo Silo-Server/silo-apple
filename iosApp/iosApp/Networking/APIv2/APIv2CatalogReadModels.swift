@@ -95,12 +95,9 @@ enum APIv2CatalogRead {
     }
 
     struct Season: Decodable {
-        let airDate: String?
         let contentId: String
         let episodeCount: Int64
         let isSpecials: Bool?
-        let machineTranslatedFields: [String]?
-        let overview: String?
         let posterThumbhash: String?
         @ArtworkURL var posterUrl: String?
         let seasonNumber: Int64
@@ -117,7 +114,6 @@ enum APIv2CatalogRead {
         /// absent for a single episode.
         let episodeNumberEnd: Int64?
         let files: [EpisodeFile]?
-        let imdbId: String?
         let machineTranslatedFields: [String]?
         let overview: String?
         let pendingTranslationLanguage: String?
@@ -129,8 +125,6 @@ enum APIv2CatalogRead {
         let stillThumbhash: String?
         @ArtworkURL var stillUrl: String?
         let title: String
-        let tmdbId: String?
-        let tvdbId: String?
         let userData: WatchRollup?
     }
 
@@ -219,14 +213,11 @@ enum APIv2CatalogRead {
 
     struct CastCredit: Decodable {
         let character: String
-        let imdbId: String?
         let name: String
         let order: Int64
         let personId: String?
         let photoThumbhash: String?
         @ArtworkURL var photoUrl: String?
-        let tmdbId: String?
-        let tvdbId: String?
     }
 
     struct CatalogItemOverlay: Decodable {
@@ -255,18 +246,12 @@ enum APIv2CatalogRead {
     }
 
     struct CrewCredit: Decodable {
-        let imdbId: String?
         let job: String
         let name: String
         let personId: String?
-        let photoThumbhash: String?
-        @ArtworkURL var photoUrl: String?
-        let tmdbId: String?
-        let tvdbId: String?
     }
 
     struct EpisodeFile: Decodable {
-        let audioChannels: Int64?
         let codecVideo: String?
         let container: String?
         let fileId: String
@@ -340,7 +325,6 @@ enum APIv2CatalogRead {
         let credits: WatchMarker?
         let recap: WatchMarker?
         let durationSeconds: Int64
-        var duration: Int64 { durationSeconds }
         let editionKey: String?
         let editionRaw: String?
         let effectiveAudioLanguage: String?
@@ -395,26 +379,19 @@ enum APIv2CatalogRead {
         let variantId: String
         let editionRaw: String?
         let editionKey: String?
-        let presentationKind: String?
-        let presentationGroupKey: String?
         let partCount: Int64
         let totalDurationSeconds: Int64?
-        let defaultFileId: String?
         let parts: [WatchPlaybackVariantPart]
     }
 
     struct WatchPlaybackVariantPart: Decodable {
         let partIndex: Int64
-        let defaultFileId: String?
-        let totalDurationSeconds: Int64?
         let versions: [WatchFileVersion]
     }
 
     struct ItemExtraInfo: Decodable {
         let contentId: String
         let durationSeconds: Int64?
-        // Current embedded extras schema uses a numeric ID; distinct from FileVersion.
-        let fileId: Int64?
         let kind: String
         let stillThumbhash: String?
         @ArtworkURL var stillUrl: String?
@@ -424,7 +401,6 @@ enum APIv2CatalogRead {
     struct ItemVideoInfo: Decodable {
         let isOfficial: Bool
         let kind: String
-        let language: String?
         let name: String?
         let site: String
         let siteKey: String
@@ -436,21 +412,16 @@ enum APIv2CatalogRead {
     }
 
     struct PlaybackVariant: Decodable {
-        let defaultFileId: String?
         let editionKey: String?
         let editionRaw: String?
         let partCount: Int64
         let parts: [PlaybackVariantPart]
-        let presentationGroupKey: String?
-        let presentationKind: String?
         let totalDuration: Int64?
         let variantId: String
     }
 
     struct PlaybackVariantPart: Decodable {
-        let defaultFileId: String?
         let partIndex: Int64
-        let totalDuration: Int64?
         let versions: [FileVersion]
     }
 
@@ -487,23 +458,14 @@ enum APIv2CatalogRead {
 
     struct VideoTrack: Decodable {
         let bitDepth: Int64?
-        let bitrate: Int64?
         let codec: String?
-        let colorPrimaries: String?
-        let colorRange: String?
-        let colorSpace: String?
-        let colorTransfer: String?
         let dolbyVision: String?
         let frameRate: String?
         let hdr10Plus: Bool?
-        let height: Int64?
         let interlaced: Bool?
-        let level: Int64?
         let profile: String?
-        let title: String?
         let videoRange: String?
         let videoRangeType: String?
-        let width: Int64?
     }
 
     struct WatchRollup: Decodable {

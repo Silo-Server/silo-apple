@@ -209,8 +209,6 @@ extension APIv2Client {
         }
         let tag = response.header("ETag")
         switch response.statusCode {
-        case 304:
-            return .unchanged
         case 200 where entityTag != nil && tag == entityTag:
             return .unchanged
         case 200:

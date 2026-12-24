@@ -35,7 +35,7 @@ extension APIv2Client {
     /// `APIv2Error.serverUpdateRequired`; a server answer throws its problem.
     /// Once the request may have been sent, an owner change or a receipt for
     /// a different job throws `SubtitleCreationError.outcomeUnknown`.
-    func createSubtitle(_ body: APIv2SubtitleCreateBody, auth: CapturedOrdinaryRequestAuth) async throws -> SubtitleCreationResult {
+    func createSubtitle(_ body: APIv2SubtitleCreateBody, auth: CapturedOrdinaryRequestAuth) async throws -> SubtitleJob {
         try await gate()
         guard let current = await tokenStore.captureOrdinaryRequestAuth(), current.sameCredentialIdentity(as: auth) else {
             throw HTTPError.requestIdentityChanged
@@ -59,34 +59,26 @@ extension APIv2Client {
               let job = try? SubtitleJob(v2: response.job, expectedJobID: response.job.id) else {
             throw SubtitleCreationError.outcomeUnknown
         }
-        return SubtitleCreationResult(job: job, liveDeliveryAttached: response.liveDeliveryAttached)
+        return job
     }
 
     // MARK: getSubtitleAIJob
 
-    /// One snapshot of `id`, read for the owner in `auth` (the current owner
-    /// when nil). The job ID is opaque and path-segment encoded.
-    func subtitleJob(id: String, auth: CapturedOrdinaryRequestAuth? = nil) async throws -> SubtitleJob {
+    /// One snapshot of `id`, read for the owner in `auth`. The job ID is
+    /// opaque and path-segment encoded.
+    func subtitleJob(id: String, auth: CapturedOrdinaryRequestAuth) async throws -> SubtitleJob {
         guard !id.isEmpty, let segment = try? catalogPathSegment(id) else { throw APIv2Error.invalidSubtitleResponse }
-        let owner = try await subtitleJobOwner(auth)
         let wire: APIv2SubtitleJobEnvelope = try await subtitlesCall(
-            "GET", path: "/api/v2/subtitles/ai/jobs/\(segment)", status: 200, auth: owner)
+            "GET", path: "/api/v2/subtitles/ai/jobs/\(segment)", status: 200, auth: auth)
         return try SubtitleJob(v2: wire.job, expectedJobID: id)
     }
 
     // MARK: cancelSubtitleJob (natural_idempotent)
 
     /// Acknowledges a cancellation request; completion may already have won.
-    func cancelSubtitleJob(id: String, auth: CapturedOrdinaryRequestAuth? = nil) async throws {
+    func cancelSubtitleJob(id: String, auth: CapturedOrdinaryRequestAuth) async throws {
         guard !id.isEmpty, let segment = try? catalogPathSegment(id) else { throw APIv2Error.invalidSubtitleResponse }
-        let owner = try await subtitleJobOwner(auth)
-        let response = try await subtitlesRequest("POST", path: "/api/v2/subtitles/ai/jobs/\(segment)/cancel", auth: owner)
+        let response = try await subtitlesRequest("POST", path: "/api/v2/subtitles/ai/jobs/\(segment)/cancel", auth: auth)
         guard response.statusCode == 204 else { throw APIv2Error.httpStatus(response.statusCode) }
-    }
-
-    /// The owner that started the job when known, otherwise the current owner.
-    private func subtitleJobOwner(_ auth: CapturedOrdinaryRequestAuth?) async throws -> CapturedOrdinaryRequestAuth {
-        if let auth { return auth }
-        return try await captureSubtitleAuthority()
     }
 }

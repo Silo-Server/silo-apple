@@ -118,7 +118,7 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
 
     func capability(serverURL: String) async throws -> APIv2DeviceCapability {
         APIv2DeviceCapability(revision: "r", state: "available", remotePlaybackHandoff: false, protocolVersions: [2],
-            allowed: nil, cancel: supportsCancel, openedSignal: true, sessionBinding: supportsBinding)
+            allowed: nil, cancel: supportsCancel, sessionBinding: supportsBinding)
     }
 
     private(set) var approveAttempts = 0
@@ -147,8 +147,8 @@ private func devicePoll(_ status: String, tokens: APIv2LoginTokens? = nil) -> AP
 
 private let approvedPoll = devicePoll("approved", tokens: APIv2LoginTokens(
     accessToken: "ACCESS", refreshToken: "REFRESH", expiresIn: 3600,
-    user: APIv2Account(id: "account-1", username: "laura", email: "laura@example.test",
-        role: .user, permissions: [], downloadAllowed: true, impersonation: nil)
+    user: APIv2Account(id: "account-1", username: "laura",
+        role: .user, permissions: [])
 ))
 
 private let pendingPoll = devicePoll("pending")
@@ -1595,8 +1595,8 @@ private func option(_ server: ServerEntry, _ id: String, _ name: String,
 private func approvedPoll(accountID: String, username: String) -> APIv2DevicePoll {
     devicePoll("approved", tokens: APIv2LoginTokens(
         accessToken: "ACCESS-\(accountID)", refreshToken: "REFRESH", expiresIn: 3600,
-        user: APIv2Account(id: accountID, username: username, email: "\(username)@example.test",
-            role: .user, permissions: [], downloadAllowed: true, impersonation: nil)
+        user: APIv2Account(id: accountID, username: username,
+            role: .user, permissions: [])
     ))
 }
 

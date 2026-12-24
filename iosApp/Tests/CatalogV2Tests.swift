@@ -437,11 +437,9 @@ final class CatalogV2Tests: XCTestCase {
             "variant_id": "directors-cut",
             "part_count": 2,
             "total_duration": 15_120,
-            "default_file_id": "41",
             "parts": [[
                 "part_index": 0,
                 "total_duration": 7_560,
-                "default_file_id": "41",
                 "versions": [projectedVersion],
             ]],
         ]]
@@ -452,11 +450,8 @@ final class CatalogV2Tests: XCTestCase {
         )
         let variant = try XCTUnwrap(ItemDetail(catalog: wire).playbackVariants?.first)
 
-        XCTAssertEqual(variant.variantId, "directors-cut")
         XCTAssertEqual(variant.partCount, 2)
         XCTAssertEqual(variant.totalDuration, 15_120)
-        XCTAssertEqual(variant.defaultFileId, 41)
-        XCTAssertEqual(variant.parts.first?.defaultFileId, 41)
         XCTAssertEqual(variant.parts.first?.versions.first?.fileId, 41)
     }
 
@@ -528,9 +523,6 @@ final class CatalogV2Tests: XCTestCase {
             from: Data(rollup.replacingOccurrences(of: "\"opaque-file\"", with: "123").utf8))) { error in
             XCTAssertTrue(error is DecodingError, "\(error)")
         }
-        let parts = #"{"variant_id":"variant","part_count":1,"default_file_id":"file","parts":[{"part_index":1,"default_file_id":"part-file","versions":[]}]}"#
-        let variant = try decoder.decode(APIv2CatalogRead.PlaybackVariant.self, from: Data(parts.utf8))
-        XCTAssertEqual(variant.parts.first?.defaultFileId, "part-file")
     }
 
     func testFiniteCatalogReadsAcceptMissingPageButRejectPartialHierarchy() throws {
@@ -936,14 +928,11 @@ final class CatalogV2Tests: XCTestCase {
         }
     }
 
-    func testSearchWindowIsNotGlobalTotalAndInstantDecodes() throws {
-        let body = #"{"items":[],"page":{"has_more":false},"total":10000,"total_exact":false,"window_cursor":"w","search_diagnostics":{"provider":"future-provider","mode":"hybrid","semantic_used":true,"result_window_limit":250,"session_expires_at":"2026-09-05T20:00:00.000Z"},"effective_sort":{"field":"title","order":"asc"}}"#
+    func testSearchWindowIsNotGlobalTotal() throws {
+        let body = #"{"items":[],"page":{"has_more":false},"total":10000,"total_exact":false,"window_cursor":"w"}"#
         let page = try HTTPClient.makeJSONDecoder().decode(APIv2CatalogPage.self, from: Data(body.utf8))
         XCTAssertEqual(page.total, 10000)
         XCTAssertFalse(page.totalExact)
-        XCTAssertEqual(page.searchDiagnostics?.resultWindowLimit, 250)
-        XCTAssertNotNil(page.searchDiagnostics?.sessionExpiresAt)
-        XCTAssertEqual(page.effectiveSort?.field, "title")
     }
 
     func testPageLimitAndOversizedGETRejectBeforeTransport() async throws {

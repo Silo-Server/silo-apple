@@ -20,10 +20,9 @@ final class TrailerRailModelTests: XCTestCase {
         _ siteKey: String,
         kind: String = "trailer",
         site: String = "youtube",
-        name: String? = nil,
-        official: Bool = true
+        name: String? = nil
     ) -> ItemVideo {
-        ItemVideo(kind: kind, site: site, siteKey: siteKey, name: name, isOfficial: official)
+        ItemVideo(kind: kind, site: site, siteKey: siteKey, name: name)
     }
 
     private func extra(
@@ -31,7 +30,7 @@ final class TrailerRailModelTests: XCTestCase {
         kind: String = "featurette",
         title: String? = nil
     ) -> ItemExtra {
-        ItemExtra(contentId: contentId, kind: kind, title: title, durationSeconds: 120, fileId: 1)
+        ItemExtra(contentId: contentId, kind: kind, title: title, durationSeconds: 120)
     }
 
     // MARK: - Merge order
@@ -160,6 +159,8 @@ final class TrailerRailModelTests: XCTestCase {
         let withImage = TrailerRailEntry.local(ItemExtra(
             contentId: "extra:1",
             kind: "featurette",
+            title: nil,
+            durationSeconds: nil,
             stillUrl: "https://silo.example/api/v2/artwork/local/extras/extra:1/still/w500.r.webp",
             stillThumbhash: "hash"
         ))

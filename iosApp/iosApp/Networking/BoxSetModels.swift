@@ -93,24 +93,6 @@ struct CatalogBoxSetDetail: Decodable {
     var isStarted: Bool {
         boxSet.playedCount > 0 && boxSet.playedCount < boxSet.movieCount
     }
-
-    var playVerb: String { isStarted ? "Continue" : "Play" }
-
-    /// "Play <title>" or "Continue · <title>"; nil without movies.
-    var playLabel: String? {
-        guard let nextMovie else { return nil }
-        return isStarted ? "Continue · \(nextMovie.title)" : "Play \(nextMovie.title)"
-    }
-
-    /// Hero facts: film count, year range, and watched progress once started.
-    var factTokens: [String] {
-        var tokens = [boxSet.filmCountText]
-        if let years = boxSet.yearsText { tokens.append(years) }
-        if boxSet.playedCount > 0 {
-            tokens.append("\(LocaleFormat.integer(boxSet.playedCount)) of \(LocaleFormat.integer(boxSet.movieCount)) watched")
-        }
-        return tokens
-    }
 }
 
 /// `GET /api/v2/catalog/items/{id}/box-set`: `{"box_set": …}`, or `{}` when

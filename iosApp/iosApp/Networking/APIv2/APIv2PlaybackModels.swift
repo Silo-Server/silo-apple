@@ -262,7 +262,6 @@ struct APIv2PlaybackConnection: Decodable, Equatable, Sendable {
     struct LearnedLimit: Decodable, Equatable, Sendable {
         let kbps: Int
         let observedAt: Date
-        let expiresAt: Date
     }
 
     struct Probe: Decodable, Equatable, Sendable {
@@ -469,17 +468,9 @@ struct APIv2PlaybackStopBody: Encodable {
     }
 }
 
-/// The receipt for a progress or stop mutation. `accepted` is the latest
-/// sample the server committed for the attempt, when there is one.
+/// The receipt for a progress or stop mutation.
 struct APIv2PlaybackMutation: Decodable, Equatable {
-    struct Accepted: Decodable, Equatable {
-        let sequence: Int64
-        let position: Double
-        let isPaused: Bool
-    }
-
     let outcome: String
-    let accepted: Accepted?
     let stopId: String?
 
     /// Progress: a newer or equal-and-identical sample was recorded, or the

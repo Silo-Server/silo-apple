@@ -416,7 +416,7 @@ final class TrackPreferencesV2Tests: XCTestCase {
     private static func watchDetail(seriesId: String) -> WatchDetail {
         WatchDetail(
             contentId: "ep-1", type: "episode", title: "One", year: nil, overview: nil,
-            versions: [], subtitles: nil, intro: nil, credits: nil, userData: nil,
+            versions: [], userData: nil,
             seriesId: seriesId, seriesTitle: nil, seasonNumber: 1, episodeNumber: 1,
             effectiveSubtitleLanguage: "en", effectiveSubtitleMode: "always",
             effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil

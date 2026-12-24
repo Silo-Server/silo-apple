@@ -288,7 +288,6 @@ struct WatchPartyNewSuggestion: Codable, Equatable, Sendable {
     var title: String
     var subtitle: String? = nil
     var posterUrl: String? = nil
-    var note: String? = nil
 }
 
 struct WatchPartySuggestionReceipt: Codable, Equatable, Sendable {
@@ -308,7 +307,6 @@ struct WatchPartySocketTicket: Codable, Equatable, Sendable {
 }
 
 struct WatchPartyMemberState: Codable, Equatable, Sendable {
-    var members: [WatchPartyMember]
     var items: [WatchPartyItemMemberState]
 }
 
@@ -322,13 +320,10 @@ struct WatchPartyMemberWatchState: Codable, Equatable, Sendable {
     var userId: String
     var profileId: String
     var state: String
-    var positionSeconds: Double?
-    var durationSeconds: Double?
     var onWatchlist: Bool
 }
 
 struct WatchPartyPicker: Codable, Sendable {
-    var members: [WatchPartyMember]
     var continueTogether: [WatchPartyPickerEntry]
     var sharedHistory: [WatchPartyPickerEntry]?
     var hiddenPersonal: [String]?
@@ -345,8 +340,6 @@ struct WatchPartyPickerEntry: Codable, Sendable, Identifiable {
 }
 
 struct WatchPartyPickerMember: Codable, Equatable, Sendable {
-    var userId: String
-    var profileId: String
     var displayName: String
     var positionSeconds: Double?
     var durationSeconds: Double?
@@ -357,7 +350,6 @@ struct WatchPartyPickerNextUp: Codable, Equatable, Sendable {
     var seasonNumber: Int
     var episodeNumber: Int
     var title: String?
-    var memberCount: Int
 }
 
 enum WatchPartySourceFallbackReason: String, Codable, Sendable {

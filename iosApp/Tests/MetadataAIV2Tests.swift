@@ -145,8 +145,8 @@ final class MetadataAIV2Tests: XCTestCase {
         return try EpisodeListItem(catalog: HTTPClient.makeJSONDecoder().decode(APIv2CatalogRead.Episode.self, from: Data(json.utf8)))
     }
 
-    private static func season(_ number: Int, extra: String = "") throws -> Season {
-        let json = #"{"content_id":"season-\#(number)","season_number":\#(number),"episode_count":2,"title":"Season \#(number)""# + extra + "}"
+    private static func season(_ number: Int) throws -> Season {
+        let json = #"{"content_id":"season-\#(number)","season_number":\#(number),"episode_count":2,"title":"Season \#(number)"}"#
         return try Season(catalog: HTTPClient.makeJSONDecoder().decode(APIv2CatalogRead.Season.self, from: Data(json.utf8)))
     }
 
@@ -158,7 +158,6 @@ final class MetadataAIV2Tests: XCTestCase {
         let episode = try Self.episode(1, extra: #","machine_translated_fields":["overview"],"pending_translation_language":"de""#)
         XCTAssertEqual(episode.machineTranslatedFields, ["overview"])
         XCTAssertEqual(episode.pendingTranslationLanguage, "de")
-        XCTAssertEqual(try Self.season(1, extra: #","machine_translated_fields":["overview"]"#).machineTranslatedFields, ["overview"])
 
         let card = try HTTPClient.makeJSONDecoder().decode(SectionItem.self, from: Data(
             #"{"content_id":"movie-1","type":"movie","title":"Film","overview":"Ein Film","pending_translation_language":"de","machine_translated_fields":["tagline"]}"#.utf8))

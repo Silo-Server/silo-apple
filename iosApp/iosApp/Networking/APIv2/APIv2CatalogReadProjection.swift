@@ -53,12 +53,10 @@ extension ItemDetail {
         self.lastAirDate = value.lastAirDate
         self.posterThumbhash = value.posterThumbhash
         self.backdropThumbhash = value.backdropThumbhash
-        self.seasonCount = try value.seasonCount.map(catalogLegacyInt)
         self.seriesId = value.seriesId
         self.seriesTitle = value.seriesTitle
         self.seasonNumber = try value.seasonNumber.map(catalogLegacyInt)
         self.episodeNumber = try value.episodeNumber.map(catalogLegacyInt)
-        self.episodeCount = try value.episodeCount.map(catalogLegacyInt)
         self.airDate = value.airDate
         self.airTime = value.airTime
         self.airTimezone = value.airTimezone
@@ -69,9 +67,6 @@ extension ItemDetail {
         self.userData = try value.userData.map(LeafItemUserData.init(catalog:))
         self.versions = try value.versions.map(FileVersion.init(catalog:))
         self.playbackVariants = try value.playbackVariants?.map(PlaybackVariant.init(catalog:))
-        self.subtitles = value.subtitles.map(SubtitleInfoBasic.init(catalog:))
-        self.intro = value.intro.map(TimeRange.init(catalog:))
-        self.credits = value.credits.map(TimeRange.init(catalog:))
         self.effectiveSubtitleMode = value.effectiveSubtitleMode
         self.effectiveShowForcedSubtitles = value.effectiveShowForcedSubtitles
         self.effectiveSubtitleTrackSignature = value.effectiveSubtitleTrackSignature.map(SubtitleTrackSignature.init(catalog:))
@@ -109,14 +104,10 @@ extension ItemDetail {
 
 extension PlaybackVariant {
     init(catalog value: APIv2CatalogRead.PlaybackVariant) throws {
-        self.variantId = value.variantId
         self.editionRaw = value.editionRaw
         self.editionKey = value.editionKey
-        self.presentationKind = value.presentationKind
-        self.presentationGroupKey = value.presentationGroupKey
         self.partCount = try catalogLegacyInt(value.partCount)
         self.totalDuration = value.totalDuration.map(Double.init)
-        self.defaultFileId = try value.defaultFileId.map(catalogLegacyID)
         self.parts = try value.parts.map(PlaybackVariantPart.init(catalog:))
     }
 }
@@ -124,8 +115,6 @@ extension PlaybackVariant {
 extension PlaybackVariantPart {
     init(catalog value: APIv2CatalogRead.PlaybackVariantPart) throws {
         self.partIndex = try catalogLegacyInt(value.partIndex)
-        self.defaultFileId = try value.defaultFileId.map(catalogLegacyID)
-        self.totalDuration = value.totalDuration.map(Double.init)
         self.versions = try value.versions.map(FileVersion.init(catalog:))
     }
 }
@@ -136,13 +125,10 @@ extension Season {
         self.seasonNumber = try catalogLegacyInt(value.seasonNumber)
         self.isSpecials = value.isSpecials
         self.title = value.title
-        self.overview = value.overview
-        self.airDate = value.airDate
         self.episodeCount = try catalogLegacyInt(value.episodeCount)
         self.posterThumbhash = value.posterThumbhash
         self.userData = try value.userData.map(SeasonUserData.init(catalog:))
         self.posterUrl = value.posterUrl
-        self.machineTranslatedFields = value.machineTranslatedFields
     }
 }
 
@@ -155,9 +141,6 @@ extension EpisodeListItem {
         self.overview = value.overview
         self.airDate = value.airDate
         self.runtime = try catalogLegacyInt(value.runtime)
-        self.imdbId = value.imdbId
-        self.tmdbId = value.tmdbId
-        self.tvdbId = value.tvdbId
         self.stillThumbhash = value.stillThumbhash
         self.userData = try value.userData.map(LeafItemUserData.init(catalog:))
         self.files = try value.files?.map(EpisodeFile.init(catalog:))
@@ -202,9 +185,6 @@ extension CastMember {
         self.character = value.character
         self.order = try catalogLegacyInt(value.order)
         self.personId = value.personId
-        self.tmdbId = value.tmdbId
-        self.tvdbId = value.tvdbId
-        self.imdbId = value.imdbId
         self.photoThumbhash = value.photoThumbhash
         self.photoUrl = value.photoUrl
     }
@@ -215,11 +195,6 @@ extension CrewMember {
         self.name = value.name
         self.job = value.job
         self.personId = value.personId
-        self.tmdbId = value.tmdbId
-        self.tvdbId = value.tvdbId
-        self.imdbId = value.imdbId
-        self.photoThumbhash = value.photoThumbhash
-        self.photoUrl = value.photoUrl
     }
 }
 
@@ -277,7 +252,7 @@ extension FileVersion {
         self.hdr = value.hdr
         self.container = value.container
         self.fileSize = value.fileSize
-        self.duration = Double(value.duration)
+        self.duration = Double(value.durationSeconds)
         self.bitrate = try catalogLegacyInt(value.bitrate)
         self.videoTracks = try value.videoTracks?.map(VideoTrack.init(catalog:))
         self.audioTracks = try value.audioTracks?.map(AudioTrack.init(catalog:))
@@ -307,10 +282,6 @@ extension WatchDetail {
         year = value.year
         overview = value.overview
         versions = try value.versions.map(FileVersion.init(watch:))
-        subtitles = value.subtitles.map(SubtitleInfoBasic.init(catalog:))
-        intro = value.intro.map(TimeRange.init(watch:))
-        credits = value.credits.map(TimeRange.init(watch:))
-        recap = value.recap.map(TimeRange.init(watch:))
         userData = try value.userData.map(LeafItemUserData.init(catalog:))
         seriesId = value.seriesId
         seriesTitle = value.seriesTitle
@@ -328,19 +299,13 @@ extension WatchDetail {
 
 extension PlaybackVariant {
     init(watch value: APIv2CatalogRead.WatchPlaybackVariant) throws {
-        self.variantId = value.variantId
         self.editionRaw = value.editionRaw
         self.editionKey = value.editionKey
-        self.presentationKind = value.presentationKind
-        self.presentationGroupKey = value.presentationGroupKey
         self.partCount = try catalogLegacyInt(value.partCount)
         self.totalDuration = value.totalDurationSeconds.map(Double.init)
-        self.defaultFileId = try value.defaultFileId.map(catalogLegacyID)
         self.parts = try value.parts.map { part in
             PlaybackVariantPart(
                 partIndex: try catalogLegacyInt(part.partIndex),
-                defaultFileId: try part.defaultFileId.map(catalogLegacyID),
-                totalDuration: part.totalDurationSeconds.map(Double.init),
                 versions: try part.versions.map(FileVersion.init(watch:))
             )
         }
@@ -351,16 +316,6 @@ extension TimeRange {
     init(watch value: APIv2CatalogRead.WatchMarker) {
         start = value.startSeconds
         end = value.endSeconds
-    }
-}
-
-extension SubtitleInfoBasic {
-    init(catalog value: APIv2CatalogRead.SubtitleInfo) {
-        self.source = value.source
-        self.language = value.language
-        self.codec = value.codec
-        self.forced = value.forced
-        self.title = value.title
     }
 }
 
@@ -416,8 +371,6 @@ extension ItemVideo {
         self.site = value.site
         self.siteKey = value.siteKey
         self.name = value.name
-        self.language = value.language
-        self.isOfficial = value.isOfficial
     }
 }
 
@@ -427,7 +380,6 @@ extension ItemExtra {
         self.kind = value.kind
         self.title = value.title
         self.durationSeconds = try value.durationSeconds.map(catalogLegacyInt)
-        self.fileId = try value.fileId.map(catalogLegacyInt)
         self.stillUrl = value.stillUrl
         self.stillThumbhash = value.stillThumbhash
     }
@@ -437,7 +389,6 @@ extension SeasonUserData {
     init(catalog value: APIv2CatalogRead.WatchRollup) throws {
         self.played = value.played
         self.watchedCount = try catalogLegacyInt(value.watchedCount)
-        self.unplayedCount = try catalogLegacyInt(value.unplayedCount)
         self.inProgressCount = try catalogLegacyInt(value.inProgressCount)
     }
 }
@@ -448,7 +399,6 @@ extension EpisodeFile {
         self.resolution = value.resolution
         self.codecVideo = value.codecVideo
         self.hdr = value.hdr
-        self.audioChannels = try value.audioChannels.map(catalogLegacyInt)
         self.container = value.container
         self.fileSize = value.fileSize
     }
@@ -456,26 +406,15 @@ extension EpisodeFile {
 
 extension VideoTrack {
     init(catalog value: APIv2CatalogRead.VideoTrack) throws {
-        self.index = nil
         self.codec = value.codec
-        self.width = try value.width.map(catalogLegacyInt)
-        self.height = try value.height.map(catalogLegacyInt)
         self.interlaced = value.interlaced
         self.frameRate = value.frameRate
-        self.bitrate = try value.bitrate.map(catalogLegacyInt)
         self.profile = value.profile
-        self.level = try value.level.map(catalogLegacyInt)
         self.bitDepth = try value.bitDepth.map(catalogLegacyInt)
-        self.colorRange = value.colorRange
-        self.colorSpace = value.colorSpace
-        self.colorPrimaries = value.colorPrimaries
-        self.colorTransfer = value.colorTransfer
         self.videoRange = value.videoRange
         self.videoRangeType = value.videoRangeType
         self.dolbyVision = value.dolbyVision
         self.hdr10Plus = value.hdr10Plus
-        self.title = value.title
-        self.language = nil
     }
 }
 

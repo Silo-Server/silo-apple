@@ -548,7 +548,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
 
         XCTAssertEqual(applied.outcome, "applied")
         XCTAssertEqual(stale.outcome, "stale_sample")
-        XCTAssertEqual(stale.accepted?.sequence, 42)
         XCTAssertEqual(replayed.outcome, "replayed")
         let request = try XCTUnwrap(h.stub.requests.first)
         XCTAssertEqual(request.method, "POST")
@@ -767,7 +766,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         model.bindMarkerReconciliationForTesting(
             sessionId: session ?? self.session, detail: WatchDetail(
                 contentId: "title", type: "movie", title: "Movie", year: nil, overview: nil,
-                versions: [version], subtitles: nil, intro: nil, credits: nil, userData: nil,
+                versions: [version], userData: nil,
                 seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
                 effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
                 effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil

@@ -71,7 +71,7 @@ actor SiloAI {
     /// without being sent, until ``discardUnresolvedSubtitle(_:auth:)``. A
     /// success or a definite failure releases it.
     func translateSubtitle(_ body: TranslateSubtitleBody,
-                           auth: CapturedOrdinaryRequestAuth) async throws -> SubtitleCreationResult {
+                           auth: CapturedOrdinaryRequestAuth) async throws -> SubtitleJob {
         let wire = try APIv2SubtitleCreateBody(body)
         let intent = SubtitleCreationIntent(wire, auth: auth)
         guard unresolvedCreations.insert(intent).inserted else { throw SubtitleCreationError.unresolved }
@@ -93,12 +93,12 @@ actor SiloAI {
     }
 
     /// One snapshot of a job, read for the owner that started it.
-    func subtitleJob(id: String, auth: CapturedOrdinaryRequestAuth? = nil) async throws -> SubtitleJob {
+    func subtitleJob(id: String, auth: CapturedOrdinaryRequestAuth) async throws -> SubtitleJob {
         try await v2.subtitleJob(id: id, auth: auth)
     }
 
     /// Request cancellation of a running job (204, no body).
-    func cancelSubtitleJob(id: String, auth: CapturedOrdinaryRequestAuth? = nil) async throws {
+    func cancelSubtitleJob(id: String, auth: CapturedOrdinaryRequestAuth) async throws {
         try await v2.cancelSubtitleJob(id: id, auth: auth)
     }
 

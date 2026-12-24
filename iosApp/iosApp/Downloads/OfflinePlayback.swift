@@ -336,10 +336,6 @@ extension WatchDetail {
         year = manifest.year
         overview = manifest.overview
         versions = [version]
-        subtitles = nil
-        intro = manifest.intro
-        credits = manifest.credits
-        recap = manifest.recap
         userData = nil
         seriesId = manifest.seriesId
         seriesTitle = manifest.seriesTitle

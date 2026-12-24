@@ -228,7 +228,7 @@ final class PlaybackMediaTransportTests: XCTestCase {
         let version = try decoder.decode(FileVersion.self, from: Data(#"{"file_id":42}"#.utf8))
         return WatchDetail(
             contentId: "movie-1", type: "movie", title: "Movie", year: nil, overview: nil,
-            versions: [version], subtitles: nil, intro: nil, credits: nil, userData: nil,
+            versions: [version], userData: nil,
             seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
             effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
             effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil)
