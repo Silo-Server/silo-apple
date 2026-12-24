@@ -18,8 +18,12 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
 
     func testPendingReportStatePermanentFailureCombinations() {
         XCTAssertFalse(PendingReportState.empty.isPermanentFailure)
-        XCTAssertTrue(PendingReportState(needsServerUpdate: true).isPermanentFailure)
-        XCTAssertTrue(PendingReportState(needsServerUpdate: false, tooLarge: true).isPermanentFailure)
+        var needsServerUpdate = PendingReportState.empty
+        needsServerUpdate.needsServerUpdate = true
+        XCTAssertTrue(needsServerUpdate.isPermanentFailure)
+        var tooLarge = PendingReportState.empty
+        tooLarge.tooLarge = true
+        XCTAssertTrue(tooLarge.isPermanentFailure)
     }
 
     func testPendingReportStateDecodesLegacyStateWithoutPromptDeclined() throws {
@@ -130,8 +134,8 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
     func testTransientAuthenticationGatePreservesFailedRunSessionEvidence() {
         let tracker = RecentSessionTracker.shared
         let binding = DiagnosticsBinding(serverInstanceID: "server-a", accountUserID: "account-a")
-        tracker.resetForTests()
-        defer { tracker.resetForTests() }
+        tracker.purge(binding: binding)
+        defer { tracker.purge(binding: binding) }
 
         tracker.record(sessionID: "failed-run-session", binding: binding)
         DiagnosticsCoordinator.authenticationStateBecameUnavailable()
@@ -616,20 +620,9 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
     }
 #endif
 
-    // MARK: - Failed-run logs
+    // MARK: - Failed-run breadcrumbs
 
-    func testEmptyFailedRunLogSnapshotStillFreezesLogsArtifact() async {
-        DiagLog.ring.clear()
-        let artifact = await DiagnosticsCoordinator().logSnapshotArtifact(
-            since: Date(timeIntervalSince1970: 1),
-            runID: "failed-run"
-        )
-
-        XCTAssertEqual(artifact.relativePath, "logs.jsonl")
-        XCTAssertEqual(artifact.data, Data())
-    }
-
-    func testAbnormalExitLogsRequireFailedRunID() throws {
+    func testAbnormalExitBreadcrumbsRequireFailedRunID() throws {
         func breadcrumb(runID: String, at seconds: TimeInterval) -> DiagnosticsLogLine {
             DiagnosticsLogLine(
                 ts: DiagnosticsTimestamp.string(from: Date(timeIntervalSince1970: seconds)),
@@ -640,23 +633,6 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
                 msg: "state"
             )
         }
-
-        func renderedLine(runID: String, at seconds: TimeInterval) throws -> String {
-            let line = breadcrumb(runID: runID, at: seconds)
-            let data = try DiagnosticsJSONCoding.makeEncoder().encode(line)
-            return try XCTUnwrap(String(data: data, encoding: .utf8))
-        }
-
-        let beforeStart = try renderedLine(runID: "failed-run", at: 900)
-        let failedRun = try renderedLine(runID: "failed-run", at: 1_050)
-        let relaunch = try renderedLine(runID: "new-run", at: 1_100)
-        let filtered = DiagnosticsCoordinator.logLines(
-            [beforeStart, failedRun, relaunch, "not-json"],
-            forRunID: "failed-run",
-            since: Date(timeIntervalSince1970: 1_000)
-        )
-
-        XCTAssertEqual(filtered, [failedRun])
 
         let beforeStartBreadcrumb = breadcrumb(runID: "failed-run", at: 900)
         let failedRunBreadcrumb = breadcrumb(runID: "failed-run", at: 1_050)

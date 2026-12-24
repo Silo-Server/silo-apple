@@ -100,7 +100,7 @@ final class DeviceSnapshotBuilderTests: XCTestCase {
     }
 
     private func makeBuilder(
-        audio: DiagnosticsCapabilityProbe.AudioOutputSnapshot,
+        audio: DiagnosticsJSONValue,
         date: Date = Date(timeIntervalSince1970: 100)
     ) -> DeviceSnapshotBuilder {
         DeviceSnapshotBuilder(

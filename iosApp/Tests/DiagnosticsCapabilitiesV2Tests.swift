@@ -95,7 +95,6 @@ final class DiagnosticsCapabilitiesV2Tests: XCTestCase {
             )))
             let status = try await client.diagnosticsCapabilities()
             XCTAssertEqual(status.status, testCase.expected, "state \(testCase.state)")
-            XCTAssertFalse(DiagnosticsCoordinator.canBeginUpload(status: status.status))
         }
     }
 

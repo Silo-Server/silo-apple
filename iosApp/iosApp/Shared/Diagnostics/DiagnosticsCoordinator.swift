@@ -112,23 +112,14 @@ final class DiagnosticsCaptureGateCache: @unchecked Sendable {
     }
 
     #if DEBUG
-    /// Number of authoritative (cache-missing) evaluations since the last
-    /// reset. Tests use it to prove the hot path is memoized.
+    /// Number of authoritative (cache-missing) evaluations. Tests use it to
+    /// prove the hot path is memoized.
     var authoritativeEvaluationCountForTests: Int {
         lock.lock()
         defer { lock.unlock() }
         return authoritativeEvaluations
     }
 
-    func resetForTests() {
-        lock.lock()
-        epoch &+= 1
-        cachedKey = nil
-        cachedValue = false
-        cachedExpiry = 0
-        authoritativeEvaluations = 0
-        lock.unlock()
-    }
     #endif
 }
 
@@ -278,7 +269,7 @@ enum HostedDiagnosticsHTTPFailureDisposition: Equatable {
 actor DiagnosticsCoordinator {
     static let shared = DiagnosticsCoordinator()
 
-    nonisolated private static let breadcrumbJournal = BreadcrumbJournal(isEnabled: {
+    nonisolated static let breadcrumbJournal = BreadcrumbJournal(isEnabled: {
         DiagnosticsCoordinator.breadcrumbCaptureEnabled()
     })
     /// Pre-consent startup breadcrumbs, held in memory only. See
@@ -360,9 +351,9 @@ actor DiagnosticsCoordinator {
     /// only the newest generation may publish into the synchronous capture gate.
     nonisolated(unsafe) private static var activeProfileEligibilityGeneration: UInt64 = 0
     /// Memo of the synchronous capture gate. Not a second source of truth: see
-    /// `breadcrumbCaptureEnabled()`. Invalidated by every mutation of the state
+    /// `DiagnosticsCaptureGateCache`. Invalidated by every mutation of the state
     /// above, so it never survives a consent, destination, or profile boundary.
-    nonisolated private static let captureGateCache = DiagnosticsCaptureGateCache()
+    nonisolated static let captureGateCache = DiagnosticsCaptureGateCache()
 
     private let api: DiagnosticsAPI
     private let hostedAPI: HostedDiagnosticsAPI
@@ -422,10 +413,9 @@ actor DiagnosticsCoordinator {
     }
 
     func refreshStatus(
-        destination: DiagnosticsDestinationChoice? = nil,
+        destination: DiagnosticsDestinationChoice,
         foreground: StartupContentPrefetcher.ForegroundProfiles? = nil
     ) async throws -> DiagnosticsStatusSnapshot {
-        let destination = destination ?? destinationStore.selectedDestination
         let requestGeneration = statusRefreshEpoch.begin(destination: destination)
         if destination == .hosted {
             do {
@@ -445,10 +435,11 @@ actor DiagnosticsCoordinator {
             }
         }
 
-        let requestServerRegistryID = ServerRegistry.activeServerIDSnapshot
+        guard let requestServerRegistryID = ServerRegistry.activeServerIDSnapshot else {
+            throw DiagnosticsCoordinatorError.identityChanged
+        }
         let requestLocalAccountID = await TokenStore.shared.refreshAccountIdentity()?.localAccountId
-        guard requestServerRegistryID != nil,
-              await Self.currentAccessTokenFingerprint() != nil else {
+        guard await Self.currentAccessTokenFingerprint() != nil else {
             throw DiagnosticsCoordinatorError.identityChanged
         }
 
@@ -502,12 +493,10 @@ actor DiagnosticsCoordinator {
         Task {
             await reevaluateActiveProfileBreadcrumbEligibility(generation: eligibilityGeneration, foreground: foreground)
         }
-        if let serverId = ServerRegistry.activeServerIDSnapshot {
-            Self.ServerBindingIndex.record(
-                serverId: serverId,
-                serverInstanceID: status.serverInstanceID
-            )
-        }
+        Self.ServerBindingIndex.record(
+            serverId: requestServerRegistryID,
+            serverInstanceID: status.serverInstanceID
+        )
         _ = consentStore.record(for: binding, currentNoticeVersion: status.consentNoticeVersion)
         return snapshot
     }
@@ -570,23 +559,13 @@ actor DiagnosticsCoordinator {
             await reevaluateActiveProfileBreadcrumbEligibility(generation: eligibilityGeneration, foreground: foreground)
         }
 
-        let generation = consentStore.mutationGeneration
-        let record = consentStore.record(
-            for: binding,
-            currentNoticeVersion: status.consentNoticeVersion
-        )
-        if record.mode == .always {
-            consentStore.requestConsentAgain(
-                for: binding, noticeVersion: status.consentNoticeVersion, expectedGeneration: generation
-            )
-        }
+        _ = consentStore.record(for: binding, currentNoticeVersion: status.consentNoticeVersion)
         return snapshot
     }
 
     func cachedStatusForActiveServer(
-        destination: DiagnosticsDestinationChoice? = nil
+        destination: DiagnosticsDestinationChoice
     ) async -> DiagnosticsStatusSnapshot? {
-        let destination = destination ?? destinationStore.selectedDestination
         guard cachedStatusServerRegistryID == ServerRegistry.activeServerIDSnapshot,
               cachedStatusDestination == destination,
               let cachedStatusAccessTokenFingerprint,
@@ -622,16 +601,15 @@ actor DiagnosticsCoordinator {
 
     private func persistLastKnownSnapshot(
         _ snapshot: DiagnosticsStatusSnapshot,
-        serverRegistryID: String?,
+        serverRegistryID: String,
         localAccountID: String?,
         destination: DiagnosticsDestinationChoice
     ) {
-        guard let serverRegistryID else { return }
         Self.LastKnownStatusStore.record(snapshot, for: serverRegistryID, localAccountID: localAccountID,
                                          destination: destination)
         // The capture gate falls back to this store before the first live
         // context of a launch resolves, so a new snapshot is a gate input.
-        Self.invalidateCaptureGateCache()
+        captureGateCache.invalidate()
     }
 
     enum ProfileLookupResult: Equatable {
@@ -816,14 +794,6 @@ actor DiagnosticsCoordinator {
         return await drainHostedDeletionIntents(maximumAttempts: 4)
     }
 
-    #if DEBUG
-    /// Test hook; the app drains through `scheduleHostedDeletionMaintenance()`.
-    @discardableResult
-    func retryHostedDeletions(maximumAttempts: Int? = nil) async -> Bool {
-        await drainHostedDeletionIntents(maximumAttempts: maximumAttempts)
-    }
-    #endif
-
     /// Foreground settings/prompt hydration must not wait behind remote
     /// maintenance. Coalesce triggers and bound each pass; future foregrounds
     /// continue draining the durable queue. Each pass starts with the pending
@@ -849,9 +819,9 @@ actor DiagnosticsCoordinator {
     }
 
     @discardableResult
-    private func drainHostedDeletionIntents(maximumAttempts: Int? = nil) async -> Bool {
+    func drainHostedDeletionIntents(maximumAttempts: Int? = nil) async -> Bool {
         let batch = pendingStore.prepareHostedDeletionRetries()
-        var completedAll = !batch.hasBlockedLocalEvidence && !batch.hasCorruptLedger
+        var completedAll = !batch.hasBlockedLocalEvidence
         let activeUploads = Set(hostedUploadsInFlight.keys)
         if batch.reportIDs.contains(where: activeUploads.contains) {
             completedAll = false
@@ -905,7 +875,7 @@ actor DiagnosticsCoordinator {
         // another server or profile — carries capture-time logs and can replay
         // a byte-identical hosted create after an ambiguous response. The live
         // ring fallback remains only for legacy pending manual reports.
-        if let snapshotData = try? Data(contentsOf: logSnapshotURL(for: report)),
+        if let snapshotData = try? Data(contentsOf: report.directoryURL.appendingPathComponent("logs.jsonl")),
            let snapshotText = String(data: snapshotData, encoding: .utf8) {
             let lines = snapshotText
                 .split(separator: "\n", omittingEmptySubsequences: true)
@@ -927,26 +897,6 @@ actor DiagnosticsCoordinator {
             droppedLogLines: ringSnapshot.droppedCount,
             redactionTokens: redactionTokens
         )
-    }
-
-    private nonisolated func logSnapshotURL(for report: PendingReport) -> URL {
-        report.directoryURL.appendingPathComponent("logs.jsonl")
-    }
-
-    /// Freezes the typed, allowlisted diagnostics ring into a `logs.jsonl`
-    /// artifact at abnormal-exit capture time. General OSLog is deliberately
-    /// excluded because it has no Diagnostics PII admission boundary.
-    func logSnapshotArtifact(since start: Date, runID: String) -> PendingReportArtifact {
-        let ringSnapshot = DiagLog.ring.snapshot()
-        let lines = Self.logLines(ringSnapshot.lines, forRunID: runID, since: start)
-        // The ring is process-local, so an abnormal exit normally has no lines
-        // from the failed run after relaunch. Still persist an empty artifact:
-        // its presence freezes the failed run's known-empty log set and keeps
-        // `buildBundle` from falling back to the relaunch process's live ring.
-        let data = lines.isEmpty
-            ? Data()
-            : Data(lines.joined(separator: "\n").appending("\n").utf8)
-        return PendingReportArtifact(relativePath: "logs.jsonl", data: data)
     }
 
     func createManualReport(
@@ -1090,7 +1040,7 @@ actor DiagnosticsCoordinator {
         guard report.isUploadable(to: context.binding) else {
             return .keptDestinationMismatch
         }
-        guard Self.canBeginUpload(status: context.availabilityStatus) else {
+        guard context.availabilityStatus == .available else {
             return .keptRetryable
         }
         // The server attributes an upload to the profile in the X-Profile-Id
@@ -1125,8 +1075,6 @@ actor DiagnosticsCoordinator {
         let refreshedMode: ConsentMode
         if report.manifest.consent.mode == .manual {
             refreshedMode = .manual
-        } else if destination == .hosted {
-            refreshedMode = .prompt
         } else {
             refreshedMode = currentConsent.mode.manifestMode
         }
@@ -1612,29 +1560,22 @@ actor DiagnosticsCoordinator {
 
         guard startingProfileID == AuthService.shared.profileId,
               destination == destinationStore.selectedDestination else { return nil }
-        let manifestConsentMode: ConsentMode = destination == .hosted && record.mode == .always
-            ? .prompt
-            : record.mode.manifestMode
         return DiagnosticsCaptureContext(
             binding: snapshot.binding,
             profileID: destination == .hosted ? nil : AuthService.shared.profileId,
-            consentMode: manifestConsentMode,
+            consentMode: record.mode.manifestMode,
             noticeVersion: snapshot.status.consentNoticeVersion,
             appVersion: applicationVersionOverride.flatMap { $0.isEmpty ? nil : $0 }
                 ?? AppleDeviceIdentity.bundleAppVersion,
             appBuild: AppleDeviceIdentity.bundleAppBuild,
             platform: Self.platform(),
-            osVersion: Self.osVersion(),
+            osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             destinationServerInstanceID: snapshot.status.serverInstanceID,
             maxBundleBytes: snapshot.status.maxBundleBytes,
             maxManifestBytes: snapshot.status.maxManifestBytes,
             availabilityStatus: snapshot.status.status,
             hostedCredentialIdentity: hostedCredentialIdentity
         )
-    }
-
-    nonisolated static func canBeginUpload(status: DiagnosticsAvailabilityStatus) -> Bool {
-        status == .available
     }
 
     nonisolated static func hostedEnvelopeFitsAdvertisedLimits(
@@ -1800,7 +1741,7 @@ actor DiagnosticsCoordinator {
         }
         if ServerRegistry.activeServerIDSnapshot == serverId {
             statusRefreshEpoch.invalidate()
-            if let binding = Self.currentBreadcrumbBinding() { bindings.insert(binding) }
+            if let binding = Self.currentDiagnosticsBinding { bindings.insert(binding) }
             DiagLog.ring.clear()
             #if os(tvOS)
             ExitSentinel.shared.purge()
@@ -1897,7 +1838,7 @@ actor DiagnosticsCoordinator {
             since: marker.startedAtDate
         )
         let lastKnownAliveAt = crashedRunBreadcrumbLines
-            .compactMap { DiagnosticsDates.date(from: $0.ts) }
+            .compactMap { DateFormatters.parseRFC3339($0.ts) }
             .max()
         let occurredAt = lastKnownAliveAt.map(DiagnosticsTimestamp.string(from:))
             ?? DiagnosticsTimestamp.string(from: capturedAt)
@@ -1928,7 +1869,9 @@ actor DiagnosticsCoordinator {
         if !breadcrumbs.isEmpty {
             artifacts.append(PendingReportArtifact(relativePath: "breadcrumbs.jsonl", data: breadcrumbs))
         }
-        artifacts.append(logSnapshotArtifact(since: marker.startedAtDate, runID: marker.runID))
+        // The log ring is process-local, so nothing of the failed run is left in
+        // it. The empty file keeps `buildBundle` from sending this run's ring.
+        artifacts.append(PendingReportArtifact(relativePath: "logs.jsonl", data: Data()))
 
         do {
             _ = try pendingStore.save(PendingReportCapture(
@@ -1964,18 +1907,7 @@ actor DiagnosticsCoordinator {
     /// first consent establish of this launch permits it.
     ///
     /// The journal is deliberately not consulted before that decision is in
-    /// effect. Its refusal path is destructive — `appendRenderedLine` purges
-    /// the whole breadcrumb directory when `isEnabled()` is false — and on a
-    /// cold launch the only thing in that directory is the *previous* run's
-    /// trail, which is what the tvOS abnormal-exit report is made of. Asking it
-    /// "may I write?" during the pre-consent window therefore destroys the
-    /// evidence before anyone reads it, and the launch breadcrumbs this
-    /// subsystem emits from `SiloApp.init` onward hit that window on every
-    /// cold launch. So the routing decision is made here instead:
-    ///
-    /// * decision not in effect -> stage in memory, leave the journal alone
-    /// * decision in effect, allow -> journal writes
-    /// * decision in effect, deny -> journal refuses *and purges*, as intended
+    /// effect: a refusal purges it; see `breadcrumbDecisionInEffect`.
     @discardableResult
     nonisolated static func recordBreadcrumb(
         level: DiagnosticsLogLevel = .info,
@@ -1985,11 +1917,9 @@ actor DiagnosticsCoordinator {
         attrs: [String: DiagLogAttributeValue] = [:],
         timestamp: Date = Date()
     ) -> Bool {
-        // Hoisted ahead of the routing below. The journal asserts on a
-        // non-breadcrumb category, and that contract check must not become
-        // conditional on the launch's consent state: a miscategorized call site
-        // would otherwise trip the assertion only on launches that happened to
-        // get far enough to address the journal.
+        // The one category check: neither the journal nor the staging buffer
+        // repeats it. It comes before the routing below so a miscategorized call
+        // site trips on every launch, whatever its consent state.
         guard category == .lifecycle || category == .playback || category == .focus else {
             #if DEBUG
             assertionFailure("Breadcrumb category must be lifecycle, playback, or focus")
@@ -2030,7 +1960,7 @@ actor DiagnosticsCoordinator {
 
     /// See `breadcrumbDecisionInEffect`. Read on every breadcrumb, so it is a
     /// bare flag read under the existing lock rather than anything derived.
-    nonisolated private static var breadcrumbDecisionIsInEffect: Bool {
+    nonisolated static var breadcrumbDecisionIsInEffect: Bool {
         breadcrumbContextLock.lock()
         defer { breadcrumbContextLock.unlock() }
         return breadcrumbDecisionInEffect
@@ -2112,7 +2042,7 @@ actor DiagnosticsCoordinator {
     /// flush is attempted now and again when eligibility publishes, and always
     /// goes through `breadcrumbJournal.append`, so the enabled-gate is enforced
     /// at write time rather than duplicated.
-    nonisolated private static func applyEarlyBootStaging(
+    nonisolated static func applyEarlyBootStaging(
         previousBinding: DiagnosticsBinding?,
         binding: DiagnosticsBinding,
         noticeVersion: Int,
@@ -2158,7 +2088,7 @@ actor DiagnosticsCoordinator {
         // Take no lock across these calls: both resolve the consent context and
         // the eligibility flag, which use `breadcrumbContextLock` themselves.
         guard let armedBinding,
-              armedBinding == currentBreadcrumbBinding(),
+              armedBinding == currentDiagnosticsBinding,
               breadcrumbCaptureEnabled() else {
             return
         }
@@ -2178,7 +2108,7 @@ actor DiagnosticsCoordinator {
     /// flush against a temp-directory journal instead of the process one.
     ///
     /// Nothing here decides whether the write is allowed: every line goes
-    /// through `BreadcrumbJournal.append`, which re-checks `isEnabled()` under
+    /// through `appendRenderedLine`, which re-checks `isEnabled()` under
     /// its own lock. A consent change landing between the arming check and this
     /// call still wins, and a journal whose gate is closed writes nothing and
     /// purges instead.
@@ -2187,17 +2117,7 @@ actor DiagnosticsCoordinator {
         _ buffer: EarlyBootBuffer,
         into journal: BreadcrumbJournal
     ) -> Int {
-        let decoder = DiagnosticsJSONCoding.makeDecoder()
-        var written = 0
-        for rendered in buffer.drain() {
-            guard let line = try? decoder.decode(DiagnosticsLogLine.self, from: Data(rendered.utf8)) else {
-                continue
-            }
-            if journal.append(line) {
-                written += 1
-            }
-        }
-        return written
+        buffer.drain().filter(journal.appendRenderedLine).count
     }
 
     /// Drop the staged pre-consent lines and disarm any pending flush. Called
@@ -2219,13 +2139,6 @@ actor DiagnosticsCoordinator {
         discardEarlyBootBuffer()
     }
 
-    #if DEBUG
-    /// Test hook.
-    nonisolated func breadcrumbsData() -> Data {
-        Self.renderBreadcrumbs(Self.breadcrumbJournal.readAll())
-    }
-    #endif
-
     nonisolated static func breadcrumbLines(
         _ lines: [DiagnosticsLogLine],
         forRunID runID: String,
@@ -2233,26 +2146,7 @@ actor DiagnosticsCoordinator {
     ) -> [DiagnosticsLogLine] {
         lines.filter { line in
             guard line.run == runID,
-                  let timestamp = DiagnosticsDates.date(from: line.ts) else {
-                return false
-            }
-            return timestamp >= start
-        }
-    }
-
-    /// Keeps only evidence emitted by the failed process run. The abnormal-exit
-    /// marker is consumed on the next launch, when the process-local ring can
-    /// already contain new-session lines whose timestamps are after `start`.
-    nonisolated static func logLines(
-        _ lines: [String],
-        forRunID runID: String,
-        since start: Date
-    ) -> [String] {
-        let decoder = DiagnosticsJSONCoding.makeDecoder()
-        return lines.filter { line in
-            guard let decoded = try? decoder.decode(DiagnosticsLogLine.self, from: Data(line.utf8)),
-                  decoded.run == runID,
-                  let timestamp = DiagnosticsDates.date(from: decoded.ts) else {
+                  let timestamp = DateFormatters.parseRFC3339(line.ts) else {
                 return false
             }
             return timestamp >= start
@@ -2347,23 +2241,12 @@ actor DiagnosticsCoordinator {
         #endif
     }
 
-    private static func osVersion() -> String {
-        return ProcessInfo.processInfo.operatingSystemVersionString
-    }
-
     private static func currentTokenRedactionValues() async -> [String] {
-        let values = [
+        [
             await TokenStore.shared.getAccessToken(),
             await TokenStore.shared.getProfileToken(),
             await TokenStore.shared.getRefreshToken(),
-        ]
-        var seen = Set<String>()
-        return values.compactMap { value in
-            guard let value, !value.isEmpty, seen.insert(value).inserted else {
-                return nil
-            }
-            return value
-        }
+        ].compactMap { $0 }
     }
 
     nonisolated static func mergeRedactionTokens(
@@ -2516,7 +2399,7 @@ actor DiagnosticsCoordinator {
         Self.breadcrumbContextLock.unlock()
         // The gate's context input just changed (binding, notice version, or
         // availability). Drop the memo before anything below can read it.
-        Self.invalidateCaptureGateCache()
+        captureGateCache.invalidate()
         // A server/account switch mid-run leaves the previous binding's trail in
         // the on-disk breadcrumb journal AND in the process-wide log ring.
         // MetricKit (and the tvOS abnormal-exit path) can later bundle either
@@ -2558,10 +2441,6 @@ actor DiagnosticsCoordinator {
             profileID: AuthService.shared.profileId
         )
         #endif
-    }
-
-    nonisolated private static func currentBreadcrumbBinding() -> DiagnosticsBinding? {
-        resolvedBreadcrumbContext()?.binding
     }
 
     /// The breadcrumb consent context for the account currently in view. A live
@@ -2610,7 +2489,7 @@ actor DiagnosticsCoordinator {
         // Unconditional: even when the binding did not match, the purge that
         // brought us here removed persisted state (`LastKnownStatusStore`,
         // profile eligibility) that the gate's fallback resolution reads.
-        invalidateCaptureGateCache()
+        captureGateCache.invalidate()
     }
 
     /// The binding for the server/account currently in view, captured at the
@@ -2619,7 +2498,7 @@ actor DiagnosticsCoordinator {
     /// preventing another server/account's session IDs from leaking into a
     /// report bound elsewhere.
     nonisolated static var currentDiagnosticsBinding: DiagnosticsBinding? {
-        currentBreadcrumbBinding()
+        resolvedBreadcrumbContext()?.binding
     }
 
     /// Whether diagnostics is actively collecting for the account currently in
@@ -2655,7 +2534,7 @@ actor DiagnosticsCoordinator {
         #endif
         activeProfileEligibilityGeneration &+= 1
         breadcrumbContextLock.unlock()
-        invalidateCaptureGateCache()
+        captureGateCache.invalidate()
 
         if let previousBinding {
             RecentSessionTracker.shared.purge(binding: previousBinding)
@@ -2681,7 +2560,7 @@ actor DiagnosticsCoordinator {
         breadcrumbConsentContext = context
         destinationTransitionInProgress = false
         breadcrumbContextLock.unlock()
-        invalidateCaptureGateCache()
+        captureGateCache.invalidate()
     }
 
     nonisolated static func installActiveProfileBreadcrumbEligibilityForTests(_ eligible: Bool) {
@@ -2689,7 +2568,7 @@ actor DiagnosticsCoordinator {
         activeProfileEligibilityGeneration &+= 1
         activeProfileBreadcrumbEligible = eligible
         breadcrumbContextLock.unlock()
-        invalidateCaptureGateCache()
+        captureGateCache.invalidate()
     }
 
     /// The latch is process-wide and one-way within a launch, so a test that
@@ -2702,10 +2581,6 @@ actor DiagnosticsCoordinator {
         breadcrumbContextLock.unlock()
     }
 
-    nonisolated static var breadcrumbDecisionInEffectForTests: Bool {
-        breadcrumbDecisionIsInEffect
-    }
-
     /// The restoration allowance is process-wide and one-way within a launch,
     /// so a test reproducing a cold boot must hand it back, and a test
     /// reproducing a post-launch switch must be able to spend it without
@@ -2716,64 +2591,6 @@ actor DiagnosticsCoordinator {
         breadcrumbContextLock.unlock()
     }
 
-    nonisolated static var launchProfileRestorationPassSpentForTests: Bool {
-        breadcrumbContextLock.lock()
-        defer { breadcrumbContextLock.unlock() }
-        return launchProfileRestorationPassSpent
-    }
-
-    /// Drive the real staging decision against the process-wide state, so a
-    /// test can assert what a first establish does to the journal without
-    /// reaching into `applyEarlyBootStaging`'s private call chain.
-    nonisolated static func applyEarlyBootStagingForTests(
-        previousBinding: DiagnosticsBinding?,
-        binding: DiagnosticsBinding,
-        noticeVersion: Int,
-        statusAvailable: Bool
-    ) {
-        applyEarlyBootStaging(
-            previousBinding: previousBinding,
-            binding: binding,
-            noticeVersion: noticeVersion,
-            statusAvailable: statusAvailable
-        )
-    }
-
-    /// Number of times the authoritative gate actually ran. Tests assert the
-    /// hot path is memoized without reaching into the cache's internals.
-    nonisolated static var captureGateAuthoritativeEvaluationCountForTests: Int {
-        captureGateCache.authoritativeEvaluationCountForTests
-    }
-
-    /// The gate with the memo bypassed. Tests compare the two so "the memo is
-    /// a memo" is asserted against the real decision rather than a hardcoded
-    /// expectation that could drift from the gating logic.
-    nonisolated static var uncachedCaptureEnabledForTests: Bool {
-        breadcrumbCaptureEnabledUncached()
-    }
-
-    nonisolated static func resetCaptureGateCacheForTests() {
-        captureGateCache.resetForTests()
-    }
-
-    /// Empty the last-known-status fallback the capture gate resolves through
-    /// when no live context exists, returning the previous contents so the
-    /// caller can restore them. Without this a test cannot express "nothing
-    /// resolves": the store is App-Group-persistent, so a simulator that has
-    /// run the app before still answers with a real snapshot.
-    nonisolated static func takeLastKnownStatusIndexForTests()
-        -> [String: DiagnosticsStatusSnapshot] {
-        let index = LastKnownStatusStore.takeIndexForTests()
-        invalidateCaptureGateCache()
-        return index
-    }
-
-    nonisolated static func restoreLastKnownStatusIndexForTests(
-        _ index: [String: DiagnosticsStatusSnapshot]
-    ) {
-        LastKnownStatusStore.restoreIndexForTests(index)
-        invalidateCaptureGateCache()
-    }
     #endif
 
     /// A profile switch closes capture until the new profile is checked against
@@ -2793,22 +2610,9 @@ actor DiagnosticsCoordinator {
         // first makes every remaining append fail that check under the
         // journal's lock, so the purge is the last write of the boundary.
         _ = beginActiveProfileEligibilityResolution(invalidateCurrent: true)
-        // Every launch with a restored session reaches this function *before*
-        // authentication resolves: `ContentView.checkInitialState` calls
-        // `AuthService.resolveActiveProfileForSession`, which opens with this
-        // boundary. No profile is arriving there — both sides of that call are
-        // the identity this launch is still resolving — so it is a restoration
-        // pass, not a switch. The two things this function isolates each answer
-        // that separately below.
+        // A restored session reaches this function before authentication
+        // resolves; see `launchProfileRestorationPassSpent`.
         let isLaunchProfileRestoration = claimLaunchProfileRestorationPass()
-        // A real profile switch is an account boundary for the staging buffer:
-        // its pre-consent lines cannot be flushed into the profile arriving
-        // now, which may be a child that must capture nothing at all. Discarding
-        // seals the buffer permanently, so doing it on the restoration pass
-        // emptied it on every authenticated cold launch — deleting `process_start`,
-        // `root_view`, and `initial_state` before any consent context existed to
-        // decide their fate, which is the exact case the buffer was added for.
-        //
         // The signal is the launch's one-shot restoration allowance rather than
         // `breadcrumbDecisionIsInEffect` (which the journal purge below uses).
         // The decision latch is too weak here: it is set by a refusal or by the
@@ -2819,13 +2623,6 @@ actor DiagnosticsCoordinator {
         // one would keep the first profile's staged lines. Spending a single
         // per-launch allowance instead means every boundary after the first is
         // unconditionally a switch.
-        //
-        // Keeping the lines is not attributing them. The restoration pass just
-        // closed the eligibility gate above, and the staged lines still reach
-        // disk only through `applyEarlyBootStaging` (first establish, consent
-        // permits) and then `flushEarlyBootBufferIfArmed`, which re-checks the
-        // live gate — so a restored child with hosted selected never resolves eligible,
-        // never flushes, and the staging window expires the lines instead.
         if !isLaunchProfileRestoration {
             discardEarlyBootBuffer()
         }
@@ -2835,13 +2632,7 @@ actor DiagnosticsCoordinator {
         // Nothing this launch wrote can be in the journal before that decision —
         // the gate has never been open — so its entire contents are the previous
         // run's, which on tvOS is exactly the evidence `captureAbnormalExit`
-        // reads once authentication lands. Purging there isolates nothing; it
-        // empties the crash report before anyone opens it. Two neighbours
-        // already take that position for the same reason:
-        // `authenticationStateBecameUnavailable` refuses to treat the cold
-        // launch's `.loading` state as a boundary, and
-        // `updateBreadcrumbConsentContext` keeps the prior run's lines on a
-        // first establish.
+        // reads once authentication lands.
         //
         // Once the decision is in effect, the trail can hold this launch's own
         // lines for the outgoing profile, so the purge is the isolation it was
@@ -2967,7 +2758,7 @@ actor DiagnosticsCoordinator {
         // revalidation keeps the last resolved flag, but bumping the memo's
         // epoch here is what makes the publish below able to detect that a
         // newer boundary raced it.
-        invalidateCaptureGateCache()
+        captureGateCache.invalidate()
         #if os(tvOS)
         if invalidateCurrent {
             // The marker may belong to the prior adult profile. Remove this
@@ -3019,7 +2810,7 @@ actor DiagnosticsCoordinator {
         breadcrumbContextLock.unlock()
         // The gate's profile-eligibility input just changed. Invalidate before
         // the flush below, which re-reads the live gate.
-        invalidateCaptureGateCache()
+        captureGateCache.invalidate()
         if eligible {
             // The first establish of a launch can arm the early-boot flush
             // while this async child-profile check is still pending, which
@@ -3032,17 +2823,8 @@ actor DiagnosticsCoordinator {
 
     /// The live capture gate, evaluated on every `DiagTrace.log` call including
     /// the ones it then suppresses. The authoritative computation is
-    /// `breadcrumbCaptureEnabledUncached()`; this wrapper only avoids running it
-    /// per call, because it ends in a `UserDefaults` read plus a full
-    /// `JSONDecoder` pass over the consent records under a shared lock.
-    ///
-    /// The memo is keyed on every input the authoritative path reads, so a hit
-    /// is only possible when none of them moved. On a miss it recomputes
-    /// authoritatively, then publishes only if the key is *still* current — a
-    /// consent revocation, destination change, or profile switch landing during
-    /// the computation discards the result and answers `false`. There is no
-    /// path here that produces `true` without the authoritative gate having
-    /// said so for exactly this state.
+    /// `breadcrumbCaptureEnabledUncached()`; `DiagnosticsCaptureGateCache` holds
+    /// the rules for reusing its answer.
     nonisolated private static func breadcrumbCaptureEnabled() -> Bool {
         let key = captureGateKey()
         if let cached = captureGateCache.value(for: key) {
@@ -3056,7 +2838,7 @@ actor DiagnosticsCoordinator {
 
     /// Snapshot of every input the authoritative gate depends on. Anything added
     /// to `breadcrumbCaptureEnabledUncached` must be represented here (directly,
-    /// or via a call to `invalidateCaptureGateCache()` when it changes) or the
+    /// or via a call to `captureGateCache.invalidate()` when it changes) or the
     /// memo can outlive a boundary.
     nonisolated private static func captureGateKey() -> DiagnosticsCaptureGateCache.Key {
         DiagnosticsCaptureGateCache.Key(
@@ -3065,13 +2847,6 @@ actor DiagnosticsCoordinator {
             serverRegistryID: ServerRegistry.activeServerIDSnapshot,
             destination: DiagnosticsDestinationStore.shared.cachedSelection
         )
-    }
-
-    /// Drop the memoized capture decision. Called from every mutation of the
-    /// breadcrumb consent context, the destination-transition latch, and the
-    /// profile-eligibility flag, so a stale `true` cannot outlive a boundary.
-    nonisolated private static func invalidateCaptureGateCache() {
-        captureGateCache.invalidate()
     }
 
     nonisolated private static func breadcrumbCaptureEnabledUncached() -> Bool {
@@ -3157,7 +2932,7 @@ actor DiagnosticsCoordinator {
     /// so a persistent capture (crash/hang/abnormal-exit) can still be queued
     /// when the server is unreachable — including on the very next launch after
     /// a crash, before any live refresh has run.
-    private enum LastKnownStatusStore {
+    enum LastKnownStatusStore {
         private static let key = "diagnostics.lastKnownStatus.v1"
         /// Per index key, the saved account (`Account.localAccountId`) its
         /// snapshot was fetched for. Accounts on one server share the key, so

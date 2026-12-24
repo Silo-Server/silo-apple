@@ -166,7 +166,7 @@ struct TVSupportAboutSettingsPane: View {
     }
 
     private func sentDate(_ value: String) -> LocalizedStringResource {
-        guard let date = DiagnosticsDates.date(from: value) else { return .diagnosticsSentHistorySentFallback }
+        guard let date = DateFormatters.parseRFC3339(value) else { return .diagnosticsSentHistorySentFallback }
         return .verbatim(date.formatted(.dateTime.month().day().hour().minute().locale(locale)))
     }
 

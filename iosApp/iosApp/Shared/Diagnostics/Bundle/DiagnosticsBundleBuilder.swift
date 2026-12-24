@@ -12,12 +12,6 @@ struct DiagnosticsBundleBuildResult {
 }
 
 struct DiagnosticsBundleBuilder {
-    private let fileManager: FileManager
-
-    init(fileManager: FileManager = .default) {
-        self.fileManager = fileManager
-    }
-
     func build(
         report: PendingReport,
         logLines: [String],
@@ -31,15 +25,9 @@ struct DiagnosticsBundleBuilder {
         let destinationSafeLogsData = isHosted
             ? Self.sanitizeHostedLogJSONL(rawLogsData)
             : rawLogsData
-        let hostedNormalizedLogsData = isHosted
-            ? Self.normalizeHostedTextualIdentifiers(
-                name: "logs.jsonl",
-                data: destinationSafeLogsData
-            )
-            : destinationSafeLogsData
         let logsData = Self.scrubTextualEntry(
             name: "logs.jsonl",
-            data: hostedNormalizedLogsData,
+            data: destinationSafeLogsData,
             tokens: redactionTokens
         )
         let logsGzipSize = (try? Self.gzip(logsData).count) ?? 0
@@ -72,14 +60,11 @@ struct DiagnosticsBundleBuilder {
             } else {
                 destinationSafeData = data
             }
-            let hostedSafeData = isHosted
-                ? Self.normalizeHostedTextualIdentifiers(name: name, data: destinationSafeData)
-                : destinationSafeData
             entries.append((
                 name,
                 Self.scrubTextualEntry(
                     name: name,
-                    data: hostedSafeData,
+                    data: destinationSafeData,
                     tokens: redactionTokens
                 )
             ))
@@ -102,32 +87,20 @@ struct DiagnosticsBundleBuilder {
                 continue
             }
             let url = report.directoryURL.appendingPathComponent(artifact)
-            guard fileManager.fileExists(atPath: url.path),
-                  !entries.contains(where: { $0.0 == artifact }) else {
-                continue
-            }
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
             try appendEntry(artifact, try Data(contentsOf: url))
         }
 
-        return try finalize(entries: entries, isHosted: isHosted, redactionTokens: redactionTokens)
+        return try finalize(entries: entries, redactionTokens: redactionTokens)
     }
 
     func reframeHosted(
         cached: DiagnosticsBundleBuildResult,
         consent: DiagnosticsManifest.Consent
     ) throws -> DiagnosticsBundleBuildResult {
-        guard cached.manifest.destination.serverInstanceID == HostedDiagnosticsCapabilities.pinnedCollectorID,
-              cached.manifest.report.profileID == nil,
-              cached.manifest.playbackSessionIds.isEmpty,
-              !cached.manifest.archive.entries.contains("crash/tombstone.pb"),
-              cached.archiveEntries.map(\.relativePath) == cached.manifest.archive.entries,
-              let embedded = cached.archiveEntries.first,
-              embedded.relativePath == "manifest.json" else {
-            throw DiagnosticsBundleError.invalidHostedEnvelope
-        }
         var draft = try DiagnosticsJSONCoding.makeDecoder().decode(
             DiagnosticsManifestDraft.self,
-            from: embedded.data
+            from: cached.archiveEntries[0].data
         )
         draft.consent = consent
         var entries = cached.archiveEntries.map { ($0.relativePath, $0.data) }
@@ -135,7 +108,7 @@ struct DiagnosticsBundleBuilder {
             "manifest.json",
             try DiagnosticsJSONCoding.makeEncoder().encode(draft)
         )
-        return try finalize(entries: entries, isHosted: true, redactionTokens: [])
+        return try finalize(entries: entries, redactionTokens: [])
     }
 
     func validateCachedHostedEnvelope(_ cached: DiagnosticsBundleBuildResult) throws {
@@ -176,16 +149,11 @@ struct DiagnosticsBundleBuilder {
 
     private func finalize(
         entries: [(String, Data)],
-        isHosted: Bool,
         redactionTokens: [String]
     ) throws -> DiagnosticsBundleBuildResult {
-        guard let embeddedManifest = entries.first,
-              embeddedManifest.0 == "manifest.json" else {
-            throw DiagnosticsBundleError.invalidHostedEnvelope
-        }
         let draft = try DiagnosticsJSONCoding.makeDecoder().decode(
             DiagnosticsManifestDraft.self,
-            from: embeddedManifest.1
+            from: entries[0].1
         )
         let tarData = try Self.makeTar(entries: entries)
         let bundleData = try Self.gzip(tarData)
@@ -198,15 +166,9 @@ struct DiagnosticsBundleBuilder {
         let manifest = draft.finalized(archive: archive)
         try manifest.validate()
         let finalizedManifestData = try DiagnosticsJSONCoding.makeEncoder().encode(manifest)
-        let hostedNormalizedManifestData = isHosted
-            ? Self.normalizeHostedTextualIdentifiers(
-                name: "manifest.json",
-                data: finalizedManifestData
-            )
-            : finalizedManifestData
         let manifestData = Self.scrubTextualEntry(
             name: "manifest.json",
-            data: hostedNormalizedManifestData,
+            data: finalizedManifestData,
             tokens: redactionTokens
         )
         // The upload APIs consume both representations below. Decode the
@@ -230,21 +192,13 @@ struct DiagnosticsBundleBuilder {
     }
 
     static func scrubExactTokenMatches(in data: Data, tokens: [String]) -> Data {
-        let uniqueTokens = tokens.reduce(into: [String]()) { result, token in
-            guard !token.isEmpty, !result.contains(token) else {
-                return
-            }
-            result.append(token)
-        }
-        guard !uniqueTokens.isEmpty else {
-            return data
-        }
+        guard !tokens.isEmpty else { return data }
         guard var text = String(data: data, encoding: .utf8) else {
             // Fail closed: malformed textual evidence cannot be verified as
             // token-free and must never be uploaded verbatim.
             return Data("[redaction_failed: non-utf8 content dropped]".utf8)
         }
-        for token in uniqueTokens {
+        for token in tokens {
             text = text.replacingOccurrences(of: token, with: "[redacted_token]")
         }
         return Data(text.utf8)
@@ -323,24 +277,15 @@ struct DiagnosticsBundleBuilder {
     /// remaining string so a JSON escape or key ordering change cannot bypass
     /// destination-specific redaction.
     static func sanitizeHostedMetricKitJSON(_ data: Data) throws -> Data {
-        let raw: Any
-        do {
-            raw = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-        } catch {
-            throw DiagnosticsBundleError.invalidHostedEnvelope
-        }
+        let raw = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         let sanitized = sanitizeHostedMetricKitValue(raw)
         guard JSONSerialization.isValidJSONObject(sanitized) else {
             throw DiagnosticsBundleError.invalidHostedEnvelope
         }
-        do {
-            return try JSONSerialization.data(
-                withJSONObject: sanitized,
-                options: [.sortedKeys, .withoutEscapingSlashes]
-            )
-        } catch {
-            throw DiagnosticsBundleError.invalidHostedEnvelope
-        }
+        return try JSONSerialization.data(
+            withJSONObject: sanitized,
+            options: [.sortedKeys, .withoutEscapingSlashes]
+        )
     }
 
     private static func sanitizeHostedMetricKitValue(_ value: Any) -> Any {
@@ -640,8 +585,6 @@ struct DiagnosticsBundleBuilder {
         let range = NSRange(location: 0, length: source.length)
         let matches = hostedBarePrivateIdentifierRegex.matches(in: rendered, range: range)
         for match in matches.reversed() {
-            guard match.numberOfRanges == 2,
-                  match.range(at: 1).location != NSNotFound else { continue }
             let token = source.substring(with: match.range(at: 1)).lowercased()
             guard !hostedSafeSemanticIdentifierTokens.contains(token) else { continue }
             rendered = (rendered as NSString).replacingCharacters(
@@ -664,7 +607,6 @@ struct DiagnosticsBundleBuilder {
             let source = rendered as NSString
             let range = NSRange(location: 0, length: source.length)
             for match in regex.matches(in: rendered, range: range).reversed() {
-                guard match.numberOfRanges == 4 else { continue }
                 let key = source.substring(with: match.range(at: 1))
                 if key.caseInsensitiveCompare("bytes") == .orderedSame,
                    isHostedByteRangeValue(in: source, before: match.range.location) {
@@ -694,10 +636,6 @@ struct DiagnosticsBundleBuilder {
         let matches = hostedAbsolutePathRegex.matches(in: value, range: range)
         var rendered = value
         for match in matches.reversed() {
-            guard match.numberOfRanges == 3,
-                  match.range(at: 1).location != NSNotFound else {
-                continue
-            }
             let candidate = source.substring(with: match.range(at: 2))
             guard !candidate.hasPrefix("//") else { continue }
             let prefix = source.substring(with: match.range(at: 1))
@@ -707,20 +645,6 @@ struct DiagnosticsBundleBuilder {
             )
         }
         return rendered
-    }
-
-    private static func normalizeHostedTextualIdentifiers(name: String, data: Data) -> Data {
-        guard textualEntryNames.contains(name) else { return data }
-        guard let value = String(data: data, encoding: .utf8) else {
-            return Data("[redaction_failed: non-utf8 content dropped]".utf8)
-        }
-        // JSON members have already passed through their typed structural
-        // sanitizers. Whole-assignment regexes deliberately remove a complete
-        // `key: value` pair from free-form text and would corrupt JSON syntax.
-        guard !name.hasSuffix(".json"), !name.hasSuffix(".jsonl") else {
-            return data
-        }
-        return Data(sanitizeHostedContainerText(value).utf8)
     }
 
     private static func templateHostedURLPaths(in value: String) -> String {

@@ -8,7 +8,7 @@ struct DeviceSnapshotBuilder {
     var playbackSnapshotProvider: () -> DiagnosticsCapabilityProbe.Snapshot = {
         DiagnosticsCapabilityProbe.snapshot()
     }
-    var audioSnapshotProvider: () -> DiagnosticsCapabilityProbe.AudioOutputSnapshot = {
+    var audioSnapshotProvider: () -> DiagnosticsJSONValue = {
         DiagnosticsCapabilityProbe.audioOutputSnapshot()
     }
     var dateProvider: () -> Date = { Date() }
@@ -21,7 +21,6 @@ struct DeviceSnapshotBuilder {
     func build(provenance: Provenance) -> DeviceSnapshotPayload {
         let identity = identityProvider()
         let playback = playbackSnapshotProvider()
-        let audio = audioSnapshotProvider()
 
         return DeviceSnapshotPayload(
             capturedAt: DiagnosticsTimestamp.string(from: dateProvider()),
@@ -33,7 +32,7 @@ struct DeviceSnapshotBuilder {
                 "platform": .string(identity.platform),
             ]),
             display: playback.display,
-            audio: audio.jsonValue,
+            audio: audioSnapshotProvider(),
             videoCodecs: playback.videoCodecs,
             network: playback.network
         )

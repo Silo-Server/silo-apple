@@ -23,8 +23,8 @@ import os
 /// staged lines reach disk only if, at the first consent establish of the
 /// launch, the same consent check the journal enforces says the account may
 /// capture — and even then they are written through
-/// `BreadcrumbJournal.append(_:)` so the enabled-gate is re-checked at write
-/// time rather than duplicated here.
+/// `BreadcrumbJournal.appendRenderedLine(_:)` so the enabled-gate is
+/// re-checked at write time rather than duplicated here.
 ///
 /// Core invariant: this type has no filesystem API and never touches disk.
 final class EarlyBootBuffer {
@@ -50,17 +50,10 @@ final class EarlyBootBuffer {
 
     static let shared = EarlyBootBuffer()
 
-    struct Snapshot: Equatable {
-        let lines: [String]
-        let droppedCount: Int
-        let isSealed: Bool
-    }
-
     private let capacity: Int
     private let stagingWindow: TimeInterval
     private let scheduleExpiration: (TimeInterval, @escaping () -> Void) -> Void
     private var lines: [String] = []
-    private var droppedCount = 0
     /// Set by the first `drain()`/`discard()`. Once the launch's consent
     /// decision has been made, later lines belong to an established account and
     /// go through the journal's own gate; re-staging them here would rebuild
@@ -103,11 +96,6 @@ final class EarlyBootBuffer {
         timestamp: Date = Date(),
         captureSessionID: String = DiagLog.captureSessionID
     ) -> Bool {
-        // Mirrors BreadcrumbJournal's category gate: staging a line the journal
-        // would reject at flush time only wastes a slot.
-        guard category == .lifecycle || category == .playback || category == .focus else {
-            return false
-        }
         guard !isSealed else {
             return false
         }
@@ -131,7 +119,6 @@ final class EarlyBootBuffer {
         lock.lock()
         let drained = lines
         lines.removeAll()
-        droppedCount = 0
         sealed = true
         lock.unlock()
         return drained
@@ -154,7 +141,6 @@ final class EarlyBootBuffer {
     func discard() {
         lock.lock()
         lines.removeAll()
-        droppedCount = 0
         sealed = true
         lock.unlock()
     }
@@ -166,18 +152,11 @@ final class EarlyBootBuffer {
         return sealed
     }
 
-    var isEmpty: Bool {
+    var stagedLines: [String] {
         lock.lock()
-        let empty = lines.isEmpty
+        let staged = lines
         lock.unlock()
-        return empty
-    }
-
-    func snapshot() -> Snapshot {
-        lock.lock()
-        let snapshot = Snapshot(lines: lines, droppedCount: droppedCount, isSealed: sealed)
-        lock.unlock()
-        return snapshot
+        return staged
     }
 
     /// Test hook: `shared` is process-wide, so a test that stages lines must
@@ -185,7 +164,6 @@ final class EarlyBootBuffer {
     func resetForTests() {
         lock.lock()
         lines.removeAll()
-        droppedCount = 0
         sealed = false
         expirationScheduled = false
         stagingGeneration &+= 1
@@ -201,7 +179,6 @@ final class EarlyBootBuffer {
             return
         }
         lines.removeAll()
-        droppedCount = 0
         sealed = true
         lock.unlock()
     }
@@ -219,9 +196,7 @@ final class EarlyBootBuffer {
         if lines.count >= capacity {
             // Oldest-first eviction. `count` never exceeds `capacity`, so this
             // drops exactly enough to make room for the incoming line.
-            let evicted = lines.count - capacity + 1
-            lines.removeFirst(evicted)
-            droppedCount += evicted
+            lines.removeFirst(lines.count - capacity + 1)
         }
         lines.append(rendered)
         if !expirationScheduled {

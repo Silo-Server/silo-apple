@@ -39,27 +39,8 @@ enum DiagnosticsVerbosity {
 enum DiagTrace {
     // MARK: - Predicates
 
-    /// Pure, injectable form of the tiering decision for ring capture.
-    /// Capture must be on; verbose lines also need Debug Logging.
-    static func shouldCapture(
-        _ verbosity: DiagnosticsVerbosity,
-        debugLoggingEnabled: Bool,
-        captureEnabled: Bool
-    ) -> Bool {
-        captureEnabled && (!verbosity.isVerbose || debugLoggingEnabled)
-    }
-
-    /// The verbosity half of the predicate on its own, for destinations that
-    /// already own their consent gate (the breadcrumb journal).
-    static func isTierEnabled(
-        _ verbosity: DiagnosticsVerbosity,
-        debugLoggingEnabled: Bool
-    ) -> Bool {
-        !verbosity.isVerbose || debugLoggingEnabled
-    }
-
-    /// Live-state form of `shouldCapture`, reading the user's Debug Logging
-    /// toggle and the diagnostics capture gate.
+    /// Whether the ring takes a line: the diagnostics capture gate must be
+    /// open, and verbose lines also need the user's Debug Logging toggle.
     ///
     /// This runs on *every* instrumented call, including the verbose lines it
     /// then suppresses (`perform()` emits one per HTTP response), so both reads
@@ -78,7 +59,8 @@ enum DiagTrace {
         return DiagnosticsCoordinator.isDiagnosticsCaptureEnabled
     }
 
-    /// Live-state form of `isTierEnabled`. Essential lines skip the toggle read.
+    /// The verbosity half on its own, for destinations that own their consent
+    /// gate (the breadcrumb journal). Essential lines skip the toggle read.
     static func isTierEnabled(_ verbosity: DiagnosticsVerbosity) -> Bool {
         !verbosity.isVerbose || debugLoggingEnabled
     }
@@ -121,7 +103,8 @@ enum DiagTrace {
     /// effect) itself, so this path deliberately does not pre-check capture.
     ///
     /// Only `.lifecycle`, `.playback`, and `.focus` are breadcrumb categories;
-    /// anything else is rejected by the journal. Network lines belong in `log`.
+    /// `DiagnosticsCoordinator.recordBreadcrumb` rejects anything else. Network
+    /// lines belong in `log`.
     @discardableResult
     static func breadcrumb(
         _ verbosity: DiagnosticsVerbosity,
