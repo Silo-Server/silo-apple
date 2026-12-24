@@ -1,5 +1,4 @@
 # Xcode / XcodeGen
-iosApp/Silo.xcodeproj/
 *.xcworkspace/
 xcuserdata/
 *.xcuserstate
@@ -8,7 +7,6 @@ iosApp/.deriveddata/
 
 # XcodeGen regenerates the project, but the exact Aether transitive graph is a
 # release input and must remain reviewable.
-!iosApp/Silo.xcodeproj/
 iosApp/Silo.xcodeproj/*
 !iosApp/Silo.xcodeproj/project.xcworkspace/
 iosApp/Silo.xcodeproj/project.xcworkspace/*
@@ -18,10 +16,9 @@ iosApp/Silo.xcodeproj/project.xcworkspace/xcshareddata/*
 iosApp/Silo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
 !iosApp/Silo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
-# SwiftPM / CocoaPods
+# SwiftPM
 .build/
 iosApp/.spm-packages/
-iosApp/Pods/
 
 # Fastlane build outputs (IPAs, archives from the ipa_*_unsigned lanes)
 build/

@@ -8,7 +8,6 @@ options:
   createIntermediateGroups: true
   # Source language of the generated string catalogs (silo-translations).
   developmentLanguage: en
-  generateEmptyDirectories: true
 
 settings:
   configs:
@@ -25,7 +24,6 @@ settings:
     # Swift into the catalogs.
     STRING_CATALOG_GENERATE_SYMBOLS: "YES"
     SWIFT_EMIT_LOC_STRINGS: "NO"
-    ENABLE_USER_SCRIPT_SANDBOXING: false
     # DEVELOPMENT_TEAM is intentionally omitted — set via the DEVELOPMENT_TEAM env var locally
     # or injected by the CI pipeline.
     CODE_SIGN_STYLE: Automatic
@@ -57,7 +55,8 @@ targetTemplates:
         # Surfaced to the app as the `SiloBuildChannel` Info.plist key and
         # reported to the server as X-Silo-Client-Channel. The unsigned
         # sideload lanes override this to `sideload`; DEBUG builds report
-        # `dev` regardless. Every target using this template must declare the
+        # `dev` regardless. Every target that compiles a reader
+        # (AppleDeviceIdentity.swift or SharedStorage.swift) must declare the
         # key in its Info.plist or it reports `release` no matter what.
         SILO_BUILD_CHANNEL: release
         # The published source archive for this build, surfaced as the
@@ -65,6 +64,31 @@ targetTemplates:
         # Code. Release lanes set it from SILO_RELEASE_SOURCE_URL; empty
         # builds link the repository instead.
         SILO_SOURCE_URL: ""
+  # What the iPhone, Apple TV and Mac apps share. XcodeGen adds each target's
+  # own sources and dependencies to these.
+  SiloApp:
+    templates: [ShippableProduct]
+    sources:
+      - path: Resources
+        buildPhase: resources
+      # Silo's own license and App Store permission, shown under Settings >
+      # About > Open Source Licenses. Bundled from the repository root so the
+      # app cannot drift from the published terms.
+      - path: ../LICENSE
+        buildPhase: resources
+      - path: ../APPSTORE-EXCEPTION.md
+        buildPhase: resources
+    dependencies:
+      - package: AetherEngine
+        product: AetherEngine
+      - package: SwiftLibass
+        product: SwiftLibass
+      - package: Nuke
+        product: Nuke
+      - package: Nuke
+        product: NukeUI
+      - package: SiloDirect
+        product: SiloDirect
 
 packages:
   # The only media engine in the replacement player. Keep this at an exact
@@ -88,27 +112,16 @@ packages:
 
 targets:
   Silo:
-    templates: [ShippableProduct]
+    templates: [SiloApp]
     type: application
     platform: iOS
     sources:
       - path: iosApp
         excludes:
-          - "**/*.xcodeproj"
-          - "**/*.xcworkspace"
           - "macOS/**"
           - "tvOS-Info.plist"
-      - path: Resources
-        buildPhase: resources
       # This app's permission prompt text (docs/i18n.md).
       - path: InfoPlist/iOS/InfoPlist.xcstrings
-      # Silo's own license and App Store permission, shown under Settings >
-      # About > Open Source Licenses. Bundled from the repository root so the
-      # app cannot drift from the published terms.
-      - path: ../LICENSE
-        buildPhase: resources
-      - path: ../APPSTORE-EXCEPTION.md
-        buildPhase: resources
     # PRODUCT_BUNDLE_IDENTIFIER and CODE_SIGN_ENTITLEMENTS live in
     # Signing/Silo.xcconfig so local contributors can override
     # them via Signing/Local.xcconfig without dirtying this file.
@@ -135,16 +148,6 @@ targets:
         Release:
           APS_ENVIRONMENT: production
     dependencies:
-      - package: AetherEngine
-        product: AetherEngine
-      - package: SwiftLibass
-        product: SwiftLibass
-      - package: Nuke
-        product: Nuke
-      - package: Nuke
-        product: NukeUI
-      - package: SiloDirect
-        product: SiloDirect
       - target: SiloNotificationService
         embed: true
       - target: SiloDownloadsActivity
@@ -154,27 +157,16 @@ targets:
   # by #if os(tvOS) so they compile out on the iOS target even though the
   # directory is included in both targets' source tree.
   SiloTV:
-    templates: [ShippableProduct]
+    templates: [SiloApp]
     type: application
     platform: tvOS
     sources:
       - path: iosApp
         excludes:
-          - "**/*.xcodeproj"
-          - "**/*.xcworkspace"
           - "Info.plist"
           - "macOS/**"
-      - path: Resources
-        buildPhase: resources
       # This app's permission prompt text (docs/i18n.md).
       - path: InfoPlist/tvOS/InfoPlist.xcstrings
-      # Silo's own license and App Store permission, shown under Settings >
-      # About > Open Source Licenses. Bundled from the repository root so the
-      # app cannot drift from the published terms.
-      - path: ../LICENSE
-        buildPhase: resources
-      - path: ../APPSTORE-EXCEPTION.md
-        buildPhase: resources
     # PRODUCT_BUNDLE_IDENTIFIER and CODE_SIGN_ENTITLEMENTS live in
     # Signing/SiloTV.xcconfig so local contributors can override
     # them via Signing/Local.xcconfig without dirtying this file.
@@ -189,33 +181,20 @@ targets:
         INFOPLIST_FILE: iosApp/tvOS-Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: TVAppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
         SDKROOT: appletvos
         SUPPORTED_PLATFORMS: "appletvos appletvsimulator"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
     dependencies:
-      - package: AetherEngine
-        product: AetherEngine
-      - package: SwiftLibass
-        product: SwiftLibass
-      - package: Nuke
-        product: Nuke
-      - package: Nuke
-        product: NukeUI
-      - package: SiloDirect
-        product: SiloDirect
       - target: SiloTVTopShelf
         embed: true
 
   SiloMac:
-    templates: [ShippableProduct]
+    templates: [SiloApp]
     type: application
     platform: macOS
     sources:
       - path: iosApp
         excludes:
-          - "**/*.xcodeproj"
-          - "**/*.xcworkspace"
           - "Info.plist"
           - "tvOS-Info.plist"
           - "PrivacyInfo.xcprivacy"
@@ -223,17 +202,8 @@ targets:
           - "Screens/Player/iOS/**"
           - "Screens/Player/tvOS/**"
           - "Screens/Player/PlayerView.swift"
-      - path: Resources
-        buildPhase: resources
       # This app's permission prompt text (docs/i18n.md).
       - path: InfoPlist/macOS/InfoPlist.xcstrings
-      # Silo's own license and App Store permission, shown under Settings >
-      # About > Open Source Licenses. Bundled from the repository root so the
-      # app cannot drift from the published terms.
-      - path: ../LICENSE
-        buildPhase: resources
-      - path: ../APPSTORE-EXCEPTION.md
-        buildPhase: resources
     configFiles:
       Debug: Signing/SiloMac.xcconfig
       Release: Signing/SiloMac.xcconfig
@@ -246,17 +216,6 @@ targets:
         SDKROOT: macosx
         SUPPORTED_PLATFORMS: "macosx"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
-    dependencies:
-      - package: AetherEngine
-        product: AetherEngine
-      - package: SwiftLibass
-        product: SwiftLibass
-      - package: Nuke
-        product: Nuke
-      - package: Nuke
-        product: NukeUI
-      - package: SiloDirect
-        product: SiloDirect
 
   # Top Shelf extension: populates the Apple TV Home Screen with
   # Continue Watching / Next Up rows when the Silo app icon is
