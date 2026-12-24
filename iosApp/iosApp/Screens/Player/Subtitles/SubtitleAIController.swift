@@ -146,6 +146,11 @@ final class SubtitleAIController {
     /// submission and on `reset()`.
     private var handedOffJobIds: Set<String> = []
 
+    /// Attempts at the owned job's handoff still waiting for the listing. The
+    /// websocket and the poller each make one, and a failed one is final only
+    /// once the other can no longer succeed.
+    private var ownHandoffsInFlight = 0
+
     /// The `result_subtitle_id` of the OWNED job whose persisted-track handoff
     /// this controller just registered (set the moment the owned handoff lands
     /// its descriptor, on either the websocket or the poller path). The
@@ -352,6 +357,7 @@ final class SubtitleAIController {
         liveCoordinator?.cancelActivePresentation()
         livePresentationActive = false
         handedOffJobIds = []
+        ownHandoffsInFlight = 0
         ownedHandoffSubtitleId = nil
         pollerLostTrack = false
         clearEarlyFrameBuffer()
@@ -403,6 +409,7 @@ final class SubtitleAIController {
         liveCoordinator?.teardown()
         livePresentationActive = false
         handedOffJobIds = []
+        ownHandoffsInFlight = 0
         ownedHandoffSubtitleId = nil
         pollerLostTrack = false
         clearEarlyFrameBuffer()
@@ -490,6 +497,7 @@ final class SubtitleAIController {
         liveCoordinator?.teardown()
         livePresentationActive = false
         handedOffJobIds = []
+        ownHandoffsInFlight = 0
         ownedHandoffSubtitleId = nil
         pollerLostTrack = false
         // Discard any frames left buffered from a previous submit window before
@@ -603,9 +611,10 @@ final class SubtitleAIController {
         }
         // The poller gave up after repeated read failures.
         guard !Task.isCancelled, gen == self.generation, phase == .running else { return }
-        if liveCoordinator?.hasLiveTrack == true {
+        if liveCoordinator?.hasLiveTrack == true || ownHandoffsInFlight > 0 {
             // The websocket is still delivering this job. Keep the live track;
-            // its `completed` or `failed` frame settles the job instead.
+            // its `completed` or `failed` frame, or the handoff it already
+            // started, settles the job instead.
             Self.logger.warning("[AI-SUB] poller gave up on job \(jobId, privacy: .public); waiting for the websocket")
             pollerLostTrack = true
             return
@@ -725,6 +734,7 @@ final class SubtitleAIController {
 
         let fetch = self.downloadedSubtitlesFetch
         let api = self.api
+        if autoSelect { ownHandoffsInFlight += 1 }
         Task { [weak self] in
             guard let self else { return }
             let downloaded: [DownloadedSubtitle]
@@ -735,14 +745,16 @@ final class SubtitleAIController {
             }
             // A reset while the listing was in flight invalidates this handoff.
             guard gen == self.generation else { return }
+            if autoSelect { self.ownHandoffsInFlight -= 1 }
 
             // A handoff failure for an owned job surfaces a soft notice +
             // restores selection; for a `ready` broadcast (register-only) it is
-            // a silent no-op (nothing was selected, nothing to restore). While
-            // the poller still runs, its completed snapshot tries this handoff
-            // again, so the websocket's attempt is not the last word.
+            // a silent no-op (nothing was selected, nothing to restore). The
+            // other attempt may still succeed: one in flight, or the one the
+            // poller makes on its completed snapshot while the job is `.running`.
             let softFail: (String) -> Void = { [weak self] message in
-                guard let self, autoSelect, !viaWebsocket || self.pollerLostTrack else { return }
+                guard let self, autoSelect, self.ownHandoffsInFlight == 0 else { return }
+                if viaWebsocket, self.phase == .running, !self.pollerLostTrack { return }
                 self.fail(with: message)
             }
 

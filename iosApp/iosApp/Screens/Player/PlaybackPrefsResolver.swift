@@ -239,8 +239,7 @@ struct SubtitleAutoResolver {
         // No matching language. A forced track covers the foreign lines of
         // the audio it was made for, so only one in the audio's language
         // helps; the shared contract's `auto_no_preferred_match_*` cases say
-        // the same. `.noChange` starts the file's own default, which must not
-        // bring back a forced track in another language.
+        // the same.
         if inputs.disableWhenNoLanguageMatch { return .disable }
         if inputs.showForced,
            let audio = inputs.currentAudioLanguage, !audio.isEmpty,
@@ -253,7 +252,13 @@ struct SubtitleAutoResolver {
            ) {
             return .select(forced)
         }
-        return fileDefault(in: inputs.availableSubtitles)?.isForced == true ? .disable : .noChange
+        // Otherwise the file's own default plays, unless it is a forced track
+        // in another language. With forced subtitles on it is named outright:
+        // `.noChange` would keep a forced track picked for the previous audio.
+        let fallback = fileDefault(in: inputs.availableSubtitles)
+        if fallback?.isForced == true { return .disable }
+        guard inputs.showForced else { return .noChange }
+        return fallback.map(SubtitleAutoSelection.select) ?? .disable
     }
 
     /// The track playback starts on when the resolver answers `.noChange`:

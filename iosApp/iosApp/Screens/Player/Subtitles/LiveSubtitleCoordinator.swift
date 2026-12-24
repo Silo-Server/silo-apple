@@ -340,13 +340,13 @@ final class LiveSubtitleCoordinator {
         }
 
         activeTrackKey = started.trackKey
+        // Snapshot the selection BEFORE we install/select the live track. A
+        // queued job can start long after the submit, so what the viewer picked
+        // in between is what comes back.
+        priorSelection = currentSelectionSnapshot()
         if !hasPendingPreparation {
             generation &+= 1
             didResume = false
-
-            // Snapshot selection + pause intent BEFORE we install/select the live
-            // track, so the snapshot reflects the user's real prior choice.
-            priorSelection = currentSelectionSnapshot()
             wasPlaying = controls.isPlaying
             if wasPlaying {
                 controls.pause()

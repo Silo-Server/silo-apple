@@ -55,4 +55,26 @@ final class SubtitleTrackChoiceTests: XCTestCase {
         let fullDefault = #"{ "index": 2, "codec": "subrip", "language": "eng", "default": true }"#
         XCTAssertEqual(try start(fullDefault, preferred: "es", audio: "ja"), 2, "the file's own full default still starts")
     }
+
+    /// The pass runs again after an audio switch, when a forced track picked
+    /// for the earlier audio may still be on. Answering "leave it" would keep it.
+    func testAForcedTrackForTheEarlierAudioGivesWayAfterAnAudioSwitch() throws {
+        func pick(_ tracks: String, audio: String) throws -> SubtitleAutoSelection {
+            SubtitleAutoResolver.resolve(.init(
+                preferredLanguage: "es", mode: .auto, showForced: true, trackSignature: nil,
+                availableSubtitles: SubtitleTrackCandidates.playerTracks(from: try version(tracks).subtitleTracks ?? []),
+                currentAudioLanguage: audio
+            ))
+        }
+        func chosen(_ selection: SubtitleAutoSelection) -> Int? {
+            if case .select(let track) = selection { return track.ffIndex }
+            return nil
+        }
+        let german = #"{ "index": 2, "codec": "subrip", "language": "ger", "forced": true }"#
+        let english = #"{ "index": 3, "codec": "subrip", "language": "eng", "default": true }"#
+        let both = "\(german), \(english)"
+        XCTAssertEqual(chosen(try pick(both, audio: "de")), 2)
+        XCTAssertEqual(chosen(try pick(both, audio: "ja")), 3)
+        XCTAssertEqual(try pick(german, audio: "ja"), .disable)
+    }
 }

@@ -228,6 +228,7 @@ struct TVItemDetailView: View {
             if viewModel.detail?.isAudiobook == false { DirectConnections.shared.noteDetailOpened() }
             reconcileTracksAfterReload()
         }
+        .onChange(of: autoFileInputs) { reconcileTracksAfterReload() }
         .onReceive(NotificationCenter.default.publisher(for: .seriesPlaybackDidReturn)) { _ in
             // The player can finish tearing down after this page reappears.
             // While the page is hidden, its reappearing task applies the return.
@@ -622,6 +623,26 @@ struct TVItemDetailView: View {
         return selection(for: detail).sanitizedSubtitleTrackIndex(
             candidate, in: detail, versionFileId: versionFileId, quality: detailQuality
         )
+    }
+
+    /// What decides the file Auto shows. `loadDetail` returns before the fresh
+    /// watch detail lands, and marking a split film watched changes it too.
+    private struct AutoFileInputs: Equatable {
+        let fileIds: [Int]
+        let lastFileId: Int?
+        let lastEditionKey: String?
+        let hasResumePoint: Bool
+    }
+
+    private var autoFileInputs: AutoFileInputs? {
+        viewModel.detail.map {
+            AutoFileInputs(
+                fileIds: $0.selectableVersions.map(\.fileId),
+                lastFileId: $0.userData?.lastFileId,
+                lastEditionKey: $0.userData?.lastEditionKey,
+                hasResumePoint: $0.userData?.hasResumePoint ?? false
+            )
+        }
     }
 
     private func reconcileTracksAfterReload() {

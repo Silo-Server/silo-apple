@@ -208,6 +208,11 @@ final class SubtitleAIControllerTests: XCTestCase {
         }
     }
 
+    private actor CallCounter {
+        private var count = 0
+        func next() -> Int { count += 1; return count }
+    }
+
     /// Holds listing fetches until the test lets them through, in order.
     private actor FetchGate {
         private var held: [CheckedContinuation<Void, Never>] = []
@@ -457,6 +462,30 @@ final class SubtitleAIControllerTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(h.sink.restored, [7])
         XCTAssertEqual(h.sink.failureNotices.count, 1)
+    }
+
+    /// The retry can fail while the first attempt's listing is only slow.
+    func testASlowHandoffStillWinsAfterThePollersRetryFails() async throws {
+        let listing = [persisted(id: 555)]
+        let slow = FetchGate()
+        let calls = CallCounter()
+        let h = makeHarness(downloaded: [], priorSelection: 7, fetch: { _ in
+            guard await calls.next() == 1 else { return [] }
+            await slow.wait()
+            return listing
+        })
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
+        h.controller.handle(completedEvent("ai-42", subtitleId: 555))
+        h.controller.completeLivePersistedHandoff(subtitleId: 555)
+        await slow.waitUntilHeld(1)
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        try await Task.sleep(for: .milliseconds(50))
+        await slow.openAll()
+        await h.waitForRegisterSelectCount(1)
+        XCTAssertEqual(h.sink.restored, [])
+        XCTAssertEqual(h.sink.failureNotices, [])
     }
 
     // MARK: - (d) early-frame buffering (M5)

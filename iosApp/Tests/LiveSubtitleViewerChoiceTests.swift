@@ -31,7 +31,10 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         )))
     }
 
-    private func selectionAfterASocketDrop(picking pick: ((PlayerViewModel) -> Void)?) throws -> Int64? {
+    private func selectionAfterASocketDrop(
+        pickingWhileQueued early: ((PlayerViewModel) -> Void)? = nil,
+        picking pick: ((PlayerViewModel) -> Void)?
+    ) throws -> Int64? {
         let player = PlayerViewModel()
         defer { player.cleanup() }
         let english = subtitle(1, "en")
@@ -39,6 +42,7 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         player.selectSubtitle(english)
         player.subtitleAI.beginSubmitWindowForTesting()
         accept(on: player)
+        early?(player)
         streamFirstCues(on: player)
         XCTAssertTrue(SubtitleTrackIdSpace.isAILive(try XCTUnwrap(player.selectedSubtitleId)))
         pick?(player)
@@ -49,11 +53,13 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
     func testALostLiveTranslationKeepsTheSubtitleTheViewerPickedMeanwhile() throws {
         XCTAssertEqual(try selectionAfterASocketDrop(picking: nil), 1, "back to English")
         XCTAssertNil(try selectionAfterASocketDrop(picking: { $0.disableSubtitles() }), "Off stays off")
+        let pickFrench: (PlayerViewModel) -> Void = { player in
+            player.selectSubtitle(player.subtitleTracks.first { $0.trackId == 2 }!)
+        }
+        XCTAssertEqual(try selectionAfterASocketDrop(picking: pickFrench), 2, "French stays")
         XCTAssertEqual(
-            try selectionAfterASocketDrop(picking: { player in
-                player.selectSubtitle(player.subtitleTracks.first { $0.trackId == 2 }!)
-            }),
-            2, "French stays"
+            try selectionAfterASocketDrop(pickingWhileQueued: pickFrench, picking: nil), 2,
+            "French, picked before the job started, comes back"
         )
     }
 
