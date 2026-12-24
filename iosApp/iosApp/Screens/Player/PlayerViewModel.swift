@@ -8526,6 +8526,9 @@ class PlayerViewModel {
         finalizeCurrentSession: Bool = false
     ) {
         guard !isWatchPartyPlayback else { return }
+        #if DEBUG && (os(iOS) || os(tvOS))
+        AgentAutomation.shared.player = self
+        #endif
         if let shuffle {
             shuffleState = PlayerShuffleState(shuffle: shuffle)
         }
@@ -13250,6 +13253,11 @@ extension PlayerViewModel {
             remoteActionRoster.take(id)
         }
     }
+
+    #if DEBUG
+    /// The file that is playing, for `AgentState`.
+    var agentFileId: Int? { mountedFileId ?? currentSelectedVersion?.fileId }
+    #endif
 
     /// The state sent to a phone's Remote Control. Its labels (tracks,
     /// quality options) stay English in every language (D44): the phone

@@ -78,6 +78,9 @@ struct IOSSettingsOverview: View {
         .background { SettingsBackdrop() }
         .onAppear(perform: navPrefs.refresh)
         .task { await accountSignIn.load() }
+        #if DEBUG
+        .onAppear(perform: openPageForAgent)
+        #endif
         .onChange(of: downloadManager.showsDownloads) { _, available in
             if !available && selectedCategory == .downloads {
                 selectedCategory = nil
@@ -85,6 +88,18 @@ struct IOSSettingsOverview: View {
             }
         }
     }
+
+    #if DEBUG
+    /// The page `AgentAutomation` asked for: selected beside the list, or
+    /// pushed where the list fills the screen.
+    private func openPageForAgent() {
+        guard let page = AgentAutomation.shared.settingsPage else { return }
+        AgentAutomation.shared.settingsPage = nil
+        selectedCategory = AppleSettingsCategory(rawValue: page)
+        let splits = horizontalSizeClass == .regular && !typeSize.isAccessibilitySize
+        if !splits { pushedCategory = selectedCategory }
+    }
+    #endif
 
     // MARK: - Expanded layout
 
@@ -234,6 +249,7 @@ struct IOSSettingsOverview: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityIdentifier("settings.\(category.rawValue)")
     }
 
     // MARK: - iPhone / Compact Overview Layout
@@ -267,6 +283,7 @@ struct IOSSettingsOverview: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("settings.\(category.rawValue)")
                         }
                     }
                 }

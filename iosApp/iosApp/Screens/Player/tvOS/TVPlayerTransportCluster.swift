@@ -24,6 +24,18 @@ struct TVPlayerTransportCluster: View {
             default: true
             }
         }
+
+        /// The same names as the iPhone player's buttons.
+        var identifier: String {
+            switch self {
+            case .skipBack: "player.skip-back"
+            case .playPause: "player.play-pause"
+            case .skipForward: "player.skip-forward"
+            case .nextUp: "player.next"
+            case .menu(let menu): "player.\(menu)"
+            case .dismiss: "player.close"
+            }
+        }
     }
 
     @State private var lastButton: FocusTarget = .playPause
@@ -147,6 +159,7 @@ struct TVPlayerTransportCluster: View {
             .onTapGesture(perform: action)
             .accessibilityLabel(accessibilityLabel)
             .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(focus.identifier)
     }
 
     private static let labelTextSize: CGFloat = 24
@@ -191,6 +204,7 @@ struct TVPlayerTransportCluster: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(title))
         .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(focus.identifier)
     }
 }
 #endif

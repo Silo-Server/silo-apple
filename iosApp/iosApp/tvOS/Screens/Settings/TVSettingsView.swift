@@ -53,6 +53,9 @@ struct TVSettingsView: View {
             }
         }, content: modalContent)
         .onAppear(perform: focusGeneralOnEntry)
+        #if DEBUG
+        .task { await openPageForAgent() }
+        #endif
         .task {
             await viewModel.loadSettings()
             await diagnosticsModel.load(profile: viewModel.activeProfile)
@@ -203,6 +206,18 @@ struct TVSettingsView: View {
         }
     }
 
+    #if DEBUG
+    /// Moves to the category `AgentAutomation` asked for, once the entry
+    /// focus on General has landed. The rail's focus then selects the page.
+    private func openPageForAgent() async {
+        guard let page = AgentAutomation.shared.settingsPage else { return }
+        AgentAutomation.shared.settingsPage = nil
+        guard let category = TVSettingsCategory(rawValue: page) else { return }
+        try? await Task.sleep(for: .milliseconds(300))
+        railFocus = .category(category)
+    }
+    #endif
+
     private var settingsContent: some View {
         HStack(alignment: .top, spacing: 48) {
             rail
@@ -291,6 +306,7 @@ struct TVSettingsView: View {
         }
         .buttonStyle(TVSettingsRailRowStyle())
         .focused($railFocus, equals: .profile)
+        .accessibilityIdentifier("settings.switchProfile")
     }
 
     private func categoryRow(_ category: TVSettingsCategory) -> some View {
@@ -320,6 +336,7 @@ struct TVSettingsView: View {
             isSelected: category == selectedCategory && railFocus != .signOut
         ))
         .focused($railFocus, equals: .category(category))
+        .accessibilityIdentifier("settings.\(category.rawValue)")
     }
 
     private var signOutRow: some View {
@@ -337,6 +354,7 @@ struct TVSettingsView: View {
         }
         .buttonStyle(TVSettingsRailRowStyle(isDestructive: true))
         .focused($railFocus, equals: .signOut)
+        .accessibilityIdentifier("settings.signOut")
     }
 
     // MARK: - Focus & Modal Transitions

@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""Drive a Debug build of Silo on iPhone, iPad or Apple TV without its interface.
+
+Each command prints one line of JSON describing what happened, after it happened.
+docs/agent-automation.md explains the commands and how to pick tracks.
+"""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+PROTOCOL = 1
+BUNDLE = "org.siloserver.silo"
+FOLDER = "Library/Caches/SiloAgent"
+SCOPES = ["profile_device", "profile_client", "profile", "account"]
+SCREENS = [
+    "home", "recommendations", "calendar", "library", "search", "settings", "item", "person", "collection",
+    "collections", "favorites", "watchlist", "history", "downloads", "requests", "accounts", "watch-party",
+]
+GOALS = ["launched", "ready", "playing", "paused", "ended", "position", "skip", "stopped"]
+
+
+class Failure(Exception):
+    def __init__(self, code, message, status=1):
+        super().__init__(message)
+        self.code, self.message, self.status = code, message, status
+
+
+def tool(*command, check=True):
+    done = subprocess.run(["xcrun", *command], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if check and done.returncode != 0:
+        detail = (done.stderr or done.stdout).strip().splitlines()
+        raise Failure("tool_failed", f"{command[0]} {command[1]}: {detail[-1] if detail else 'failed'}", 3)
+    return done
+
+
+class Simulator:
+    """The simulator's container is a folder on this Mac."""
+
+    pause = 0.03
+
+    def __init__(self, name, bundle):
+        listed = json.loads(tool("simctl", "list", "devices", "-j").stdout)["devices"]
+        found = [d for group in listed.values() for d in group if name in (d["udid"], d["name"])]
+        booted = [d for d in found if d["state"] == "Booted"]
+        if len(booted) != 1:
+            reason = "is not booted" if found else "does not exist"
+            raise Failure("no_target", f"Simulator {name!r} {reason if not booted else 'matches several; pass its UDID'}.", 3)
+        self.udid, self.bundle = booted[0]["udid"], bundle
+        place = tool("simctl", "get_app_container", self.udid, bundle, "data", check=False)
+        if place.returncode != 0:
+            raise Failure("not_installed", f"{bundle} is not installed on this simulator.", 3)
+        self.folder = Path(place.stdout.strip()) / FOLDER
+
+    def read(self, name):
+        try:
+            return json.loads((self.folder / name).read_text())
+        except FileNotFoundError:
+            return None
+
+    def ready(self):
+        ready = self.read("ready.json")
+        if ready:
+            try:
+                os.kill(ready["pid"], 0)
+            except ProcessLookupError:
+                return None
+            except PermissionError:
+                pass
+        return ready
+
+    def send(self, name, text):
+        # Written beside the inbox and moved in, so the app sees it whole.
+        # It may hold a password.
+        part = self.folder / f"{name}.part"
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+            file.write(text)
+        part.rename(self.folder / "in" / name)
+
+    def forget(self, name):
+        (self.folder / name).unlink(missing_ok=True)
+
+    def launch(self, arguments):
+        tool("simctl", "launch", "--terminate-running-process", self.udid, self.bundle, *arguments)
+
+    def bring_to_front(self):
+        tool("simctl", "launch", self.udid, self.bundle)
+
+
+class Device:
+    """A paired iPhone, iPad or Apple TV, through CoreDevice."""
+
+    pause = 0.5
+
+    def __init__(self, name, bundle):
+        self.name, self.bundle = name, bundle
+
+    def _container(self):
+        return ["--device", self.name, "--domain-type", "appDataContainer", "--domain-identifier", self.bundle]
+
+    def read(self, name):
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / "copy.json"
+            tool("devicectl", "device", "copy", "from", *self._container(),
+                 "--source", f"{FOLDER}/{name}", "--destination", str(copy), check=False)
+            try:
+                return json.loads(copy.read_text())
+            except (FileNotFoundError, json.JSONDecodeError):
+                return None
+
+    def ready(self):
+        return self.read("ready.json")
+
+    def send(self, name, text):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / name
+            file.touch(0o600)
+            file.write_text(text)
+            tool("devicectl", "device", "copy", "to", *self._container(),
+                 "--source", str(file), "--destination", f"{FOLDER}/in/{name}")
+
+    def forget(self, name):
+        pass  # The app clears its replies at the next launch.
+
+    def launch(self, arguments):
+        tool("devicectl", "device", "process", "launch", "--terminate-existing", "--device", self.name,
+             self.bundle, "--", *arguments)
+
+    def bring_to_front(self):
+        tool("devicectl", "device", "process", "launch", "--device", self.name, self.bundle)
+
+
+def call(target, command, args, timeout):
+    ready = target.ready()
+    if not ready:
+        raise Failure("not_running", "Silo is not running, or is not a Debug build with agent commands. Try `launch`.", 3)
+    if ready.get("protocol") != PROTOCOL:
+        raise Failure("version_mismatch", f"The app speaks protocol {ready.get('protocol')}, this script {PROTOCOL}. "
+                      "Use the script from the commit the app was built from.", 3)
+    name = f"{uuid.uuid4().hex}.json"
+    target.send(name, json.dumps({"command": command, "args": args}))
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        reply = target.read(f"out/{name}")
+        if reply:
+            target.forget(f"out/{name}")
+            if reply["ok"]:
+                return reply["result"]
+            raise Failure(reply["error"]["code"], reply["error"]["message"])
+        time.sleep(target.pause)
+    raise Failure("no_reply", f"No reply to `{command}` after {timeout:.0f} seconds. "
+                  "Silo answers only while it is open on screen or playing.", 3)
+
+
+def launch(target, options):
+    before = (target.ready() or {}).get("pid")
+    target.launch(["-agentSkipPrompts", *options.arguments])
+    deadline = time.monotonic() + 75
+    while (target.ready() or {}).get("pid") in (None, before):
+        if time.monotonic() > deadline:
+            raise Failure("not_running", "Silo opened but takes no agent commands. Install a Debug build that has them.", 3)
+        time.sleep(target.pause)
+    state = None
+    while state is None:
+        try:
+            state = call(target, "wait", {"for": "launched", "timeout": 8}, 12)
+        except Failure as failure:
+            if failure.code not in ("no_reply", "timeout") or time.monotonic() > deadline:
+                raise
+            # An Apple TV simulator sometimes puts an app it has just restarted
+            # in the background. Opening it again resumes the same process.
+            target.bring_to_front()
+    if options.profile:
+        state = call(target, "profile", {"profile": options.profile, "pin": options.pin}, 90)
+    return state
+
+
+def value(text):
+    """`true`, `30`, `null` and JSON as such, anything else as text."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def clock(text):
+    """Seconds, `12:30` or `1:02:03`."""
+    if not re.fullmatch(r"(\d+:){0,2}\d+(\.\d+)?", text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a time")
+    seconds = 0.0
+    for part in text.split(":"):
+        seconds = seconds * 60 + float(part)
+    return seconds
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="silo-app", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--sim", metavar="UDID", help="a booted simulator, by UDID or name (or SILO_APP_SIM)")
+    where.add_argument("--device", metavar="NAME", help="a paired iPhone, iPad or Apple TV (or SILO_APP_DEVICE)")
+    parser.add_argument("--host", help="run on this Mac over SSH (or SILO_APP_HOST)")
+    parser.add_argument("--bundle", default=os.environ.get("SILO_APP_BUNDLE", BUNDLE), help=argparse.SUPPRESS)
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    def add(name, about, *arguments, timeout=60):
+        command = commands.add_parser(name, help=about, description=about)
+        command.set_defaults(reply_timeout=timeout)
+        for names, settings in arguments:
+            command.add_argument(*names, **settings)
+        return command
+
+    def arg(*names, **settings):
+        return names, settings
+
+    pin = arg("--pin", help="the profile's PIN")
+
+    add("launch", "Restart the app, without prompts that cover the screen.",
+        arg("--profile", help="open this profile, by name or ID"), pin,
+        arg("arguments", nargs="*", help="more launch arguments, after --"))
+    add("state", "What is on screen and playing.")
+    add("wait", "Wait until something is true.", arg("for", choices=GOALS), arg("value", nargs="?", type=clock, help="for `position`"),
+        arg("--timeout", type=float, default=30))
+    add("login", "Sign in. The password comes from SILO_DEBUG_PASSWORD or standard input.",
+        arg("server"), arg("username"), timeout=90)
+    add("profiles", "List profiles.")
+    add("profile", "Open a profile.", arg("profile", help="name or ID"), pin, timeout=90)
+    add("dismiss", "Close the diagnostics prompt without sending a report.")
+
+    add("open", "Open a screen.", arg("screen", choices=SCREENS),
+        arg("id", nargs="?", help="ID for item, person or collection; name or ID for library; text for search; page for settings"))
+    add("back", "Go back one page, or close the player.")
+
+    add("find", "Search the catalog.", arg("query"), arg("--type", help="movie, series, ..."), arg("--limit", type=int))
+    add("episodes", "List a season's episodes.", arg("id"), arg("--season", type=int))
+    add("libraries", "List libraries.")
+    add("versions", "List a title's files with their audio and subtitle tracks.", arg("id"))
+
+    add("play", "Play a title and wait for its first frame.", arg("id"),
+        arg("--file", type=int, help="the version to play, from `versions`"),
+        arg("--audio", metavar="TRACK"), arg("--sub", dest="subtitles", metavar="TRACK|off"), arg("--quality"),
+        arg("--at", type=clock, metavar="TIME", help="start here instead of resuming"),
+        arg("--restart", action="store_true", help="start at the beginning"),
+        arg("--timeout", type=float, default=45))
+    add("tracks", "List what the player offers: audio, subtitles and qualities.")
+    add("pause", "Pause.")
+    add("resume", "Play again.")
+    add("stop", "Close the player.")
+    add("seek", "Go to a time.", arg("seconds", type=clock, metavar="TIME"))
+    add("audio", "Switch audio.", arg("track"))
+    add("sub", "Switch subtitles.", arg("track", metavar="TRACK|off"))
+    add("quality", "Switch quality.", arg("quality"))
+    add("speed", "Set playback speed.", arg("speed", type=float))
+    add("volume", "Set the player's volume.", arg("volume", type=float, help="0 to 1"))
+    add("mute", "Mute.", arg("--off", action="store_true", help="unmute"))
+    add("aspect", "Set how video fills the screen.", arg("aspect", choices=["fit", "fill", "stretch"]))
+    add("sub-delay", "Shift subtitles.", arg("milliseconds", type=int))
+    add("sub-position", "Move subtitles.", arg("position", choices=["bottom", "lower-third", "top"]))
+    add("controls", "Show the player's controls.", arg("--off", action="store_true", help="hide them"))
+    add("skip", "Press the skip button on screen (intro, recap or credits).")
+    add("next", "Play the next episode.")
+
+    scope = arg("--scope", choices=SCOPES, help="default: this device, else the narrowest the setting allows")
+    add("settings", "List settings.", arg("prefix", nargs="?", help="such as playback. or device."))
+    add("get", "Read a setting.", arg("key"))
+    add("set", "Change a setting. The reply's `restore` undoes it.", arg("key"), arg("value", type=value), scope)
+    add("reset", "Clear a setting at one scope.", arg("key"), scope)
+    return parser
+
+
+def run_over_ssh(host, argv):
+    """The Mac needs no copy of this script: it arrives on standard input."""
+    payload = json.dumps({
+        "source": Path(__file__).read_text(), "argv": argv,
+        "env": {k: v for k, v in os.environ.items() if k in ("SILO_APP_SIM", "SILO_APP_DEVICE", "SILO_APP_BUNDLE", "SILO_DEBUG_PASSWORD")},
+    })
+    loader = ("import json,os,sys; p=json.load(sys.stdin); os.environ.update(p['env']); sys.argv=['silo-app',*p['argv']]; "
+              "exec(compile(p['source'],'silo-app','exec'),{'__name__':'__main__','__file__':'silo-app'})")
+    return subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"python3 -c {shlex.quote(loader)}"], input=payload, text=True).returncode
+
+
+def without_host(argv):
+    """The far side must not hop again."""
+    rest, skip = [], False
+    for word in argv:
+        if skip:
+            skip = False
+        elif word == "--host":
+            skip = True
+        elif not word.startswith("--host="):
+            rest.append(word)
+    return rest
+
+
+def main():
+    argv = sys.argv[1:]
+    options = build_parser().parse_args(argv)
+    host = options.host or os.environ.get("SILO_APP_HOST")
+    if options.command == "login" and not os.environ.get("SILO_DEBUG_PASSWORD"):
+        os.environ["SILO_DEBUG_PASSWORD"] = sys.stdin.readline().rstrip("\n")
+    if host:
+        return run_over_ssh(host, without_host(argv))
+
+    try:
+        if options.device or (not options.sim and os.environ.get("SILO_APP_DEVICE")):
+            target = Device(options.device or os.environ["SILO_APP_DEVICE"], options.bundle)
+        elif options.sim or os.environ.get("SILO_APP_SIM"):
+            target = Simulator(options.sim or os.environ["SILO_APP_SIM"], options.bundle)
+        else:
+            raise Failure("no_target", "Name the target with --sim or --device. Other tasks' simulators may be booted too.", 2)
+        if options.command == "launch":
+            result = launch(target, options)
+        else:
+            skip = {"sim", "device", "host", "bundle", "command", "reply_timeout"}
+            # Only `set` has a use for null: some settings accept it.
+            args = {k: v for k, v in vars(options).items() if k not in skip and (v is not None or options.command == "set" and k == "value")}
+            limit = options.reply_timeout + (args.get("timeout") or 0)
+            if options.command == "login":
+                args["password"] = os.environ["SILO_DEBUG_PASSWORD"]
+            result = call(target, options.command, args, limit)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    except Failure as failure:
+        print(json.dumps({"error": failure.code, "message": failure.message}, ensure_ascii=False), file=sys.stderr)
+        return failure.status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

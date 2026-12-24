@@ -167,6 +167,7 @@ struct TVMediaCard: View {
             .applyPlayPauseAction(playAction)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityDescription)
+            .accessibilityIdentifier(contentId.map { "card.\($0)" } ?? "card")
     }
 
     // MARK: - Subviews

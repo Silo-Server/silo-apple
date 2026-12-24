@@ -332,6 +332,7 @@ struct MediaCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
+        .accessibilityIdentifier(contentId.map { "card.\($0)" } ?? "card")
     }
 
     private var removalTitle: LocalizedStringResource {
@@ -591,6 +592,7 @@ private struct FocusableMediaCard<Content: View>: View {
         .applyPlayPauseAction(playAction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
+        .accessibilityIdentifier(itemId.map { "card.\($0)" } ?? "card")
 
         button.mediaCardMenu(
             isOpen: $isMenuOpen,

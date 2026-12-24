@@ -639,6 +639,9 @@ struct PlayerView: View {
             #endif
             let adapter = WatchPartyPlaybackAdapter(player: viewModel)
             WatchPartySession.shared.bind(adapter, context: context)
+            #if DEBUG && (os(iOS) || os(tvOS))
+            AgentAutomation.shared.player = viewModel
+            #endif
             #if os(tvOS)
             TVControlReceiver.shared.registerPlayer(viewModel, contentId: contentId)
             #endif

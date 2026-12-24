@@ -1,0 +1,199 @@
+#if DEBUG && (os(iOS) || os(tvOS))
+import Foundation
+
+/// Reads and changes settings by key: the server's settings contract, plus the
+/// ones that live only on this device.
+@MainActor
+enum AgentSettings {
+    static func list(prefix: String?) async throws -> SettingJSONValue {
+        let wanted: (String) -> Bool = { key in prefix.map { key.hasPrefix($0) } ?? true }
+        let local = LocalSetting.all.filter { wanted($0.key) }.map(\.json)
+        guard SettingKey.remote.contains(where: { wanted($0.rawValue) }) else { return .array(local) }
+        // No keys asks for every one this server knows, so an older server
+        // still answers.
+        let remote = try await read([]).settings.filter { wanted($0.key) }.map(json).sorted { name($0) < name($1) }
+        return .array(remote + local)
+    }
+
+    static func get(_ key: String) async throws -> SettingJSONValue {
+        if let local = LocalSetting.named(key) { return local.json }
+        return json(try await effective(remoteKey(key)))
+    }
+
+    static func set(_ name: String, to value: SettingJSONValue, scope: String?) async throws -> SettingJSONValue {
+        if let local = LocalSetting.named(name) {
+            let before = local.read()
+            guard local.write(value) else {
+                throw AgentError("invalid_value", "\(name) does not accept that value. It takes \(local.accepts).")
+            }
+            return .compact(["key": .string(name), "value": local.read(), "scope": "device_local", "previous": before,
+                             "restore": .array(["set", .string(name), .string(text(before))])])
+        }
+        let key = try remoteKey(name)
+        let before = try await effective(key)
+        let written = try await write(key, value, scope: scope)
+        await apply(key)
+        // The way back: the value this scope held, or no value at this scope.
+        let restore: [String] = before.scope == written
+            ? ["set", name, text(before.storedValue ?? before.value), "--scope", written.rawValue]
+            : ["reset", name, "--scope", written.rawValue]
+        var result = json(try await effective(key)).objectValue ?? [:]
+        result["writtenTo"] = .string(written.rawValue)
+        result["previous"] = before.value
+        result["restore"] = .array(restore.map { .string($0) })
+        return .object(result)
+    }
+
+    static func reset(_ name: String, scope: String?) async throws -> SettingJSONValue {
+        guard LocalSetting.named(name) == nil else {
+            throw AgentError("unsupported", "\(name) lives only on this device. Use `set` with the value you want.")
+        }
+        let key = try remoteKey(name)
+        for scope in try scopes(scope) {
+            do {
+                try await SiloAPI.shared.deleteValue(key: key, scope: scope)
+                await apply(key)
+                return json(try await effective(key))
+            } catch SettingsAPIError.scopeNotAllowed {
+                continue
+            } catch SettingsAPIError.noValueAtScope {
+                break
+            }
+        }
+        return json(try await effective(key))
+    }
+
+    // MARK: Server settings
+
+    /// This device first, so a test does not change someone's other screens.
+    /// Keys the contract keeps wider fall through to the next scope.
+    private static func scopes(_ name: String?) throws -> [SettingScopeIdentity] {
+        let all: [SettingScopeIdentity] = [.profileDevice, .profileClient, .profile, .account]
+        guard let name else { return all }
+        guard let scope = all.first(where: { $0.scope.rawValue == name }) else {
+            throw AgentError("invalid_argument", "No scope \"\(name)\". Use \(all.map(\.scope.rawValue).joined(separator: ", ")).")
+        }
+        return [scope]
+    }
+
+    private static func write(_ key: SettingKey, _ value: SettingJSONValue, scope: String?) async throws -> SettingScope {
+        for scope in try scopes(scope) {
+            do {
+                try await SiloAPI.shared.putValue(key: key, scope: scope, value: value)
+                return scope.scope
+            } catch SettingsAPIError.scopeNotAllowed {
+                continue
+            } catch SettingsAPIError.invalidValue(let message) {
+                throw AgentError("invalid_value", message)
+            }
+        }
+        throw AgentError("invalid_argument", "\(key.rawValue) cannot be set at that scope.")
+    }
+
+    /// The path a change from another device takes, so every store that shows
+    /// the setting reads it again.
+    private static func apply(_ key: SettingKey) async {
+        SessionConfiguration.shared.invalidateSettings(keys: [key])
+        await PlayerSettings.shared.refreshFromServer()
+    }
+
+    private static func remoteKey(_ name: String) throws -> SettingKey {
+        guard let key = SettingKey(rawValue: name), SettingKey.remote.contains(key) else {
+            throw AgentError("unknown_setting", "No setting \"\(name)\". `settings` lists them.")
+        }
+        return key
+    }
+
+    private static func effective(_ key: SettingKey) async throws -> EffectiveSettingValue {
+        guard let value = try await read([key]).value(for: key) else {
+            throw AgentError("unknown_setting", "This server does not have \(key.rawValue).")
+        }
+        return value
+    }
+
+    private static func read(_ keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse {
+        do {
+            return try await SiloAPI.shared.getEffectiveValues(keys: keys)
+        } catch SettingsAPIError.profileRequired {
+            throw AgentError("not_signed_in", "Settings need an open profile. Use `login` or `profile` first.")
+        }
+    }
+
+    private static func json(_ setting: EffectiveSettingValue) -> SettingJSONValue {
+        .compact(["key": .string(setting.key), "value": setting.value, "source": .string(setting.source.rawValue),
+                  "stored": setting.constrained ? setting.storedValue : nil])
+    }
+
+    private static func name(_ setting: SettingJSONValue) -> String { setting.objectValue?["key"]?.stringValue ?? "" }
+
+    /// A value as the script's command line takes it.
+    private static func text(_ value: SettingJSONValue) -> String {
+        if let text = value.stringValue { return text }
+        return (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+    }
+}
+
+/// A setting with no server value. Keys the settings contract names as local
+/// keep that name; the rest start with `device.`.
+@MainActor
+struct LocalSetting {
+    let key: String
+    let accepts: String
+    let read: () -> SettingJSONValue
+    /// False when the value does not fit.
+    let write: (SettingJSONValue) -> Bool
+
+    var json: SettingJSONValue { ["key": .string(key), "value": read(), "source": "device_local", "accepts": .string(accepts)] }
+
+    static func named(_ key: String) -> LocalSetting? { all.first { $0.key == key } }
+
+    static var all: [LocalSetting] {
+        let player = PlayerSettings.shared
+        var settings: [LocalSetting] = [
+            choice("device.buffer_ahead", { player.bufferAhead }, player.setBufferAhead),
+            choice("device.deinterlace", { player.deinterlaceMode }, player.setDeinterlaceMode),
+            choice("device.deinterlace_rate", { player.deinterlaceFieldRate }, player.setDeinterlaceFieldRate),
+            toggle("device.lossless_audio", { player.losslessAudioEnabled }, player.setLosslessAudioEnabled),
+            toggle("device.truehd_atmos", { player.trueHDAtmosEnabled }, player.setTrueHDAtmosEnabled),
+            choice("device.profile_launch", { ProfileLaunchPreferences.shared.behavior }) { ProfileLaunchPreferences.shared.behavior = $0 },
+            toggle("device.watch_party", { WatchPartyEntry.isEnabled }, WatchPartyEntry.setEnabled),
+            toggle(SettingKey.subtitleMatchesDevice.rawValue, { player.subtitleMatchesSystemAppearance },
+                   player.setSubtitleMatchesSystemAppearance),
+            toggle(SettingKey.navShowAudiobooks.rawValue, { AppNavPreferences.shared.showAudiobooks },
+                   AppNavPreferences.shared.setShowAudiobooks),
+            LocalSetting(key: SettingKey.playerPassoutThreshold.rawValue, accepts: "a number", read: { .int(player.stillWatchingThreshold) }) {
+                guard let count = $0.intValue else { return false }
+                player.setStillWatchingThreshold(count)
+                return true
+            },
+        ]
+        #if os(iOS)
+        let downloads = DownloadSettings.shared
+        settings += [
+            toggle("device.background_playback", { player.backgroundPlaybackEnabled }, player.setBackgroundPlaybackEnabled),
+            toggle(SettingKey.downloadsWifiOnly.rawValue, { downloads.wifiOnly }) { downloads.wifiOnly = $0 },
+            toggle(SettingKey.downloadsKeepWatched.rawValue, { downloads.keepWatchedDownloads }) { downloads.keepWatchedDownloads = $0 },
+        ]
+        #endif
+        return settings
+    }
+
+    private static func toggle(_ key: String, _ read: @escaping () -> Bool, _ write: @escaping (Bool) -> Void) -> LocalSetting {
+        LocalSetting(key: key, accepts: "true or false", read: { .bool(read()) }) {
+            guard let on = $0.boolValue else { return false }
+            write(on)
+            return true
+        }
+    }
+
+    private static func choice<Value: RawRepresentable & CaseIterable>(
+        _ key: String, _ read: @escaping () -> Value, _ write: @escaping (Value) -> Void
+    ) -> LocalSetting where Value.RawValue == String {
+        LocalSetting(key: key, accepts: Value.allCases.map(\.rawValue).joined(separator: ", "), read: { .string(read().rawValue) }) {
+            guard let value = $0.stringValue.flatMap(Value.init(rawValue:)) else { return false }
+            write(value)
+            return true
+        }
+    }
+}
+#endif

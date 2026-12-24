@@ -27,6 +27,16 @@ enum MainTabDestinationID: Hashable {
     case app(AppTab)
     /// An iPad or Mac sidebar library row.
     case library(Int)
+
+    #if DEBUG
+    /// The tab in `AgentState`, the same in every language.
+    var name: String {
+        switch self {
+        case .app(let tab): String(describing: tab)
+        case .library(let id): "library.\(id)"
+        }
+    }
+    #endif
 }
 
 struct MainTabDestination: Identifiable, Equatable {
@@ -290,6 +300,9 @@ struct MainTabView: View {
         Group {
             #if os(iOS)
             iOSTabLayout
+                #if DEBUG
+                .modifier(AgentShellRequests(open: openForAgent))
+                #endif
             #elseif os(macOS)
             macSidebarLayout
                 .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -487,6 +500,28 @@ struct MainTabView: View {
               !router.isShowingDetailOrPlayer else { return }
         router.activeDestinationID = .app(.downloads)
     }
+
+    #if DEBUG
+    /// Opens one library for `AgentAutomation`, in the sidebar's own row when
+    /// it shows one.
+    private func openForAgent(_ request: AgentAutomation.ShellRequest) {
+        guard case .library(let library) = request else { return }
+        let id = library.id
+        if usesSidebarCapableIdiom, hSize != .compact, !usesTopBar,
+           iPadSidebarLibraryDestinations.contains(where: { $0.id == .library(id) }) {
+            router.popToRoot(for: .library(id))
+            router.activeDestinationID = .library(id)
+            return
+        }
+        librariesPresentation = LibrariesTabPresentationState(libraryId: id, tab: .recommended, videoScope: .movie)
+        if let key = librarySelectionStorageKey(fixedLibraryId: nil) {
+            UserDefaults.standard.set(id, forKey: key)
+        }
+        requestedLibrariesTabNonce &+= 1
+        router.popToRoot(for: .app(.libraries))
+        router.activeDestinationID = .app(.libraries)
+    }
+    #endif
 
     /// Opens Search for a Siri request: the iPad sidebar Search tab when
     /// regular width on iPad, else Search pushed onto the active tab's stack.
