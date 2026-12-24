@@ -651,9 +651,10 @@ struct APIv2Client: Sendable {
 
     /// Facets depend on the viewer's library access, so the read is bound to
     /// the caller's captured owner like the other catalog reads.
-    func catalogFilters(libraryId: String?, includeTechnical: Bool = true,
+    func catalogFilters(libraryId: String?, source: String? = nil, includeTechnical: Bool = true,
                         auth: CapturedOrdinaryRequestAuth) async throws -> APIv2CatalogFilters {
         var query: [String: String] = [:]
+        if let source { query["source"] = source }
         if let libraryId { query["library_id"] = libraryId }
         if !includeTechnical { query["skip_technical"] = "true" }
         let raw = try await profileCatalogRead(path: "/api/v2/catalog/filters", query: query, auth: auth)
