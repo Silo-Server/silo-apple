@@ -8,10 +8,6 @@
 //  query entries the networking layer merges into image-bearing requests:
 //  per-slot widths on servers that take them, one size on older servers.
 //
-//  The `platformPrefersLargeImages` flag is passed explicitly rather
-//  than read from `#if os(tvOS)`: the test target is hosted by the iOS
-//  app, so the tvOS branch is otherwise unreachable from a test.
-//
 
 import XCTest
 import Foundation
@@ -115,7 +111,6 @@ final class ImageSizeCapabilityTests: XCTestCase {
         XCTAssertEqual(entries, ["image_size": "large"])
     }
 
-    /// iOS and macOS must keep sending byte-identical requests.
     func testQueryEntriesEmptyOffTV() throws {
         let entries = ImageSizeSelection.queryEntries(capability: try decodedCapability(),
             prefersLargeImages: false

@@ -586,7 +586,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
     /// generation, nothing is reset, and one display target is left.
     func testProvenSecondAddressSharesTheInstallationInsteadOfResettingIt() async throws {
         let h = try await makeHarness()
-        let registrar = try await joinSecondAddress(h)
+        _ = try await joinSecondAddress(h)
 
         XCTAssertTrue(h.server.resets.isEmpty)
         let sends = h.server.registrations
@@ -602,7 +602,6 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
             "silo_delivery_id": "delivery-1", "silo_server_id": "deployment-a", "silo_profile_id": "profile-a",
         ]), .fetch(ApplePushDisplayAuthState(serverURL: Self.otherServerURL, profileID: "profile-a",
             accessToken: "", profileToken: "", displayToken: "display-1")))
-        _ = registrar
     }
 
 
@@ -1056,9 +1055,8 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
     /// the old deployment's key and resets with its own.
     func testAddressWithAStaleLinkLendsNoRecord() async throws {
         let h = try await makeHarness()
-        let first = try await joinSecondAddress(h)
+        _ = try await joinSecondAddress(h)
         let key = try XCTUnwrap(h.record()?.installationKey)
-        _ = first
         // The second address now reaches another server, and nothing has
         // run for it since; the third address reaches that server too.
         h.identities.set("deployment-b", for: Self.otherServerID)
@@ -1095,9 +1093,8 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
     /// third's session, so the third never gets the shared key.
     func testProofComesFromTheCandidatesOwnAddressNotTheLastToRegister() async throws {
         let h = try await makeHarness()
-        let first = try await joinSecondAddress(h)
+        _ = try await joinSecondAddress(h)
         let key = try XCTUnwrap(h.record()?.installationKey)
-        _ = first
         // Nothing has run for the second address since it moved.
         h.identities.set("deployment-z", for: Self.otherServerID)
         h.identities.set("deployment-a", for: Self.thirdServerID)

@@ -98,12 +98,8 @@ final class SubtitleAIControllerTests: XCTestCase {
         let waitForRegisterOnlyCount: (Int) async -> Void
     }
 
-    private func makeHarness(
-        mediaFileId: Int = 1,
-        downloaded: [DownloadedSubtitle],
-        isPlaying: Bool = true
-    ) -> Harness {
-        let controls = FakeControls(isPlaying: isPlaying)
+    private func makeHarness(downloaded: [DownloadedSubtitle]) -> Harness {
+        let controls = FakeControls(isPlaying: true)
         let sink = FakeSink()
         let clock = ManualClock()
         let coordinator = LiveSubtitleCoordinator(
@@ -115,7 +111,7 @@ final class SubtitleAIControllerTests: XCTestCase {
 
         let counters = HandoffCounters()
         let controller = SubtitleAIController(
-            mediaFileId: { mediaFileId },
+            mediaFileId: { 1 },
             currentTime: { 0 },
             sessionId: { "sess-1" },
             realtimeUnavailable: { false },
@@ -226,8 +222,8 @@ final class SubtitleAIControllerTests: XCTestCase {
     private func completedEvent(_ trackKey: String, subtitleId: Int) -> PlaybackRealtimeSubtitleEvent {
         .completed(.init(trackKey: trackKey, subtitleId: subtitleId, language: "es", label: "Spanish"))
     }
-    private func readyEvent(fileId: Int = 1, subtitleId: Int) -> PlaybackRealtimeSubtitleEvent {
-        .ready(.init(fileId: fileId, subtitleId: subtitleId, language: "es", label: "Spanish"))
+    private func readyEvent(subtitleId: Int) -> PlaybackRealtimeSubtitleEvent {
+        .ready(.init(fileId: 1, subtitleId: subtitleId, language: "es", label: "Spanish"))
     }
 
     // MARK: - (a) websocket-completed-then-poller

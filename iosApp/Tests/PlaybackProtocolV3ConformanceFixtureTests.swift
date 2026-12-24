@@ -63,63 +63,37 @@ final class PlaybackProtocolV3ConformanceFixtureTests: XCTestCase {
 }
 
 private struct PlaybackV3ConformanceMatrix: Decodable {
-    let schemaVersion: Int
     let plannerScenarios: [PlaybackV3ConformancePlannerScenario]
     let replanScenarios: [PlaybackV3ConformanceReplanScenario]
     let protocolScenarios: [PlaybackV3ConformanceProtocolScenario]
 }
 
 private struct PlaybackV3ConformancePlannerScenario: Decodable {
-    let name: String
-    let category: String
     let request: PlaybackV3ConformanceStartRequest
     let source: PlaybackV3SourceDescriptor
-    let attemptedPlanKeys: [String]?
     let expected: PlaybackV3ConformancePlannerExpectation
 }
 
 private struct PlaybackV3ConformanceStartRequest: Decodable {
-    let protocolVersion: Int
-    let playbackAttemptId: String
-    let qualityPreference: String
-    let audioTrackIndex: Int?
-    let subtitleTrackId: String?
-    let subtitleTrackIndex: Int?
     let clientCapabilities: PlaybackV3ConformanceCapabilities
     let clientPlaybackContext: PlaybackV3ConformanceClientContext
 }
 
 private struct PlaybackV3ConformanceCapabilities: Decodable {
-    let videoEvidence: String
-    let audioEvidence: String
-    let hdr: Bool
     let hdrDetails: PlaybackV3HDRCapabilities?
     let audioPassthrough: PlaybackV3AudioPassthrough?
 }
 
 private struct PlaybackV3ConformanceClientContext: Decodable {
-    let protocolVersion: Int
-    let device: PlaybackV3ConformanceDevice
     let output: PlaybackV3OutputContext
     let deliveries: [String: PlaybackV3ConformanceDelivery]
 }
 
-private struct PlaybackV3ConformanceDevice: Decodable {
-    let platform: String
-}
-
 private struct PlaybackV3ConformanceDelivery: Decodable {
-    let enabled: Bool
-    let validatedClaims: [String]?
     let transformations: [PlaybackV3Transformation]?
 }
 
 private struct PlaybackV3ConformancePlannerExpectation: Decodable {
-    let outcome: String
-    let delivery: String?
-    let decisionReason: String?
-    let planId: String?
-    let planAttemptKey: String?
     let selectedTracks: PlaybackV3SelectedTracks?
     let subtitle: PlaybackV3SubtitleDecision?
     let claims: PlaybackV3ValidationClaims?
@@ -131,50 +105,22 @@ private struct PlaybackV3ConformancePlannerExpectation: Decodable {
 
 private struct PlaybackV3ConformanceReplanScenario: Decodable {
     let name: String
-    let category: String
     let request: PlaybackV3ConformanceReplanRequest
 }
 
 private struct PlaybackV3ConformanceReplanRequest: Decodable {
     let operation: String
-    let playbackAttemptId: String
-    let replanRequestId: String
-    let failedPlanId: String
-    let positionSeconds: Double
     let selectedTracks: PlaybackV3SelectedTracks
     let failure: PlaybackV3Failure?
 }
 
 private struct PlaybackV3ConformanceProtocolScenario: Decodable {
     let name: String
-    let category: String
     let input: PlaybackV3ConformanceProtocolInput
 }
 
 private struct PlaybackV3ConformanceProtocolInput: Decodable {
-    let body: PlaybackV3ConformanceDraftBody?
-    let planId: String?
-    let attemptedPlanKeys: [String]?
     let replanRequest: PlaybackV3ConformanceReplanRequest?
     let startRequest: PlaybackV3ConformanceStartRequest?
     let persistedDecision: PlaybackV3DecisionResponse?
-    let restarted: Bool?
-    let routeEvent: PlaybackV3ConformanceRouteEvent?
-}
-
-private struct PlaybackV3ConformanceDraftBody: Decodable {
-    let protocolVersion: Int?
-    let fileId: Int
-}
-
-private struct PlaybackV3ConformanceRouteEvent: Decodable {
-    let protocolVersion: Int
-    let playbackAttemptId: String
-    let sessionId: String?
-    let planId: String?
-    let planAttemptId: String?
-    let planAttemptKey: String?
-    let event: String
-    let outputContextId: String?
-    let diagnostics: [String: String]
 }

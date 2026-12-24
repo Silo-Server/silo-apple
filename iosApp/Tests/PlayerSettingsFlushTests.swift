@@ -2876,10 +2876,7 @@ final class PlayerSettingsHarness {
 
     private let suiteName: String
 
-    init(
-        debounce: Duration = .milliseconds(10),
-        retryPolicy: PlayerSettingsFlusher.RetryPolicy = .default
-    ) throws {
+    init(retryPolicy: PlayerSettingsFlusher.RetryPolicy = .default) throws {
         let suiteName = "player-settings-flush-tests-\(UUID().uuidString)"
         self.suiteName = suiteName
         self.defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -2893,7 +2890,7 @@ final class PlayerSettingsHarness {
         self.transport = FakeSettingsTransport()
         self.settings = PlayerSettings(
             defaults: defaults,
-            flusher: PlayerSettingsFlusher(transport: transport, debounce: debounce, retryPolicy: retryPolicy)
+            flusher: PlayerSettingsFlusher(transport: transport, debounce: .milliseconds(10), retryPolicy: retryPolicy)
         )
     }
 

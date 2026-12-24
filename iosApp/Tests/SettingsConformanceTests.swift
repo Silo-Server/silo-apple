@@ -29,7 +29,6 @@ final class SettingsConformanceTests: XCTestCase {
 
     private struct ConformanceCase: Decodable {
         let name: String
-        let description: String?
         let keys: [String]
         let context: ConformanceContext?
         let stored: [ConformanceRow]
@@ -43,7 +42,6 @@ final class SettingsConformanceTests: XCTestCase {
 
         enum CodingKeys: String, CodingKey {
             case name
-            case description
             case keys
             case context
             case stored
@@ -55,7 +53,6 @@ final class SettingsConformanceTests: XCTestCase {
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             name = try container.decode(String.self, forKey: .name)
-            description = try container.decodeIfPresent(String.self, forKey: .description)
             keys = try container.decode([String].self, forKey: .keys)
             context = try container.decodeIfPresent(ConformanceContext.self, forKey: .context)
             stored = try container.decodeIfPresent([ConformanceRow].self, forKey: .stored) ?? []

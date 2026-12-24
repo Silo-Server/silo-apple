@@ -154,9 +154,7 @@ final class RemotePlaybackRoutingTests: XCTestCase {
 
     // MARK: - Engaged predicate
 
-    /// The mode button, mini-bar, and routing all read one predicate. A
-    /// fresh client has nothing engaged, and the predicate is what the
-    /// legacy per-site `hasActiveSession` checks were replaced with.
+    /// The mode button, mini-bar, and routing all read one predicate.
     func testFreshClientIsNotEngagedAndLaunchOnEngagedTVDeclines() async {
         let client = SiloControlClient()
         XCTAssertFalse(client.remotePlaybackEngaged)

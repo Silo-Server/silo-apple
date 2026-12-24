@@ -260,7 +260,6 @@ final class DiagnosticsPathTemplateTests: XCTestCase {
     }
 
     private static func regex(_ pattern: String) -> NSRegularExpression {
-        // swiftlint:disable:next force_try
         try! NSRegularExpression(pattern: pattern)
     }
 

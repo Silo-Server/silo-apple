@@ -6,12 +6,7 @@ import XCTest
 /// What the Apple TV watchlist shows while sort and filter answers come and go.
 @MainActor
 final class TVSavedListModelTests: XCTestCase {
-    private var stub = APIv2TestStub()
-
-    override func setUp() async throws {
-        try await super.setUp()
-        stub = APIv2TestStub()
-    }
+    private let stub = APIv2TestStub()
 
     private func model() async throws -> TVSavedListModel {
         let name = "TVSavedListModelTests.\(UUID().uuidString)"

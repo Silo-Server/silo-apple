@@ -3,16 +3,7 @@
 //  SiloTests
 //
 //  Decoding tests for the five AI subtitle live-streaming events that ride the
-//  playback control websocket (Milestone 4). Each event is parsed exactly the
-//  way production does it: the raw `{type:"event", session_id, name, payload}`
-//  JSON is decoded by `parsePlaybackRealtimeInboundMessage` into a
-//  `PlaybackRealtimeEventEnvelope`, then `PlaybackRealtimeSubtitleEvent(name:payload:)`
-//  maps the loose payload tree into the typed event.
-//
-//  Coverage: the `cues` array, absolute media-time seconds carried through
-//  verbatim, multi-line `\n` cue text preserved (escaping is the renderer's
-//  job, not the decoder's), the enum tolerance fallback, and the per-event
-//  field extraction.
+//  playback control websocket.
 //
 
 import XCTest

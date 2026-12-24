@@ -12,7 +12,6 @@ final class ThemeMusicControllerTests: XCTestCase {
         var volume: Float = 1
         var isLooping = false
         var isPlaying = false
-        var playCount = 0
         var isTornDown = false
         var tearDowns = 0
         var onEnded: (() -> Void)?
@@ -20,7 +19,7 @@ final class ThemeMusicControllerTests: XCTestCase {
         var onProgress: (() -> Void)?
 
         init(url: URL) { self.url = url }
-        func play() { isPlaying = true; playCount += 1 }
+        func play() { isPlaying = true }
         func pause() { isPlaying = false }
         func tearDown() { isPlaying = false; isTornDown = true; tearDowns += 1 }
     }

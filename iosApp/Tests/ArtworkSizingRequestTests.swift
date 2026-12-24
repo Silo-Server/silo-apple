@@ -161,7 +161,6 @@ final class ArtworkSizingRequestTests: XCTestCase {
     #endif
 
     #if os(tvOS)
-    /// The issue's Apple TV 4K table.
     func testAppleTV4KWidths() async throws {
         let capability = try await capability()
         XCTAssertEqual(ArtworkSurface.tvHeroBackdropWidth, 1344)

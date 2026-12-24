@@ -370,7 +370,6 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
             XCTAssertTrue(surfaces(in: window).first === original)
             XCTAssertGreaterThan(original.bounds.width, 240)
         }
-        print("Preview lifecycle: 40 transitions, 1 Aether view, 0 replacements")
     }
 
     func testFitUsesTheFullWidthWithTheDuoStatusColumnOnEitherSide() async throws {
@@ -569,6 +568,5 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         XCTAssertFalse(player.currentItem === item)
         XCTAssertEqual(itemChanges, 1)
         XCTAssertEqual(nilItems, 0)
-        print("Synthetic next episode: 1 item swap, 0 nil items, same view/player/layer, successor first frame ready")
     }
 }

@@ -4,8 +4,7 @@ import XCTest
 
 /// The v2 catalog wire layer: query grammar, strict page decoding, opaque
 /// continuations, and the ownership fences around every catalog read and
-/// membership mutation. Screen and view-model behavior is not covered here;
-/// it arrives with the gate 3 read surfaces.
+/// membership mutation.
 final class CatalogV2Tests: XCTestCase {
     func testImageProvenanceSurvivesWireDecodingAndProjection() throws {
         let decoder = HTTPClient.makeJSONDecoder()

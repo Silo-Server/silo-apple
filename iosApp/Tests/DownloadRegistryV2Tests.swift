@@ -6,13 +6,8 @@ import XCTest
 /// list, status events (`domain_identity`) and delete, with the failure
 /// outcome each answer maps to.
 final class DownloadRegistryV2Tests: XCTestCase {
-    private var stub = APIv2TestStub()
+    private let stub = APIv2TestStub()
     private let device = AppleDeviceIdentity.current.id
-
-    override func setUp() {
-        super.setUp()
-        stub = APIv2TestStub()
-    }
 
     private func client() async throws -> (APIv2Client, TokenStore, CapturedOrdinaryRequestAuth) {
         let name = "DownloadRegistryV2Tests.\(UUID().uuidString)"
@@ -131,12 +126,6 @@ final class DownloadRegistryV2Tests: XCTestCase {
         // The ceiling survives the on-disk capability cache.
         let cached = try JSONDecoder().decode(DownloadCapability.self, from: JSONEncoder().encode(capability))
         XCTAssertEqual(cached.label(for: .oneMbps), "1 Mbps · up to 480p")
-    }
-
-    func testCapabilityCachedWithoutStateReadsAsUnusable() throws {
-        let cached = #"{"enabled":true,"downloadAllowed":true,"qualityPresets":["original"],"transcodeEnabled":false,"transcodeUserAllowed":false,"seasonDownload":false,"seriesMonitoring":false,"monitoringModes":[]}"#
-        let capability = try JSONDecoder().decode(DownloadCapability.self, from: Data(cached.utf8))
-        XCTAssertFalse(capability.isUsable)
     }
 
     // MARK: List

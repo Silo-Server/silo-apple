@@ -1074,7 +1074,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         #endif
     }
 
-    #if os(iOS) || os(tvOS)
     /// Getting in step hides a short stop. A stop by the system in that
     /// moment is real, and only a call ends by itself.
     @MainActor func testACallOrUnpluggedHeadphonesEndGettingInStep() async throws {
@@ -1094,7 +1093,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
             XCTAssertEqual(model.aetherPlaybackController.shouldPlayWhenReady, goesOn)
         }
     }
-    #endif
 
     /// This screen "a" and the TV that leads its group, both playing.
     private func groupRoster(_ revision: Int, own: String = #","group_id":"g""#, lead: String = #","group_id":"g","leader":true"#,
@@ -1140,21 +1138,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         {"id":"\(action)","action":"\(action)","operation_id":"\(action)","operation_action":"\(action)",
          "session_id":"\(session)","position":\(position)}
         """
-    }
-
-    @MainActor private func followGroup(_ h: Harness, file: String = "42") async throws -> (SiloRemoteDevices, PlayerViewModel) {
-        let model = PlayerViewModel()
-        addTeardownBlock { @MainActor in model.cleanup() }
-        try bindRemoteSession(to: model)
-        model.duration = 1_000
-        let devices = try await startRemote(h, groupRoster(1, file: file))
-        devices.attach(model, start: nil)
-        model.isPlaying = true
-        h.stub.reply(path: Self.remoteResponses, 200, groupRoster(3, file: file))
-        h.stub.reply(path: Self.remoteSync, 200, groupRoster(2, file: file, commands: groupCommand("seek")))
-        try await waitUntil("seek answered") { ((try? self.remoteResults(h)) ?? []) == ["applied"] }
-        h.stub.reply(path: Self.remoteSync, 200, groupRoster(3, file: file))
-        return (devices, model)
     }
 
     /// Plays a real file, so that the engine has its say as well.
@@ -1389,10 +1372,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
         h.stub.reply(path: Self.remoteSync, live(groupRoster(1, position: "LINE"), since: began))
         devices.attach(model, start: nil)
         try await waitUntil("in step") {
-            await MainActor.run {
-                guard let reading = model.remoteReading, reading.isRolling, !model.isHeldForOthers else { return false }
-                return abs(reading.position - 2 - Date().timeIntervalSince(began)) < 0.3
-            }
+            guard let reading = model.remoteReading, reading.isRolling, !model.isHeldForOthers else { return false }
+            return abs(reading.position - 2 - Date().timeIntervalSince(began)) < 0.3
         }
         XCTAssertEqual(model.viewerTransportCommandCount, commands)
     }
@@ -1653,7 +1634,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(reports.count, 4, "others go by it once a second report agrees")
     }
 
-    #if os(iOS) || os(tvOS)
     /// A film that moves to another room goes on there as the viewer left it.
     /// The system stopping it here is no Pause.
     @MainActor func testOnlyTheViewersPauseIsReportedAsOne() async throws {
@@ -1756,7 +1736,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
         XCTAssertLessThan(behind, 1)
     }
-    #endif
 
     /// Every answer takes 400 ms. A leader that loads reports all the time, and
     /// still has to hear what the others want.
@@ -2018,7 +1997,16 @@ final class PlaybackSessionTransportTests: XCTestCase {
 
     @MainActor func testAScreenWithAnotherVersionSeeksWithoutWaitingForAnyone() async throws {
         let h = try await makeHarness()
-        let (_, model) = try await followGroup(h, file: "43")
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try bindRemoteSession(to: model)
+        model.duration = 1_000
+        let devices = try await startRemote(h, groupRoster(1, file: "43"))
+        devices.attach(model, start: nil)
+        model.isPlaying = true
+        h.stub.reply(path: Self.remoteResponses, 200, groupRoster(3, file: "43"))
+        h.stub.reply(path: Self.remoteSync, 200, groupRoster(2, file: "43", commands: groupCommand("seek")))
+        try await waitUntil("seek answered") { ((try? self.remoteResults(h)) ?? []) == ["applied"] }
         XCTAssertFalse(model.isHeldForOthers)
     }
 

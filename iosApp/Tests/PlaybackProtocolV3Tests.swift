@@ -393,14 +393,13 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertFalse(controller.hasPendingHLSSubtitleRenditionSelection)
 
         // The v2 surface spells the file ids as opaque strings.
-        var object = try fixtureObject(named: Self.renditionsAllFixture)
+        let object = try fixtureObject(named: Self.renditionsAllFixture)
         var v2Plan = try XCTUnwrap(object["playback_plan"] as? [String: Any])
         var source = try XCTUnwrap(v2Plan["source"] as? [String: Any])
         source["media_file_id"] = "42"
         v2Plan["source"] = source
         v2Plan["requested_media_file_id"] = "42"
         v2Plan["effective_media_file_id"] = "42"
-        object["playback_plan"] = v2Plan
         XCTAssertEqual(try PlaybackV3FixtureTestSupport.v2Plan(v2Plan).subtitle.inventory.map(\.hlsRendition?.index), [1, 2])
     }
 
@@ -2206,7 +2205,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertEqual(postLoadPick.srcId, 2, "the post-load pick must be the same combined ordinal")
         XCTAssertEqual(inventory.map(\.isDownloaded), [false, false, false, true])
 
-        // The same preference over the plan inventory must land on the same ordinal.
         let indexed = SubtitleTrackCandidates.indexedPlayerTracks(from: version.subtitleTracks ?? [])
         XCTAssertEqual(indexed.map(\.ordinal), [0, 1, 2, 3], "ordinals follow the combined order, not catalog offsets")
         let candidates = indexed.map(\.track)
@@ -3535,16 +3533,10 @@ final class PlaybackProtocolV3Tests: XCTestCase {
     }
 
     private func makePlan(
-        planId: String = "plan:fixture",
-        planAttemptKey: String = "v3:opaque-fixture",
         delivery: String = "original_http",
         streamProtocol: String = "http_progressive",
         container: String = "mp4",
         videoCodec: String = "h264",
-        audioCodec: String = "aac",
-        width: Int = 1_920,
-        height: Int = 1_080,
-        bitrateKbps: Int = 8_000,
         sourceDynamicRange: String? = nil,
         dynamicRange: String = "sdr",
         selectedAudioIndex: Int = 0,
@@ -3559,20 +3551,17 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         embeddedSubtitle: PlaybackV3EmbeddedSubtitle? = nil,
         hlsRendition: PlaybackV3HLSSubtitleRendition? = nil,
         transformations: [PlaybackV3Transformation] = [],
-        appliedQuirks: [PlaybackV3AppliedQuirk] = [],
         runtimeCorrections: [String] = [],
-        playerStart: Double = 4.5,
-        timelineOffset: Double = 0,
         sourceDurationSeconds: Double? = 5_400
     ) -> PlaybackV3Plan {
         let sourceDynamicRange = sourceDynamicRange ?? dynamicRange
         return PlaybackV3Plan(
             protocolVersion: 3,
-            planId: planId,
+            planId: "plan:fixture",
             sessionId: "session-v3",
             expiresAt: "2030-01-01T00:00:00Z",
             delivery: delivery,
-            planAttemptKey: planAttemptKey,
+            planAttemptKey: "v3:opaque-fixture",
             stream: PlaybackV3Stream(
                 url: "/api/v2/stream/session-v3",
                 protocol: streamProtocol,
@@ -3585,10 +3574,10 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 headerRefreshUrl: nil
             ),
             timeline: PlaybackV3Timeline(
-                sourceStartSeconds: playerStart,
+                sourceStartSeconds: 4.5,
                 streamOriginSeconds: 0,
-                playerStartSeconds: playerStart,
-                timelineOffsetSeconds: timelineOffset,
+                playerStartSeconds: 4.5,
+                timelineOffsetSeconds: 0,
                 seekWindowStartSeconds: nil,
                 seekWindowEndSeconds: nil,
                 canSeekAnywhere: true,
@@ -3605,11 +3594,11 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             ),
             effectiveRecipe: PlaybackV3EffectiveRecipe(
                 videoCodec: videoCodec,
-                audioCodec: audioCodec,
-                width: width,
-                height: height,
+                audioCodec: "aac",
+                width: 1_920,
+                height: 1_080,
                 frameRate: 23.976,
-                bitrateKbps: bitrateKbps,
+                bitrateKbps: 8_000,
                 dynamicRange: dynamicRange,
                 audioChannels: 2,
                 audioLayout: "stereo"
@@ -3623,7 +3612,7 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                     dolbyVisionReason: nil
                 ),
                 audio: PlaybackV3AudioClaims(
-                    codec: audioCodec,
+                    codec: "aac",
                     passthrough: false,
                     atmosPreserved: false,
                     dtsVariant: nil,
@@ -3646,7 +3635,7 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 inventory: subtitleInventory
             ),
             transformations: transformations,
-            appliedQuirks: appliedQuirks,
+            appliedQuirks: [],
             runtimeCorrections: runtimeCorrections,
             degradationWarnings: [],
             decisionReason: "validated_original_playback",
@@ -3661,16 +3650,16 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 videoLevel: 41,
                 bitDepth: sourceDynamicRange == "sdr" ? 8 : 10,
                 colorRange: "tv",
-                width: width,
-                height: height,
+                width: 1_920,
+                height: 1_080,
                 frameRate: 23.976,
-                bitrateKbps: bitrateKbps,
+                bitrateKbps: 8_000,
                 dynamicRange: sourceDynamicRange,
                 hdr10Plus: false,
                 dolbyVisionProfile: sourceDynamicRange == "dolby_vision" ? 7 : nil,
                 dvBlCompatId: nil,
                 dvEnhancementLayer: "none",
-                audioCodec: audioCodec,
+                audioCodec: "aac",
                 audioChannels: 2,
                 audioLayout: "stereo",
                 videoCopyUnsafe: false
@@ -3680,8 +3669,8 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 PlaybackV3AvailableQuality(
                     label: "original",
                     displayName: nil,
-                    height: height,
-                    bitrateKbps: bitrateKbps,
+                    height: 1_080,
+                    bitrateKbps: 8_000,
                     preservesSource: true
                 )
             ]

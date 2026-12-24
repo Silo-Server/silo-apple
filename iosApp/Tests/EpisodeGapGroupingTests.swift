@@ -1625,7 +1625,6 @@ final class EpisodeGapGroupingTests: XCTestCase {
             let sending = Task { await store.toggleFollow(gap) }
             await server.waitFor("follow request", releasing: response) { !server.follows.isEmpty }
             // Another screen reverses the action before the response arrives.
-            // The rail only observes the unrelated publication that follows.
             bus.publishTitleState(initiallyFollowing
                 ? .init(mediaType: .series, tmdbId: 42, request: original)
                 : .unfollowed(mediaType: .series, tmdbId: 42))
@@ -1858,7 +1857,6 @@ final class EpisodeGapGroupingTests: XCTestCase {
             server.checkingOwner = {
                 server.checkingOwner = nil
                 server.readsFail = true
-                // SwiftUI can coalesce these before the page sees the first update.
                 if newerFollow {
                     bus.publishTitleState(.init(mediaType: .series, tmdbId: 42, request: server.followAnswer))
                 }

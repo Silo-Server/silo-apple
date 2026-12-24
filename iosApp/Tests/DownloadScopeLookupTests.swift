@@ -70,7 +70,6 @@ class DownloadScopeTestCase: XCTestCase {
 
     func withLoadedScope(
         contentId: String,
-        includePlaybackData: Bool = true,
         revision: Int? = nil,
         serverId overrideServerId: String? = nil,
         localAccountId overrideAccountId: String? = nil,
@@ -109,41 +108,37 @@ class DownloadScopeTestCase: XCTestCase {
             _ = await DownloadManager.shared.activateScopeIfNeeded()
             var storeFile = DownloadStoreFile.empty
             storeFile.records[record.id] = record
-            if includePlaybackData {
-                storeFile.localProgress[contentId] = LocalProgressEntry(
-                    position: 120,
-                    duration: 600,
-                    completed: false,
-                    updatedAt: Date(timeIntervalSince1970: 1_700_000_020)
-                )
-            }
+            storeFile.localProgress[contentId] = LocalProgressEntry(
+                position: 120,
+                duration: 600,
+                completed: false,
+                updatedAt: Date(timeIntervalSince1970: 1_700_000_020)
+            )
             await DownloadStore.shared.save(
                 storeFile,
                 serverId: serverId,
                 localAccountId: scopeAccountId,
                 profileId: profileOne
             )
-            if includePlaybackData {
-                let manifestJSON = Data("""
-                {"downloadId":"\(record.id)","contentId":"\(contentId)","type":"audiobook","quality":"original","mediaFileId":"42","title":"Test Book","durationSeconds":600}
-                """.utf8)
-                let manifestURL = DownloadFilePaths.fileURLForWriting(
-                    serverId: serverId,
-                    localAccountId: scopeAccountId,
-                    profileId: profileOne,
-                    downloadId: record.id,
-                    filename: "manifest.json"
-                )
-                try manifestJSON.write(to: manifestURL)
-                let posterURL = DownloadFilePaths.fileURLForWriting(
-                    serverId: serverId,
-                    localAccountId: scopeAccountId,
-                    profileId: profileOne,
-                    downloadId: record.id,
-                    filename: "poster.jpg"
-                )
-                try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: posterURL)
-            }
+            let manifestJSON = Data("""
+            {"downloadId":"\(record.id)","contentId":"\(contentId)","type":"audiobook","quality":"original","mediaFileId":"42","title":"Test Book","durationSeconds":600}
+            """.utf8)
+            let manifestURL = DownloadFilePaths.fileURLForWriting(
+                serverId: serverId,
+                localAccountId: scopeAccountId,
+                profileId: profileOne,
+                downloadId: record.id,
+                filename: "manifest.json"
+            )
+            try manifestJSON.write(to: manifestURL)
+            let posterURL = DownloadFilePaths.fileURLForWriting(
+                serverId: serverId,
+                localAccountId: scopeAccountId,
+                profileId: profileOne,
+                downloadId: record.id,
+                filename: "poster.jpg"
+            )
+            try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: posterURL)
             try setSelection(serverId: serverId, localAccountId: scopeAccountId, profileId: profileOne)
             let activated = await DownloadManager.shared.activateScopeIfNeeded()
             XCTAssertTrue(activated)

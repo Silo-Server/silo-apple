@@ -10,7 +10,6 @@ import XCTest
 final class SeasonGapTests: XCTestCase {
 
     private static func have(_ number: Int) -> Season {
-        // swiftlint:disable:next force_try
         try! JSONDecoder().decode(Season.self, from: Data(
             #"{"contentId":"have-\#(number)","seasonNumber":\#(number),"episodeCount":8}"#.utf8
         ))

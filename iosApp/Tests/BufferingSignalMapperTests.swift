@@ -1236,12 +1236,12 @@ final class BufferingQualityPlayerTests: XCTestCase {
         defer { model.cleanup() }
         try showPrompt(on: model, clock: clock)
 
-        NotificationCenter.default.post(name: backgroundNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
         await eventually { model.bufferingPill == nil }
         XCTAssertNil(model.bufferingPill)
         clock.advance(to: 60_000)
 
-        NotificationCenter.default.post(name: foregroundNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         await eventually { model.bufferingPill != nil }
         XCTAssertEqual(model.bufferingPill?.kind, .prompt, "its timer did not run out unseen")
     }
@@ -1324,9 +1324,6 @@ final class BufferingQualityPlayerTests: XCTestCase {
         XCTAssertEqual(model.presentedNotice?.title, BufferingQualityController.cantLowerNotice)
         XCTAssertEqual(model.presentedNotice?.tone, .info)
     }
-
-    private let backgroundNotification = UIApplication.didEnterBackgroundNotification
-    private let foregroundNotification = UIApplication.willEnterForegroundNotification
 
     func testWatchPartySuspendsTheController() {
         let solo = PlayerViewModel()

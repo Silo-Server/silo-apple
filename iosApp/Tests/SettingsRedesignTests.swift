@@ -1,8 +1,6 @@
 import XCTest
 @testable import Silo
 
-/// Unit tests covering the Native Settings Redesign contract safeguards across
-/// iOS, iPadOS, macOS, and tvOS.
 @MainActor
 final class SettingsRedesignTests: XCTestCase {
 

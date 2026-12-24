@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import Silo
 
@@ -12,8 +13,6 @@ import XCTest
 @MainActor
 private final class FakePairingChannel: PairingChannel {
     private(set) var sent: [PairingMessage] = []
-    private(set) var closeCount = 0
-    var sendError: Error?
 
     let stream: AsyncThrowingStream<PairingMessage, Error>
     private let feed: AsyncThrowingStream<PairingMessage, Error>.Continuation
@@ -23,7 +22,6 @@ private final class FakePairingChannel: PairingChannel {
     }
 
     func send(_ message: PairingMessage) async throws {
-        if let sendError { throw sendError }
         sent.append(message)
     }
 
@@ -32,13 +30,11 @@ private final class FakePairingChannel: PairingChannel {
     }
 
     func close() async {
-        closeCount += 1
         feed.finish()
     }
 
     func closeGracefully(goodbye: PairingMessage) async {
         sent.append(goodbye)
-        closeCount += 1
         feed.finish()
     }
 
@@ -66,9 +62,8 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
     var supportsBinding = false
     private(set) var startBindings: [String?] = []
     private(set) var pollSecrets: [String?] = []
-    /// The binding each lookup reports, in order; `lookupBinding` after.
+    /// The binding each lookup reports, in order; none after.
     var lookupBindings: [String?] = []
-    var lookupBinding: String?
     private(set) var lookupBearers: [String] = []
     private(set) var approveBearers: [String] = []
 
@@ -103,7 +98,7 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
     func lookup(serverURL: String, bearer: String, userCode: String) async throws -> DeviceLookupResponse {
         if let lookupError { throw lookupError }
         lookupBearers.append(bearer)
-        let binding = lookupBindings.isEmpty ? lookupBinding : lookupBindings.removeFirst()
+        let binding = lookupBindings.isEmpty ? nil : lookupBindings.removeFirst()
         return DeviceLookupResponse(matchCode: lookupMatchCode, deviceName: nil, devicePlatform: nil, status: nil,
                                     binding: binding)
     }
@@ -158,13 +153,11 @@ private func committed(_ pairing: ReceiverPairingCoordinator.PersistedPairing) -
     ReceiverPairingCoordinator.CommittedAccount(serverId: ServerRegistry.serverId(for: pairing.url), localAccountId: pairing.accountID)
 }
 
-#if os(iOS)
 /// Each server's account in use, unnamed: what a phone without saved
 /// account records lists.
 private func inUse(_ servers: [ServerEntry]) -> Set<CompanionAccountChoice> {
     Set(servers.map { CompanionAccountChoice(serverId: $0.id, localAccountId: nil) })
 }
-#endif
 
 private func problem(_ status: Int, _ type: String) -> APIv2Problem {
     APIv2Problem(type: "https://siloserver.org/problems/\(type)", title: type, status: status,
@@ -222,9 +215,6 @@ final class ServerSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(registry.entry(with: first.id), first)
     }
 
-    /// Upserting a saved server refreshes its fetched name. (Profile memory
-    /// now belongs to accounts, so a new session never inherits another
-    /// account's profile through the registry.)
     func testUpsertRefreshesServerName() {
         let suiteName = "ServerSessionPersistenceTests.suite.\(UUID().uuidString)"
         let standardName = "ServerSessionPersistenceTests.standard.\(UUID().uuidString)"
@@ -2111,9 +2101,6 @@ final class ReceiverMultiAccountTests: XCTestCase {
     }
 }
 
-#if os(iOS)
-import Network
-
 /// The phone's nearby card must not keep offering what a TV no longer
 /// advertises (found on simulators: a "Sign in <TV>?" card stayed up after
 /// the TV had moved to its setup screen).
@@ -2140,4 +2127,3 @@ final class CompanionOfferWithdrawalTests: XCTestCase {
         XCTAssertEqual(CompanionPairingCardModifier.advertStatus(of: tv("setup", sid: "a"), in: []), .gone)
     }
 }
-#endif

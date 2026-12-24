@@ -806,7 +806,6 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertFalse(DetailDismissalPolicy.canBeginBack(isAtTop: true, velocity: .init(x: 0, y: -500)))
     }
 
-    #if os(iOS)
     /// Back is a swipe to the right, or to the left in right-to-left layouts.
     func testSwipeBackStartsOnlyOnAMostlySidewaysSwipeTowardBack() {
         XCTAssertTrue(DetailSwipeBackPolicy.canBegin(velocity: .init(x: 500, y: 100), direction: 1))
@@ -890,5 +889,4 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertFalse(DetailSwipeBackPolicy.shouldCompleteVertical(translation: 90, velocity: 100, height: 951))
         XCTAssertFalse(DetailSwipeBackPolicy.shouldCompleteVertical(translation: 20, velocity: 1200, height: 951))
     }
-    #endif
 }

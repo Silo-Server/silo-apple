@@ -566,9 +566,8 @@ final class SubtitleSyncTests: XCTestCase {
     func testAutomaticSyncOfTheTrackOnScreenIsQuiet() {
         let key = Self.sidecarKey
         let shifted = SubtitleTiming(offsetMs: -3010, scale: 1)
-        var auto = Self.job("7", status: "synced", result: shifted)
-        auto = SubtitleSyncJob(id: auto.id, subtitleId: nil, status: "synced", trigger: "auto", confidence: 1,
-                               result: shifted, createdAt: Self.createdAt, finishedAt: Self.createdAt)
+        let auto = SubtitleSyncJob(id: "7", subtitleId: nil, status: "synced", trigger: "auto", confidence: 1,
+                                   result: shifted, createdAt: Self.createdAt, finishedAt: Self.createdAt)
         var feedback = SubtitleSyncFeedback()
         feedback.step(.init(activeKey: key, activeRevision: 0))
         // The cues reload before the track's state has been read: nothing yet.

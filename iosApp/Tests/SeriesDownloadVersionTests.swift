@@ -1,4 +1,3 @@
-#if !os(tvOS)
 import Foundation
 import XCTest
 @testable import Silo
@@ -368,4 +367,3 @@ final class SeriesDownloadVersionTests: XCTestCase {
         XCTAssertFalse(fence.matches(generation: 2, episodeId: "ep-1", libraryId: 10, owner: ownerA, wasInvalidated: true))
     }
 }
-#endif
