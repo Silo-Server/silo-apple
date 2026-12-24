@@ -124,6 +124,23 @@ extension APIv2Client {
                                    query: query, status: 204, owner: owner)
     }
 
+    // MARK: getPersonMissingTitlesCapability / listPersonMissingTitles
+
+    func personMissingTitlesCapability() async throws -> PersonMissingTitlesCapability {
+        try await requestsCall("GET", path: "/api/v2/capabilities/person-missing-titles", status: 200)
+    }
+
+    /// A person's movies and series the library does not have. `cursor` comes
+    /// from the page before, read for the same `owner` and `mediaType`.
+    func personMissingTitles(
+        personId: String, mediaType: RequestMediaType, cursor: String?, owner: CapturedOrdinaryRequestAuth
+    ) async throws -> PersonMissingTitles {
+        var query = ["media_type": mediaType.rawValue]
+        if let cursor { query["cursor"] = cursor }
+        return try await requestsCall("GET", path: "/api/v2/catalog/people/\(try catalogPathSegment(personId))/missing-titles",
+                                      query: query, status: 200, owner: owner)
+    }
+
     /// Follows `page.next_cursor` under one owner captured at the start. A
     /// failed page, a missing or repeated cursor, or the page bound fails the
     /// whole load instead of returning a partial list.

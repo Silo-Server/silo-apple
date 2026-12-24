@@ -123,6 +123,9 @@ SELECTED=(
   theme_songs_playback_converted
   theme_songs_playback_not_acceptable
   theme_songs_playback_unauthorized
+  # A person's titles outside the library.
+  get_person_missing_titles_capability_ok
+  list_person_missing_titles_ok
 )
 
 # Fixtures written by hand from the server OpenAPI document, for cases the

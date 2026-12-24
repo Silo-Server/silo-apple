@@ -10,6 +10,8 @@ struct RequestPosterGrid: View {
     var placeholderCount: Int = 0
     /// Called when the last card appears, to load the next page.
     var onReachEnd: (() -> Void)? = nil
+    /// What a page adds to each card, such as a person's roles.
+    var decorate: (RequestMediaCard, RequestMediaResult) -> RequestMediaCard = { card, _ in card }
 
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var gridWidth: CGFloat = 0
@@ -80,7 +82,7 @@ struct RequestPosterGrid: View {
                 }
             } else {
                 ForEach(results) { result in
-                    RequestMediaCard(result: result, onTap: { router.openRequestResult(result) })
+                    decorate(RequestMediaCard(result: result, onTap: { router.openRequestResult(result) }), result)
                         .cardWidth(cardWidth)
                         .frame(maxWidth: .infinity)
                         .onAppear {

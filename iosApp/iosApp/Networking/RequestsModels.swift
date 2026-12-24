@@ -209,6 +209,39 @@ struct RequestDiscoverLayout {
     let rowOrder: [RequestDiscoverRowRef]
 }
 
+// MARK: - A person's titles outside the library
+
+/// `GET /api/v2/capabilities/person-missing-titles`.
+struct PersonMissingTitlesCapability: Decodable {
+    let state: String
+    /// Like `RequestsFeatureStatus`, a response without it fails closed.
+    let allowed: Bool?
+
+    var isAvailable: Bool { state == "available" && allowed == true }
+}
+
+/// One page of `GET /api/v2/catalog/people/{id}/missing-titles`. It can be
+/// short, or even empty, while `page.has_more` is true.
+struct PersonMissingTitles: Decodable {
+    let items: [PersonMissingTitle]
+    let page: APIv2Page
+
+    var nextCursor: String? { page.hasMore ? page.nextCursor : nil }
+}
+
+/// A Discover result with the person's characters and crew jobs on it.
+struct PersonMissingTitle: Decodable {
+    let result: RequestMediaResult
+    let roles: [String]
+
+    private enum CodingKeys: String, CodingKey { case roles }
+
+    init(from decoder: Decoder) throws {
+        result = try RequestMediaResult(from: decoder)
+        roles = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([String].self, forKey: .roles) ?? []
+    }
+}
+
 // MARK: - Detail
 
 /// Full TMDB detail for a requestable title, annotated like `RequestMediaResult`.
@@ -323,6 +356,21 @@ extension CreateRequestInput {
             overview: detail.overview,
             posterPath: detail.posterPath,
             backdropPath: detail.backdropPath
+        )
+    }
+
+    /// A request sent from a result's card. The server looks up the other IDs.
+    init(result: RequestMediaResult) {
+        self.init(
+            mediaType: result.mediaType,
+            tmdbId: result.tmdbId,
+            tvdbId: nil,
+            imdbId: nil,
+            title: result.title,
+            year: result.year,
+            overview: result.overview,
+            posterPath: result.posterPath,
+            backdropPath: result.backdropPath
         )
     }
 }

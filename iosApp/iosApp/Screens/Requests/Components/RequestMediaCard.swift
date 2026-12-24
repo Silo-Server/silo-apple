@@ -28,6 +28,14 @@ struct RequestMediaCard: View {
     #endif
     /// Overrides `RequestsUI.cardWidth` (Skyline rows use dense posters).
     private var widthOverride: CGFloat?
+    /// A line under the caption, such as a person's roles on the title.
+    private var detail: String?
+    #if !os(tvOS)
+    /// Sends the request from the poster. Apple TV uses `tvCardMenu` instead:
+    /// a second focus target per card would double every move.
+    private var requestAction: (() -> Void)?
+    private var isRequesting = false
+    #endif
     @State private var uiCustomization = UICustomizationPreferences.shared
     @Environment(\.locale) private var locale
 
@@ -64,10 +72,26 @@ struct RequestMediaCard: View {
         return copy
     }
 
+    func detail(_ text: String?) -> RequestMediaCard {
+        var copy = self
+        copy.detail = text
+        return copy
+    }
+
+    #if !os(tvOS)
+    func requestAction(isRequesting: Bool, _ action: (() -> Void)?) -> RequestMediaCard {
+        var copy = self
+        copy.requestAction = action
+        copy.isRequesting = isRequesting
+        return copy
+    }
+    #endif
+
     private var accessibilityTitle: String {
         var label = title
         if let year, year > 0 { label += ", " + LocaleFormat.integer(year, locale: locale) }
         if let progress { label += ", \(progress.shortLabel)" }
+        if let detail { label += ", \(detail)" }
         return label
     }
 
@@ -107,6 +131,12 @@ struct RequestMediaCard: View {
         .frame(width: width)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityTitle)
+        .overlay(alignment: .top) {
+            if let requestAction {
+                RequestCardButton(title: title, isRequesting: isRequesting, inset: badgeInset, action: requestAction)
+                    .frame(width: width, height: height, alignment: .bottom)
+            }
+        }
         #endif
     }
 
@@ -124,7 +154,7 @@ struct RequestMediaCard: View {
         }
         .frame(width: width, height: height)
         .overlay(alignment: .bottomTrailing) {
-            if !showsStatusInCaption, let progress {
+            if !showsStatusInCaption, !hasRequestButton, let progress {
                 RequestPosterBadge(state: progress.display)
                     .padding(badgeInset)
             }
@@ -135,6 +165,15 @@ struct RequestMediaCard: View {
             RoundedRectangle(cornerRadius: SiloTheme.posterCornerRadius)
                 .stroke(SiloTheme.cardBorderColor, lineWidth: SiloTheme.cardBorderWidth)
         }
+        #endif
+    }
+
+    /// The button takes the badge's place: on a narrow poster they overlap.
+    private var hasRequestButton: Bool {
+        #if os(tvOS)
+        false
+        #else
+        requestAction != nil
         #endif
     }
 
@@ -178,6 +217,16 @@ struct RequestMediaCard: View {
                 .foregroundStyle(Color.siloSecondaryText)
                 .lineLimit(1)
         }
+        if let detail {
+            Text(detail)
+                #if os(tvOS)
+                .font(.siloPosterMetadata)
+                #else
+                .font(.siloCardMetadata)
+                #endif
+                .foregroundStyle(Color.siloSecondaryText)
+                .lineLimit(1)
+        }
     }
 
     private var badgeInset: CGFloat {
@@ -188,6 +237,50 @@ struct RequestMediaCard: View {
         #endif
     }
 }
+
+#if !os(tvOS)
+/// Request on a card's poster: one tap sends it.
+private struct RequestCardButton: View {
+    let title: String
+    let isRequesting: Bool
+    let inset: CGFloat
+    let action: () -> Void
+
+    private var label: LocalizedStringResource {
+        isRequesting ? .requestsActionRequesting : .requestsActionRequest
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if isRequesting {
+                    ProgressView().controlSize(.mini).tint(.white)
+                } else {
+                    Image(systemName: "plus").font(.siloSmall.weight(.bold))
+                }
+                Text(label)
+                    .font(.siloSmall.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.black.opacity(0.62)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            .padding(inset)
+            #if os(iOS)
+            // The pill alone is too small to touch.
+            .frame(minHeight: 44, alignment: .bottom)
+            #endif
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isRequesting)
+        .accessibilityLabel(Text(label) + Text(verbatim: ", " + title))
+    }
+}
+#endif
 
 #if os(tvOS)
 private struct OptionalCardFocus: ViewModifier {

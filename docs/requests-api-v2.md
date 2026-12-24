@@ -21,6 +21,14 @@ Every operation is profile scoped. A call needs a selected profile, sends `X-Pro
 
 Every read requires status 200.
 
+## A person's titles outside the library
+
+A person's page has a **Not in library** view when `GET /api/v2/capabilities/person-missing-titles` says `state: available` and `allowed: true`, requests are available to the profile, and the person has a TMDB ID. Both calls need the same requests access as the rest of this file, and an older server without the capability shows no switch.
+
+`GET /api/v2/catalog/people/{id}/missing-titles` sends `media_type` and follows `page.next_cursor` under the owner captured with its first page. A page can hold nothing new while `page.has_more` is true, so the list reads on until one adds a title. `invalid_cursor` starts it over. A refusal (409 `capability_disabled`, 403 `permission_denied`) closes the view, returns to In library and reads the capability again.
+
+The card's one-tap Request is sent only for that same owner. After an uncertain outcome the card stops offering it, and the title's request page shows what the server did.
+
 ## Create and cancel
 
 `POST /api/v2/requests` requires 201. `POST /api/v2/requests/{id}/cancel` requires 200 and percent-encodes the opaque request ID. The contract marks both `non_retryable`: the server keeps no client request identity, so a resend can act twice.
