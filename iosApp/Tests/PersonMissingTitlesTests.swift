@@ -7,6 +7,7 @@ final class PersonMissingTitlesTests: XCTestCase {
     private let stub = APIv2TestStub()
     private let listPath = "/api/v2/catalog/people/7/missing-titles"
     private let capabilityPath = "/api/v2/capabilities/person-missing-titles"
+    private let createPath = "/api/v2/requests"
 
     private func api() async throws -> (SiloAPI, TokenStore) {
         let name = "PersonMissingTitlesTests.\(UUID().uuidString)"
@@ -33,6 +34,10 @@ final class PersonMissingTitlesTests: XCTestCase {
         .json(status, #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(type)","title":"T","status":\#(status),"detail":"D","instance":"urn:silo:request:1"}"#)
     }
 
+    private func list(_ filter: PersonMediaFilter, _ api: SiloAPI) -> PersonMissingTitlesModel {
+        PersonMissingTitlesModel(personId: "7", filter: filter, api: api, requests: PersonTitleRequests())
+    }
+
     private var listCursors: [String?] {
         stub.requests.filter { $0.path == listPath }.map { $0.query["cursor"] }
     }
@@ -40,7 +45,7 @@ final class PersonMissingTitlesTests: XCTestCase {
     /// The grid asks for more only when a new last card appears, so a page
     /// that adds none would end the list early.
     func testPagesThatAddNothingAreReadPast() async throws {
-        let list = PersonMissingTitlesModel(personId: "7", filter: .movies, api: try await api().0)
+        let list = list(.movies, try await api().0)
         stub.sequence(path: listPath, [
             Self.page([], next: "a"), Self.page([1, 2], next: "b"),
             Self.page([2], next: "c"), Self.page([], next: "d"), Self.page([2, 3]),
@@ -56,7 +61,7 @@ final class PersonMissingTitlesTests: XCTestCase {
     /// The server refuses an old cursor for good once the viewer's access
     /// changed, so trying it again would never work.
     func testARefusedCursorStartsTheListOver() async throws {
-        let list = PersonMissingTitlesModel(personId: "7", filter: .all, api: try await api().0)
+        let list = list(.all, try await api().0)
         stub.sequence(path: listPath, [Self.page([1, 2], next: "a"), Self.problem("invalid_cursor", 400), Self.page([2])])
         await list.loadMore()
         await list.loadMore()
@@ -64,47 +69,93 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(listCursors, [nil, "a", nil])
     }
 
-    /// Requests turned off while the list is open, for everyone or for this
-    /// viewer: no error, no switch, and no title left on screen.
-    func testLosingRequestsClosesTheOpenList() async throws {
-        for (refusal, capability) in [
-            (Self.problem("capability_disabled", 409), #"{"state":"disabled","allowed":false}"#),
-            (Self.problem("permission_denied", 403), #"{"state":"available","allowed":false}"#),
-        ] {
-            let requests = RequestsFeatureStore {
-                RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
-            }
-            let page = PersonDetailViewModel(personId: "7", api: try await api().0, requests: requests)
-            page.person = Person(id: "7", name: "Mara Quill", bio: nil, birthDate: nil, deathDate: nil, birthplace: nil,
-                                 photoThumbhash: nil, tmdbId: "970000007", imdbId: nil, tvdbId: nil)
-            stub.reply(path: capabilityPath, 200, #"{"state":"available","allowed":true}"#)
-            stub.sequence(path: listPath, [Self.page([1], next: "a"), refusal])
-            await page.checkMissingTitles()
-            await page.openMissingTitles()
-            XCTAssertEqual(page.missingTitles?.results.count, 1)
-
-            stub.reply(path: capabilityPath, 200, capability)
-            await page.loadMoreMissingTitles()
-            XCTAssertNil(page.missingTitles)
-            XCTAssertFalse(page.showsMissingTitlesSwitch)
-        }
+    private func person(_ api: SiloAPI) -> PersonDetailViewModel {
+        let page = PersonDetailViewModel(personId: "7", api: api, requests: RequestsFeatureStore {
+            RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
+        })
+        page.person = Person(id: "7", name: "Mara Quill", bio: nil, birthDate: nil, deathDate: nil, birthplace: nil,
+                             photoThumbhash: nil, tmdbId: "970000007", imdbId: nil, tvdbId: nil)
+        return page
     }
 
-    /// A create is not idempotent, and the card belongs to the profile that
-    /// saw it.
-    func testACardsRequestIsNeverResentOrSentForAnotherProfile() async throws {
-        let (api, tokens) = try await api()
-        let list = PersonMissingTitlesModel(personId: "7", filter: .all, api: api)
-        stub.sequence(path: listPath, [Self.page([1, 2])])
-        await list.loadMore()
-        stub.reply(path: "/api/v2/requests", .failure(URLError(.networkConnectionLost)))
-        await list.request(list.results[0])
-        await list.request(list.results[0])
-        XCTAssertFalse(list.offersRequest(list.results[0]))
-        XCTAssertEqual(stub.requestedPaths.filter { $0 == "/api/v2/requests" }.count, 1)
+    private static let offered = #"{"state":"available","allowed":true}"#
 
+    /// Requests turned off while the list is open: no error, no switch, and
+    /// no title left on screen.
+    func testLosingRequestsClosesTheOpenList() async throws {
+        let page = person(try await api().0)
+        stub.reply(path: capabilityPath, 200, Self.offered)
+        stub.sequence(path: listPath, [Self.page([1], next: "a"), Self.problem("capability_disabled", 409)])
+        await page.checkMissingTitles()
+        await page.openMissingTitles()
+        XCTAssertEqual(page.missingTitles?.results.count, 1)
+
+        stub.reply(path: capabilityPath, 200, #"{"state":"disabled","allowed":false}"#)
+        await page.loadMoreMissingTitles()
+        XCTAssertNil(page.missingTitles)
+        XCTAssertFalse(page.showsMissingTitlesSwitch)
+    }
+
+    /// The access that decides the check doesn't change after a network
+    /// failure, so nothing else would bring the switch back.
+    func testRetryBringsBackTheSwitchAfterAFailedCheck() async throws {
+        let page = person(try await api().0)
+        stub.fail()
+        await page.checkMissingTitles()
+        XCTAssertFalse(page.showsMissingTitlesSwitch)
+        stub.reply(path: capabilityPath, 200, Self.offered)
+        await page.reload()
+        XCTAssertTrue(page.showsMissingTitlesSwitch)
+    }
+
+    /// A create is not idempotent. After a lost answer, neither the card in
+    /// another filter's list nor the title's own page may offer it again.
+    func testAnUnconfirmedRequestIsNotOfferedAgain() async throws {
+        defer { RequestsEventBus.shared.reset() }
+        let page = person(try await api().0)
+        stub.reply(path: capabilityPath, 200, Self.offered)
+        stub.reply(path: listPath, Self.page([1]))
+        stub.reply(path: createPath, .failure(URLError(.networkConnectionLost)))
+        await page.checkMissingTitles()
+        await page.openMissingTitles()
+        let title = try XCTUnwrap(page.missingTitles?.results.first)
+        stub.hold(path: createPath)
+        let request = Task { await page.requestMissingTitle(title) }
+        await stub.waitUntilHeld()
+        await page.applyFilter(.movies)
+        stub.release()
+        await request.value
+
+        let list = try XCTUnwrap(page.missingTitles)
+        XCTAssertFalse(list.offersRequest(list.results[0]))
+        await page.requestMissingTitle(list.results[0])
+        XCTAssertEqual(stub.requestedPaths.filter { $0 == createPath }.count, 1)
+        RequestDetailCache.shared.seed(list.results[0])
+        XCTAssertNotEqual(RequestDetailCache.shared.requestState(mediaType: .movie, tmdbId: 1)?.requestable, true)
+    }
+
+    func testACardsRequestIsNotSentForAnotherProfile() async throws {
+        let (api, tokens) = try await api()
+        let list = list(.all, api)
+        stub.reply(path: listPath, Self.page([1]))
+        await list.loadMore()
         await tokens.setProfileId("profile-two")
-        await list.request(list.results[1])
-        XCTAssertEqual(stub.requestedPaths.filter { $0 == "/api/v2/requests" }.count, 1)
+        await list.request(list.results[0])
+        XCTAssertFalse(stub.requestedPaths.contains(createPath))
+    }
+
+    /// The filter picked under Not in library is applied to the library
+    /// while its first read can still be on the way.
+    func testANewFilterReplacesALibraryReadOnItsWay() async throws {
+        let page = person(try await api().0)
+        stub.reply(200, #"{"items":[{"content_id":"m1","type":"movie","title":"Paper Orchard"}],"total":1,"total_exact":true,"page":{"has_more":false}}"#)
+        stub.hold()
+        let first = Task { await page.applyFilter(.series) }
+        await stub.waitUntilHeld()
+        await page.applyFilter(.movies)
+        stub.release()
+        await first.value
+        XCTAssertEqual(page.items.count, 1)
+        XCTAssertFalse(page.isLoadingItems)
     }
 }

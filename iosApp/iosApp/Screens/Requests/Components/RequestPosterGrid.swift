@@ -10,7 +10,7 @@ struct RequestPosterGrid: View {
     var placeholderCount: Int = 0
     /// Called when the last card appears, to load the next page.
     var onReachEnd: (() -> Void)? = nil
-    /// What a page adds to each card, such as a person's roles.
+    /// What a page adds to each card, such as a Request button.
     var decorate: (RequestMediaCard, RequestMediaResult) -> RequestMediaCard = { card, _ in card }
 
     @State private var uiCustomization = UICustomizationPreferences.shared

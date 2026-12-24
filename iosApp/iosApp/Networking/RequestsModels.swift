@@ -161,6 +161,8 @@ struct RequestMediaResult: Codable, Identifiable, Hashable {
     let libraryContentId: String?
     /// Mutable so a follow toggle can patch the viewer's state in place.
     var request: RequestState
+    /// In a person's titles: their characters and crew jobs on this one.
+    var roles: [String]? = nil
 
     var id: String { "\(mediaType.rawValue):\(tmdbId)" }
 }
@@ -223,23 +225,10 @@ struct PersonMissingTitlesCapability: Decodable {
 /// One page of `GET /api/v2/catalog/people/{id}/missing-titles`. It can be
 /// short, or even empty, while `page.has_more` is true.
 struct PersonMissingTitles: Decodable {
-    let items: [PersonMissingTitle]
+    let items: [RequestMediaResult]
     let page: APIv2Page
 
     var nextCursor: String? { page.hasMore ? page.nextCursor : nil }
-}
-
-/// A Discover result with the person's characters and crew jobs on it.
-struct PersonMissingTitle: Decodable {
-    let result: RequestMediaResult
-    let roles: [String]
-
-    private enum CodingKeys: String, CodingKey { case roles }
-
-    init(from decoder: Decoder) throws {
-        result = try RequestMediaResult(from: decoder)
-        roles = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([String].self, forKey: .roles) ?? []
-    }
 }
 
 // MARK: - Detail

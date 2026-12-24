@@ -28,8 +28,8 @@ struct RequestMediaCard: View {
     #endif
     /// Overrides `RequestsUI.cardWidth` (Skyline rows use dense posters).
     private var widthOverride: CGFloat?
-    /// A line under the caption, such as a person's roles on the title.
-    private var detail: String?
+    /// A person's roles on the title, on a line under the caption.
+    private var roles: [String] = []
     #if !os(tvOS)
     /// Sends the request from the poster. Apple TV uses `tvCardMenu` instead:
     /// a second focus target per card would double every move.
@@ -44,6 +44,7 @@ struct RequestMediaCard: View {
         self.year = result.year
         self.posterPath = result.posterPath
         self.progress = RequestProgress(availability: result.availability, request: result.request)
+        self.roles = result.roles ?? []
         self.showsStatusInCaption = false
         self.onTap = onTap
     }
@@ -72,12 +73,6 @@ struct RequestMediaCard: View {
         return copy
     }
 
-    func detail(_ text: String?) -> RequestMediaCard {
-        var copy = self
-        copy.detail = text
-        return copy
-    }
-
     #if !os(tvOS)
     func requestAction(isRequesting: Bool, _ action: (() -> Void)?) -> RequestMediaCard {
         var copy = self
@@ -91,8 +86,14 @@ struct RequestMediaCard: View {
         var label = title
         if let year, year > 0 { label += ", " + LocaleFormat.integer(year, locale: locale) }
         if let progress { label += ", \(progress.shortLabel)" }
-        if let detail { label += ", \(detail)" }
+        if let rolesLine { label += ", \(rolesLine)" }
         return label
+    }
+
+    private var rolesLine: String? {
+        guard !roles.isEmpty else { return nil }
+        let language = AppLanguage.language(of: locale)
+        return roles.map { AppLanguage.isolated($0, language: language) }.joined(separator: ", ")
     }
 
     private var width: CGFloat {
@@ -128,6 +129,8 @@ struct RequestMediaCard: View {
             }
         }
         .buttonStyle(.plain)
+        // The title's page could offer the request that is on its way.
+        .allowsHitTesting(!isRequesting)
         .frame(width: width)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityTitle)
@@ -217,8 +220,8 @@ struct RequestMediaCard: View {
                 .foregroundStyle(Color.siloSecondaryText)
                 .lineLimit(1)
         }
-        if let detail {
-            Text(detail)
+        if let rolesLine {
+            Text(rolesLine)
                 #if os(tvOS)
                 .font(.siloPosterMetadata)
                 #else

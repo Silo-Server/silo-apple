@@ -27,7 +27,7 @@ A person's page has a **Not in library** view when `GET /api/v2/capabilities/per
 
 `GET /api/v2/catalog/people/{id}/missing-titles` sends `media_type` and follows `page.next_cursor` under the owner captured with its first page. A page can hold nothing new while `page.has_more` is true, so the list reads on until one adds a title. `invalid_cursor` starts it over. A refusal (409 `capability_disabled`, 403 `permission_denied`) closes the view, returns to In library and reads the capability again.
 
-The card's one-tap Request is sent only for that same owner. After an uncertain outcome the card stops offering it, and the title's request page shows what the server did.
+Request on a card (a button on the poster, or the menu on a long press of Select on Apple TV) sends the request without opening the title's page, and only for that same owner. After an uncertain outcome the card stops offering it, and the title's request page shows what the server did.
 
 ## Create and cancel
 

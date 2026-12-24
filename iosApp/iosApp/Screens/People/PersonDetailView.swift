@@ -49,6 +49,7 @@ final class PersonDetailViewModel {
     var isRefreshingMetadata = false
     private var openedMissingTitles: PersonMissingTitlesModel?
     private var offersMissingTitles = false
+    private var cardRequests = PersonTitleRequests()
 
     private static let metadataRefreshWindowSeconds: TimeInterval = 120
     private static let metadataRefreshPollInterval: Duration = .seconds(3)
@@ -102,10 +103,16 @@ final class PersonDetailViewModel {
 
     func loadInitial() async {
         guard person == nil, items.isEmpty, !isLoadingPerson, !isLoadingItems else { return }
-        await reload()
+        await loadPage()
     }
 
     func reload() async {
+        async let missing: Void = reloadMissingTitles()
+        await loadPage()
+        await missing
+    }
+
+    private func loadPage() async {
         generation += 1
         let currentGeneration = generation
         resetFilmography()
@@ -114,7 +121,6 @@ final class PersonDetailViewModel {
         isLoadingPerson = person == nil
         defer { isLoadingPerson = false }
 
-        async let missing: Void = reloadMissingTitles()
         // Credits need only `personId`, so they load alongside the person read.
         async let firstPage: Void = fetchPage(reset: true, generation: currentGeneration)
         async let availability: Void = refreshAvailableFilters(generation: currentGeneration)
@@ -130,7 +136,6 @@ final class PersonDetailViewModel {
         }
         await firstPage
         await availability
-        await missing
     }
 
     // MARK: Not in library
@@ -170,7 +175,9 @@ final class PersonDetailViewModel {
     }
 
     func openMissingTitles(filter: PersonMediaFilter? = nil) async {
-        openedMissingTitles = PersonMissingTitlesModel(personId: personId, filter: filter ?? selectedFilter, api: api)
+        openedMissingTitles = PersonMissingTitlesModel(
+            personId: personId, filter: filter ?? selectedFilter, api: api, requests: cardRequests
+        )
         await loadMoreMissingTitles()
     }
 
@@ -185,12 +192,31 @@ final class PersonDetailViewModel {
         guard let list = openedMissingTitles else { return }
         await requests.ensureAccess()
         await list.loadMore()
+        await leaveIfRefused(list)
+    }
+
+    private func leaveIfRefused(_ list: PersonMissingTitlesModel) async {
         guard list.isRefused, list === openedMissingTitles else { return }
         await withdrawMissingTitles()
         await checkMissingTitles()
     }
 
+    func requestMissingTitle(_ title: RequestMediaResult) async {
+        guard let list = openedMissingTitles else { return }
+        // Back from the background, a request is refused until access is
+        // checked again.
+        await requests.ensureAccess()
+        await list.request(title)
+        await leaveIfRefused(list)
+    }
+
+    func ownerChanged() async {
+        cardRequests = PersonTitleRequests()
+        await closeMissingTitles()
+    }
+
     private func reloadMissingTitles() async {
+        await checkMissingTitles()
         if let filter = missingTitles?.filter { await openMissingTitles(filter: filter) }
     }
 
@@ -333,9 +359,11 @@ final class PersonDetailViewModel {
     }
 
     private func fetchPage(reset: Bool, generation currentGeneration: Int) async {
-        guard hasMore, !isLoadingItems else { return }
+        // A first page replaces a read still on its way, whose answer no
+        // longer counts.
+        guard reset || (hasMore && !isLoadingItems) else { return }
         isLoadingItems = true
-        defer { isLoadingItems = false }
+        defer { if currentGeneration == generation { isLoadingItems = false } }
 
         do {
             let nextPage = reset ? nil : continuation
@@ -447,7 +475,7 @@ struct PersonDetailView: View {
                 await viewModel.checkMissingTitles()
             }
             .onChange(of: requests.generation) {
-                Task { await viewModel.closeMissingTitles() }
+                Task { await viewModel.ownerChanged() }
             }
             .onDisappear {
                 viewModel.stopMetadataRefresh()
@@ -508,9 +536,11 @@ private struct TVPersonDetailContent: View {
                     filmographyHeader
 
                     if let missingTitles = viewModel.missingTitles {
-                        PersonMissingTitlesSection(model: missingTitles) {
-                            Task { await viewModel.loadMoreMissingTitles() }
-                        }
+                        PersonMissingTitlesSection(
+                            model: missingTitles,
+                            onLoadMore: { Task { await viewModel.loadMoreMissingTitles() } },
+                            onRequest: { title in Task { await viewModel.requestMissingTitle(title) } }
+                        )
                     } else if viewModel.items.isEmpty && viewModel.isLoadingItems {
                         Color.clear
                             .frame(maxWidth: .infinity, minHeight: 420)
@@ -637,9 +667,11 @@ private struct PhonePersonDetailContent: View {
                     filmographyHeader
 
                     if let missingTitles = viewModel.missingTitles {
-                        PersonMissingTitlesSection(model: missingTitles) {
-                            Task { await viewModel.loadMoreMissingTitles() }
-                        }
+                        PersonMissingTitlesSection(
+                            model: missingTitles,
+                            onLoadMore: { Task { await viewModel.loadMoreMissingTitles() } },
+                            onRequest: { title in Task { await viewModel.requestMissingTitle(title) } }
+                        )
                         .padding(.horizontal, SiloTheme.padding)
                     } else if viewModel.items.isEmpty && viewModel.isLoadingItems {
                         ProgressView()
@@ -741,7 +773,7 @@ private struct PhonePersonDetailContent: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 360)
+                .frame(maxWidth: 360, alignment: .leading)
                 .padding(.horizontal, SiloTheme.padding)
             }
 
