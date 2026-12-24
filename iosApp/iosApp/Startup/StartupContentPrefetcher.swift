@@ -611,7 +611,7 @@ enum StartupContentPrefetcher {
     /// Share the in-flight fetch while retaining its owner for follow-up section paging.
     static func fetchLibrarySectionsRead(libraryId: Int) async throws -> APIv2LibrarySectionsRead {
         let profileGeneration = profileScopedGeneration
-        for attempt in 0..<3 {
+        for _ in 0..<3 {
             try Task.checkCancellation()
             let libraryGeneration = librarySectionsGeneration[libraryId, default: 0]
             do {
@@ -626,9 +626,6 @@ enum StartupContentPrefetcher {
                 // library's in-flight read. Retry up to the bound so repeated
                 // concurrent invalidations return a retryable error instead of
                 // spinning indefinitely or publishing stale rows.
-                if attempt == 2 {
-                    throw URLError(.cannotLoadFromNetwork)
-                }
             }
         }
         throw URLError(.cannotLoadFromNetwork)

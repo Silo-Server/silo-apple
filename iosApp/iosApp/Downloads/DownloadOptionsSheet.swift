@@ -422,15 +422,10 @@ struct DownloadOptionsSheet: View {
         }
     }
 
-    /// Version rows with a disambiguator appended when two distinct files
-    /// would otherwise render identical primary/secondary text (same
-    /// resolution/codec/size), so every row stays tellable-apart.
     private var versionRows: [DownloadVersionOptions.Row] {
         DownloadVersionOptions.rows(from: scopedVersions, locale: locale)
     }
 
-    /// Names the version Auto resolves to, the one the detail screen shows,
-    /// so choosing Auto never hides which file will be saved.
     private var autoVersionDetail: String {
         DownloadVersionOptions.autoDetail(
             for: resolvedVersion(fileId: nil),

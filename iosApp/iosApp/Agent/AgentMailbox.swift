@@ -4,20 +4,7 @@ import Foundation
 /// One command from `scripts/silo-app`. The reply goes to a file of the same name.
 struct AgentRequest: Decodable, Equatable {
     let command: String
-    var args: [String: SettingJSONValue] = [:]
-
-    private enum CodingKeys: String, CodingKey { case command, args }
-
-    init(command: String, args: [String: SettingJSONValue] = [:]) {
-        self.command = command
-        self.args = args
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        command = try container.decode(String.self, forKey: .command)
-        args = try container.decodeIfPresent([String: SettingJSONValue].self, forKey: .args) ?? [:]
-    }
+    let args: [String: SettingJSONValue]
 }
 
 struct AgentError: Error, Equatable {

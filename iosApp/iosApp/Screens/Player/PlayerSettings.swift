@@ -2459,10 +2459,9 @@ final class PlayerSettings {
         into scopeID: String,
         serverId: String,
         localAccountId: String,
-        defaults: UserDefaults,
-        legacyOwner: AccountScopedKeyAdoption.LegacyOwner = LegacyLocalDataOwner.localAccountId(forServer:)
+        defaults: UserDefaults
     ) {
-        guard legacyScopeID != scopeID, legacyOwner(serverId) == localAccountId else { return }
+        guard legacyScopeID != scopeID, LegacyLocalDataOwner.localAccountId(forServer: serverId) == localAccountId else { return }
         let shared = SharedDefaults(suite: defaults, standard: defaults)
         let legacyCachePrefix = cacheKey("", scopeID: legacyScopeID)
         var moves = [
@@ -2475,8 +2474,7 @@ final class PlayerSettings {
         }
         for (legacyKey, key) in moves {
             AccountScopedKeyAdoption.adoptValue(from: legacyKey, to: key, serverId: serverId,
-                                                localAccountId: localAccountId, defaults: shared,
-                                                legacyOwner: legacyOwner)
+                                                localAccountId: localAccountId, defaults: shared)
         }
         adoptPendingWrites(from: legacyScopeID, to: scopeID, defaults: defaults)
     }

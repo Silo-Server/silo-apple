@@ -61,10 +61,6 @@ enum MediaLogRedactor {
             replacement: "$1$2[redacted]"
         ),
         Rule(
-            #"\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key)\s*[:=]\s*\#(opaqueValue)"#,
-            replacement: "$1=[redacted]"
-        ),
-        Rule(
             #"\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"#,
             replacement: "Bearer [redacted]"
         ),

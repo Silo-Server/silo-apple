@@ -239,25 +239,6 @@ enum AppleDecodeCapabilities {
             : containers
     }
 
-    static var streamingVideoCodecs: [String] {
-        streamingVideoCodecs(for: streamingVideoCapabilityMode)
-    }
-
-    static var streamingAudioCodecs: [String] {
-        streamingAudioCodecs(for: streamingVideoCapabilityMode)
-    }
-
-    static var streamingContainers: [String] {
-        streamingContainers(for: streamingVideoCapabilityMode)
-    }
-
-    /// The conservative resolution ceiling, or nil for "no client-imposed
-    /// cap". Apple TV HD stops at 1080p; other device surfaces retain the
-    /// existing 2160p fallback token.
-    static var maxResolution: String? {
-        isAppleTVHD ? "1080p" : nil
-    }
-
     static func streamingMaxResolutionToken(for mode: StreamingVideoCapabilityMode) -> String {
         mode == .appleTVHD ? "1080p" : "2160p"
     }

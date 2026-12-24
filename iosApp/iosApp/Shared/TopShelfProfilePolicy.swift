@@ -3,14 +3,13 @@ import Foundation
 enum TopShelfProfilePolicy {
     static func allowsPersonalizedContent(
         state: ProfileLaunchState,
-        localAccountID: String?,
+        localAccountID: String,
         activeProfileID: String?,
         accountEpoch: String?,
         hasStoredProfileToken: Bool,
         now: Date = .now
     ) -> Bool {
-        guard let localAccountID,
-              let activeProfileID,
+        guard let activeProfileID,
               let remembered = state.rememberedByAccountID[localAccountID],
               state.behavior != .askEveryLaunch,
               !state.requiresSelectionAfterBackground(at: now),

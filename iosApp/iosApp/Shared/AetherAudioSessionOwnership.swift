@@ -28,29 +28,11 @@ import Synchronization
 /// Silo is killed. A claim therefore carries an *activity probe*, and the release
 /// test asks whether any **other** claim is actually holding audio right now.
 enum AetherAudioSessionOwnership {
-    private static let registrations = Mutex<[ObjectIdentifier: Registration]>([:])
-
-    /// A claim's answer to "is your engine holding audio right now?".
-    ///
-    /// A `nil` probe means the claim was registered without one: unanswerable, and so
-    /// treated as active. That is the conservative direction — the cost is a session
-    /// that stays active longer than necessary, against cutting off live playback.
-    private struct Registration {
-        let probe: (@MainActor @Sendable () -> Bool)?
-    }
+    private static let registrations = Mutex<[ObjectIdentifier: @MainActor @Sendable () -> Bool]>([:])
 
     /// A live-engine claim. Declare one as a stored property next to the engine it
     /// stands for; `deinit` releases it when the owner is deallocated.
     final class Claim {
-        /// A claim whose activity cannot be interrogated. Always counts as holding
-        /// audio, so no other engine's teardown will release the shared session while
-        /// it is alive. Prefer the engine-probed `Claim(engine:)` convenience
-        /// (defined app-side — this file is shared into extension targets that
-        /// do not link AetherEngine, so it must stay engine-type-free).
-        init() {
-            AetherAudioSessionOwnership.register(ObjectIdentifier(self), probe: nil)
-        }
-
         /// A claim with a caller-supplied activity probe, for owners that know more
         /// about "holding audio" than the engine state alone says.
         init(isHoldingAudio probe: @escaping @MainActor @Sendable () -> Bool) {
@@ -73,14 +55,14 @@ enum AetherAudioSessionOwnership {
         let others = registrations.withLock { all in all.filter { $0.key != ownID }.map(\.value) }
         // Probes run outside the lock: they are main-actor reads into engines, and a
         // probe must never be able to re-enter this registry while it is locked.
-        return !others.contains { $0.probe?() ?? true }
+        return !others.contains { $0() }
     }
 
     private static func register(
         _ id: ObjectIdentifier,
-        probe: (@MainActor @Sendable () -> Bool)?
+        probe: @escaping @MainActor @Sendable () -> Bool
     ) {
-        registrations.withLock { $0[id] = Registration(probe: probe) }
+        registrations.withLock { $0[id] = probe }
     }
 
     private static func unregister(_ id: ObjectIdentifier) {
