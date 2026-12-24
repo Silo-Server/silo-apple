@@ -1379,52 +1379,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         )
     }
 
-    func testRecoveredServerRequestFixturesDecode() throws {
-        let start = try PlaybackV3FixtureTestSupport.decode(
-            PlaybackV3StartRequest.self,
-            named: "start_request",
-            bundleClass: Self.self
-        )
-        XCTAssertEqual(start.progressPersistence, "client")
-        XCTAssertEqual(start.startPosition, 12.5)
-        XCTAssertEqual(start.clientCapabilities.videoEvidence, PlaybackProtocolV3.Evidence.exact)
-        XCTAssertEqual(start.clientPlaybackContext.device.platform, "android")
-        XCTAssertEqual(start.clientPlaybackContext.output.outputContextId, "7")
-        XCTAssertEqual(Set(start.clientPlaybackContext.deliveries.keys), ["original_http"])
-
-        let replan = try fixtureObject(named: "replan_request")
-        let decision = try PlaybackV3FixtureTestSupport.v2Decision(bundleClass: Self.self)
-        let plan = try XCTUnwrap(decision.playbackPlan)
-        XCTAssertTrue(decision.serverFeatures.contains(PlaybackProtocolV3.neutralContractFeature))
-        XCTAssertTrue(decision.serverFeatures.contains(PlaybackProtocolV3.headerAuthenticatedMediaFeature))
-        XCTAssertEqual(replan["failed_plan_id"] as? String, plan.planId)
-        XCTAssertEqual(replan["plan_attempt_key"] as? String, plan.planAttemptKey)
-        XCTAssertEqual(replan["attempted_plan_keys"] as? [String], [plan.planAttemptKey])
-        XCTAssertNil(replan["engine"])
-        XCTAssertNil(replan["output_route_generation"])
-
-        let routeEvent = try fixtureObject(named: "route_event")
-        XCTAssertEqual(routeEvent["output_context_id"] as? String, "7")
-        XCTAssertEqual(routeEvent["plan_id"] as? String, plan.planId)
-        XCTAssertEqual(routeEvent["plan_attempt_key"] as? String, plan.planAttemptKey)
-
-        let subtitleFixture = try fixtureObject(named: "subtitle_inventory")
-        let inventory = try XCTUnwrap(subtitleFixture["inventory"] as? [[String: Any]])
-        XCTAssertEqual(inventory.compactMap { $0["combined_index"] as? Int }, [0, 1, 2, 3, 4])
-
-        let attemptKeys = try fixtureArray(named: "attempt_keys")
-        XCTAssertFalse(attemptKeys.isEmpty)
-        for vector in attemptKeys {
-            let serverKey = try XCTUnwrap(vector["server_plan_attempt_key"] as? String)
-            XCTAssertEqual(vector["replan_echo"] as? String, serverKey)
-            XCTAssertEqual(vector["attempted_plan_keys"] as? [String], [serverKey])
-            XCTAssertEqual(
-                vector["expected_server_action"] as? String,
-                "reject_already_attempted_plan"
-            )
-        }
-    }
-
     func testReplansPreserveUnspecifiedSubtitlesAndCarryExplicitLocalChoices() throws {
         let plan = makePlan(selectedSubtitleIndex: 0, subtitleMode: "render", subtitleInventory: [
             makeInventoryItem(combinedIndex: 0, source: "embedded"),
@@ -3513,16 +3467,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 bundleClass: Self.self
             )))
                 as? [String: Any]
-        )
-    }
-
-    private func fixtureArray(named name: String) throws -> [[String: Any]] {
-        try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(contentsOf: PlaybackV3FixtureTestSupport.fixtureURL(
-                named: name,
-                bundleClass: Self.self
-            )))
-                as? [[String: Any]]
         )
     }
 

@@ -19,19 +19,6 @@ manifest.json    commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f
 copied from      commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f (Silo-Server/silo-server#6402)
 generated with   commit=dc70f2a05148f08f3e4f8d71dc31173e4ffa612f (cmd/settingsgen -lang swift)
 
-Revision 37 changes nav.show_audiobooks default_value to true and tightens descriptions for catalog.metadata_language, catalog.show_advisory_age, and catalog.hide_unwatched_episode_images.
-Revision 35 makes unset playback.audio_language prefer the original language.
-Revision 34 added episode counts for unstarted shows.
-Revision 33 added playback.next_up_enabled for profiles and devices.
-Revision 32 added playback.subtitle_brightness (per-dynamic-range SDR, HDR, and
-Dolby Vision subtitle luminance scaling at profile and profile_device scopes).
-Revision 31 added client-local playback.connection_path. Revision 28 added
-ui.app_language (nullable language_tag, profile and profile_device scopes, null
-follows the device) and the advisory app_languages option set. Revision 27 added
-watch_party.guest_control_policy, which the Apple apps don't read yet. This copy
-also picks up playback.show_marker_source and playback.show_marker_confidence,
-which the server added after the previous copy was taken.
-
 manifest.json is vendored whole, including the maintainer `notes` the server
 strips before serving /api/v1/settings/contract. Keeping it byte-identical is
 what lets a re-vendor be verified with a plain diff against the server repo.

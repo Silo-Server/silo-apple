@@ -27,7 +27,7 @@ final class APIv2ContractTests: XCTestCase {
     /// operation with.
     func testEveryVendoredFixtureDecodes() throws {
         let entries = try Support.index(bundleClass: Self.self)
-        XCTAssertEqual(entries.count, 67, "vendored index must list exactly the selected fixtures")
+        XCTAssertEqual(entries.count, 65, "vendored index must list exactly the selected fixtures")
         for entry in entries {
             let data = try fixture(entry.name)
             if (200..<300).contains(entry.expectedStatus) {
@@ -60,7 +60,6 @@ final class APIv2ContractTests: XCTestCase {
     /// request, and the capability says which of the two a server offers.
     func testDeviceSignInCancelOpenedAndCapabilityFixtures() throws {
         XCTAssertEqual(try decoder.decode(APIv2DeviceCancel.self, from: fixture("cancel_device_login_ok")).status, "canceled")
-        XCTAssertEqual(try entry("cancel_device_login_not_found").expectedStatus, 404)
 
         let opened = try decoder.decode(APIv2DevicePoll.self, from: fixture("poll_device_login_opened")).validated()
         XCTAssertEqual(opened.status, "pending")

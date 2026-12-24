@@ -180,6 +180,7 @@ final class BufferingQualityContractTests: XCTestCase {
         let startFixture = try fixtureObject("buffering-start_request")
         let start = try PlaybackV3FixtureTestSupport.decode(
             PlaybackV3StartRequest.self, named: "buffering-start_request", bundleClass: Self.self)
+        XCTAssertEqual(start.clientPlaybackContext.output.outputContextId, "7")
         let startBody = try wireObject(APIv2PlaybackStartBody(start, installationID: installation))
 
         let replanFixture = try fixtureObject("buffering-replan_request")
