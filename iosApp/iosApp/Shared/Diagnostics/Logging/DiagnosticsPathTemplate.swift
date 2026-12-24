@@ -59,6 +59,48 @@ enum DiagnosticsPathTemplate {
             || opaqueSegmentRegex.firstMatch(in: value, range: range) != nil
     }
 
+    // MARK: - Hosted route
+
+    /// The route in a captured `network.path`, for a hosted report: the app's
+    /// own route words, with `{id}` for every other segment. Nil when the
+    /// value isn't an API path, such as a file path or a URL.
+    ///
+    /// An allowlist of words, because the shape of a segment can't tell a
+    /// route from a title or a username.
+    static func hostedRoute(_ path: String) -> String? {
+        guard path.hasPrefix("/"), !path.contains("?"), !path.contains("#") else { return nil }
+        let segments = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard let api = segments.firstIndex(of: "api"), segments.indices.contains(api + 1),
+              ["v1", "v2"].contains(segments[api + 1]) else { return nil }
+        // Before the API root is the address of the owner's reverse proxy.
+        let proxyPrefix = segments[..<api].map { _ in placeholder }
+        let route = segments[(api + 2)...].map { routeWords.contains($0) ? $0 : placeholder }
+        return "/" + (proxyPrefix + segments[api...(api + 1)] + route).joined(separator: "/")
+    }
+
+    /// The fixed segments of the routes `HTTPClient` requests. One missing
+    /// here reads as `{id}`. Words the emission rules template, such as
+    /// `profile-avatars`, never get this far.
+    private static let routeWords = Set("""
+        account admin advance ai apple apply approve approve-handoff artwork audio-prefs auth avatar
+        avatar-catalog bandwidth-probe box-set box-sets branding calendar cancel capabilities
+        capability catalog chunks collections complete connection connections contract control deny
+        detail device devices diagnostics direct-connections discover dismissals download downloads
+        effective enrollment episodes events external-sign-in favorites file files filters flow
+        follows groups health hints home identities identity images info items jobs join layout
+        learned-limit letters libraries library link-complete link-credentials link-network
+        link-ticket login logout manifest match me member-state metadata metadata-ai mine native
+        network not-interested notifications oauth onboarding overlay-config password password-reset
+        password-resets people picker playback policy poll profile profiles progress promote
+        providers push query quota ratings recipes recommendations refresh refresh-metadata replan
+        reports requests reset results retire rooms route-events rows search seasons sections
+        selection selection-mode series sessions settings setup shuffles sign-in signup similar skip
+        source-fallback staged-selection start state status stop stored stream subscriptions
+        subtitles suggestions sync system taste-seed theme themes timing title-allowances trailers
+        translate trickplay upload uploads user values verify-pin vote watch watch-together watched
+        watchlist ws ws-ticket
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
+
     // MARK: - Emission rules
 
     /// Emission-time entry point: the templated path of `url`, with any query

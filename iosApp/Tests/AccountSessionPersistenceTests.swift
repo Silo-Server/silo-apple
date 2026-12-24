@@ -314,7 +314,7 @@ final class AccountSessionPersistenceTests: XCTestCase {
     }
     @MainActor
     private func lifecycleHarness(
-        purgeDiagnostics: @escaping @Sendable (String) async -> Bool = { _ in true },
+        purgeDiagnostics: @escaping @Sendable (String, Account?) async -> Bool = { _, _ in true },
         unregisterPush: @escaping @Sendable (String) async -> Void = { _ in },
         restorePush: @escaping @Sendable (String) async -> Void = { _ in }
     ) async throws -> (
@@ -487,7 +487,7 @@ final class AccountSessionPersistenceTests: XCTestCase {
 
     @MainActor
     func testSignOutReportsDiagnosticsFailureWithoutKeepingCredentials() async throws {
-        let h = try await lifecycleHarness(purgeDiagnostics: { _ in false })
+        let h = try await lifecycleHarness(purgeDiagnostics: { _, _ in false })
         let outcome = await h.auth.signOutWithOutcome()
         XCTAssertEqual(outcome, .diagnosticsCleanupFailed)
         XCTAssertFalse(h.auth.isLoggedIn)
@@ -849,6 +849,65 @@ final class AccountSessionPersistenceTests: XCTestCase {
         let access = await h.store.getAccessToken()
         XCTAssertNil(access, "The other account isn't opened by itself")
     }
+
+    #if os(iOS) || os(tvOS)
+    /// Crash-report choices and saved reports belong to an account, not to
+    /// its server: signing out erases the signed-out account's and no other's.
+    @MainActor
+    func testSignOutErasesOnlyTheSignedOutAccountsDiagnostics() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("server") }
+        _ = try h.accounts.saveSignIn(
+            serverId: "server", origin: "https://session.example", serverUserId: "34", username: "other",
+            accessToken: "other", refreshToken: "other-refresh", replacingOtherAccounts: false)
+        // The app's own purge, which the harness replaces.
+        let auth = AuthService(serverRegistry: h.registry,
+            launchPreferences: ProfileLaunchPreferences(defaults: h.defaults),
+            httpClient: h.http, tokenStore: h.store, defaults: h.defaults, accounts: h.accounts,
+            unregisterPush: { _ in }, restorePush: { _ in })
+        let consent = DiagnosticsConsentStore.shared
+        let pending = PendingReportStore.shared
+        func bindings(of user: String) -> [DiagnosticsBinding] {
+            [.hosted(serverRegistryID: "server", accountUserID: user),
+             DiagnosticsBinding(serverInstanceID: "server", accountUserID: user)]
+        }
+        let all = bindings(of: "12") + bindings(of: "34")
+        defer {
+            for binding in all { pending.purge(binding: binding) }
+            for id in Set(all.map(\.serverInstanceID)) { consent.remove(serverInstanceID: id) }
+        }
+        for binding in all {
+            consent.setMode(.never, for: binding, noticeVersion: 1, purgeImmediately: false)
+            try pending.save(manualReport(for: binding))
+        }
+
+        let outcome = await auth.signOutWithOutcome()
+
+        XCTAssertEqual(outcome, .completed)
+        for binding in bindings(of: "12") {
+            XCTAssertTrue(pending.listReports(for: binding).isEmpty)
+            XCTAssertEqual(consent.resolvedRecord(for: binding, currentNoticeVersion: 1).mode, .ask)
+        }
+        for binding in bindings(of: "34") {
+            XCTAssertEqual(pending.listReports(for: binding).count, 1)
+            XCTAssertEqual(consent.resolvedRecord(for: binding, currentNoticeVersion: 1).mode, .never)
+        }
+    }
+
+    private func manualReport(for binding: DiagnosticsBinding) -> PendingReportCapture {
+        let context = DiagnosticsCaptureContext(
+            binding: binding, profileID: nil, consentMode: .manual, noticeVersion: 1,
+            appVersion: "1", appBuild: "1", platform: .ios, osVersion: "26.0")
+        let device = DeviceSnapshotBuilder.live.build(provenance: .preFailure)
+        let now = Date()
+        return PendingReportCapture(
+            binding: binding, profileID: nil, type: .manual, fingerprint: UUID().uuidString, capturedAt: now,
+            manifest: context.makeManifestDraft(
+                type: .manual, capturedAt: now, crash: nil,
+                deviceSummary: DeviceSnapshotBuilder.live.deviceSummary(from: device), playbackSessionIDs: []),
+            deviceSnapshot: device, artifacts: [])
+    }
+    #endif
 
     /// The refusal can also land while the account's local data is deleted.
     @MainActor

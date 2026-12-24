@@ -19,7 +19,9 @@ final class AuthService: @unchecked Sendable {
     private let httpClient: HTTPClient
     private let tokenStore: TokenStore
     private let accounts: AccountStore
-    private let purgeDiagnostics: @Sendable (String) async -> Bool
+    /// Erases the signed-out account's diagnostics, or the whole server's when
+    /// the account isn't known.
+    private let purgeDiagnostics: @Sendable (_ serverID: String, _ account: Account?) async -> Bool
     /// Turns the signed-out account's push registration off
     /// (`ApplePushRegistrationCoordinator.unregister(signingOutActiveAccount:)`).
     private let unregisterPush: @Sendable (String) async -> Void
@@ -67,9 +69,12 @@ final class AuthService: @unchecked Sendable {
         tokenStore: TokenStore = .shared,
         defaults: SharedDefaults = .shared,
         accounts: AccountStore = .shared,
-        purgeDiagnostics: @escaping @Sendable (String) async -> Bool = { serverID in
+        purgeDiagnostics: @escaping @Sendable (_ serverID: String, _ account: Account?) async -> Bool = { serverID, account in
             #if os(iOS) || os(tvOS)
-            return DiagnosticsCoordinator.shared.purgeDiagnosticsForServerRegistryID(serverID)
+            guard let account else {
+                return await DiagnosticsCoordinator.shared.purgeDiagnosticsForServerRegistryID(serverID)
+            }
+            return await DiagnosticsCoordinator.shared.purgeDiagnostics(forSignedOut: account, wasInUse: true)
             #else
             return true
             #endif
@@ -1124,6 +1129,8 @@ final class AuthService: @unchecked Sendable {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
+        // Read first: the sign-out deletes the record that names the server user.
+        let savedAccounts = serverID.flatMap { try? accounts.accounts(onServer: $0) } ?? []
         guard let signedOut = await tokenStore.signOutActiveAccount(ifCurrent: account) else {
             await httpClient.endIdentityTransition(lease)
             #if os(iOS) || os(tvOS)
@@ -1137,7 +1144,9 @@ final class AuthService: @unchecked Sendable {
             launchPreferences.clearRememberedProfile(forAccount: localAccountID)
         }
         if let serverID {
-            diagnosticsRemoved = await purgeDiagnostics(serverID)
+            let localAccountID = signedOut.localAccountId ?? directAccountID
+            diagnosticsRemoved = await purgeDiagnostics(
+                serverID, savedAccounts.first { $0.localAccountId == localAccountID })
         }
         await clearAllCaches()
         await httpClient.endIdentityTransition(lease)

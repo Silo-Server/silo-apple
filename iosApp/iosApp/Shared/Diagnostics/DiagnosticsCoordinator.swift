@@ -753,15 +753,23 @@ actor DiagnosticsCoordinator {
         if report.binding.binding.destinationChoice == .selfHosted {
             return pendingStore.delete(report)
         }
+        // Without an installation credential, and with no upload under way, the
+        // collector can't hold this report and no request could reach it.
+        let mayReachCollector = await hostedAPI.hasInstallationCredential()
+            || hostedUploadsInFlight[report.id] != nil
+            || hostedNetworkCandidates[report.id] != nil
         do {
-            // Explicit deletion of a hosted report always stages its UUID,
-            // including an unsent report and a report whose READY response just
-            // removed local evidence. The collector records a bounded
-            // preemptive tombstone for a not-yet-created UUID.
+            // Explicit deletion of a hosted report stages its UUID, including
+            // an unsent report and a report whose READY response just removed
+            // local evidence. The collector records a bounded preemptive
+            // tombstone for a not-yet-created UUID.
             try pendingStore.stageHostedDeletionAndDelete(
                 report,
-                forceRemoteIntent: true
+                forceRemoteIntent: mayReachCollector
             )
+            // A report that got as far as an envelope keeps its intent even
+            // without a credential: an earlier installation may have sent it.
+            guard try pendingStore.hostedDeletionIntents().contains(report.id) else { return true }
         } catch {
             return false
         }
@@ -784,27 +792,7 @@ actor DiagnosticsCoordinator {
         #elseif os(tvOS)
         ExitSentinel.shared.purge()
         #endif
-        let erased: Bool
-        if binding.destinationChoice == .selfHosted {
-            erased = pendingStore.purge(binding: binding)
-        } else {
-            do {
-                let additionalReportIDs = Set(
-                    hostedUploadsInFlight.compactMap { reportID, candidateBinding in
-                        candidateBinding == binding ? reportID : nil
-                    } + hostedNetworkCandidates.compactMap { reportID, candidateBinding in
-                        candidateBinding == binding ? reportID : nil
-                    }
-                )
-                try pendingStore.stageHostedDeletionsAndPurge(
-                    binding: binding,
-                    additionalRemoteReportIDs: additionalReportIDs
-                )
-                erased = true
-            } catch {
-                erased = false
-            }
-        }
+        let erased = eraseReports(for: binding)
         RecentSessionTracker.shared.purge(binding: binding)
         // Also drops the pre-consent staging buffer: it is evidence for this
         // binding that has not been written yet, and flushing it after an
@@ -1848,6 +1836,66 @@ actor DiagnosticsCoordinator {
         Self.purgeBreadcrumbJournal()
         scheduleHostedDeletionMaintenance()
         return true
+    }
+
+    /// Signing out of one account erases that account's diagnostics. Consent,
+    /// reports and profile eligibility belong to an account, so the other
+    /// accounts saved on the server keep theirs. The log ring, breadcrumbs and
+    /// exit marker are the device's and describe the session in use, so they
+    /// go only when `wasInUse`.
+    ///
+    /// An account the server never named (`serverUserId` nil) can't be told
+    /// apart from the others, so its sign-out still erases the whole server's.
+    func purgeDiagnostics(forSignedOut account: Account, wasInUse: Bool) -> Bool {
+        let serverId = account.serverId
+        guard let userID = account.serverUserId else {
+            return purgeDiagnosticsForServerRegistryID(serverId)
+        }
+        let hosted = DiagnosticsBinding.hosted(serverRegistryID: serverId, accountUserID: userID)
+        // As for a server: an index with no entry means the registry ID was used.
+        let indexed = Self.ServerBindingIndex.serverInstanceIDs(for: serverId)
+        let bindings = [hosted] + (indexed.isEmpty ? [serverId] : indexed).compactMap {
+            DiagnosticsBinding.selfHosted(serverInstanceID: $0, accountUserID: userID)
+        }
+        if wasInUse {
+            statusRefreshEpoch.invalidate()
+            DiagLog.ring.clear()
+            #if os(tvOS)
+            ExitSentinel.shared.purge()
+            #endif
+            Self.purgeBreadcrumbJournal()
+        }
+        for binding in bindings {
+            RecentSessionTracker.shared.purge(binding: binding)
+            clearContext(for: binding)
+        }
+        var erasedAll = true
+        for binding in bindings {
+            if eraseReports(for: binding) {
+                consentStore.remove(binding: binding)
+            } else {
+                erasedAll = false
+            }
+        }
+        scheduleHostedDeletionMaintenance()
+        return erasedAll
+    }
+
+    /// Deletes a binding's local reports, after queuing the deletion of any
+    /// the hosted collector may hold.
+    private func eraseReports(for binding: DiagnosticsBinding) -> Bool {
+        guard binding.destinationChoice == .hosted else { return pendingStore.purge(binding: binding) }
+        let uploads = [hostedUploadsInFlight, hostedNetworkCandidates].flatMap { reports in
+            reports.filter { $0.value == binding }.keys
+        }
+        do {
+            try pendingStore.stageHostedDeletionsAndPurge(
+                binding: binding, additionalRemoteReportIDs: Set(uploads)
+            )
+            return true
+        } catch {
+            return false
+        }
     }
 
     #if os(tvOS)

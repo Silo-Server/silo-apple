@@ -185,6 +185,12 @@ actor HostedDiagnosticsAPI {
         credentialStore.load()?.installationToken
     }
 
+    /// Whether this device has registered with the collector, which it does
+    /// just before its first report leaves.
+    func hasInstallationCredential() -> Bool {
+        credentialStore.load() != nil
+    }
+
     func upload(
         reportID: UUID,
         manifest: DiagnosticsManifest,

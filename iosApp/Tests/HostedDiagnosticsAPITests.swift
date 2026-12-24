@@ -1468,6 +1468,44 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertTrue(try fixture.store.hostedDeletionIntents().isEmpty)
     }
 
+    /// Without an installation credential the collector has nothing from this
+    /// device, and there is nothing to ask it to delete.
+    func testDeletingAReportNeverSentFromThisDeviceFinishesWithoutTheCollector() async throws {
+        let fixture = try makePendingHostedReport(label: "never-sent-delete")
+        let api = HostedDiagnosticsAPI(
+            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
+            session: makeSession(),
+            credentialStore: HostedTestCredentialStore(credential: nil)
+        )
+        let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
+
+        let erased = await coordinator.delete(report: fixture.report)
+
+        XCTAssertTrue(erased)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.report.directoryURL.path))
+        XCTAssertTrue(try fixture.store.hostedDeletionIntents().isEmpty)
+    }
+
+    /// The first upload can be registering this device when its report is
+    /// deleted. The collector may get the report after that, so the deletion
+    /// has to stay queued.
+    func testDeletingDuringTheFirstUploadStaysQueuedWithoutACredential() async throws {
+        let fixture = try makePendingHostedReport(label: "first-upload-delete")
+        let api = HostedDiagnosticsAPI(
+            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
+            session: makeSession(),
+            credentialStore: HostedTestCredentialStore(credential: nil)
+        )
+        let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
+        let began = await coordinator.beginHostedUploadFence(for: fixture.report)
+        XCTAssertTrue(began)
+
+        let erased = await coordinator.delete(report: fixture.report)
+
+        XCTAssertFalse(erased)
+        XCTAssertEqual(try fixture.store.hostedDeletionIntents(), [fixture.report.id])
+    }
+
     func testForegroundDeletionMaintenanceBoundsEachRetryPass() async throws {
         let fixture = try makePendingHostedReport(label: "bounded-delete-0")
         let capturedAt = fixture.report.binding.capturedAtDate

@@ -277,14 +277,15 @@ enum StartupContentPrefetcher {
     /// Stable, coarse reason token for the breadcrumb `reason`; anything
     /// unrecognized is `other`, so no server text leaks. `invalid_profile` is
     /// separate because it triggers profile recovery. Nonisolated: pure, and
-    /// called from `Prefetch.finish`.
+    /// called from `Prefetch.finish`. Hosted reports hide a token shaped like
+    /// a private ID, such as `server_` or `user_` and eight more characters.
     nonisolated static func prefetchFailureReason(_ error: Error) -> String {
         if indicatesCancellation(error) { return "cancelled" }
         if let apiError = error as? APIv2Error {
             if indicatesInvalidProfile(apiError) { return "invalid_profile" }
             switch apiError {
             case .serverUpdateRequired:
-                return "server_update_required"
+                return "update_required"
             case .problem(let problem):
                 return statusReason(problem.status)
             case .httpStatus(let statusCode):
@@ -474,7 +475,7 @@ enum StartupContentPrefetcher {
         let identity = TokenStore.shared.temporaryOwnerSnapshot == nil ? HTTPRequestIdentity.activeProfile() : nil
         if reusingRecent, let recent = userLibraries.recentValue() { return recent }
         let generation = profileScopedGeneration
-        let prefetch = Prefetch("user_libraries", sharing: userLibraries) {
+        let prefetch = Prefetch("libraries", sharing: userLibraries) {
             async let hidden = HiddenLibraryPreference.hiddenLibraryIds(
                 requestIdentity: { identity },
                 isCurrent: {
@@ -647,7 +648,7 @@ enum StartupContentPrefetcher {
         // Verbose: this runs on the landing prefetch and again on every browse
         // navigation. The library id is not recorded; it identifies the
         // user's own content.
-        let prefetch = Prefetch("library_sections", sharing: flight, verbose: true) {
+        let prefetch = Prefetch("landing_sections", sharing: flight, verbose: true) {
             try await SiloAPI.shared.librarySections(libraryId: libraryId)
         }
         do {
@@ -688,7 +689,7 @@ enum StartupContentPrefetcher {
             browseFirstPages[key] = flight
             return flight
         }()
-        // Verbose for the same reason as `library_sections`; the cache key
+        // Verbose for the same reason as `landing_sections`; the cache key
         // (library id plus the user's filter selections) is never logged.
         let prefetch = Prefetch("browse_first_page", sharing: flight, verbose: true) {
             // iOS omits `type` (library_id already scopes the page), except a

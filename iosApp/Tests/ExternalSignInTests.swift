@@ -857,7 +857,7 @@ final class ExternalSignInTests: XCTestCase {
         let auth = AuthService(serverIdentityResolver: ServerIdentityResolver(httpClient: http), serverRegistry: registry,
             launchPreferences: preferences, contractProbe: APIv2Probe(httpClient: http), apiV2Client: api,
             httpClient: http, tokenStore: tokens, defaults: defaults, accounts: AccountStore(keychain: keychain, defaults: defaults),
-            purgeDiagnostics: { _ in true })
+            purgeDiagnostics: { _, _ in true })
         return AppHarness(tokens: tokens, registry: registry, auth: auth, api: api)
     }
 
