@@ -4,6 +4,7 @@ from concurrent.futures import Future
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -344,6 +345,16 @@ class CommittedPinTests(unittest.TestCase):
         native = json.loads((release_source.ROOT / "scripts/ci/swift-libass-sources.json").read_text())
         libass = next(pin for pin in self.pins if pin["identity"] == "swift-libass")
         self.assertEqual(native["swift_libass_revision"], libass["state"]["revision"])
+
+    def test_license_notices_link_the_source_the_app_is_built_from(self):
+        for notice in ("THIRD_PARTY_NOTICES.md", "iosApp/Resources/OpenSourceLicenses/README.txt"):
+            text = (release_source.ROOT / notice).read_text()
+            for pin in self.pins:
+                linked = set(re.findall(re.escape(pin["location"]) + r"/(?:tree|blob)/([0-9a-f]{40})", text))
+                # SMBClient resolves but doesn't ship, so the notices don't link it.
+                shipped = set() if pin["identity"] == "smbclient" else {pin["state"]["revision"]}
+                with self.subTest(notice=notice, package=pin["identity"]):
+                    self.assertEqual(linked, shipped)
 
 
 if __name__ == "__main__":
