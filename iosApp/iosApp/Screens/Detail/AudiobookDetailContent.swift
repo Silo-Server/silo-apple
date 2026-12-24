@@ -22,6 +22,8 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
     let onToggleWatched: () -> Void
     let onPersonTap: (String) -> Void
     let onNavigateToItem: (String) -> Void
+    /// This book stopped and saved its last position, so the page's copy is old.
+    let onBookClosed: () -> Void
     /// Reference-backed scroll state observed only by the small parallax and
     /// pinned-chrome views, keeping the native ScrollView's body stable.
     let scrollState: PhoneDetailScrollState
@@ -68,6 +70,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         } belowFold: {
             belowFold
         }
+        .onChange(of: audioStore.player.completedCloses[detail.contentId]) { onBookClosed() }
         #if os(iOS)
         .toolbar {
             if usesDuoLandscapeCanvas {

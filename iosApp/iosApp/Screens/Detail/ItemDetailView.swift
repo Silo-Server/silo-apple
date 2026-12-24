@@ -1106,6 +1106,8 @@ private struct ItemDetailPhoneContent: View {
                 onToggleWatched: { Task { await viewModel.toggleWatched() } },
                 onPersonTap: { openPerson($0) },
                 onNavigateToItem: { router.openRelatedTitle(contentId: $0) },
+                // Without joining a read that started before the save.
+                onBookClosed: { Task { await viewModel.loadDetail(contentId: contentId, coalescesMetadataRequests: false) } },
                 scrollState: detailScrollState,
                 isProvisional: viewModel.isDetailProvisional,
                 seedArtwork: viewModel.seedArtwork,
