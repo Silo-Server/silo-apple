@@ -397,6 +397,7 @@ struct TVSettingsPickerRow: View {
             }
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
     }
 }
 
@@ -422,6 +423,7 @@ struct TVSettingsToggleRow: View {
             }
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
         .accessibilityValue(Text(isOn ? LocalizedStringResource.settingsOn : .settingsOff))
         .accessibilityAddTraits(.isToggle)
     }
@@ -450,6 +452,7 @@ struct TVSettingsSegmentedCycleRow<ID: Hashable>: View {
             )
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(selectedAccessibilityLabel))
     }
@@ -553,6 +556,7 @@ struct TVSettingsSwatchRow: View {
             )
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
         .accessibilityValue(Text(verbatim: selectedColorLabel))
     }
 
@@ -624,6 +628,7 @@ struct TVSettingsMeterRow: View {
             TVSettingsMeterRowContent(title: title, value: value, range: range)
         }
         .buttonStyle(TVSettingsPaneRowStyle())
+        .accessibilityIdentifier(title.key)
         .accessibilityValue(Text(verbatim: LocaleFormat.percent(value)))
     }
 }
@@ -1272,6 +1277,7 @@ private struct TVSettingsPickerOptionRow: View {
         }
         .buttonStyle(TVSettingsPaneRowStyle(isSelected: isSelected))
         .focused($focusedOptionID, equals: option.id)
+        .accessibilityIdentifier("picker.\(option.id)")
         .accessibilityLabel(Text(option.label))
         .accessibilityHint(option.detail.map { Text($0) } ?? Text(verbatim: ""))
         .accessibilityValue(isSelected ? Text(.settingsMenuSelected) : Text(verbatim: ""))

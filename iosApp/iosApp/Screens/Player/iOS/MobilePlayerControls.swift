@@ -528,6 +528,7 @@ struct MobilePlayerControls: View {
             }
             .buttonStyle(MobilePlayerGlassButtonStyle(size: Self.skipButtonSize))
             .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(.backward, seconds: viewModel.skipIntervals.backward))
+            .accessibilityIdentifier("player.skip-back")
             .disabled(!viewModel.canRequestSeek)
 
             // Still play/pause while it shows the spinner.
@@ -556,6 +557,7 @@ struct MobilePlayerControls: View {
                 ? LocalizedStringResource.playerControlsPause
                 : .playerControlsPlay))
             .accessibilityValue(showsLoadingSpinner ? Text(.commonLoading) : Text(verbatim: ""))
+            .accessibilityIdentifier("player.play-pause")
             .disabled(!viewModel.canRequestPlayPause)
 
             Button {
@@ -568,6 +570,7 @@ struct MobilePlayerControls: View {
             }
             .buttonStyle(MobilePlayerGlassButtonStyle(size: Self.skipButtonSize))
             .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(.forward, seconds: viewModel.skipIntervals.forward))
+            .accessibilityIdentifier("player.skip-forward")
             .disabled(!viewModel.canRequestSeek)
         }
         .mediaLayoutDirection()
@@ -618,6 +621,7 @@ struct MobilePlayerControls: View {
                 }
                 .buttonStyle(MobilePlayerPillButtonStyle(pill: pill.countdown))
                 .accessibilityLabel(pill.accessibilityLabel)
+                .accessibilityIdentifier("player.skip-segment")
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.horizontal, 24)

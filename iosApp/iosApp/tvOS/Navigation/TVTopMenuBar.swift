@@ -135,6 +135,17 @@ enum TVRootDestination: Hashable {
         }
     }
 
+    /// The tab in accessibility identifiers and `AgentState`, the same in
+    /// every language.
+    var name: String {
+        switch self {
+        case .home: "home"
+        case .recommendations: "recommendations"
+        case .libraryType(let type): "library.\(type.rawValue)"
+        case .calendar: "calendar"
+        }
+    }
+
     /// The fixed Apple TV bar, matching Android TV and Roku: Home, a tab per
     /// library type the profile can see, For You, Calendar. Audiobooks is
     /// opt-in. Search and the profile avatar sit outside this list.
@@ -567,6 +578,7 @@ struct TVTopMenuBar: View {
         .background(TVFocusDebugTabFramePublisher(isSelected: selectedRoot == root))
         #endif
         .accessibilityLabel(.topBarTabSpoken(AppLanguage.string(root.title), index + 1, count))
+        .accessibilityIdentifier("tab.\(root.name)")
         .accessibilityHint(rootPanelHint(for: root))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -699,6 +711,7 @@ struct TVTopMenuBar: View {
             }
         }
         .accessibilityLabel(.topBarSearch)
+        .accessibilityIdentifier("toolbar.search")
     }
 
     // MARK: - Profile
@@ -740,6 +753,7 @@ struct TVTopMenuBar: View {
         ))
         .modifier(TVTopMenuAnchorPublisher(panel: .profile))
         .accessibilityLabel(.topBarProfileButton)
+        .accessibilityIdentifier("toolbar.profile")
         .accessibilityHint(.topBarHintProfile)
     }
 

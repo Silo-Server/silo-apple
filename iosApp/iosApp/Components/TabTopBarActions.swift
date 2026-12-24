@@ -267,6 +267,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                             } label: {
                                 Label(.topBarSearch, systemImage: "magnifyingglass")
                             }
+                            .accessibilityIdentifier("toolbar.search")
                         }
                         .siloVisibilityPriority(.standard)
                     }
@@ -379,6 +380,7 @@ struct ProfileAvatarMenu: View {
             Label(title, systemImage: systemImage)
             #endif
         }
+        .accessibilityIdentifier(title.key)
     }
 
     @ViewBuilder
@@ -455,6 +457,7 @@ struct ProfileAvatarMenu: View {
             }
         }
         .accessibilityValue(profileName)
+        .accessibilityIdentifier("toolbar.profile")
         .popover(isPresented: $isPresented) {
             ViewThatFits(in: .vertical) {
                 menuContent.fixedSize(horizontal: false, vertical: true)

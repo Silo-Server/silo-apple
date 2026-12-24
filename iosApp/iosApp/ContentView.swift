@@ -188,10 +188,21 @@ struct ContentView: View {
         #if os(iOS) || os(tvOS)
         .modifier(DiagnosticsPromptPresentationModifier(
             model: diagnosticsModel,
-            isEnabled: router.authState == .authenticated && !isShowingStartupSplash
+            isEnabled: router.authState == .authenticated && !isShowingStartupSplash && !skipsDiagnosticsPrompt
         ))
         #endif
     }
+
+    #if os(iOS) || os(tvOS)
+    /// A script that drives the app must not press the prompt's buttons.
+    private var skipsDiagnosticsPrompt: Bool {
+        #if DEBUG
+        AgentAutomation.skipsPrompts
+        #else
+        false
+        #endif
+    }
+    #endif
 
     private var appEventContent: some View {
         presentedContent
@@ -436,6 +447,13 @@ struct ContentView: View {
         .task {
             await maybeDebugAutoLogin()
         }
+        #if os(iOS) || os(tvOS)
+        .onAppear {
+            AgentAutomation.shared.start(.init(router: router, audio: audioStore, diagnostics: diagnosticsModel) {
+                isShowingStartupSplash
+            })
+        }
+        #endif
         #endif
         .task(id: router.authState) {
             if router.authState != .authenticated {
@@ -1480,21 +1498,7 @@ struct ContentView: View {
             return
         }
         do {
-            _ = try await AuthService.shared.checkServer(url: server)
-            try await AuthService.shared.login(username: username, password: password)
-            let profiles = try await StartupContentPrefetcher.fetchProfiles()
-            guard let profile = profiles.first(where: \.isPrimary)
-                ?? (profiles.count == 1 ? profiles.first : nil) else {
-                print("[DebugAutoLogin] no selectable profile")
-                return
-            }
-            try await AuthService.shared.selectProfile(
-                profileId: profile.id,
-                requiresPIN: profile.hasPin
-            )
-            StartupContentPrefetcher.prefetchAuthenticatedContent()
-            await PlayerSettings.shared.refreshFromServer()
-            router.resetToHome()
+            try await DebugSignIn.run(server: server, username: username, password: password, router: router)
             // A re-login while already authenticated flips no auth state, so
             // nothing else hands the new session over.
             await handOffSignedInSession()

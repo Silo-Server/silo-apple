@@ -8473,6 +8473,9 @@ class PlayerViewModel {
     /// the player shows loading feedback and refreshes its settings.
     func loadAndPlay(from play: TVDetailPlayback) {
         guard !isDisposed, !isWatchPartyPlayback, play.libraryId == initialLibraryId else { return }
+        #if DEBUG
+        AgentAutomation.shared.player = self
+        #endif
         TVFrameHitchMonitor.mark("player ready")
         freshLoadTask?.cancel()
         freshLoadPlayIntent = nil
@@ -8550,6 +8553,9 @@ class PlayerViewModel {
         finalizeCurrentSession: Bool = false
     ) {
         guard !isWatchPartyPlayback else { return }
+        #if DEBUG && (os(iOS) || os(tvOS))
+        AgentAutomation.shared.player = self
+        #endif
         if let shuffle {
             shuffleState = PlayerShuffleState(shuffle: shuffle)
         }
@@ -13287,6 +13293,11 @@ extension PlayerViewModel {
             remoteActionRoster.take(id)
         }
     }
+
+    #if DEBUG
+    /// The file that is playing, for `AgentState`.
+    var agentFileId: Int? { mountedFileId ?? currentSelectedVersion?.fileId }
+    #endif
 
     /// The state sent to a phone's Remote Control. Its labels (tracks,
     /// quality options) stay English in every language (D44): the phone

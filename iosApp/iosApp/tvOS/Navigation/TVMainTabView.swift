@@ -466,6 +466,9 @@ struct TVMainTabView: View {
 
     var body: some View {
         presentedShell
+        #if DEBUG
+        .modifier(AgentShellRequests(open: openForAgent))
+        #endif
         .task {
             // Re-read tab-visibility prefs for the now-known profile (the
             // singleton may hold the previous profile's value after a switch).
@@ -1668,6 +1671,24 @@ struct TVMainTabView: View {
         }
         navigateFromBar(.search)
     }
+
+    #if DEBUG
+    /// Opens a page for `AgentAutomation` the way the bar and its menus do, so
+    /// focus ends up where a person's press would leave it.
+    private func openForAgent(_ request: AgentAutomation.ShellRequest) {
+        switch request {
+        case .library(let library):
+            guard let type = TVLibraryTabType.allCases.first(where: { $0.matches(library) }) else { return }
+            commitScope(type: type, library: library, pill: nil)
+        case .tab(.recommendations): selectRoot(.recommendations)
+        case .tab(.calendar): selectRoot(.calendar)
+        case .tab: selectRoot(.home)
+        case .route(let route):
+            closePanelForContentHandoff()
+            navigateFromBar(route)
+        }
+    }
+    #endif
 
     private func showPersonalRoot(_ destination: TVPersonalRootDestination) {
         router.popToRoot()

@@ -444,6 +444,7 @@ extension View {
     func tvDetailActionFocus(_ action: TVDetailAction, _ focus: TVDetailActionFocus) -> some View {
         focused(focus.focusedAction, equals: action)
             .prefersDefaultFocus(focus.entryAction == action, in: focus.namespace)
+            .accessibilityIdentifier("detail.\(action)")
     }
 }
 
