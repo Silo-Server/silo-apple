@@ -65,7 +65,7 @@ struct TVAudiobookDescriptionView: View {
                 .padding(.top, 36)
 
             if let series = model.seriesLine {
-                Text(series.uppercased(with: locale))
+                Text(LocaleFormat.uppercased(series, locale: locale))
                     .font(.system(size: 19, weight: .bold))
                     .tracking(3)
                     .foregroundColor(TVAudiobookStyle.gold)

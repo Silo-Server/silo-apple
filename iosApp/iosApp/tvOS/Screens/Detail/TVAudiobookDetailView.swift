@@ -77,7 +77,7 @@ struct TVAudiobookDetailView: View {
         }
         .siloBackground()
         .fullScreenCover(isPresented: $showChapters) {
-            TVAudiobookChaptersView(detail: detail, libraryId: libraryId)
+            TVAudiobookChaptersView(detail: detail, libraryId: libraryId, isFinished: isFinished)
         }
     }
 
@@ -196,7 +196,7 @@ struct TVAudiobookDetailView: View {
                 .padding(.top, 16)
 
             if let series = model.seriesLine {
-                Text(series.uppercased())
+                Text(LocaleFormat.uppercased(series, locale: locale))
                     .font(.system(size: 22, weight: .bold))
                     .tracking(4)
                     .foregroundColor(TVAudiobookStyle.gold)
@@ -274,7 +274,7 @@ struct TVAudiobookDetailView: View {
             stateLines(line1, line2)
         case let .finished(line1, line2):
             HStack(spacing: 22) {
-                progressRing(fraction: 1, label: "100%")
+                progressRing(fraction: 1, label: LocaleFormat.percent(100))
                 stateLines(line1, line2)
             }
         }
