@@ -36,6 +36,13 @@ final class RequestsEventBus {
     /// The most recent request the user removed. Kept apart from
     /// `lastUpdate`: the record no longer exists, so lists drop it.
     private(set) var lastRemoval: MediaRequest?
+    /// Titles whose create is on its way, or ended without an answer. A card
+    /// with its own Request must not offer it: a second create could act
+    /// twice. The title's page reads what the server did.
+    private(set) var heldCreates: Set<RequestDetailCache.Key> = []
+
+    func holdCreate(_ key: RequestDetailCache.Key) { heldCreates.insert(key) }
+    func releaseCreate(_ key: RequestDetailCache.Key) { heldCreates.remove(key) }
 
     func publish(_ request: MediaRequest) {
         RequestDetailCache.shared.storeOwnRecord(request)
@@ -96,6 +103,7 @@ final class RequestsEventBus {
         lastUpdate = nil
         lastTitleState = nil
         lastRemoval = nil
+        heldCreates = []
         RequestDetailCache.shared.clear()
     }
 }

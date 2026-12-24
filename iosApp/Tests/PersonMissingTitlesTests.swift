@@ -73,8 +73,8 @@ final class PersonMissingTitlesTests: XCTestCase {
         let page = PersonDetailViewModel(personId: "7", api: api, requests: RequestsFeatureStore {
             RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
         })
-        page.person = Person(id: "7", name: "Mara Quill", bio: nil, birthDate: nil, deathDate: nil, birthplace: nil,
-                             photoThumbhash: nil, tmdbId: "970000007", imdbId: nil, tvdbId: nil)
+        page.person = Person(id: "7", name: "Mara Quill", bio: "Invented.", birthDate: "1979-04-12", deathDate: nil,
+                             birthplace: nil, photoUrl: "https://requests.example/photo.jpg", photoThumbhash: nil, tmdbId: "970000007", imdbId: nil, tvdbId: nil)
         return page
     }
 
@@ -134,7 +134,26 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertNotEqual(RequestDetailCache.shared.requestState(mediaType: .movie, tmdbId: 1)?.requestable, true)
     }
 
+    /// The other way round: the title's own page lost the answer.
+    func testACardDoesNotOfferWhatTheTitlesPageCouldNotConfirm() async throws {
+        defer { RequestsEventBus.shared.reset() }
+        let (api, _) = try await api()
+        let list = list(.all, api)
+        stub.reply(path: listPath, Self.page([1]))
+        await list.loadMore()
+        XCTAssertTrue(list.offersRequest(list.results[0]))
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[],"page":{"has_more":false}}"#)
+        stub.reply(path: "/api/v2/requests/detail/movie/1", 200, #"{"media_type":"movie","tmdb_id":1,"title":"Title 1","genres":[],"production_companies":[],"networks":[],"cast":[],"creators":[],"recommendations":[],"availability":"missing","request":{"requestable":true}}"#)
+        stub.reply(path: createPath, .failure(URLError(.networkConnectionLost)))
+        let page = RequestDetailViewModel(mediaType: .movie, tmdbId: 1, api: api, cache: RequestDetailCache())
+        await page.load()
+        await page.submitRequest()
+        XCTAssertTrue(stub.requestedPaths.contains(createPath))
+        XCTAssertFalse(list.offersRequest(list.results[0]))
+    }
+
     func testACardsRequestIsNotSentForAnotherProfile() async throws {
+        defer { RequestsEventBus.shared.reset() }
         let (api, tokens) = try await api()
         let list = list(.all, api)
         stub.reply(path: listPath, Self.page([1]))

@@ -503,8 +503,11 @@ final class RequestDetailViewModel {
         isSubmitting = true
         followErrorIntent = nil
         mutationError = nil
+        let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
+        RequestsEventBus.shared.holdCreate(key)
         do {
             let record = try await api.createRequest(CreateRequestInput(detail: detail))
+            RequestsEventBus.shared.releaseCreate(key)
             RequestsEventBus.shared.publish(record)
             submittedCount += 1
             // Re-fetch so `request` reflects authoritative server state
@@ -523,6 +526,7 @@ final class RequestDetailViewModel {
                 mutationError = RequestErrorCopy.unconfirmedSubmitMessage
             }
         } catch {
+            RequestsEventBus.shared.releaseCreate(key)
             mutationError = RequestErrorCopy.message(for: error)
         }
         isSubmitting = false

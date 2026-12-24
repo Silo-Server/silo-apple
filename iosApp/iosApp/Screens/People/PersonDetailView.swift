@@ -49,7 +49,7 @@ final class PersonDetailViewModel {
     var isRefreshingMetadata = false
     private var openedMissingTitles: PersonMissingTitlesModel?
     private var offersMissingTitles = false
-    private var cardRequests = PersonTitleRequests()
+    private(set) var cardRequests = PersonTitleRequests()
 
     private static let metadataRefreshWindowSeconds: TimeInterval = 120
     private static let metadataRefreshPollInterval: Duration = .seconds(3)
@@ -479,6 +479,17 @@ struct PersonDetailView: View {
             }
             .onDisappear {
                 viewModel.stopMetadataRefresh()
+            }
+            .alert(
+                Text(.requestsDetailTitleFailed),
+                isPresented: Binding(
+                    get: { viewModel.cardRequests.error != nil },
+                    set: { if !$0 { viewModel.cardRequests.error = nil } }
+                )
+            ) {
+                Button(.commonDone, role: .cancel) {}
+            } message: {
+                Text(verbatim: viewModel.cardRequests.error ?? "")
             }
     }
 

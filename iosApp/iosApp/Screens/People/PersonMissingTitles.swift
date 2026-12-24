@@ -1,15 +1,11 @@
 import SwiftUI
 
-/// Requests sent from a person page's cards. The page keeps one for every
-/// list it opens, so another filter can't offer a title again while its
-/// request is on the way or unconfirmed.
+/// Requests sent from a person page's cards, kept by the page for every
+/// list it opens.
 @Observable
 @MainActor
 final class PersonTitleRequests {
     fileprivate(set) var sending: Set<String> = []
-    /// Titles whose request may have reached the server. It must not be sent
-    /// again; the title's request page reads what happened.
-    fileprivate(set) var unconfirmed: Set<String> = []
     var error: String?
 }
 
@@ -86,30 +82,38 @@ final class PersonMissingTitlesModel {
     }
 
     func offersRequest(_ title: RequestMediaResult) -> Bool {
-        title.request.requestable && !requests.unconfirmed.contains(title.id)
+        title.request.requestable
+            && (requests.sending.contains(title.id) || !RequestsEventBus.shared.heldCreates.contains(Self.key(title)))
+    }
+
+    private static func key(_ title: RequestMediaResult) -> RequestDetailCache.Key {
+        .init(mediaType: title.mediaType, tmdbId: title.tmdbId)
     }
 
     /// One tap, no confirmation, as on the request page.
     func request(_ title: RequestMediaResult) async {
         guard offersRequest(title), let owner, requests.sending.insert(title.id).inserted else { return }
         defer { requests.sending.remove(title.id) }
+        let bus = RequestsEventBus.shared
+        bus.holdCreate(Self.key(title))
         do {
             let record = try await api.createRequest(CreateRequestInput(result: title), owner: owner)
+            bus.releaseCreate(Self.key(title))
             // Another profile's screens must not hear of this request.
             guard await api.isCurrentOwner(owner) else { return }
             applyRequestUpdate(record)
-            RequestsEventBus.shared.publish(record)
+            bus.publish(record)
         } catch where RequestMutationFailure.isUncertain(error) {
-            requests.unconfirmed.insert(title.id)
             requests.error = RequestErrorCopy.unconfirmedSubmitMessage
             // Its request page must not offer Request from this card either.
-            if await api.isCurrentOwner(owner) {
-                RequestsEventBus.shared.requestTitleRefresh(.init(mediaType: title.mediaType, tmdbId: title.tmdbId))
-            }
-        } catch where RequestsFeatureStore.shouldReprobe(after: error) {
-            isRefused = true
+            if await api.isCurrentOwner(owner) { bus.requestTitleRefresh(Self.key(title)) }
         } catch {
-            requests.error = RequestErrorCopy.message(for: error)
+            bus.releaseCreate(Self.key(title))
+            if RequestsFeatureStore.shouldReprobe(after: error) {
+                isRefused = true
+            } else {
+                requests.error = RequestErrorCopy.message(for: error)
+            }
         }
     }
 
@@ -142,14 +146,6 @@ struct PersonMissingTitlesSection: View {
             }
             .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
                 if let update { model.applyTitleState(update) }
-            }
-            .alert(
-                Text(.requestsDetailTitleFailed),
-                isPresented: Binding(get: { model.requests.error != nil }, set: { if !$0 { model.requests.error = nil } })
-            ) {
-                Button(.commonDone, role: .cancel) {}
-            } message: {
-                Text(verbatim: model.requests.error ?? "")
             }
     }
 

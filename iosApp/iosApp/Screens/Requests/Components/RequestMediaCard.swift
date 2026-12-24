@@ -121,7 +121,10 @@ struct RequestMediaCard: View {
         }
         .frame(width: width)
         #else
-        Button(action: onTap) {
+        Button {
+            // The title's page could offer the request that is on its way.
+            if !isRequesting { onTap() }
+        } label: {
             PosterCardLayout(title: title, width: width) {
                 posterImage
             } metadata: {
@@ -129,8 +132,6 @@ struct RequestMediaCard: View {
             }
         }
         .buttonStyle(.plain)
-        // The title's page could offer the request that is on its way.
-        .allowsHitTesting(!isRequesting)
         .frame(width: width)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityTitle)
