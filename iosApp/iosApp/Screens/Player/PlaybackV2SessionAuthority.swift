@@ -75,13 +75,18 @@ struct PlaybackV2SessionAuthority: Sendable {
     }
 
     /// Sends a start prepared by ``prepareStart(_:transport:advice:)``.
+    /// `onRetry` runs before a resend that follows a transport failure, after
+    /// which a refusal no longer proves that the first request allocated
+    /// nothing.
     func send(_ request: PlaybackV3StartRequest,
-              api: APIv2Client = SiloAPI.shared.apiV2Client) async throws -> Start {
+              api: APIv2Client = SiloAPI.shared.apiV2Client,
+              onRetry: () -> Void = {}) async throws -> Start {
         let decision = try await Self.resendingWhenEnrollmentUnreadable(namesTransport: request.mediaTransport != nil) {
             do {
                 return try await api.startPlayback(request, installationID: installationID, auth: owner)
             } catch let error as HTTPError {
                 guard case .network = error else { throw error }
+                onRetry()
                 return try await api.startPlayback(request, installationID: installationID, auth: owner)
             }
         }

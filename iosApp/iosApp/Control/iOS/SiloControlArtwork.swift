@@ -18,6 +18,8 @@ final class SiloControlArtworkResolver {
     /// Natural display aspect ratio for the remote's foreground artwork (2:3
     /// for movie posters, 16:9 for episodes and backdrop fallbacks).
     private(set) var posterAspectRatio: Double = 2.0 / 3.0
+    /// The item the artwork belongs to.
+    private(set) var detail: ItemDetail?
     /// The `contentId` whose `posterSlot`/`backdropSlot`/`tilePosterSlot` are
     /// currently loaded (updated as soon as item detail resolves, before the
     /// optional series-poster upgrade finishes).
@@ -56,6 +58,7 @@ final class SiloControlArtworkResolver {
             backdropSlot = nil
             tilePosterSlot = nil
             posterAspectRatio = 2.0 / 3.0
+            self.detail = nil
             artworkContentId = nil
             resolvedContentId = nil
             return
@@ -71,6 +74,7 @@ final class SiloControlArtworkResolver {
             backdropSlot = nil
             tilePosterSlot = nil
             posterAspectRatio = 2.0 / 3.0
+            self.detail = nil
             artworkContentId = nil
             resolvedContentId = nil
             do {
@@ -98,6 +102,7 @@ final class SiloControlArtworkResolver {
         backdropSlot = seed.backdropSlot
         tilePosterSlot = seed.tilePosterSlot
         posterAspectRatio = seed.posterAspectRatio
+        self.detail = detail
         artworkContentId = contentId
 
         let needsSeriesPoster = isEpisode
@@ -217,26 +222,13 @@ struct SiloControlArtworkBackground: View {
         .ignoresSafeArea()
     }
 
-    @ViewBuilder
     private var ambientGlow: some View {
-        if reduceMotion {
-            RadialGradient(
-                colors: [Color.siloPrimary.opacity(0.16), .clear],
-                center: .top,
-                startRadius: 20,
-                endRadius: 420
-            )
-        } else {
-            TimelineView(.animation) { context in
-                let pulse = 0.5 + 0.5 * sin(context.date.timeIntervalSinceReferenceDate * 2.2)
-                RadialGradient(
-                    colors: [Color.siloPrimary.opacity(0.12 + 0.12 * pulse), .clear],
-                    center: .top,
-                    startRadius: 20,
-                    endRadius: 420
-                )
-            }
-        }
+        RadialGradient(
+            colors: [Color.siloPrimary.opacity(0.16), .clear],
+            center: .top,
+            startRadius: 20,
+            endRadius: 420
+        )
     }
 }
 #endif

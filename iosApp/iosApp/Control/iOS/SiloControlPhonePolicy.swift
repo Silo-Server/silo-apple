@@ -101,6 +101,7 @@ enum SiloControlRokuLaunch {
         if let ffmpegIndex = subtitle, ffmpegIndex >= 0 {
             subtitle = version.flatMap {
                 ApplePlaybackV3PlanAdapter.serverCombinedSubtitleIndex(ffmpegStreamIndex: ffmpegIndex, in: $0)
+                    ?? ApplePlaybackV3PlanAdapter.serverCombinedSubtitleIndex(externalSelectionIndex: ffmpegIndex, in: $0)
             }
         }
         return SiloControlPlaybackRequest(
@@ -271,6 +272,7 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
     /// The `contentId` on screen before this launch started, used to ignore
     /// stale ticks from the outgoing title while the switch is in flight.
     let replacingContentId: String?
+    var replacingSessionId: String?
     var phase: Phase
     /// True once the TV has emitted a loading state for the incoming title,
     /// distinguishing a same-title reload from stale pre-launch ticks.
@@ -479,6 +481,8 @@ enum SiloControlLaunchTransition {
                 updated.hasSeenTargetLoading = true
                 return updated
             }
+            if isSameItemReload, let outgoing = pending.replacingSessionId,
+               let incoming = state.sessionId, incoming != outgoing { return nil }
             if isSameItemReload && !updated.hasSeenTargetLoading {
                 // Ignore stale pre-launch ticks from the title being restarted
                 // until the TV acknowledges the reload with a loading frame.
@@ -543,6 +547,93 @@ struct SiloControlResumeTokens {
     mutating func store(_ token: String?, tvId: String, serverId: String, profileId: String) {
         guard let token, !token.isEmpty else { return }
         entries[tvId] = Entry(serverId: serverId, profileId: profileId, token: token)
+    }
+}
+
+extension SiloControlContextAction {
+    /// Nil for an action this build does not know.
+    var label: LocalizedStringResource? {
+        switch name {
+        case "skip_intro": .introSkipPillSkip
+        case "skip_recap": .markerSkipRecap
+        case "skip_credits": .markerSkipCredits
+        case "keep_watching": .upNextKeepWatching
+        case "play_next": .upNextPlayNow
+        default: nil
+        }
+    }
+}
+
+/// Receipt ids belong to one connection. A late refusal can undo only the
+/// matching request, and a consumed pill stays gone through queued TV ticks.
+struct SiloControlCommandTracker {
+    struct Pending {
+        let id: String
+        let name: SiloControlCommand.Name
+        let action: String?
+        let launchId: UUID?
+    }
+
+    private var pending: [Pending] = []
+    private var consumed = Set<String>()
+    private var offered: [SiloControlContextAction]?
+    private var revision: Int64?
+
+    mutating func accept(revision incoming: Int64?) -> Bool {
+        guard let incoming else { return true }
+        if let revision, incoming <= revision { return false }
+        revision = incoming
+        return true
+    }
+
+    mutating func consume(action: String) -> Bool {
+        consumed.insert(action).inserted
+    }
+
+    var availableActions: [SiloControlContextAction]? {
+        offered?.filter { !consumed.contains($0.id) }
+    }
+
+    /// Keeps one of each action this build knows. A TV offers two at a time,
+    /// and the remote draws a button for each.
+    mutating func reconcile(_ inbound: [SiloControlContextAction]?) -> [SiloControlContextAction]? {
+        let actions = inbound?.reduce(into: [SiloControlContextAction]()) { kept, action in
+            guard action.label != nil, !kept.contains(where: { $0.id == action.id || $0.name == action.name }) else { return }
+            kept.append(action)
+        }
+        offered = actions
+        consumed.formIntersection(actions?.map(\.id) ?? [])
+        pending.removeAll { item in
+            guard let action = item.action, item.launchId == nil else { return false }
+            return !consumed.contains(action)
+        }
+        return availableActions
+    }
+
+    mutating func resetPlayback() {
+        pending.removeAll()
+        consumed.removeAll()
+        offered = nil
+    }
+
+    mutating func tag(_ command: inout SiloControlCommand, session: String?, launchId: UUID? = nil) {
+        let id = UUID().uuidString
+        command.commandId = id
+        command.sessionId = session
+        let name = command.name
+        let action = name == .contextAction ? command.value : nil
+        pending.removeAll { prior in
+            if name == .play || name == .pause { return prior.name == .play || prior.name == .pause }
+            return prior.name == name && prior.action == action
+        }
+        pending.append(Pending(id: id, name: name, action: action, launchId: launchId))
+    }
+
+    mutating func take(_ id: String, accepted: Bool = true) -> Pending? {
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return nil }
+        let command = pending.remove(at: index)
+        if !accepted, let action = command.action { consumed.remove(action) }
+        return command
     }
 }
 #endif

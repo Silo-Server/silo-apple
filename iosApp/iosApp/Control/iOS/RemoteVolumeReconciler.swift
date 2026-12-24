@@ -1,6 +1,40 @@
 #if os(iOS)
 import Foundation
 
+/// Limits what a volume slider sends while the thumb moves. A TV drops commands
+/// over its limit, and the last one would be among them.
+@MainActor
+final class RemoteVolumePacer {
+    static let pause = Duration.milliseconds(90)
+
+    private var waiting: (level: Double, send: (Double) -> Void)?
+    private var timer: Task<Void, Never>?
+
+    /// Sends the latest level after a pause. That also commits an interrupted
+    /// gesture where SwiftUI omits the touch-up.
+    func move(to level: Double, send: @escaping (Double) -> Void) {
+        waiting = (level, send)
+        guard timer == nil else { return }
+        timer = Task {
+            try? await Task.sleep(for: Self.pause)
+            if !Task.isCancelled { flush() }
+        }
+    }
+
+    /// The gesture ended. A level that still waits goes out now.
+    func flush() {
+        guard let (level, send) = waiting else { return cancel() }
+        cancel()
+        send(level)
+    }
+
+    func cancel() {
+        timer?.cancel()
+        timer = nil
+        waiting = nil
+    }
+}
+
 /// Holds a locally-requested volume in place until the TV echoes it back.
 ///
 /// Volume commands are absolute, and the TV answers each one with a full state

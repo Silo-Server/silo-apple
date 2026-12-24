@@ -791,6 +791,29 @@ final class PlaybackMediaTransportTests: XCTestCase {
         }
     }
 
+    /// The server gives a Remote start one attempt. Sending it again for the
+    /// regular path would be refused, so it keeps its session for a replan.
+    func testARemoteStartKeepsItsSessionWhenItsDirectPlanCannotBeOpened() async throws {
+        let (regular, raw) = try decision()
+        var plan = regular
+        plan.mediaTransport = "direct"
+        func open(remote: Bool, _ failure: Error) async throws -> (plan: PlaybackV3Plan, route: PlaybackPlanRoute?, directPlanNotRunnable: Bool) {
+            try await PlaybackSessionBridge.openStartPlan(plan, raw: raw, owner: owner, remote: remote) { _, _ in throw failure }
+        }
+        let kept = try await open(remote: true, PlaybackPlanNotRunnable())
+        XCTAssertTrue(kept.directPlanNotRunnable)
+        XCTAssertNil(kept.route)
+        XCTAssertEqual(kept.plan, plan)
+        do {
+            _ = try await open(remote: false, PlaybackPlanNotRunnable())
+            XCTFail("an ordinary start sends a new attempt")
+        } catch is PlaybackPlanNotRunnable {}
+        do {
+            _ = try await open(remote: true, DirectOnlyUnavailable())
+            XCTFail("a Direct-only device has no regular path to replan onto")
+        } catch is DirectOnlyUnavailable {}
+    }
+
     /// A caller that walked away while the plan opened is not a plan the
     /// direct path refused.
     func testACancelledOpenIsACancellation() async throws {

@@ -26,7 +26,7 @@ final class SkipScrubPreviewTests: XCTestCase {
 
     func testOnlyASkipOnItsOwnSeeksAtOnce() {
         func atOnce(_ since: Duration?, scrubbing: Bool = false, party: Bool = false) -> Bool {
-            SkipBurst.seeksAtOnce(sinceLastSkip: since, isScrubbing: scrubbing, isWatchParty: party)
+            SkipBurst.seeksAtOnce(sinceLastSkip: since, isScrubbing: scrubbing, playsTogether: party)
         }
         XCTAssertTrue(atOnce(nil))
         XCTAssertTrue(atOnce(SkipBurst.window))

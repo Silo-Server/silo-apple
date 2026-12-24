@@ -212,9 +212,9 @@ enum SkipBurst {
     /// seconds of 4K decoded first.
     static let landingTolerance = 1.0
 
-    /// A Watch Party skip is a request to the room, so its burst stays one.
-    static func seeksAtOnce(sinceLastSkip: Duration?, isScrubbing: Bool, isWatchParty: Bool) -> Bool {
-        guard !isScrubbing, !isWatchParty else { return false }
+    /// Screens that play together get a skip as a request, so its burst stays one.
+    static func seeksAtOnce(sinceLastSkip: Duration?, isScrubbing: Bool, playsTogether: Bool) -> Bool {
+        guard !isScrubbing, !playsTogether else { return false }
         return sinceLastSkip.map { $0 >= window } ?? true
     }
 }

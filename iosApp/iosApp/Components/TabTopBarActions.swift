@@ -314,26 +314,14 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
         }
     }
 
-    @ViewBuilder
     private var remoteToolbarControl: some View {
-        if siloControl.remotePlaybackEngaged {
-            Menu {
-                SiloControlEngagedMenuItems(
-                    controller: siloControl,
-                    onShowRemote: { siloControl.showRemoteControl() },
-                    onChooseTarget: { isShowingControlPicker = true }
-                )
-            } label: {
-                Label(.castPickerRemoteControl, systemImage: "appletvremote.gen4.fill")
-            }
-            .siloControlEngagedAccessibility(siloControl)
-        } else {
-            Button {
-                isShowingControlPicker = true
-            } label: {
-                Label(.castPickerRemoteControl, systemImage: "appletvremote.gen4")
-            }
+        Button {
+            isShowingControlPicker = true
+        } label: {
+            Label(.castPickerRemoteControl,
+                  systemImage: siloControl.remotePlaybackEngaged ? "appletvremote.gen4.fill" : "appletvremote.gen4")
         }
+        .siloControlAccessibility(siloControl)
     }
 }
 #endif

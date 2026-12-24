@@ -14,8 +14,8 @@ struct PreparedPlaybackV3: Equatable {
     /// How the Direct connections client routes `plan`'s media. Nil when the
     /// account has no such client: the plan plays as the server sent it.
     var route: PlaybackPlanRoute? = nil
-    /// The server planned Direct for a replan and the direct path cannot
-    /// carry it. The plan is the session's and must not be loaded: the
+    /// The server planned Direct for a replan or a Remote start and the
+    /// direct path cannot carry it. The plan is the session's and must not be loaded: the
     /// player replans it onto the regular path.
     var directPlanNotRunnable = false
     /// The transport the start or replan that got this plan named; nil when

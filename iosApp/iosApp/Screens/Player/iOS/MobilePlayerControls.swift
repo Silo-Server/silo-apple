@@ -183,7 +183,8 @@ struct MobilePlayerControls: View {
                                 viewModel: viewModel,
                                 showsRemainingTime: $showsRemainingTime,
                                 cameraColumn: bottomCameraColumn,
-                                open: { activeSheet = $0 }
+                                open: { activeSheet = $0 },
+                                openRooms: roomsAction
                             )
                             // The Duo's status indicators occupy the top of one
                             // side. The timeline and its buttons can use the
@@ -220,6 +221,14 @@ struct MobilePlayerControls: View {
                     .transition(.opacity)
             }
             if usesTrailingInspectorDrawer, let sheet = activeSheet {
+                // Fades in place. Sliding with the drawer would sweep its
+                // straight edge across the picture.
+                Color.black.opacity(0.18)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { activeSheet = nil }
+                    .transition(.opacity)
+                    .zIndex(19)
                 trailingInspectorDrawer(for: sheet)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                     .zIndex(20)
@@ -315,28 +324,22 @@ struct MobilePlayerControls: View {
     }
 
     private func trailingInspectorDrawer(for sheet: PlayerSheet) -> some View {
-        ZStack(alignment: .trailing) {
-            Color.black.opacity(0.18)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { activeSheet = nil }
-
-            menuContent(for: sheet)
-                .scrollContentBackground(.hidden)
-                .preferredColorScheme(.dark)
-                .frame(width: MobilePlayerInspectorLayout.drawerWidth)
-                .frame(maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), tint: .black.opacity(0.38))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                        .allowsHitTesting(false)
-                )
-                .shadow(color: .black.opacity(0.45), radius: 26, x: -8, y: 0)
-                .padding(.trailing, MobilePlayerInspectorLayout.drawerInset)
-                .padding(.vertical, 12)
-        }
+        menuContent(for: sheet)
+            .scrollContentBackground(.hidden)
+            .preferredColorScheme(.dark)
+            .frame(width: MobilePlayerInspectorLayout.drawerWidth)
+            .frame(maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), tint: .black.opacity(0.38))
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 26, x: -8, y: 0)
+            .padding(.trailing, MobilePlayerInspectorLayout.drawerInset)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     /// Top strip, center cluster and action row fade out of the way while
@@ -364,6 +367,15 @@ struct MobilePlayerControls: View {
                     externalPlaybackControls
                 }
             }
+        }
+    }
+
+    /// Opens the rooms picker, for playback that other rooms can join.
+    private var roomsAction: (() -> Void)? {
+        guard viewModel.remoteSessionReady, SiloRemoteDevices.shared.isAvailable else { return nil }
+        return {
+            viewModel.pinControlsVisible()
+            SiloRemotePickerPresenter.present(session: viewModel.currentRemoteSessionId) { viewModel.resumeAutoHide() }
         }
     }
 
@@ -679,6 +691,7 @@ private struct MobilePlayerTimeline: View {
     /// it. The track runs above the camera, across the column.
     let cameraColumn: StatusColumnLayout?
     let open: (PlayerSheet) -> Void
+    var openRooms: (() -> Void)?
     /// Set only while a finger drags the scrub bar. Skip buttons and
     /// hold-seek also set `isScrubbing`, but they shouldn't play chapter ticks
     /// or change scrub speed.
@@ -779,6 +792,21 @@ private struct MobilePlayerTimeline: View {
 
     private func actions(labeled: Bool, symbols: Bool = true) -> some View {
         HStack(spacing: 8) {
+            if let openRooms {
+                // It keeps its name when the others have only their symbols.
+                Button(action: openRooms) {
+                    HStack(spacing: 6) {
+                        if symbols {
+                            Image(systemName: SiloRemoteRoomsButton.symbol).font(.system(size: 15, weight: .medium))
+                        }
+                        Text(.remoteDevicesTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                }
+                .buttonStyle(MobilePlayerGlassButtonStyle(size: 48))
+                .accessibilityIdentifier("player.remote-devices")
+            }
             if viewModel.audioTracks.count > 1 {
                 pill(.audio, title: .playerTracksAudio, icon: "speaker.wave.2", labeled: labeled, symbols: symbols)
             }

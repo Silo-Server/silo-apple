@@ -115,6 +115,8 @@ struct SiloControlRemoteView: View {
     @State private var artwork = SiloControlArtworkResolver()
     @State private var spoilers = EpisodeSpoilerPreferences.shared
     @State private var isShowingPicker = false
+    private var devices: SiloRemoteDevices { .shared }
+    private func showRooms() { SiloRemotePickerPresenter.present(session: controller.state?.sessionId) }
     @State private var volumeButtons = RemoteHardwareVolumeInterceptor()
 
     private var displayedContentId: String? {
@@ -228,9 +230,12 @@ struct SiloControlRemoteView: View {
             }
             updateVolumeInterception()
         }
-        .onDisappear { volumeButtons.stop() }
+        .onDisappear {
+            volumeButtons.stop()
+        }
         .onChange(of: scenePhase) { updateVolumeInterception() }
         .onChange(of: hasActivePlayback) { updateVolumeInterception() }
+        .onChange(of: controller.pendingLaunch?.id) { updateVolumeInterception() }
         .onChange(of: controller.volumeIsMuteOnly) { updateVolumeInterception() }
         .task(id: displayedContentId) {
             await artwork.resolve(contentId: displayedContentId)
@@ -249,7 +254,7 @@ struct SiloControlRemoteView: View {
     /// buttons to the phone, and without playback a press reaches nothing. A
     /// TV that can only mute has no level for the buttons to step.
     private func updateVolumeInterception() {
-        if scenePhase == .active, hasActivePlayback, !controller.volumeIsMuteOnly {
+        if scenePhase == .active, hasActivePlayback, controller.pendingLaunch == nil, !controller.volumeIsMuteOnly {
             volumeButtons.start()
         } else {
             volumeButtons.stop()
@@ -265,7 +270,9 @@ struct SiloControlRemoteView: View {
                 state: controller.state,
                 pendingLaunch: controller.pendingLaunch,
                 clock: controller.clock,
-                targetName: controller.engagedTargetName,
+                targetName: devices.roomNames(playing: controller.state?.sessionId) ?? controller.engagedTargetName,
+                // A TV with an older app is not among the rooms. Its list would be empty.
+                onRooms: devices.roomNames(playing: controller.state?.sessionId) != nil ? showRooms : nil,
                 posterURL: foregroundPosterSlot?.url,
                 hidesPosterSpoiler: foregroundPosterSlot?.hidesSpoiler(with: spoilers.settings) == true,
                 posterAspectRatio: foregroundPosterAspectRatio,
@@ -299,6 +306,14 @@ struct SiloControlRemoteView: View {
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.siloSecondaryText)
+            if devices.isAvailable, let active = devices.activeSources.first {
+                let label = devices.activeSources.count == 1
+                    ? Text(.castPlayingOn(devices.roomNames(for: active)))
+                    : Text(.remoteDevicesTitle)
+                SiloRemoteRoomsButton(label: label) {
+                    SiloRemotePickerPresenter.present(session: active.sessionId)
+                }
+            }
         }
         .padding(32)
     }
@@ -367,6 +382,8 @@ struct RemoteNowPlayingContent: View {
     var pendingLaunch: SiloControlPendingLaunch? = nil
     let clock: RemotePlaybackClock
     let targetName: String?
+    /// Opens the rooms picker, where the server has one.
+    var onRooms: (() -> Void)? = nil
     let posterURL: String?
     var hidesPosterSpoiler: Bool = false
     var posterAspectRatio: CGFloat = 2.0 / 3.0
@@ -387,6 +404,8 @@ struct RemoteNowPlayingContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrubPreview: Double?
     @State private var scrubSettleTask: Task<Void, Never>?
+    @State private var volumePreview: Double?
+    @State private var volumePacer = RemoteVolumePacer()
 
     /// True while connecting, handing off, or loading the first frame of a
     /// newly chosen item on the TV.
@@ -428,6 +447,11 @@ struct RemoteNowPlayingContent: View {
         }
         .animation(transitionAnimation, value: isTransitioning)
         .animation(transitionAnimation, value: activeContentId)
+        .onChange(of: activeContentId) { clearInputPreviews() }
+        .onChange(of: pendingLaunch?.id) { clearInputPreviews() }
+        .onChange(of: isTransitioning) { clearInputPreviews() }
+        .onChange(of: state?.sessionId) { clearInputPreviews() }
+        .onDisappear { clearInputPreviews() }
     }
 
     /// A landscape phone window (Open Duo landscape, Closed Duo landscape, and
@@ -449,6 +473,7 @@ struct RemoteNowPlayingContent: View {
         VStack(spacing: 0) {
             artwork(maxWidth: nil, maxHeight: 300, cornerRadius: 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) { contextualActions }
                 .padding(.vertical, 12)
             titleBlock(alignment: .center)
             playingOnPill.padding(.top, 10)
@@ -487,6 +512,7 @@ struct RemoteNowPlayingContent: View {
                 cornerRadius: isCompactHeight ? 16 : 22
             )
             .frame(maxWidth: isNarrowLandscape ? artMaxWidth : .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) { contextualActions }
 
             ViewThatFits(in: .vertical) {
                 splitControlsConsole(compact: isCompactHeight)
@@ -544,19 +570,28 @@ struct RemoteNowPlayingContent: View {
                     AsyncImageView(url: posterURL, contentMode: .fill)
                         .episodeSpoilerBlur(hidesPosterSpoiler)
                 } else {
-                    Rectangle()
-                        .fill(Color.siloSurfaceElevated)
-                        .overlay {
-                            Image(systemName: isTransitioning ? "appletvremote.gen4" : "tv")
+                    if isTransitioning {
+                        LinearGradient(colors: [Color.indigo.opacity(0.18), Color.siloPrimary.opacity(0.18), Color.siloSurface],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                            .overlay {
+                                GeometryReader { geo in
+                                    SiloControlLoadingMark(size: min(geo.size.width * 0.46, geo.size.height * 0.5, 96))
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                }
+                            }
+                    } else {
+                        Color.siloSurfaceElevated.overlay {
+                            Image(systemName: "tv")
                                 .font(.system(size: 36, weight: .medium))
-                                .foregroundStyle(isTransitioning ? Color.siloPrimary : Color.siloSecondaryText)
-                                .modifier(RemoteSymbolPulseModifier(isActive: isTransitioning && !reduceMotion))
+                                .foregroundStyle(Color.siloSecondaryText)
                         }
+                    }
                 }
             }
             .id(posterURL ?? activeContentId ?? "placeholder")
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+            .transition(.opacity)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: posterURL)
         .aspectRatio(aspectRatio, contentMode: .fit)
         .clipShape(shape)
         .overlay {
@@ -565,6 +600,38 @@ struct RemoteNowPlayingContent: View {
         .scaleEffect(isTransitioning && !reduceMotion ? 0.97 : 1.0)
         .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
         .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+    }
+
+    private var contextualActions: some View {
+        let actions = isTransitioning ? [] : state?.contextActions ?? []
+        return ZStack {
+            HStack(spacing: 10) {
+                ForEach(actions) { action in
+                    if let label = action.label {
+                        Button {
+                            onCommand(SiloControlCommand(name: .contextAction, value: action.id))
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(label).lineLimit(2)
+                                if let seconds = action.remainingSeconds, seconds > 0 {
+                                    Text(verbatim: LocaleFormat.integer(seconds)).monospacedDigit()
+                                        .contentTransition(.numericText(countsDown: true))
+                                }
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(.regularMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .transition(.opacity)
+                    }
+                }
+            }
+            .foregroundStyle(Color.siloOnSurface)
+            .padding(.bottom, 6)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: actions.map(\.id))
     }
 
     private var displayTitleText: Text {
@@ -616,7 +683,6 @@ struct RemoteNowPlayingContent: View {
                 Image(systemName: "appletvremote.gen4")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.siloPrimary)
-                    .modifier(RemoteSymbolPulseModifier(isActive: !reduceMotion))
                 transitionStatusLabel
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.siloOnSurface)
@@ -633,6 +699,10 @@ struct RemoteNowPlayingContent: View {
                     .strokeBorder(Color.siloPrimary.opacity(0.4), lineWidth: 1)
             }
             .transition(.opacity)
+        } else if let onRooms {
+            SiloRemoteRoomsButton(
+                label: targetName.map { Text(.castPlayingOn($0)) } ?? Text(.remoteDevicesTitle), action: onRooms)
+                .transition(.opacity)
         } else if let targetName, !targetName.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "appletvremote.gen4")
@@ -742,10 +812,6 @@ struct RemoteNowPlayingContent: View {
                 commitScrub()
             }
         }
-        .onChange(of: activeContentId) { _, _ in
-            scrubSettleTask?.cancel()
-            scrubPreview = nil
-        }
     }
 
     /// Sends the scrubbed position once and releases the slider. Safe to
@@ -801,14 +867,10 @@ struct RemoteNowPlayingContent: View {
                 onTogglePlayPause()
             } label: {
                 ZStack {
-                    if isTransitioning {
-                        SiloControlPulseHalo(diameter: 64, color: .siloOnSurface)
-                            .transition(.opacity)
-                    }
                     Circle()
                         .fill(Color.siloOnSurface)
                         .frame(width: 64, height: 64)
-                    if isLoadingOrBuffering {
+                    if isLoadingOrBuffering && !isTransitioning {
                         SiloControlLoadingRing(
                             diameter: 28,
                             lineWidth: 3.2,
@@ -817,16 +879,17 @@ struct RemoteNowPlayingContent: View {
                         )
                         .transition(.opacity)
                     } else {
-                        Image(systemName: clock.isPlaying() ? "pause.fill" : "play.fill")
+                        Image(systemName: !isTransitioning && clock.isPlaying() ? "pause.fill" : "play.fill")
                             .font(.system(size: 28, weight: .medium))
                             .foregroundStyle(Color.siloBackground)
-                            .contentTransition(.symbolEffect(.replace))
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                             .transition(.opacity)
                     }
                 }
                 .frame(width: 74, height: 74)
             }
             .buttonStyle(RemoteCenterTransportButtonStyle())
+            .opacity(isTransitioning ? 0.42 : 1)
             .disabled(isTransitioning)
             .accessibilityLabel(
                 isLoadingOrBuffering
@@ -884,9 +947,28 @@ struct RemoteNowPlayingContent: View {
         .buttonStyle(.plain)
     }
 
+    private func clearInputPreviews() {
+        scrubSettleTask?.cancel()
+        scrubPreview = nil
+        volumePacer.cancel()
+        volumePreview = nil
+    }
+
+    private func previewVolume(_ value: Double) {
+        guard !isTransitioning else { return }
+        volumePreview = value
+        volumePacer.move(to: value) {
+            volumePreview = nil
+            onSetVolume($0)
+        }
+    }
+
     private func volumeSlider(fullWidth: Bool) -> some View {
         HStack(spacing: 14) {
-            Button { onSetMuted(!isMuted) } label: {
+            Button {
+                volumePacer.flush()
+                onSetMuted(!isMuted)
+            } label: {
                 Image(systemName: isMuted || volumeLevel <= 0.001
                       ? "speaker.slash.fill" : "speaker.fill")
                     .font(.system(size: 18, weight: .medium))
@@ -896,10 +978,11 @@ struct RemoteNowPlayingContent: View {
 
             Slider(
                 value: Binding(
-                    get: { isMuted ? 0 : volumeLevel },
-                    set: { onSetVolume($0) }
+                    get: { volumePreview ?? (isMuted ? 0 : volumeLevel) },
+                    set: { previewVolume($0) }
                 ),
-                in: 0...1
+                in: 0...1,
+                onEditingChanged: { if !$0 { volumePacer.flush() } }
             )
             .tint(Color.siloOnSurface)
             .accessibilityLabel(Text(.remoteVolume))
@@ -968,6 +1051,8 @@ struct RemoteMenuModel: Equatable {
     let subtitleTracks: [SiloControlTrack]
     let selectedAudioTrackId: Int64?
     let selectedSubtitleTrackId: Int64?
+    let subtitleDelay: Int?
+    let subtitlePosition: String?
     let qualityOptions: [SiloControlOption]
     let activeQualityId: String
     let isQualitySwitching: Bool
@@ -979,6 +1064,8 @@ struct RemoteMenuModel: Equatable {
         subtitleTracks = state.subtitleTracks
         selectedAudioTrackId = state.selectedAudioTrackId
         selectedSubtitleTrackId = state.selectedSubtitleTrackId
+        subtitleDelay = state.supportsSubtitleDelay == true ? state.subtitleSyncMs : nil
+        subtitlePosition = state.supportsSubtitlePosition == true ? state.subtitlePosition : nil
         qualityOptions = state.qualityOptions
         activeQualityId = state.activeQualityId
         isQualitySwitching = state.isQualitySwitching
@@ -1004,9 +1091,9 @@ private struct RemoteOptionMenus: View, Equatable {
         HStack(alignment: .top, spacing: 8) {
             if !model.qualityOptions.isEmpty { qualityMenu }
             if !model.audioTracks.isEmpty { audioMenu }
-            // Subtitle delay and position stay on the TV's own player menu;
-            // from the couch the remote only switches the language.
-            if !model.subtitleTracks.isEmpty { subtitleMenu }
+            if !model.subtitleTracks.isEmpty || model.subtitleDelay != nil || model.subtitlePosition != nil {
+                subtitleMenu
+            }
             if model.supportsPlaybackSpeed { speedMenu }
         }
         // These menus open upward from the bottom of the screen, where iOS
@@ -1034,6 +1121,33 @@ private struct RemoteOptionMenus: View, Equatable {
                 Button { onCommand(.selectSubtitleTrack(track.trackId)) } label: {
                     Label(track.title, systemImage: model.selectedSubtitleTrackId == track.trackId ? "checkmark" : "captions.bubble")
                 }
+            }
+            if let delay = model.subtitleDelay {
+                let current = min(10_000, max(-10_000, delay))
+                Menu {
+                    ForEach([-500, -100, 0, 100, 500], id: \.self) { offset in
+                        let next = offset == 0 ? 0 : current + offset
+                        Button {
+                            onCommand(.setSubtitleSyncMs(next))
+                        } label: {
+                            Text(verbatim: (offset > 0 ? "+" : "") + LocaleFormat.integer(offset) + " ms")
+                        }
+                        .disabled(!(-10_000...10_000).contains(next) || next == current)
+                    }
+                } label: {
+                    Text(verbatim: AppLanguage.string(.playerSettingsSubtitleDelayTitle) + " · " + LocaleFormat.integer(current) + " ms")
+                }
+            }
+            if let position = model.subtitlePosition {
+                Menu {
+                    ForEach(SubtitlePositionPreset.allCases) { option in
+                        Button {
+                            onCommand(.setSubtitlePosition(option.rawValue))
+                        } label: {
+                            Label(option.labelResource, systemImage: option.rawValue == position ? "checkmark" : "captions.bubble")
+                        }
+                    }
+                } label: { Text(.playerHudPickerSubtitlePosition) }
             }
         } label: { RemoteChipLabel(systemImage: "captions.bubble", caption: .castSubtitlesTitle) }
         .accessibilityValue(model.subtitleTracks.first(where: { $0.trackId == model.selectedSubtitleTrackId }).map { Text($0.title) } ?? Text(.castSubtitlesOff))
@@ -1133,21 +1247,7 @@ private struct RemoteChipLabel: View {
     }
 }
 
-private struct RemoteSymbolPulseModifier: ViewModifier {
-    let isActive: Bool
-
-    func body(content: Content) -> some View {
-        if isActive {
-            content.symbolEffect(.pulse.wholeSymbol, options: .repeating)
-        } else {
-            content
-        }
-    }
-}
-
-/// Keeps the center Play/Pause/Loading button crisp instead of letting
-/// `.plain` + `.disabled` wash the white circle out to gray while loading,
-/// and gives live presses a subtle tactile scale.
+/// Keep the center button still while the disabled Play glyph is visible.
 private struct RemoteCenterTransportButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

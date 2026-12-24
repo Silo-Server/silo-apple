@@ -400,6 +400,13 @@ struct PlaybackReconnectCycle: Equatable {
         handoff?.position = self.position
     }
 
+    /// The last Play or Pause while reconnecting, or while a plan is being
+    /// handed over, decides whether the new transport plays.
+    mutating func updateResume(_ resume: Bool) {
+        guard isActive || handoff != nil else { return }
+        self.resume = resume
+    }
+
     /// How far the viewer may have moved from what an attempt asked for
     /// before the new transport has to seek.
     static let seekToleranceSeconds: Double = 0.5
