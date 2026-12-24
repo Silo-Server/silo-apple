@@ -123,7 +123,6 @@ jobs:
   # the app links its source archive, which must be public first.
   release:
     needs: prepare
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release (and generate its notes)
@@ -213,7 +212,6 @@ jobs:
 
   source:
     needs: [prepare, release]
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
     permissions:
       contents: write
     uses: ./.github/workflows/release-source.yml
@@ -222,16 +220,13 @@ jobs:
 
   ios:
     needs: [prepare, release, source]
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' && needs.source.result == 'success' &&
-      (inputs.platform == 'all' || inputs.platform == 'ios')
+    if: inputs.platform == 'all' || inputs.platform == 'ios'
     runs-on: xcode-27
     env:
       SILO_SOURCE_PACKAGES_PATH: ${{ github.workspace }}/.ci-cache/packages
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Select Xcode 27.1
@@ -275,16 +270,6 @@ jobs:
           TESTFLIGHT_EXTERNAL_GROUPS: ${{ secrets.TESTFLIGHT_EXTERNAL_GROUPS }}
           SILO_RELEASE_SOURCE_URL: ${{ needs.source.outputs.source_url }}
 
-      - name: Report archive package cache size
-        continue-on-error: true
-        run: |
-          if [ -d "$SILO_SOURCE_PACKAGES_PATH" ]; then
-            size_kib=$(du -sk "$SILO_SOURCE_PACKAGES_PATH" | cut -f1)
-            echo "Package cache: $size_kib KiB" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No package cache directory was produced" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Save release packages after successful upload
         continue-on-error: true
         uses: ./.github/actions/cache-spm
@@ -297,16 +282,13 @@ jobs:
 
   tvos:
     needs: [prepare, release, source]
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' && needs.source.result == 'success' &&
-      (inputs.platform == 'all' || inputs.platform == 'tvos')
+    if: inputs.platform == 'all' || inputs.platform == 'tvos'
     runs-on: xcode-27
     env:
       SILO_SOURCE_PACKAGES_PATH: ${{ github.workspace }}/.ci-cache/packages
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Select Xcode 27.1
@@ -350,16 +332,6 @@ jobs:
           TESTFLIGHT_EXTERNAL_GROUPS: ${{ secrets.TESTFLIGHT_EXTERNAL_GROUPS }}
           SILO_RELEASE_SOURCE_URL: ${{ needs.source.outputs.source_url }}
 
-      - name: Report archive package cache size
-        continue-on-error: true
-        run: |
-          if [ -d "$SILO_SOURCE_PACKAGES_PATH" ]; then
-            size_kib=$(du -sk "$SILO_SOURCE_PACKAGES_PATH" | cut -f1)
-            echo "Package cache: $size_kib KiB" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No package cache directory was produced" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Save release packages after successful upload
         continue-on-error: true
         uses: ./.github/actions/cache-spm
@@ -373,16 +345,13 @@ jobs:
 
   macos:
     needs: [prepare, release, source]
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' && needs.source.result == 'success' &&
-      (inputs.platform == 'all' || inputs.platform == 'macos')
+    if: inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: xcode-27
     env:
       SILO_SOURCE_PACKAGES_PATH: ${{ github.workspace }}/.ci-cache/packages
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Select Xcode 27.1
@@ -426,16 +395,6 @@ jobs:
           TESTFLIGHT_EXTERNAL_GROUPS: ${{ secrets.TESTFLIGHT_EXTERNAL_GROUPS }}
           SILO_RELEASE_SOURCE_URL: ${{ needs.source.outputs.source_url }}
 
-      - name: Report archive package cache size
-        continue-on-error: true
-        run: |
-          if [ -d "$SILO_SOURCE_PACKAGES_PATH" ]; then
-            size_kib=$(du -sk "$SILO_SOURCE_PACKAGES_PATH" | cut -f1)
-            echo "Package cache: $size_kib KiB" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No package cache directory was produced" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Save release packages after successful upload
         continue-on-error: true
         uses: ./.github/actions/cache-spm
@@ -448,9 +407,6 @@ jobs:
 
   ios-distribution:
     needs: [ios, prepare, release, source]
-    if: >-
-      !cancelled() && needs.ios.result == 'success' &&
-      needs.prepare.result == 'success' && needs.source.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -474,9 +430,6 @@ jobs:
 
   tvos-distribution:
     needs: [tvos, prepare, release, source]
-    if: >-
-      !cancelled() && needs.tvos.result == 'success' &&
-      needs.prepare.result == 'success' && needs.source.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -501,9 +454,6 @@ jobs:
 
   macos-distribution:
     needs: [macos, prepare, release, source]
-    if: >-
-      !cancelled() && needs.macos.result == 'success' &&
-      needs.prepare.result == 'success' && needs.source.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

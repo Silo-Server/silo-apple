@@ -61,13 +61,8 @@ jobs:
   # Activity page.
   #
   # The number is github.run_number, NOT a max or count over existing
-  # releases. A release-derived counter cannot survive the cases that matter:
-  #   - Prerelease tags carry no build number to read back, so v1.4.0-beta.1,
-  #     -beta.2, -rc.1 and the final v1.4.0 all collapse onto the same value.
-  #   - Deleting a release walks the sequence backwards.
-  # Either one lets two different IPAs ship as the same version+build, which
-  # is exactly what the server's Activity page relies on being unambiguous.
-  # run_number is monotonic, never reused, and unaffected by release deletion.
+  # releases: deleting a release would walk such a counter backwards and let
+  # two different IPAs ship as the same version+build. run_number never repeats.
   # It is also stable across a re-run (a re-run bumps run_attempt, not
   # run_number), so re-running a failed matrix leg reproduces the same build
   # instead of quietly republishing a different binary under the same tag.
@@ -78,6 +73,7 @@ jobs:
     outputs:
       tag: ${{ steps.rel.outputs.tag }}
       build_number: ${{ steps.rel.outputs.build_number }}
+      version: ${{ steps.rel.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,16 +81,13 @@ jobs:
       - id: rel
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_EVENT_NAME: ${{ github.event_name }}
-          GH_REF_NAME: ${{ github.ref_name }}
           GH_RUN_NUMBER: ${{ github.run_number }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          # Validates the resolved version is a plain dotted version before it
-          # is embedded in a tag name / shell strings.
-          V="$(scripts/ci/resolve-marketing-version.sh \
-                "$GH_EVENT_NAME" "$GH_REF_NAME" "$INPUT_VERSION")"
+          # Only a plain dotted version may join a tag name / shell strings.
+          V="$(scripts/ci/resolve-marketing-version.sh "$INPUT_VERSION")"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
           BUILD="$GH_RUN_NUMBER"
           echo "build_number=$BUILD" >> "$GITHUB_OUTPUT"
           TAG="v${V}-build.${BUILD}"
@@ -137,7 +130,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0            # tags + history for version resolution
           persist-credentials: false  # don't leave GITHUB_TOKEN in git config for xcodegen/SPM
 
       - name: Select Xcode 27.1
@@ -166,27 +158,10 @@ jobs:
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
           scheme: ${{ matrix.cache_scheme }}
 
-      - name: Resolve marketing version
-        id: ver
-        env:
-          GH_EVENT_NAME: ${{ github.event_name }}
-          GH_REF_NAME: ${{ github.ref_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          V="$(scripts/ci/resolve-marketing-version.sh \
-                "$GH_EVENT_NAME" "$GH_REF_NAME" "$INPUT_VERSION")"
-          {
-            echo "value<<EOF"
-            echo "$V"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-          echo "Resolved marketing version: $V"
-
       - name: Build unsigned ${{ matrix.platform }} IPA
-        id: archive
         run: bundle exec fastlane ios ${{ matrix.lane }}
         env:
-          MARKETING_VERSION: ${{ steps.ver.outputs.value }}
+          MARKETING_VERSION: ${{ needs.release.outputs.version }}
           # Always set so no sideload IPA ever
           # ships the project.yml CURRENT_PROJECT_VERSION placeholder.
           BUILD_NUMBER: ${{ needs.release.outputs.build_number }}
@@ -208,7 +183,6 @@ jobs:
         run: gh release upload "$RELEASE_TAG" "$IPA_PATH" --clobber
 
       - name: Save device packages after successful publication
-        if: ${{ success() && steps.archive.outcome == 'success' }}
         continue-on-error: true
         uses: ./.github/actions/cache-spm
         with:
