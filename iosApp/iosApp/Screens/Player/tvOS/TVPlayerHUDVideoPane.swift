@@ -150,10 +150,10 @@ struct HUDVideoPane: View {
         }
         .defaultFocus($focusedField, firstField)
         .modifier(HUDPaneEntry {
-            guard activePicker == nil, !showStats else { return }
+            guard activePicker == nil, !showStats, !showingDevices else { return }
             focusedField = firstField
         })
-        .hiddenBehindPlayerDialog(activePicker != nil || showStats)
+        .hiddenBehindPlayerDialog(activePicker != nil || showStats || showingDevices)
         .tvFocusCover(isPresented: showStats) {
             HUDStatsPane(stats: viewModel.playbackStats)
                 .padding(28)
@@ -163,8 +163,8 @@ struct HUDVideoPane: View {
                 .playerMenuPosition()
                 .ignoresSafeArea()
         }
-        .sheet(isPresented: $showingDevices, onDismiss: { focusedField = .devices }) {
-            SiloRemoteTVPicker(preferredSession: viewModel.currentRemoteSessionId)
+        .tvFocusCover(isPresented: showingDevices) {
+            SiloRemoteTVPicker(preferredSession: viewModel.currentRemoteSessionId) { showingDevices = false }
         }
         .playerDialogCover(item: activePicker) { picker in
             HUDPickerDialog(presentation: picker, onClose: closePicker) {
