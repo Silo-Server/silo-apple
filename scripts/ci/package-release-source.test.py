@@ -378,5 +378,20 @@ class ReleaseSourceTests(unittest.TestCase):
                 self.assertIn(prefix + "REBUILD.md", archive.getnames())
 
 
+class CommittedPinTests(unittest.TestCase):
+    """Read the committed files, so a bad dependency bump fails here instead of during a release."""
+
+    def setUp(self):
+        self.pins = json.loads((release_source.ROOT / release_source.RESOLVED).read_text())["pins"]
+
+    def test_every_resolved_package_can_be_archived(self):
+        for pin in self.pins:
+            with self.subTest(pin["identity"]):
+                release_source.source_url(pin["location"], pin["state"]["revision"])
+        native = json.loads((release_source.ROOT / "scripts/ci/swift-libass-sources.json").read_text())
+        libass = next(pin for pin in self.pins if pin["identity"] == "swift-libass")
+        self.assertEqual(native["swift_libass_revision"], libass["state"]["revision"])
+
+
 if __name__ == "__main__":
     unittest.main()

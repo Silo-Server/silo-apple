@@ -217,7 +217,6 @@ jobs:
     if: ${{ !cancelled() && needs.release.result == 'success' }}
     permissions:
       contents: write
-      actions: read
     uses: ./.github/workflows/release-source.yml
     with:
       release_tag: ${{ needs.prepare.outputs.tag }}

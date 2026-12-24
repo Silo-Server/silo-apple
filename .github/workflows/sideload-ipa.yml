@@ -115,7 +115,6 @@ jobs:
     needs: release
     permissions:
       contents: write
-      actions: read
     uses: ./.github/workflows/release-source.yml
     with:
       release_tag: ${{ needs.release.outputs.tag }}
