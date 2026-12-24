@@ -222,7 +222,13 @@ struct FavoritesView: View {
 }
 
 extension APIv2PersonalListKind {
-    var cacheKey: String { self == .favorites ? CacheKey.favorites : CacheKey.watchlist }
+    var cacheKey: String {
+        switch self {
+        case .favorites: CacheKey.favorites
+        case .watchlist: CacheKey.watchlist
+        case .notInterested: CacheKey.notInterested
+        }
+    }
 
     @MainActor
     func fetchItems(
@@ -238,7 +244,7 @@ extension APIv2PersonalListKind {
             let token = ResponseCache.shared.writeToken
             let result: Result<CatalogResponse, Error>
             do {
-                result = .success(try await (self == .favorites ? api.favorites() : api.watchlist()))
+                result = .success(try await api.personalList(self))
             } catch {
                 result = .failure(error)
             }

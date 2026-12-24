@@ -1,0 +1,69 @@
+import Accessibility
+import Foundation
+import Observation
+
+/// Settings' list of the movies and series the profile marked Not
+/// interested. It reads the whole list, as Favorites and Watchlist do, and
+/// again whenever a mark changes in this app.
+@Observable
+@MainActor
+final class NotInterestedListModel {
+    /// Nil until the first read lands.
+    private(set) var items: [BrowseItem]?
+    /// Why the first read failed. A later read that fails keeps the rows.
+    private(set) var error: ErrorState?
+    /// Titles whose Show in Recommendations is under way.
+    private(set) var restoring: Set<String> = []
+    /// The title whose last Show in Recommendations failed; its row says so.
+    private(set) var failedId: String?
+    /// A held change, or a failure that needs an update first.
+    var notice: PersonalStateNotice?
+
+    /// Counts loads, so a reply overtaken by a later load is dropped.
+    private var loads = 0
+
+    func load() async {
+        loads += 1
+        let load = loads
+        error = nil
+        do {
+            try await APIv2PersonalListKind.notInterested.fetchItems(retryIfInvalidated: items == nil) {
+                if load == loads { items = $0.items }
+            }
+        } catch {
+            if load == loads, items == nil, !(error is CancellationError) { self.error = ErrorState(error) }
+        }
+    }
+
+    /// Show in Recommendations. The row leaves once the server confirms.
+    func restore(_ item: BrowseItem) async {
+        guard restoring.insert(item.contentId).inserted else { return }
+        failedId = nil
+        let outcome = await NotInterestedSync.set(contentId: item.contentId, to: false)
+        restoring.remove(item.contentId)
+        switch outcome {
+        case .applied: items?.removeAll { $0.contentId == item.contentId }
+        case .failed(nil):
+            failedId = item.contentId
+            AccessibilityNotification.Announcement(AppLanguage.string(.settingsNotInterestedRestoreFailed)).post()
+        case .failed, .held: notice = PersonalStateNotice(outcome)
+        case .skipped: break
+        }
+    }
+
+    /// "2019 · Movie", or why the title is still listed after a failure.
+    func subtitle(for item: BrowseItem) -> LocalizedStringResource {
+        failedId == item.contentId ? .settingsNotInterestedRestoreFailed : .verbatim(item.notInterestedSubtitle)
+    }
+}
+
+private extension BrowseItem {
+    /// "2019 · Movie": the year when known, then the kind.
+    var notInterestedSubtitle: String {
+        let kind = AppLanguage.string(
+            SiloMediaType.isSeries(type) ? .settingsNotInterestedSeries : .settingsNotInterestedMovie
+        )
+        guard let year, year > 0 else { return kind }
+        return "\(LocaleFormat.integer(year)) · \(kind)"
+    }
+}

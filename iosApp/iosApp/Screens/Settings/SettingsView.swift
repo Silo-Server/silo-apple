@@ -27,6 +27,7 @@ struct SettingsView: View {
             diagnosticsModel: diagnosticsModel,
             uiCustomization: uiCustomization
         )
+        .task { await viewModel.loadNotInterestedOffer() }
         .task {
             await viewModel.loadSettings()
             await diagnosticsModel.load(profile: viewModel.activeProfile)

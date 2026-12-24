@@ -125,7 +125,8 @@ struct MacSettingsSceneView: View {
             guard sessionKey.isAuthenticated else { return }
             async let settingsLoad: Void = freshSettings.loadSettings()
             async let signInLoad: Void = freshSignIn.load()
-            _ = await (settingsLoad, signInLoad)
+            async let notInterestedLoad: Void = freshSettings.loadNotInterestedOffer()
+            _ = await (settingsLoad, signInLoad, notInterestedLoad)
         }
     }
 
