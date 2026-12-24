@@ -190,7 +190,6 @@ final class NetworkSignInTests: XCTestCase {
     func testSignInPostsAnEmptyJSONObjectAndInstallsTheTokenPair() async throws {
         let (auth, tokens) = try await makeAuth()
         let entry = try Support.entry(named: "sign_in_with_network_identity_ok", bundleClass: Self.self)
-        XCTAssertEqual(entry.operationId, "signInWithNetworkIdentity")
         XCTAssertEqual(entry.request.body, "{}")
         let sent = "/media" + Self.apiPath
         stub.reply(path: sent, 200, fixture("sign_in_with_network_identity_ok"))
@@ -363,7 +362,6 @@ final class NetworkSignInTests: XCTestCase {
     func testLinkSendsOnlyTheSiloPasswordOnceUnderTheAccount() async throws {
         let (api, account) = try await makeSignedInAPI()
         let entry = try Support.entry(named: "link_account_identity_with_network_ok", bundleClass: Self.self)
-        XCTAssertEqual(entry.operationId, "linkAccountIdentityWithNetwork")
         XCTAssertEqual(entry.request.path, APIv2Client.identityLinkNetworkPath)
         stub.reply(path: APIv2Client.identityLinkNetworkPath, 201, fixture("link_account_identity_with_network_ok"))
 

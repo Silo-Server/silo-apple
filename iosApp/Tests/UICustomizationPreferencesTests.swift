@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class UICustomizationPreferencesTests: XCTestCase {
-    func testPosterSizeAdjustsTVGridDensityAndArtworkScale() {
+    func testPosterSizeAdjustsTVGridDensity() {
         XCTAssertEqual(
             AdaptiveColumns.tvPosterCount(standardCount: 6, posterSize: .compact),
             6
@@ -20,9 +20,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
             AdaptiveColumns.tvPosterCount(standardCount: 3, posterSize: .large),
             3
         )
-        XCTAssertEqual(CardPosterSize.compact.scale, 0.86, accuracy: 0.001)
-        XCTAssertEqual(CardPosterSize.standard.scale, 1, accuracy: 0.001)
-        XCTAssertEqual(CardPosterSize.large.scale, 1.2, accuracy: 0.001)
     }
 
     func testVisibleRootChangesOnlyRearmTheAffectedFocusOwner() {

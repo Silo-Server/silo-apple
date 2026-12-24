@@ -112,9 +112,6 @@ final class ArtworkSizingRequestTests: XCTestCase {
         XCTAssertEqual(try sent(stub, path: episodesPath), ["image_size": "large"])
         XCTAssertEqual(try sent(stub, path: "/api/v2/recommendations/discover"), [:])
         XCTAssertEqual(try sent(stub, path: similarPath), ["limit": "12"])
-        for request in stub.requests {
-            XCTAssertFalse(request.query.keys.contains { $0.hasSuffix("_width") }, request.path)
-        }
     }
 
     /// Catalog pages carry their widths in the query and in the continuation,

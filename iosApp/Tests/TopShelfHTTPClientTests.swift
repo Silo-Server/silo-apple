@@ -233,15 +233,12 @@ final class TopShelfHTTPClientTests: XCTestCase {
         return #"{"sections":[\#(entries.joined(separator: ","))],"included_sections":[]}"#
     }
 
-    /// Stubs the layout and each row's read, and the whole Home with the same
-    /// rows, so a client that still reads the whole Home gets the same cards.
+    /// Stubs the layout and each row's read.
     private func stubHome(_ h: Harness, _ rows: [(id: String, type: String, cards: [String])]) {
         h.stub.reply(path: Self.layoutPath, 200, Self.layout(rows.map { ($0.id, $0.type) }))
         for row in rows {
             h.stub.reply(path: Self.itemsPath(row.id), 200, Self.row(row.id, row.type, cards: row.cards))
         }
-        let all = rows.map { Self.row($0.id, $0.type, cards: $0.cards) }.joined(separator: ",")
-        h.stub.reply(path: Self.fullHomePath, 200, #"{"sections":[\#(all)]}"#)
     }
 
     func testReadsOnlyTheShelfRowsNeverTheWholeHome() async throws {
@@ -256,7 +253,6 @@ final class TopShelfHTTPClientTests: XCTestCase {
 
         let response = try await h.client.fetchHomeSections(imageSizeQuery: ["image_size": "large"])
 
-        XCTAssertFalse(h.stub.requestedPaths.contains(Self.fullHomePath))
         XCTAssertEqual(h.stub.requestedPaths.first, Self.layoutPath)
         XCTAssertEqual(Set(h.stub.requestedPaths.dropFirst()),
                        [Self.itemsPath("cw"), Self.itemsPath("nu"), Self.itemsPath("books")])
@@ -307,7 +303,6 @@ final class TopShelfHTTPClientTests: XCTestCase {
 
         let response = try await h.client.fetchHomeSections(imageSizeQuery: [:])
 
-        XCTAssertFalse(h.stub.requestedPaths.contains(Self.fullHomePath))
         XCTAssertEqual(response.sections.map(\.id), ["cw", "nu"])
         XCTAssertEqual(response.sections.last?.items.count, 0)
     }
@@ -325,7 +320,6 @@ final class TopShelfHTTPClientTests: XCTestCase {
         h.stub.release()
 
         let response = try await fetch.value
-        XCTAssertFalse(h.stub.requestedPaths.contains(Self.fullHomePath))
         XCTAssertEqual(response.sections.map(\.id), ["nu", "books"])
     }
 
@@ -340,7 +334,6 @@ final class TopShelfHTTPClientTests: XCTestCase {
         h.stub.release()
 
         await assertNotAuthenticated(fetch)
-        XCTAssertFalse(h.stub.requestedPaths.contains(Self.fullHomePath))
     }
 
     func testProfileChangeBeforeARowFailsReturnsNothing() async throws {

@@ -1375,7 +1375,6 @@ final class TVSignInPairingTests: XCTestCase {
             return false
         }
         XCTAssertTrue(channel.sent.contains(.deviceStarted(serverURL: "https://home.example", userCode: "4821-7730", matchCode: "warm pony")))
-        XCTAssertEqual(coordinator.mode.isSignIn, true)
         XCTAssertTrue(channel.sent.contains(.serverResult(serverURL: "https://home.example", status: .signedIn, error: nil)))
         XCTAssertEqual(source.awaitedDeviceCodes, ["SCREEN-DEV"])
         XCTAssertTrue(api.startedServers.isEmpty, "no second device request")

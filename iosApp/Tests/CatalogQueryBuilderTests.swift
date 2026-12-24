@@ -36,9 +36,6 @@ final class CatalogQueryBuilderTests: XCTestCase {
         XCTAssertEqual(q["limit"], "60")
         XCTAssertNil(q["type"], "iOS omits the media-scope param")
         XCTAssertNil(q["groups"], "no facets → no groups")
-        for key in ["offset", "order", "snapshot_at", "include_total"] {
-            XCTAssertNil(q[key], "\(key) is v1 paging")
-        }
     }
 
     func testAddedAtSortIsSignedDescending() throws {

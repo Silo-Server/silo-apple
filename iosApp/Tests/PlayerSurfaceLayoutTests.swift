@@ -291,9 +291,6 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
     }
 
     func testMobilePlayButtonIsLargeAndCentredOnThePlayer() async throws {
-        XCTAssertNotNil(UIImage(systemName: "rectangle.landscape.rotate"))
-        XCTAssertNotNil(UIImage(systemName: "lock.rotation"))
-        XCTAssertNotNil(UIImage(systemName: "lock.rotation.open"))
         for viewport in Self.mobileControlViewports {
             let model = PlayerViewModel()
             defer { model.cleanup() }

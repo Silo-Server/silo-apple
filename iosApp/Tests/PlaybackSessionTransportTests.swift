@@ -411,6 +411,9 @@ final class PlaybackSessionTransportTests: XCTestCase {
         let sent = try body(request)
         XCTAssertEqual(sent["installation_id"] as? String, installation)
         XCTAssertEqual(sent["replan_request_id"] as? String, "apple-replan:request")
+        XCTAssertEqual(sent["operation"] as? String, "quality_change")
+        XCTAssertEqual(sent["plan_attempt_key"] as? String, "v3:opaque-fixture")
+        XCTAssertEqual(sent["attempted_plan_keys"] as? [String], [])
         XCTAssertNil(sent["failure"], "an intent replan carries no failure block")
     }
 
@@ -2664,7 +2667,6 @@ final class PlaybackSessionTransportTests: XCTestCase {
             scene.enter(.inactive)
             let again = UUID().uuidString
             var command = restore(session)
-            XCTAssertEqual(devices.longestAbsence, .seconds(30))
             if end == .tooLong { devices.longestAbsence = .seconds(1.5) }
             let deadline = Date().addingTimeInterval(22)
             if end == .tooLate {

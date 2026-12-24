@@ -21,20 +21,13 @@ final class PlaybackProtocolV3ConformanceFixtureTests: XCTestCase {
             bundleClass: Self.self
         )
 
-        XCTAssertTrue(
-            matrix.replanScenarios.allSatisfy { $0.request.failure == nil },
-            "track, quality, output and seek-reanchor intent vectors must omit failure"
-        )
-
         // An output-route change is an intent replan, not a failure recovery:
-        // the golden vector names the operation the client must send and omits
-        // the failure block the server would reject.
+        // the golden vector names the operation the client must send.
         let outputChange = try replanScenario(named: "output_change", in: matrix)
         XCTAssertEqual(
             outputChange.request.operation,
             PlaybackProtocolV3.ReplanOperation.outputChange
         )
-        XCTAssertNil(outputChange.request.failure)
         XCTAssertEqual(
             PlaybackSessionBridge.replanOperation(
                 forClassification: "output_route_changed",
@@ -50,15 +43,11 @@ final class PlaybackProtocolV3ConformanceFixtureTests: XCTestCase {
         let recoveryRequest = try XCTUnwrap(recovery.input.replanRequest)
         XCTAssertEqual(recoveryRequest.operation, PlaybackProtocolV3.ReplanOperation.failureRecovery)
         XCTAssertEqual(recoveryRequest.failure?.classification, "network_degraded")
-        XCTAssertEqual(recoveryRequest.attemptedPlanKeys, [recoveryRequest.planAttemptKey])
         XCTAssertEqual(recoveryRequest.selectedTracks.subtitle?.index, 2)
 
         let restart = try protocolScenario(named: "restart_replays_terminal_attempt", in: matrix)
         XCTAssertEqual(restart.input.persistedDecision?.terminal?.reason, "transcode_start_failed")
 
-        let restartRequest = try XCTUnwrap(restart.input.startRequest)
-        XCTAssertEqual(restartRequest.progressPersistence, "client")
-        XCTAssertNotNil(restartRequest.startPosition)
         XCTAssertTrue(
             restart.input.persistedDecision?.serverFeatures.contains(
                 PlaybackProtocolV3.neutralContractFeature
@@ -101,8 +90,6 @@ private struct PlaybackV3ConformanceStartRequest: Decodable {
     let protocolVersion: Int
     let playbackAttemptId: String
     let qualityPreference: String
-    let progressPersistence: String?
-    let startPosition: Double?
     let audioTrackIndex: Int?
     let subtitleTrackId: String?
     let subtitleTrackIndex: Int?
@@ -161,8 +148,6 @@ private struct PlaybackV3ConformanceReplanRequest: Decodable {
     let playbackAttemptId: String
     let replanRequestId: String
     let failedPlanId: String
-    let planAttemptKey: String
-    let attemptedPlanKeys: [String]
     let positionSeconds: Double
     let selectedTracks: PlaybackV3SelectedTracks
     let failure: PlaybackV3Failure?

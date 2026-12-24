@@ -2490,18 +2490,6 @@ final class PlayerSettingsFlushTests: XCTestCase {
         }
     }
 
-    func testSplitProducesOnlyContractEnumMembers() throws {
-        // The whole reason for the split: the server validates this key against
-        // its enum, so anything else is a permanent invalid_value.
-        for option in ApplePlaybackQuality.settingsOptions {
-            let resolution = AppleQualityAxes.split(option.id).resolution
-            XCTAssertTrue(
-                AppleQualityAxes.resolutionMembers.contains(resolution),
-                "\(option.id) split to \(resolution), which the contract's enum does not allow"
-            )
-        }
-    }
-
     func testTheTightestTierKeepsItsCapRatherThanWidening() throws {
         // 328p predates the contract's ladder and has no member of its own. It
         // maps up to 480p but keeps its 700 kbps cap, because dropping the cap

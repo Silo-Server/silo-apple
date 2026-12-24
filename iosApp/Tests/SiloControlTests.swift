@@ -75,7 +75,8 @@ final class SiloControlTests: XCTestCase {
             serverURL: "https://silo.example",
             serverName: "Home",
             profileId: "profile-1",
-            profileName: "Alex"
+            profileName: "Alex",
+            resumeToken: "tok", replaceConfirmed: true, replacingContentId: "oak"
         )
         let challenge = SiloControlHandoffChallenge(
             requestId: "request-1",
@@ -93,7 +94,11 @@ final class SiloControlTests: XCTestCase {
         let cancel = SiloControlHandoffCancel(
             requestId: "request-1",
             reason: "denied",
-            message: "The handoff was denied."
+            message: "The handoff was denied.",
+            nowPlaying: SiloControlNowPlayingSummary(
+                contentId: "c1", title: "Dune", subtitle: nil,
+                profileName: "Alex", controllerName: "iPhone"
+            )
         )
         let approved = SiloControlHandoffApproved(requestId: "request-1")
 

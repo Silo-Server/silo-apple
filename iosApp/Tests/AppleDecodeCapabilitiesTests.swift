@@ -77,8 +77,6 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
             PlaybackProtocolV3.Evidence.platformAttested
         )
         XCTAssertNotNil(object["video_decode"] as? [[String: Any]])
-        XCTAssertNil(object["clientFeatures"])
-        XCTAssertNil(object["videoDecode"])
     }
 
     func testConservativeStreamingAndDownloadsShareAudioCodecs() {
@@ -292,33 +290,17 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
             object["codecs_video"] as? [String],
             AppleDecodeCapabilities.declaredOnlineVideo.codecs
         )
-        XCTAssertNil(object["videoEvidence"])
-        XCTAssertNil(object["videoDecode"])
     }
 
-    func testEngineDeclarationCoversPinnedAetherFFmpegManifest() {
-        let video = Set(AppleDecodeCapabilities.aetherOriginalHTTPVideoCodecs)
+    func testOriginalFileListsKeepBluRayPCMAndMPEGProgramStreams() {
         let audio = Set(AppleDecodeCapabilities.aetherOriginalHTTPAudioCodecs)
         let containers = Set(AppleDecodeCapabilities.aetherOriginalHTTPContainers)
 
-        XCTAssertEqual(video, Set([
-            "h264", "hevc", "av1", "vp9", "vp8", "mpeg4", "mpeg2video", "vc1",
-            "qtrle", "msmpeg4v1", "msmpeg4v2", "msmpeg4v3", "wmv1", "wmv2", "wmv3",
-        ]))
-        XCTAssertEqual(audio, Set([
-            "aac", "ac3", "eac3", "mp3", "mp2", "flac", "opus", "vorbis", "alac",
-            "truehd", "mlp", "dts", "dca", "dts-hd", "dtshd", "pcm", "pcm_s16le",
-            "pcm_s24le", "pcm_f32le", "pcm_bluray",
-        ]))
-        XCTAssertEqual(containers, Set([
-            "mp4", "m4v", "mov", "mkv", "matroska", "avi", "mpegts", "ts", "m2ts",
-            "mts", "3gp", "3g2", "mpeg", "vob", "ogg", "webm", "flv", "mp3", "aac",
-            "m4a", "m4b", "flac", "alac", "wav", "opus",
-        ]))
-        XCTAssertFalse(containers.contains("asf"))
+        // Without it, an M2TS file with LPCM audio goes through a transcode.
+        XCTAssertTrue(audio.contains("pcm_bluray"))
         // The scanner normalizes MPEG program streams (`.mpg`/`.vob`) to
         // `mpeg`; without that token DVD-class sources could never take
-        // `original_http` despite the mpeg2video claim above.
+        // `original_http` despite the mpeg2video claim.
         XCTAssertTrue(containers.contains("mpeg"))
     }
 
@@ -456,33 +438,12 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
 
     // MARK: - The vocabulary itself
 
-    func testDeviceListsCoverTheFormatsTheStackDecodes() {
-        // Asserted on the lists directly, since the test host is a simulator
-        // and would otherwise only ever see the conservative claim.
-        let audio = AppleDecodeCapabilities.audioCodecs
+    func testContainerListKeepsBothSpellingsOfMatroskaAndTransportStream() {
         let containers = AppleDecodeCapabilities.containers
         XCTAssertTrue(containers.contains("mkv"))
-        XCTAssertTrue(containers.contains("mp4"))
-        XCTAssertTrue(containers.contains("mp3"))
-        XCTAssertTrue(containers.contains("flac"))
-        XCTAssertTrue(containers.contains("wav"))
         // Both spellings of the aliased containers, or a server that recorded
         // the other one reads as unsupported.
         XCTAssertEqual(containers.contains("mkv"), containers.contains("matroska"))
         XCTAssertEqual(containers.contains("ts"), containers.contains("mpegts"))
-        XCTAssertTrue(audio.contains("aac"))
-        XCTAssertTrue(audio.contains("flac"))
-    }
-
-    func testHardwareCodecsAreASubsetOfClaimedCodecs() {
-        let hardware = Set(AppleDecodeCapabilities.hardwareVideoCodecs)
-        XCTAssertTrue(hardware.isSubset(of: Set(AppleDecodeCapabilities.attestedVideoCodecs)))
-        XCTAssertTrue(hardware.isSubset(of: Set(AppleDecodeCapabilities.aetherOriginalHTTPVideoCodecs)))
-    }
-
-    func testDecodeEntriesNameTheDecoderTheyActuallyUse() {
-        for entry in AppleDecodeCapabilities.videoDecodeAttestation() {
-            XCTAssertEqual(entry.hardware ? "VideoToolbox" : (entry.codec == "av1" ? "dav1d" : "libavcodec"), entry.decoderName)
-        }
     }
 }

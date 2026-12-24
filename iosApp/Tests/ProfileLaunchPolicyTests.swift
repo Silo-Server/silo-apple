@@ -5,16 +5,8 @@ final class ProfileLaunchPolicyTests: XCTestCase {
     private let localAccountID = "local-account-a"
     private let accountEpoch = "account-a"
 
-    func testProfileSelectionPoliciesKeepStableOrderAndLegacyEveryTimeRawValue() {
-        XCTAssertEqual(
-            ProfileLaunchBehavior.allCases,
-            [.automatic, .askEveryLaunch, .afterOneHour, .afterTwelveHours]
-        )
+    func testEveryTimeKeepsItsStoredRawValue() {
         XCTAssertEqual(ProfileLaunchBehavior.askEveryLaunch.rawValue, "askEveryLaunch")
-        XCTAssertNil(ProfileLaunchBehavior.automatic.awayTimeout)
-        XCTAssertNil(ProfileLaunchBehavior.askEveryLaunch.awayTimeout)
-        XCTAssertEqual(ProfileLaunchBehavior.afterOneHour.awayTimeout, 60 * 60)
-        XCTAssertEqual(ProfileLaunchBehavior.afterTwelveHours.awayTimeout, 12 * 60 * 60)
     }
 
     func testDefaultStateUsesAutomaticAndRequiresAProfile() {

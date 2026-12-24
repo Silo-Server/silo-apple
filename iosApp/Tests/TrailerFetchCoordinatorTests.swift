@@ -887,14 +887,13 @@ final class TrailerFetchCoordinatorTests: XCTestCase {
 
     // MARK: - Display copy
 
-    func testStatusMessageCoversEveryPhase() {
+    func testAMessageAndSpinnerShowWhileTheRequestRuns() {
         let script = Script()
         let coordinator = makeCoordinator(script)
 
         XCTAssertNil(coordinator.statusMessage)
         XCTAssertFalse(coordinator.isFetching)
 
-        script.response = TrailerRefreshResponse(status: "queued", nextAllowedAt: nil)
         coordinator.start(baseline: trailerTestDetail())
         XCTAssertNotNil(coordinator.statusMessage)
         XCTAssertTrue(coordinator.isFetching)

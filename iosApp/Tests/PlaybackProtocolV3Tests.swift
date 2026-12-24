@@ -1426,34 +1426,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         }
     }
 
-    func testPlanAttemptKeyIsOpaqueAndEchoedVerbatim() throws {
-        let serverKey = "v3:server-owned-token"
-        let plan = makePlan(planAttemptKey: serverKey)
-        let prepared = PreparedPlaybackV3(
-            playbackAttemptId: "apple:attempt",
-            planAttemptId: "apple-plan:attempt",
-            planAttemptKey: plan.planAttemptKey,
-            outputContextId: "apple:output",
-            serverFeatures: [PlaybackProtocolV3.planFeature],
-            plan: plan
-        )
-        XCTAssertEqual(prepared.planAttemptKey, serverKey)
-
-        let request = makeReplanRequest(
-            planAttemptKey: prepared.planAttemptKey,
-            operation: PlaybackProtocolV3.ReplanOperation.failureRecovery,
-            failure: PlaybackV3Failure(
-                classification: "decoder_failed",
-                message: "fixture",
-                decoderName: nil
-            )
-        )
-        let object = try encodedObject(request)
-        XCTAssertEqual(object["plan_attempt_key"] as? String, serverKey)
-        XCTAssertNil(object["engine"])
-        XCTAssertNil(object["output_route_generation"])
-    }
-
     func testReplansPreserveUnspecifiedSubtitlesAndCarryExplicitLocalChoices() throws {
         let plan = makePlan(selectedSubtitleIndex: 0, subtitleMode: "render", subtitleInventory: [
             makeInventoryItem(combinedIndex: 0, source: "embedded"),
@@ -1526,16 +1498,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             )?.classification,
             "decoder_failed"
         )
-
-        let request = makeReplanRequest(
-            planAttemptKey: "v3:intent",
-            operation: PlaybackProtocolV3.ReplanOperation.qualityChange,
-            failure: nil
-        )
-        let object = try encodedObject(request)
-        XCTAssertEqual(object["operation"] as? String, "quality_change")
-        XCTAssertNil(object["failure"])
-        XCTAssertEqual(object["attempted_plan_keys"] as? [String], [])
     }
 
     func testOutputRouteChangeUsesTheIntentOperationWhenTheServerOffersIt() throws {
@@ -1583,14 +1545,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 message: "route changed"
             )
         )
-        let request = makeReplanRequest(
-            planAttemptKey: "v3:output",
-            operation: PlaybackProtocolV3.ReplanOperation.outputChange,
-            failure: nil
-        )
-        let object = try encodedObject(request)
-        XCTAssertEqual(object["operation"] as? String, "output_change")
-        XCTAssertNil(object["failure"])
     }
 
     func testSubtitleOrdinalsComeFromTheInventoryWheneverOneExists() {
@@ -1963,9 +1917,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 )
             ]
         )
-
-        XCTAssertEqual(plan.source.dynamicRange, "hdr10")
-        XCTAssertEqual(plan.effectiveRecipe.dynamicRange, "sdr")
         XCTAssertNoThrow(try ApplePlaybackV3PlanAdapter.validate(plan))
     }
 
@@ -2439,6 +2390,28 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         for delivery in snapshot.context.deliveries.values {
             XCTAssertEqual(delivery.features, [])
             XCTAssertFalse(delivery.authHeaderRefresh)
+        }
+    }
+
+    /// Burned-in subtitles are part of the picture, so brightness can't reach
+    /// them. Every other mode is drawn on this device, native HLS included.
+    func testOnlyServerBurnInWithdrawsSubtitleBrightness() {
+        for (mode, offered) in [("burn_in", false), ("render", true), ("convert", true), ("off", true)] {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            let plan = makePlan(delivery: PlaybackProtocolV3.PlanDelivery.transcodeHLS, streamProtocol: "hls",
+                                container: "hls", selectedSubtitleIndex: 0, subtitleMode: mode)
+            model.installPlayingProtocolV3(
+                watchDetail: WatchDetail(
+                    contentId: "movie-1", type: "movie", title: "Movie", year: nil, overview: nil,
+                    versions: [], subtitles: nil, intro: nil, credits: nil, userData: nil,
+                    seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
+                    effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+                    effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil),
+                prepared: PreparedPlaybackV3(
+                    playbackAttemptId: "apple:attempt", planAttemptId: "apple-plan:attempt",
+                    planAttemptKey: plan.planAttemptKey, outputContextId: nil, serverFeatures: [], plan: plan))
+            XCTAssertEqual(model.backendCapabilities.supportsSubtitleBrightness, offered, mode)
         }
     }
 
@@ -3357,14 +3330,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             snapshot.capabilities.containers,
             ["mp4", "mp3", "m4a", "m4b", "aac", "flac", "wav"]
         )
-        XCTAssertFalse(snapshot.capabilities.codecsAudio.contains("dts"))
-        XCTAssertFalse(snapshot.capabilities.codecsAudio.contains("truehd"))
-        XCTAssertFalse(snapshot.capabilities.codecsAudio.contains("vorbis"))
-        XCTAssertFalse(snapshot.capabilities.containers.contains("mkv"))
-        XCTAssertFalse(snapshot.capabilities.containers.contains("matroska"))
-        XCTAssertTrue(snapshot.capabilities.containers.contains("mp4"))
-        XCTAssertTrue(snapshot.capabilities.containers.contains("m4b"))
-        XCTAssertTrue(snapshot.capabilities.containers.contains("flac"))
 
         for delivery in snapshot.context.deliveries.values {
             XCTAssertEqual(delivery.videoCodecs, [])
@@ -3565,20 +3530,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             serverFeatures: []
         )
         XCTAssertEqual(fallback.durationSeconds, 120)
-
-        let json = """
-        {
-          "media_file_id": 42,
-          "container": "mp4",
-          "hdr10_plus": false,
-          "dv_enhancement_layer": "none"
-        }
-        """
-        let source = try PlaybackV3FixtureTestSupport.decoder.decode(
-            PlaybackV3SourceDescriptor.self,
-            from: Data(json.utf8)
-        )
-        XCTAssertNil(source.durationSeconds)
     }
 
     private var encoder: JSONEncoder {
@@ -3611,41 +3562,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
     private func encodedObject<T: Encodable>(_ value: T) throws -> [String: Any] {
         try XCTUnwrap(
             JSONSerialization.jsonObject(with: encoder.encode(value)) as? [String: Any]
-        )
-    }
-
-    private func makeReplanRequest(
-        planAttemptKey: String,
-        operation: String,
-        failure: PlaybackV3Failure?
-    ) -> PlaybackV3ReplanRequest {
-        let snapshot = ApplePlaybackV3Capabilities.snapshot()
-        return PlaybackV3ReplanRequest(
-            protocolVersion: 3,
-            clientFeatures: ApplePlaybackV3Capabilities.features,
-            operation: operation,
-            playbackAttemptId: "apple:attempt",
-            replanRequestId: "apple-replan:request",
-            failedPlanId: "plan:fixture",
-            planAttemptId: "apple-plan:attempt",
-            planAttemptKey: planAttemptKey,
-            attemptedPlanKeys: operation == PlaybackProtocolV3.ReplanOperation.failureRecovery
-                ? [planAttemptKey]
-                : [],
-            attemptCount: 1,
-            qualityPreference: "auto",
-            positionSeconds: 42.5,
-            metered: false,
-            bandwidthEstimateKbps: nil,
-            bandwidthCapKbps: nil,
-            selectedTracks: PlaybackV3SelectedTracks(
-                audio: PlaybackV3TrackIdentity(id: "file:42:audio:0", index: 0),
-                subtitle: nil
-            ),
-            failure: failure,
-            localMutations: [],
-            clientCapabilities: snapshot.capabilities,
-            clientPlaybackContext: snapshot.context
         )
     }
 

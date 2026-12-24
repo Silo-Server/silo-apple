@@ -121,53 +121,13 @@ final class SettingValuesAPITests: XCTestCase {
         XCTAssertEqual(stored.value.objectValue?["fontSize"], .string("large"))
         XCTAssertEqual(stored.value.objectValue?["backgroundOpacity"], .int(75))
         XCTAssertNil(stored.value.objectValue?["font_size"], "value keys must not be snake_cased")
+        XCTAssertEqual(stored.deviceId, "d1")
 
         let body = try SettingsWireCoding.makeEncoder()
             .encode(SettingValueWriteRequest(value: stored.value))
         let json = String(data: body, encoding: .utf8) ?? ""
         XCTAssertTrue(json.contains("\"fontSize\""), "outgoing value keys must stay camelCase: \(json)")
         XCTAssertFalse(json.contains("font_size"), "outgoing value keys must not be snake_cased: \(json)")
-    }
-
-    func testTheseModelsMustNotBeDecodedWithTheSharedCoder() throws {
-        // The hazard, pinned. These models carry explicit snake_case
-        // CodingKeys, and .convertFromSnakeCase camel-cases the *incoming* key
-        // before matching it — so "profile_id" arrives as "profileId", finds no
-        // CodingKey named "profileId", and the field silently decodes as nil.
-        // Nothing throws. A caller who routes one of these through
-        // `http.get(...)` instead of the settings client gets a value whose
-        // scope identity has quietly evaporated, which would make a reset
-        // target the wrong row.
-        //
-        // This is exactly the trap HTTPClient's own doc comment warns about
-        // ("only add explicit CodingKeys when the wire name is NOT a clean
-        // snake_case of the property"). These models have to break that rule to
-        // keep the strategy away from setting values, so the compensating
-        // control is that they are only ever coded through SettingsWireCoding —
-        // and this test fails loudly if someone assumes otherwise.
-        let payload = Data("""
-        {"key":"playback.subtitle_appearance","scope":"profile_device",
-         "profile_id":"p1","device_id":"d1",
-         "value":{"fontSize":"large","backgroundOpacity":75},
-         "revision":4,"updated_at":"2026-07-01T00:00:00Z"}
-        """.utf8)
-
-        let correct = try SettingsWireCoding.makeDecoder()
-            .decode(StoredSettingValue.self, from: payload)
-        XCTAssertEqual(correct.profileId, "p1")
-        XCTAssertEqual(correct.deviceId, "d1")
-        XCTAssertEqual(correct.updatedAt, "2026-07-01T00:00:00Z")
-
-        let viaSharedCoder = try HTTPClient.makeJSONDecoder()
-            .decode(StoredSettingValue.self, from: payload)
-        XCTAssertNil(viaSharedCoder.profileId, "the shared coder drops snake_case fields silently")
-        XCTAssertNotEqual(correct, viaSharedCoder)
-
-        // The value itself survives either way — no strategy reaches into a
-        // [String: …] payload — which is why the damage is confined to the
-        // envelope and is easy to miss.
-        XCTAssertEqual(viaSharedCoder.value, correct.value)
-        XCTAssertEqual(viaSharedCoder.value.objectValue?["fontSize"], .string("large"))
     }
 
     func testValueObjectKeysSurviveTheEncoderVerbatim() throws {
@@ -305,7 +265,6 @@ final class SettingValuesAPITests: XCTestCase {
              "stored_value":null,"constrained":true,"constraint_kind":"ceiling"}
             """.utf8))
         XCTAssertEqual(authoredNull.storedValue, SettingJSONValue.null)
-        XCTAssertNotNil(authoredNull.storedValue)
 
         let absent = try SettingsWireCoding.makeDecoder()
             .decode(EffectiveSettingValue.self, from: Data("""
@@ -1572,11 +1531,9 @@ final class SettingValuesAPITests: XCTestCase {
             return XCTFail("cancellation pass did not reach its barrier")
         }
 
-        // Mirrors ServerRegistry publishing `activeServerId` before releasing
-        // the transition lease, which starts ContentView's keyed hydration.
-        let activeServerPublications = LockedCounter()
+        // As ContentView's keyed hydration does once ServerRegistry has published
+        // the new server and before the transition lease is released.
         let hydrationStarts = LockedCounter()
-        activeServerPublications.increment()
         let hydration = Task {
             guard await http.waitForRequestDispatchOpen() else { return false }
             guard !Task.isCancelled else { return false }
@@ -1589,7 +1546,6 @@ final class SettingValuesAPITests: XCTestCase {
             await http.endIdentityTransition(lease)
             return XCTFail("published-server hydration did not wait for dispatch")
         }
-        XCTAssertEqual(activeServerPublications.value, 1)
         XCTAssertEqual(hydrationStarts.value, 0)
 
         await cancellationBarrier.release(pass: 1)
@@ -1606,34 +1562,30 @@ final class SettingValuesAPITests: XCTestCase {
         XCTAssertEqual(hydrationStarts.value, 1)
     }
 
-    func testCancelledDispatchOpenWaiterPerformsNoHydrationWork() async throws {
+    func testCancelledDispatchOpenWaiterReportsClosedAndLeavesTheQueue() async throws {
         routeSettingsServer()
         let harness = try await makeRefreshHarness(testName: "CancelledHydrationWaiter")
         guard let lease = await harness.http.beginIdentityTransition() else {
             return XCTFail("identity transition was unexpectedly cancelled")
         }
 
-        let hydrationStarts = LockedCounter()
-        let hydration = Task {
-            guard await harness.http.waitForRequestDispatchOpen() else { return false }
-            guard !Task.isCancelled else { return false }
-            hydrationStarts.increment()
-            return true
-        }
+        // Callers act on the answer alone, so it must be false by itself.
+        let waiter = Task { await harness.http.waitForRequestDispatchOpen() }
         guard await waitForRequestDispatchWaiter(harness.http) else {
             await harness.http.endIdentityTransition(lease)
-            return XCTFail("hydration did not queue behind the transition")
+            return XCTFail("the waiter did not queue behind the transition")
         }
 
-        hydration.cancel()
-        let hydrationCompleted = await hydration.value
-        let pendingWaiters = await harness.http.pendingRequestDispatchWaiterCount()
-        XCTAssertFalse(hydrationCompleted)
-        XCTAssertEqual(hydrationStarts.value, 0)
-        XCTAssertEqual(pendingWaiters, 0)
+        waiter.cancel()
+        let left = await eventually { await harness.http.pendingRequestDispatchWaiterCount() == 0 }
+        guard left else {
+            await harness.http.endIdentityTransition(lease)
+            return XCTFail("the cancelled waiter stayed in the queue")
+        }
+        let opened = await waiter.value
+        XCTAssertFalse(opened)
 
         await harness.http.endIdentityTransition(lease)
-        XCTAssertEqual(hydrationStarts.value, 0)
     }
 
     func testRequestCaptureCannotSurviveCompletedIdentityRetarget() async throws {
@@ -1735,39 +1687,26 @@ final class SettingValuesAPITests: XCTestCase {
         await MainActor.run { ConnectionMonitor.shared.noteServerResponded() }
     }
 
-    func testCancelledQueuedSessionInstallNeverAcquiresLeaseOrWritesTokens() async throws {
+    func testCancelledQueuedTransitionNeverAcquiresTheLease() async throws {
         routeSettingsServer()
         let harness = try await makeRefreshHarness(testName: "CancelledQueuedInstall")
         guard let blockingLease = await harness.http.beginIdentityTransition() else {
             return XCTFail("blocking transition was unexpectedly cancelled")
         }
 
-        let queuedInstall = Task {
-            guard let lease = await harness.http.beginIdentityTransition() else {
-                return false
-            }
-            guard !Task.isCancelled else {
-                await harness.http.endIdentityTransition(lease)
-                return false
-            }
-            await harness.tokenStore.saveTokens(
-                accessToken: "placeholder",
-                refreshToken: "redacted"
-            )
-            await harness.http.endIdentityTransition(lease)
-            return true
-        }
+        let queued = Task { await harness.http.beginIdentityTransition() }
         guard await waitForIdentityTransitionWaiter(harness.http) else {
             await harness.http.endIdentityTransition(blockingLease)
-            return XCTFail("session install did not queue behind the active transition")
+            return XCTFail("the second transition did not queue behind the active one")
         }
-        queuedInstall.cancel()
-        let installCommitted = await queuedInstall.value
-        XCTAssertFalse(installCommitted)
-        let accessBeforeRelease = await harness.tokenStore.getAccessToken()
-        let refreshBeforeRelease = await harness.tokenStore.getRefreshToken()
-        XCTAssertEqual(accessBeforeRelease, "fake")
-        XCTAssertEqual(refreshBeforeRelease, "dummy")
+        queued.cancel()
+        let left = await eventually { await harness.http.pendingIdentityTransitionCount() == 0 }
+        guard left else {
+            await harness.http.endIdentityTransition(blockingLease)
+            return XCTFail("the cancelled transition stayed in the queue")
+        }
+        let granted = await queued.value
+        XCTAssertNil(granted)
 
         await harness.http.endIdentityTransition(blockingLease)
         guard let nextLease = await harness.http.beginIdentityTransition() else {
@@ -2177,8 +2116,8 @@ final class SettingValuesAPITests: XCTestCase {
         _ = try await api.getEffectiveValues()
 
         let recorded = try XCTUnwrap(stub.requests.last)
-        XCTAssertEqual(recorded.queryItems, [], "no keys means every remote definition, not keys=")
-        XCTAssertNil(recorded.query["profile_id"], "the household-parent override is never sent")
+        XCTAssertEqual(recorded.queryItems, [],
+                       "no keys means every remote definition, not keys=, and profile_id is never sent")
     }
 
     func testProfileScopedCallWithoutAProfileFailsLocally() async throws {

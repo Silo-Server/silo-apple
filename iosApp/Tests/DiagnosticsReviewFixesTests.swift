@@ -505,9 +505,7 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
     func testExitSentinelStoreLeftoverURLIsDistinctSibling() {
         let currentURL = URL(fileURLWithPath: "/tmp/diag/exit-sentinel.json")
         let store = ExitSentinelMarkerStore(currentURL: currentURL)
-        XCTAssertEqual(store.currentURL, currentURL)
         XCTAssertEqual(store.leftoverURL, URL(fileURLWithPath: "/tmp/diag/exit-sentinel-leftover.json"))
-        XCTAssertNotEqual(store.currentURL, store.leftoverURL)
     }
 
     func testExitSentinelStoreRebindsCurrentRunAndResetsEvidenceWindow() throws {
