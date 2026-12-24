@@ -1062,6 +1062,11 @@ class PlayerViewModel {
     /// A scrub the viewer is driving. A skip also sets `isScrubbing` while
     /// its seek waits, but it moves the playhead without the scrub preview.
     var showsScrubPreview: Bool { isScrubbing && skipDebounceTask == nil }
+    /// The viewer is scrubbing, or skipped a moment ago. A skip on its own
+    /// seeks at once without setting `isScrubbing`.
+    var isWorkingTimeline: Bool {
+        isScrubbing || lastSkipAt.map { .now - $0 < SkipBurst.timelineHold } ?? false
+    }
     #if os(iOS) || os(macOS)
     /// A two-finger trackpad swipe owns the current scrub.
     private(set) var isTrackpadScrubbing = false
@@ -1623,14 +1628,13 @@ class PlayerViewModel {
     private var nextUpLookupTask: Task<Void, Never>?
     private var nextUpOnDeckTask: Task<Void, Never>?
     private var nextUpCountdownTask: Task<Void, Never>?
-    /// Trailing-edge skip debounce: each tap updates the preview and resets
-    /// this timer. The seek fires exactly once, after `skipDebounceNanos` of
-    /// quiet. A leading-edge seek was tempting for responsiveness but led
-    /// to visible stutter on bursts — the video would seek to tap #1, play
-    /// briefly, and then jump again on the trailing commit. A single
-    /// deferred seek is smooth at any burst length.
+    /// The first tap seeks at once. Taps that follow it closely are a burst:
+    /// each updates the preview and resets this timer, and a seek fires after
+    /// `skipDebounceNanos` of quiet. Quick taps therefore cost two seeks
+    /// however many there are; slower ones land as they go.
     private var skipDebounceTask: Task<Void, Never>?
     private let skipDebounceNanos: UInt64 = 200_000_000 // 200ms
+    private var lastSkipAt: ContinuousClock.Instant?
 
     /// Drives the repeating preview advance while a seek session is
     /// active. Ticks at `holdSeekTickNanos`, advancing `scrubPreviewTime`
@@ -2481,6 +2485,7 @@ class PlayerViewModel {
             // outgoing load still reports its phase. A subtitle report
             // doesn't, since it keeps the running stream.
             preparingReplacement: isPreparingProtocolV3Replacement || freshLoadTask != nil,
+            isOpening: activeAetherLoadEpoch != nil && !isAetherLoadEstablished,
             now: .now
         )
     }
@@ -5768,6 +5773,8 @@ class PlayerViewModel {
             spec = try AetherLoadSpec(
                 validating: v3.plan,
                 sessionID: prepared.session.sessionId,
+                sourceIdentity: AetherLoadSpec.sourceIdentity(
+                    serverID: streamOwner?.account.serverId, plan: v3.plan, version: prepared.selectedVersion),
                 matchContentEnabled: settings.hdrEnabled && AetherDisplayContext.matchContentEnabled,
                 sourceURLOverride: streamRequest.url,
                 requestHeaders: streamRequest.headers,
@@ -5965,6 +5972,8 @@ class PlayerViewModel {
         // Startup ran to completion on this epoch, so the decode route is now
         // settled and deferred track picks may drive the engine.
         establishedAetherLoadEpoch = loadEpoch
+        // Paused no longer counts as loading.
+        if isLoading { isLoading = currentPhaseIsLoading() }
         scrubPreviewProvider.activate(spec)
         if startedAetherLoadEpoch == loadEpoch {
             loadServerTrickplay(for: prepared)
@@ -7297,6 +7306,7 @@ class PlayerViewModel {
             disposedAetherForReplacement = true
             isPlaying = false
         }
+        if request.offlineDownloadId == nil { aetherPlaybackController.preconnect() }
         // From here until this task exits, its catch is the only handler for
         // a load failure — see `handleAetherFailure`.
         freshLoadOwnsFailureHandling = true
@@ -7705,7 +7715,7 @@ class PlayerViewModel {
 
     /// A single read owned by one playback start. A response is usable only
     /// for the same item, library and login, before any cache invalidation.
-    private struct WatchDetailRead {
+    struct WatchDetailRead {
         let task: Task<WatchDetail, Error>
         let serverId: String?
         let accountId: String?
@@ -7736,6 +7746,16 @@ class PlayerViewModel {
                 && cacheKey == CacheKey.itemWatchDetail(contentId, libraryId: libraryId)
                 && !ResponseCache.shared.wasInvalidated(cacheKey, after: cacheToken)
         }
+    }
+
+    private func prepareDisplay(for version: FileVersion) {
+        guard !isWatchPartyPlayback else { return }
+        aetherPlaybackController.prepareDisplay(
+            for: version,
+            dolbyVisionHandling: AetherLoadSpec.dolbyVisionHandling(
+                hdrEnabled: settings.hdrEnabled, dolbyVisionEnabled: settings.dolbyVisionEnabled),
+            hdrEnabled: settings.hdrEnabled
+        )
     }
 
     /// Race `sessionBridge.startSession` against an optional timeout. A nil
@@ -7816,7 +7836,8 @@ class PlayerViewModel {
                 startsAtFirstPart: request.startsAtFirstPart,
                 prefetchedWatchDetail: prefetchedDetail,
                 mediaTransport: self.mediaTransportChoice,
-                remoteStart: remoteStart
+                remoteStart: remoteStart,
+                onVersionSelected: { [weak self] in self?.prepareDisplay(for: $0) }
             )
         }
         guard let timeout else {
@@ -8455,11 +8476,14 @@ class PlayerViewModel {
         TVFrameHitchMonitor.mark("player ready")
         freshLoadTask?.cancel()
         freshLoadPlayIntent = nil
+        if let version = play.expectedVersion { prepareDisplay(for: version) }
+        aetherPlaybackController.preconnect()
         freshLoadTask = Task { @MainActor [weak self] in
             let read: WatchDetailRead?
             let state: DetailResumeState
             if !play.startFromBeginning, ConnectionMonitor.shared.isServerReachable {
-                let pending = WatchDetailRead(contentId: play.contentId, libraryId: play.libraryId)
+                let pending = PlaybackStartWarmup.shared.takeRead(contentId: play.contentId, libraryId: play.libraryId)
+                    ?? WatchDetailRead(contentId: play.contentId, libraryId: play.libraryId)
                 let answer = await DetailResumeState.load {
                     let detail = try await pending.task.value
                     guard detail.contentId == play.contentId else { throw CancellationError() }
@@ -9172,10 +9196,10 @@ class PlayerViewModel {
         syncBufferingQualitySignals()
     }
 
-    /// Accumulate a skip delta into `scrubPreviewTime` and schedule a
-    /// trailing-edge commit. Each call cancels the prior pending commit and
-    /// starts a fresh window, so rapid bursts coalesce into a single seek
-    /// fired after the user stops pressing.
+    /// A skip on its own seeks at once. One that follows closely adds its delta
+    /// to `scrubPreviewTime` and schedules a trailing-edge commit. Each call
+    /// cancels the prior pending commit and starts a fresh window, so the rest
+    /// of a burst becomes a single seek fired after the user stops pressing.
     private func queueSkipDebounce(delta: Double) {
         let wasScrubbing = isScrubbing
         #if os(iOS) || os(macOS)
@@ -9190,6 +9214,16 @@ class PlayerViewModel {
             delta: delta,
             duration: duration
         )
+
+        let now = ContinuousClock.now
+        let playsTogether = isWatchPartyPlayback || remoteGroupActive
+        let seeksAtOnce = SkipBurst.seeksAtOnce(
+            sinceLastSkip: lastSkipAt.map { now - $0 }, isScrubbing: wasScrubbing, playsTogether: playsTogether)
+        lastSkipAt = now
+        if seeksAtOnce {
+            commitSeek(to: target, source: "skip", tolerance: SkipBurst.landingTolerance)
+            return
+        }
 
         isScrubbing = true
         scrubPreviewTime = target
@@ -9215,7 +9249,10 @@ class PlayerViewModel {
             Self.logger.info(
                 "[CMP-SEEK] skip debounce commit target=\(self.scrubPreviewTime, privacy: .public) current=\(self.currentTime, privacy: .public)"
             )
-            self.commitSeek(to: self.scrubPreviewTime, source: "skipDebounce")
+            self.commitSeek(
+                to: self.scrubPreviewTime, source: "skipDebounce",
+                tolerance: playsTogether ? 0 : SkipBurst.landingTolerance
+            )
             self.skipDebounceTask = nil
         }
     }
@@ -9234,7 +9271,7 @@ class PlayerViewModel {
     @discardableResult
     private func commitSeek(
         to target: Double, source: String = "unspecified", roomCommand: Bool = false,
-        requestedPaused: Bool? = nil, intent: String? = nil
+        requestedPaused: Bool? = nil, intent: String? = nil, tolerance: Double = 0
     ) -> Bool {
         if !roomCommand, let outcome = watchPartyAdapter?.submit(.seek(target), isPaused: requestedPaused, intent: intent),
            outcome != .solo {
@@ -9365,7 +9402,7 @@ class PlayerViewModel {
                 }
                 self.publishWatchPartySnapshot()
             }
-            let result = await self.aetherPlaybackController.seek(toSourceTime: clampedTarget)
+            let result = await self.aetherPlaybackController.seek(toSourceTime: clampedTarget, tolerance: tolerance)
             guard !Task.isCancelled,
                   !self.isDisposed,
                   self.freshLoadGeneration == seekFreshLoadGeneration,

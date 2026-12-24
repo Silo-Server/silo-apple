@@ -1073,7 +1073,9 @@ actor PlaybackSessionBridge {
         // `.fixed(.regular)` for a start that never takes the direct path: on
         // an Automatic device a Watch Party, or one for a receiver.
         mediaTransport: PlaybackTransportChoice = .advised,
-        remoteStart: SiloRemoteStart? = nil
+        remoteStart: SiloRemoteStart? = nil,
+        // Called with the file this start asks for, before the request.
+        onVersionSelected: (@MainActor (FileVersion) -> Void)? = nil
     ) async throws -> PreparedPlayback {
         let watchDetail: WatchDetail
         if let prefetchedWatchDetail {
@@ -1111,6 +1113,7 @@ actor PlaybackSessionBridge {
             settingsQuality: PlayerSettings.shared.playbackQualityAxes(for: networkTier)
         )
         let selectedVersion = start.version
+        await onVersionSelected?(selectedVersion)
         if let preferredFileId, start.source != .requested {
             logger.warning(
                 "Requested fileId=\(preferredFileId, privacy: .public) is unavailable; falling back to automatic selection"

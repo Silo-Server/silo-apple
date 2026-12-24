@@ -498,6 +498,7 @@ struct TVSeriesDetailView: View {
                 // returns to the top but stays scrollable there.
                 if focused { pageScroller.scrollToTop() }
             },
+            playTarget: heroGap == nil ? playbackEpisode.map { .init(contentId: $0.contentId, libraryId: libraryId) } : nil,
             playbackSelectors: { focus in
                 // Keep all three triggers mounted while a newly focused
                 // episode's playback detail loads. They disable themselves

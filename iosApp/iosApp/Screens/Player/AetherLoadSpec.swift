@@ -435,6 +435,7 @@ struct AetherLoadSpec {
     init(
         validating plan: PlaybackV3Plan,
         sessionID: String,
+        sourceIdentity: String? = nil,
         matchContentEnabled: Bool,
         sourceURLOverride: URL? = nil,
         requestHeaders: [String: String]? = nil,
@@ -653,7 +654,29 @@ struct AetherLoadSpec {
             // Declare what remains of the runtime on the engine's axis.
             loadOptions.declaredDurationSeconds = sourceDuration - timeline.timelineOffsetSeconds
         }
+        if plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP {
+            loadOptions.trailingIndexPrefetchBytes = Self.trailingIndexPrefetchBytes(container: plan.stream.container)
+            loadOptions.sourceIdentity = sourceIdentity
+        }
         options = loadOptions
+    }
+
+    /// Names the exact file behind a stream URL that changes with every
+    /// session, so the engine can keep its seek index. Nil when the plan plays
+    /// another file than `version` or its size is unknown: an index applied to
+    /// other bytes would misplace every seek.
+    static func sourceIdentity(serverID: String?, plan: PlaybackV3Plan, version: FileVersion) -> String? {
+        guard let serverID, plan.effectiveMediaFileId == version.fileId,
+              let size = version.fileSize, size > 0 else { return nil }
+        return "\(serverID)/\(version.fileId)/\(size)"
+    }
+
+    /// Matroska keeps its seek index at the end of the file, a megabyte or
+    /// more on a film with many tracks. Asking for all of it in the first
+    /// round trip saves the engine a second one.
+    static func trailingIndexPrefetchBytes(container: String?) -> Int? {
+        guard let container = container?.lowercased(), ["mkv", "matroska"].contains(container) else { return nil }
+        return 3 * 1024 * 1024
     }
 
     private static func resolveSidecarURL(_ value: String, relativeTo mediaURL: URL) -> URL? {

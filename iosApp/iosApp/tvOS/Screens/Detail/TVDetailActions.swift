@@ -501,6 +501,9 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
 
     /// Reports focus entering and leaving the row.
     var onFocusChange: ((Bool) -> Void)? = nil
+    /// The item Play starts. What its start needs is read while Play has
+    /// focus (`PlaybackStartWarmup`); nil where Play starts nothing.
+    var playTarget: PlayTarget? = nil
     /// Receives the row's focus; apply `tvDetailActionFocus(_:_:)` to each
     /// selector so the row can restore it.
     @ViewBuilder let playbackSelectors: (TVDetailActionFocus) -> PlaybackSelectors
@@ -520,6 +523,19 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     @State private var disabledActions: Set<TVDetailAction> = []
     @State private var ratingEditor = TVRatingEditor()
     @Environment(\.layoutDirection) private var layoutDirection
+
+    struct PlayTarget: Hashable {
+        let contentId: String
+        let libraryId: Int?
+    }
+
+    private func warmPlayStart(focused: Bool) {
+        if focused, let playTarget {
+            PlaybackStartWarmup.shared.playFocused(contentId: playTarget.contentId, libraryId: playTarget.libraryId)
+        } else {
+            PlaybackStartWarmup.shared.playLostFocus()
+        }
+    }
 
     var body: some View {
         HStack(spacing: stabilizesFocusMotion ? 18 : 36) {
@@ -623,9 +639,12 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
         .defaultFocus($focusedAction, entryAction, priority: .userInitiated)
         .onChange(of: focusedAction) { _, action in
             if action == .play { TVFrameHitchMonitor.mark("play focused") }
+            warmPlayStart(focused: action == .play)
             if let action { lastFocusedAction = action }
             if action != .rating { ratingEditor.focusLost() }
         }
+        .onChange(of: playTarget) { warmPlayStart(focused: focusedAction == .play) }
+        .onDisappear { PlaybackStartWarmup.shared.playLostFocus() }
         .onChange(of: focusedAction != nil) { _, focused in
             onFocusChange?(focused)
         }

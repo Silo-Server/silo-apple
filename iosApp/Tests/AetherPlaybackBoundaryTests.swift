@@ -840,6 +840,34 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         XCTAssertEqual(spec.aetherStartPosition, 62.0)
     }
 
+    /// The engine keeps a file's seek index under this name, so it may only
+    /// name the file the plan really plays, at the size the server lists.
+    func testSourceIdentityNamesOnlyTheExactFile() throws {
+        let object = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
+        guard case .playable(let plan, _) = try PlaybackV3FixtureTestSupport.v2Decision(object).validatedForApple() else {
+            return XCTFail("Expected a playable fixture")
+        }
+        func version(fileId: Int, size: Int64?) -> FileVersion {
+            FileVersion(
+                fileId: fileId, fileName: nil, resolution: nil, codecVideo: nil, codecAudio: nil, hdr: nil, container: "mkv",
+                fileSize: size, duration: nil, bitrate: nil, videoTracks: nil, audioTracks: nil, subtitleTracks: nil, chapters: nil
+            )
+        }
+        let played = plan.effectiveMediaFileId
+        XCTAssertEqual(
+            AetherLoadSpec.sourceIdentity(serverID: "srv", plan: plan, version: version(fileId: played, size: 9_000)),
+            "srv/\(played)/9000")
+        XCTAssertNil(AetherLoadSpec.sourceIdentity(serverID: "srv", plan: plan, version: version(fileId: played + 1, size: 9_000)))
+        XCTAssertNil(AetherLoadSpec.sourceIdentity(serverID: "srv", plan: plan, version: version(fileId: played, size: nil)))
+        XCTAssertNil(AetherLoadSpec.sourceIdentity(serverID: nil, plan: plan, version: version(fileId: played, size: 9_000)))
+    }
+
+    func testTheWholeIndexIsAskedForOnlyWhereItSitsAtTheEnd() {
+        XCTAssertNotNil(AetherLoadSpec.trailingIndexPrefetchBytes(container: "MKV"))
+        XCTAssertNil(AetherLoadSpec.trailingIndexPrefetchBytes(container: "mp4"))
+        XCTAssertNil(AetherLoadSpec.trailingIndexPrefetchBytes(container: nil))
+    }
+
     func testProgressiveRemuxStartsAetherAtTheStreamOrigin() throws {
         var object = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
         var planObject = try XCTUnwrap(object["playback_plan"] as? [String: Any])
