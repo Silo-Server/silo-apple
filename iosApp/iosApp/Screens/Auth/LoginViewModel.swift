@@ -111,19 +111,13 @@ final class LoginViewModel {
         #endif
     }
 
-    /// Trims leading and trailing whitespace and newlines from a typed or
-    /// pasted sign-in identifier (username or email). Returns nil when blank.
-    nonisolated static func normalizedIdentifier(_ raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
     /// Authenticate with username or email and password. Returns whether the
     /// sign-in succeeded (and routed on).
     @discardableResult
     @MainActor
     func login(router: AppRouter) async -> Bool {
-        guard let identifier = Self.normalizedIdentifier(username) else {
+        let identifier = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !identifier.isEmpty else {
             error = FormError(AppLanguage.string(.signInForgotErrorLoginRequired), field: .username)
             return false
         }
