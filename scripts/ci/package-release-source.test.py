@@ -338,6 +338,14 @@ class CommittedPinTests(unittest.TestCase):
     def setUp(self):
         self.pins = json.loads((release_source.ROOT / release_source.RESOLVED).read_text())["pins"]
 
+    def test_every_declared_package_is_pinned_once(self):
+        project = (release_source.ROOT / "iosApp/project.yml").read_text()
+        declared = set(re.findall(r"^    url: (https://\S+)$", project, re.MULTILINE))
+        pinned = [pin["location"] for pin in self.pins]
+        self.assertTrue(declared)
+        self.assertEqual(declared - set(pinned), set())
+        self.assertEqual(len(pinned), len(set(pinned)))
+
     def test_every_resolved_package_can_be_archived(self):
         for pin in self.pins:
             with self.subTest(pin["identity"]):
