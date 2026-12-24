@@ -268,6 +268,11 @@ class ItemDetailViewModel {
     /// mutation. Without this, a slow entry load can overwrite an optimistic
     /// button tap and put the stale pair back into `ResponseCache`.
     private var userStateMutationGeneration = 0
+    /// Counts the changes the server accepted to favorite, watchlist and Not
+    /// interested, so a load that began before one leaves that flag alone. It
+    /// is separate from the counter above so that load still brings the other
+    /// flags and the watched state.
+    @ObservationIgnored private var acceptedFlagChanges: [PersonalStateTarget: Int] = [:]
     /// Bumped by every watched change to this page's item, so an older
     /// toggle's response cannot reassert or roll back over a newer one.
     private var watchedToggleGeneration = 0
@@ -390,6 +395,7 @@ class ItemDetailViewModel {
 
         do {
             let userStateGeneration = userStateMutationGeneration
+            let flagChanges = acceptedFlagChanges
             let ratingGeneration = ratingMutationGeneration
             personalStateOwner = await TokenStore.shared.captureOrdinaryRequestAuth()
 
@@ -408,13 +414,13 @@ class ItemDetailViewModel {
             if let userState = item.userState,
                !Task.isCancelled, loadGeneration == detailLoadGeneration {
                 if userStateMutationGeneration == userStateGeneration {
-                    isFavorite = userState.isFavorite
-                    inWatchlist = userState.inWatchlist
-                    isNotInterested = NotInterestedSync.canMark(item.type) ? userState.notInterested : nil
-                    ResponseCache.shared.set(
-                        UserItemState(isFavorite: userState.isFavorite, inWatchlist: userState.inWatchlist),
-                        for: CacheKey.itemUserState(contentId)
-                    )
+                    func isFresh(_ flag: PersonalStateTarget) -> Bool { acceptedFlagChanges[flag] == flagChanges[flag] }
+                    if isFresh(.favorite) { isFavorite = userState.isFavorite }
+                    if isFresh(.watchlist) { inWatchlist = userState.inWatchlist }
+                    if isFresh(.notInterested) {
+                        isNotInterested = NotInterestedSync.canMark(item.type) ? userState.notInterested : nil
+                    }
+                    writeBackUserState(contentId: contentId)
                 } else if isNotInterested == nil {
                     // A favorite or watchlist change raced this load. Not
                     // interested can't have changed, since the page couldn't
@@ -1732,6 +1738,15 @@ class ItemDetailViewModel {
         }
     }
 
+    /// Keeps a flag the server accepted. A load that began after the tap can
+    /// have read the server before the change; it may have landed already, or
+    /// land next.
+    private func keepAcceptedFlag(_ flag: PersonalStateTarget, contentId: String, _ write: () -> Void) {
+        guard detail?.contentId == contentId else { return }
+        acceptedFlagChanges[flag, default: 0] += 1
+        write()
+    }
+
     func toggleFavorite() async {
         guard let contentId = detail?.contentId else { return }
         userStateMutationGeneration += 1
@@ -1740,6 +1755,7 @@ class ItemDetailViewModel {
         writeBackUserState(contentId: contentId)
         let outcome = await dispatchPersonalState(.favorite, contentId: contentId, to: requested)
         if outcome == .applied {
+            keepAcceptedFlag(.favorite, contentId: contentId) { isFavorite = requested }
             invalidateRelatedCaches(contentId: contentId)
         } else {
             if isFavorite == requested { isFavorite = !requested }
@@ -1756,6 +1772,7 @@ class ItemDetailViewModel {
         writeBackUserState(contentId: contentId)
         let outcome = await dispatchPersonalState(.watchlist, contentId: contentId, to: requested)
         if outcome == .applied {
+            keepAcceptedFlag(.watchlist, contentId: contentId) { inWatchlist = requested }
             invalidateRelatedCaches(contentId: contentId)
         } else {
             if inWatchlist == requested { inWatchlist = !requested }
@@ -1772,6 +1789,7 @@ class ItemDetailViewModel {
         isNotInterested = requested
         let outcome = await dispatchPersonalState(.notInterested, contentId: contentId, to: requested)
         if outcome == .applied {
+            keepAcceptedFlag(.notInterested, contentId: contentId) { isNotInterested = requested }
             NotInterestedSync.applied(contentId: contentId, marked: requested)
         } else {
             if isNotInterested == requested { isNotInterested = current }
