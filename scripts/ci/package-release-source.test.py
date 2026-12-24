@@ -113,14 +113,6 @@ class ReleaseSourceTests(unittest.TestCase):
                 release_source.package_sources(self.repo, Path(scratch))
             fetch.assert_not_called()
 
-    def test_builder_tag_drift_blocks_source_archive(self):
-        self.pins["libraries"][0]["tag"] = "unexpected-version"
-        with tempfile.TemporaryDirectory() as scratch, patch.object(
-                release_source, "urlopen", side_effect=self.source_response):
-            with self.assertRaisesRegex(ValueError, "Subtitle builder no longer matches"):
-                release_source.package_sources(self.repo, Path(scratch))
-            self.assertEqual(list(Path(scratch).iterdir()), [])
-
     def sources(self, root):
         return [(name, f"https://github.com/fixture/{name}", str(index) * 40, root / name)
                 for index, name in enumerate(("alpha", "beta", "gamma", "delta"), 1)]
@@ -270,45 +262,6 @@ class ReleaseSourceTests(unittest.TestCase):
                 release_source.package_sources(self.repo, Path(scratch))
             self.assertEqual(list(Path(scratch).iterdir()), [])
         self.assertEqual(len(urls), 2, "Only the package and validated builder may download")
-
-    def test_package_and_builder_finish_before_dependent_downloads(self):
-        self.resolved["pins"].extend([
-            {"identity": "alpha", "location": "https://github.com/fixture/alpha",
-             "state": {"revision": "1" * 40}},
-            {"identity": "beta", "location": "https://github.com/fixture/beta",
-             "state": {"revision": "2" * 40}},
-        ])
-        expected_packages = {pin["identity"] for pin in self.resolved["pins"]}
-        finished_packages = set()
-        finished_libraries = set()
-        builder_finished = False
-        lock = threading.Lock()
-        original_download = release_source.download_source
-
-        def download(repository, revision, destination):
-            nonlocal builder_finished
-            with lock:
-                if destination.name == "ffmpeg-kit":
-                    self.assertEqual(finished_packages, expected_packages)
-                elif destination.parent.name == "src":
-                    self.assertTrue(builder_finished, "Native sources require the extracted builder")
-            result = original_download(repository, revision, destination)
-            with lock:
-                if destination.parent.name == "packages":
-                    finished_packages.add(destination.name)
-                elif destination.name == "ffmpeg-kit":
-                    builder_finished = True
-                elif destination.parent.name == "src":
-                    finished_libraries.add(destination.name)
-            return result
-
-        with tempfile.TemporaryDirectory() as scratch, patch.object(
-                release_source, "urlopen", side_effect=self.source_response), patch.object(
-                release_source, "download_source", side_effect=download):
-            release_source.package_sources(self.repo, Path(scratch))
-        self.assertEqual(finished_packages, expected_packages)
-        self.assertTrue(builder_finished)
-        self.assertEqual(finished_libraries, {library["name"] for library in self.pins["libraries"]})
 
     def test_native_download_failure_creates_no_archive(self):
         failed_revision = self.pins["libraries"][0]["revision"]

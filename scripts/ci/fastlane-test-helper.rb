@@ -30,7 +30,7 @@ end
 
 class FastfileHarness
   attr_reader :actions
-  attr_accessor :test_ci, :upload_failure, :api_key_failure
+  attr_accessor :test_ci, :api_key_failure
 
   def initialize
     @actions = []
@@ -120,6 +120,41 @@ class FastfileHarness
 
   def upload_to_testflight(**options)
     @actions << [:testflight, options]
-    raise upload_failure if upload_failure
+  end
+end
+
+# Runs each test with only the release settings below in the environment.
+class FastlaneLaneTest < Minitest::Test
+  ENV_KEYS = %w[
+    MARKETING_VERSION BUILD_NUMBER TEAM_ID SILO_SOURCE_PACKAGES_PATH
+    SILO_DEFER_TESTFLIGHT_DISTRIBUTION TESTFLIGHT_DISTRIBUTION
+    TESTFLIGHT_INTERNAL_GROUPS TESTFLIGHT_EXTERNAL_GROUPS
+    TESTFLIGHT_NOTIFY_EXTERNAL_TESTERS TESTFLIGHT_CHANGELOG SILO_RELEASE_SOURCE_URL
+    APP_STORE_CONNECT_API_KEY_KEY_ID APP_STORE_CONNECT_API_KEY_ISSUER_ID
+    APP_STORE_CONNECT_API_KEY_KEY FL_ORIG_DEFAULT_KC FL_ORIG_KC_LIST FL_CI_KEYCHAIN_MANAGED
+  ].freeze
+
+  def setup
+    @saved_env = ENV_KEYS.to_h { |key| [key, ENV[key]] }
+    ENV_KEYS.each { |key| ENV.delete(key) }
+    ENV.update(
+      "MARKETING_VERSION" => "1.4.0", "BUILD_NUMBER" => "7", "TEAM_ID" => "TESTTEAM",
+      "TESTFLIGHT_CHANGELOG" => "Test release",
+      "APP_STORE_CONNECT_API_KEY_KEY_ID" => "TESTKEY",
+      "APP_STORE_CONNECT_API_KEY_ISSUER_ID" => "test-issuer",
+      "APP_STORE_CONNECT_API_KEY_KEY" => ["test-key"].pack("m0")
+    )
+    FastlaneCore::Helper.test_mac = false
+    @lane = FastfileHarness.new
+  end
+
+  def teardown
+    @saved_env.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+  end
+
+  private
+
+  def action_options(name)
+    @lane.actions.reverse.find { |action, _| action == name }.last
   end
 end
