@@ -365,7 +365,7 @@ final class ApplePushRegistrationTests: XCTestCase {
             profileToken: "",
             displayToken: " display-token "
         )
-        XCTAssertTrue(withDisplay.isUsable)
+        XCTAssertTrue(withDisplay.missingParts.isEmpty)
         XCTAssertEqual(withDisplay.bearerToken, "display-token")
 
         // Older servers return no display token: the access token still works.
@@ -375,7 +375,7 @@ final class ApplePushRegistrationTests: XCTestCase {
             accessToken: "access",
             profileToken: ""
         )
-        XCTAssertTrue(legacy.isUsable)
+        XCTAssertTrue(legacy.missingParts.isEmpty)
         XCTAssertEqual(legacy.bearerToken, "access")
 
         // A display token alone is enough: the access mirror may be gone
@@ -387,7 +387,7 @@ final class ApplePushRegistrationTests: XCTestCase {
             profileToken: "",
             displayToken: "display-token"
         )
-        XCTAssertTrue(displayOnly.isUsable)
+        XCTAssertTrue(displayOnly.missingParts.isEmpty)
 
         let neither = ApplePushDisplayAuthState(
             serverURL: "https://silo.example.test",
@@ -395,7 +395,7 @@ final class ApplePushRegistrationTests: XCTestCase {
             accessToken: "  ",
             profileToken: ""
         )
-        XCTAssertFalse(neither.isUsable)
+        XCTAssertFalse(neither.missingParts.isEmpty)
 
         // A rejected display token falls back to the access token once;
         // without a distinct access token there is nothing to retry with.
@@ -407,10 +407,10 @@ final class ApplePushRegistrationTests: XCTestCase {
     }
 
     func testDisplayTokenExpiryParsesWithAndWithoutFractionalSeconds() throws {
-        let plain = try XCTUnwrap(ApplePushDisplayTarget.parseExpiry("2026-10-03T00:00:00Z"))
-        let fractional = try XCTUnwrap(ApplePushDisplayTarget.parseExpiry("2026-10-03T00:00:00.250Z"))
+        let plain = try XCTUnwrap(DateFormatters.parseRFC3339("2026-10-03T00:00:00Z"))
+        let fractional = try XCTUnwrap(DateFormatters.parseRFC3339("2026-10-03T00:00:00.250Z"))
         XCTAssertEqual(fractional.timeIntervalSince(plain), 0.25, accuracy: 0.001)
-        XCTAssertNil(ApplePushDisplayTarget.parseExpiry("not-a-date"))
+        XCTAssertNil(DateFormatters.parseRFC3339("not-a-date"))
     }
 
     /// A push that names its server and profile is fetched with exactly that

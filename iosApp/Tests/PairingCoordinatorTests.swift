@@ -1696,8 +1696,8 @@ final class CompanionAccountChooserTests: XCTestCase {
             Target(server: work),
         ])
         XCTAssertEqual(lines, ["Home — alex, sam", "Lake House — alex", "Work"])
-        XCTAssertEqual(CompanionPairingCard.continueTitle(count: 3), "Continue — 3 accounts")
-        XCTAssertEqual(CompanionPairingCard.continueTitle(count: 1), "Continue — 1 account")
+        XCTAssertEqual(AppLanguage.string(CompanionPairingCard.continueTitleResource(count: 3)), "Continue — 3 accounts")
+        XCTAssertEqual(AppLanguage.string(CompanionPairingCard.continueTitleResource(count: 1)), "Continue — 1 account")
     }
 }
 
@@ -2216,7 +2216,6 @@ final class ReceiverMultiAccountTests: XCTestCase {
         let sam = ReceiverPairingCoordinator.CommittedAccount(serverId: "lake", localAccountId: "sam")
         XCTAssertEqual(PairingSessionEnd(committed: []), .nothingSignedIn)
         XCTAssertEqual(PairingSessionEnd(committed: [alex]), .openPicker(alex))
-        XCTAssertEqual(PairingSessionEnd(committed: [alex, alex]), .openPicker(alex))
         XCTAssertEqual(PairingSessionEnd(committed: [sam, alex]), .changeAccount(first: sam))
     }
 }

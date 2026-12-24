@@ -155,9 +155,7 @@ actor ApplePushRetirementQueue {
 
     /// Persists `entry`, replacing any entry for its server but keeping that
     /// entry's `queuedAt`, so the lifetimes count from the first queueing.
-    /// Returns whether the entry reached the Keychain.
-    @discardableResult
-    func enqueue(_ entry: ApplePushRetirement) -> Bool {
+    func enqueue(_ entry: ApplePushRetirement) {
         do {
             var entries = try store.load()
             var stored = entry
@@ -170,10 +168,8 @@ actor ApplePushRetirementQueue {
             entries.append(stored)
             try store.save(entries)
             failures[entry.serverID] = nil
-            return true
         } catch {
             Self.logger.error("Could not queue the Apple push retirement: \(String(describing: error), privacy: .public)")
-            return false
         }
     }
 

@@ -30,7 +30,7 @@ final class PairingDeviceAPITests: XCTestCase {
         stub.route(StubURLProtocol.method("POST", path: "/api/v2/auth/device/poll")) { _ in
             .json(Self.approvedPoll)
         }
-        let started = try await api().start(serverURL: server, deviceName: "Living room TV", devicePlatform: "tvos")
+        let started = try await api().start(serverURL: server, deviceName: "Living room TV", devicePlatform: "tvos", binding: nil)
         XCTAssertEqual(started.deviceCode, "dev-1")
         XCTAssertEqual(started.matchCode, "warm pony")
         XCTAssertEqual(started.userCode, "4821-7730")
@@ -51,7 +51,7 @@ final class PairingDeviceAPITests: XCTestCase {
     func testStartRequiresCreated() async {
         stub.route(StubURLProtocol.any) { _ in .json(Self.start, status: 200) }
         do {
-            _ = try await api().start(serverURL: server, deviceName: "TV", devicePlatform: "tvos")
+            _ = try await api().start(serverURL: server, deviceName: "TV", devicePlatform: "tvos", binding: nil)
             XCTFail("start answers 201")
         } catch APIv2Error.incompleteAuthResponse {
         } catch {
@@ -99,7 +99,7 @@ final class PairingDeviceAPITests: XCTestCase {
     func testClientUpgradeRequiredMapsToTheAppUpdate() async {
         stub.route(StubURLProtocol.any) { _ in Self.problem(410, "client_upgrade_required") }
         do {
-            _ = try await api().start(serverURL: server, deviceName: "TV", devicePlatform: "tvos")
+            _ = try await api().start(serverURL: server, deviceName: "TV", devicePlatform: "tvos", binding: nil)
             XCTFail("410 is not a start answer")
         } catch {
             XCTAssertEqual(UpdateRequirement(error), .app)

@@ -20,11 +20,6 @@ protocol PairingDeviceAuthorizing: Sendable {
 }
 
 extension PairingDeviceAuthorizing {
-    /// A request with no pairing-session binding.
-    func start(serverURL: String, deviceName: String, devicePlatform: String) async throws -> DeviceLoginStartResponse {
-        try await start(serverURL: serverURL, deviceName: deviceName, devicePlatform: devicePlatform, binding: nil)
-    }
-
     func poll(serverURL: String, deviceCode: String) async throws -> APIv2DevicePoll {
         try await poll(serverURL: serverURL, deviceCode: deviceCode, bindingSecret: nil)
     }

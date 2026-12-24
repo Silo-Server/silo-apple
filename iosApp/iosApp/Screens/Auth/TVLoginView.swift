@@ -4,8 +4,7 @@ import UIKit
 
 /// The Apple TV sign-in screen: every way in is visible at once. Scan the
 /// QR code, or type `<host>/activate` and the code, or open Silo on a
-/// nearby phone (the screen advertises `st=login` on the LAN, behind the
-/// `PairingProtocol.advertisesSignInTVs` rollout gate). A password
+/// nearby phone (the screen advertises `st=login` on the LAN). A password
 /// is one click away. The code renews itself while the screen is visible;
 /// nothing counts down. See `QRLoginViewModel` for the lifecycle.
 ///
@@ -688,7 +687,7 @@ struct TVLoginView: View {
     /// advertised while the server offers no device sign-in or needs an
     /// update either: a phone could only end on a failure.
     private func startNearbyAdvertising(_ scope: NearbyScope) async {
-        guard PairingProtocol.advertisesSignInTVs, !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return }
         // A cancelled advertise loop calls stop() when its sleep finishes.
         // Give each task its own listener so it cannot stop its successor.
         advertiser?.stop()

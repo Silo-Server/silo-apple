@@ -14,12 +14,8 @@ extension ApplePushDisplayTarget {
     /// recorded or readable expiry is renewed: its state is unknown.
     func isCurrent(at now: Date) -> Bool {
         guard !displayToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let raw = expiresAt, let expiry = Self.parseExpiry(raw) else { return false }
+              let raw = expiresAt, let expiry = DateFormatters.parseRFC3339(raw) else { return false }
         return expiry.timeIntervalSince(now) > Self.renewalLeadTime
-    }
-
-    static func parseExpiry(_ raw: String) -> Date? {
-        DateFormatters.parseRFC3339(raw)
     }
 }
 
@@ -873,7 +869,6 @@ actor ApplePushRegistrar {
         (try? journal.recordSlot(for: serverID)) == slot
     }
 
-    /// Whether `other` and `serverID` share one record.
     private func sharesRecord(_ other: String, with serverID: String) -> Bool {
         guard let theirs = try? journal.recordSlot(for: other),
               let mine = try? journal.recordSlot(for: serverID) else { return false }
@@ -897,7 +892,6 @@ actor ApplePushRegistrar {
         return next
     }
 
-    /// Whether `owner` still holds its saved server's stored session.
     private func holdsSavedSession(_ owner: ApplePushIntentOwner) async -> Bool {
         guard let account = await tokenStore.savedSessionAccount(for: owner.serverID) else { return false }
         return owner.holds(account)

@@ -5,10 +5,8 @@ import Observation
 /// one saved server named explicitly (it need not be the active one).
 protocol TVApprovalAPI: Sendable {
     /// A bearer for the saved server, renewed first when it has expired or
-    /// is about to, or why there is none.
-    func bearer(serverId: String) async -> ApproverBearer
-    /// The same for one saved account on the server; nil is the account
-    /// requests there use.
+    /// is about to, or why there is none. `localAccountId` names one saved
+    /// account on the server; nil is the account requests there use.
     func bearer(serverId: String, localAccountId: String?) async -> ApproverBearer
     func lookup(serverURL: String, bearer: String, code: String) async throws -> DeviceLookupResponse
     func approve(serverURL: String, bearer: String, code: String) async throws
@@ -17,12 +15,6 @@ protocol TVApprovalAPI: Sendable {
     func accountName(serverURL: String, bearer: String) async -> String?
     /// What "Not you?" on the card can offer on the server.
     func accountSwitch(serverURL: String) async -> TVApprovalAccountSwitch
-}
-
-extension TVApprovalAPI {
-    func bearer(serverId: String, localAccountId: String?) async -> ApproverBearer {
-        await bearer(serverId: serverId)
-    }
 }
 
 /// What signing in with another account from "Not you?" on the approval card
@@ -56,12 +48,8 @@ enum TVApprovalAccountSwitch: Equatable, Sendable {
 struct LiveTVApprovalAPI: TVApprovalAPI {
     var devices = PairingDeviceAPI()
 
-    func bearer(serverId: String) async -> ApproverBearer {
-        await HTTPClient.shared.freshAccessToken(serverId: serverId)
-    }
-
     func bearer(serverId: String, localAccountId: String?) async -> ApproverBearer {
-        guard let localAccountId else { return await bearer(serverId: serverId) }
+        guard let localAccountId else { return await HTTPClient.shared.freshAccessToken(serverId: serverId) }
         return await HTTPClient.shared.freshAccessToken(serverId: serverId, localAccountId: localAccountId)
     }
 

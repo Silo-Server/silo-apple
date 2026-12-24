@@ -13,14 +13,6 @@ enum PairingProtocol {
     /// silo-roku `docs/companion-pairing.md`.
     static let rokuServiceType = "_silopair-roku._tcp"
 
-    /// Rollout gate for sign-in TVs: whether the TV sign-in screen
-    /// advertises `st=login`. Both phone apps must accept `login` TVs before
-    /// either TV advertises one; a phone that predates them offers a
-    /// sign-in TV the setup chooser and pushes servers without an identity.
-    /// On in every build: the iOS and Android phone apps that handle `login`
-    /// have shipped.
-    static let advertisesSignInTVs = true
-
     /// TXT keys. `st` is the receiver state; `srv` is the deployment
     /// identity of a `login` TV's server (absent for `setup`). `acct=1`
     /// says the TV accepts any number of `pushServer` messages in one

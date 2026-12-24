@@ -801,12 +801,10 @@ enum PairingSessionEnd: Equatable, Sendable {
     case changeAccount(first: ReceiverPairingCoordinator.CommittedAccount)
 
     init(committed: [ReceiverPairingCoordinator.CommittedAccount]) {
-        var seen = Set<String>()
-        let distinct = committed.filter { seen.insert($0.localAccountId).inserted }
-        guard let first = distinct.first else {
+        guard let first = committed.first else {
             self = .nothingSignedIn
             return
         }
-        self = distinct.count == 1 ? .openPicker(first) : .changeAccount(first: first)
+        self = committed.count == 1 ? .openPicker(first) : .changeAccount(first: first)
     }
 }

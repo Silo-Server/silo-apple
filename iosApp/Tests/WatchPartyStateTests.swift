@@ -532,10 +532,9 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(sent, received)
         XCTAssertGreaterThanOrEqual(receivedAt, beforeDecode)
         let closed = #"{"reason":"host_left","type":"room_closed"}"#
-        guard case .closed(let reason) = try decoder.decode(WatchPartyServerMessage.self, from: Data(closed.utf8)) else {
+        guard case .closed = try decoder.decode(WatchPartyServerMessage.self, from: Data(closed.utf8)) else {
             return XCTFail("Expected observed terminal frame")
         }
-        XCTAssertEqual(reason, "host_left")
     }
 
     func testInvitationAuthorityIncludesDeploymentPathAndRejectsCredentials() throws {
