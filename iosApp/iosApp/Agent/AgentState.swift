@@ -152,11 +152,12 @@ enum AgentState {
                           codec: track.codec, flags: flags.compactMap { $0 })
     }
 
-    private static func audiobook(_ store: AudioPlaybackStore) -> SettingJSONValue? {
+    static func audiobook(_ store: AudioPlaybackStore) -> SettingJSONValue? {
         let player = store.player
-        guard !player.title.isEmpty else { return nil }
-        return .compact(["title": .string(player.title), "playing": .bool(player.isPlaying),
-                         "position": .seconds(player.currentTime), "open": .bool(store.isShowingFullPlayer)])
+        guard player.hasActiveSession || player.isLoading else { return nil }
+        return .compact(["title": .string(player.title), "playing": .bool(player.isPlaying), "loading": .bool(player.isLoading),
+                         "position": .seconds(player.currentTime), "duration": .seconds(player.duration),
+                         "speed": .double(player.playbackRate), "open": .bool(store.isShowingFullPlayer)])
     }
 }
 #endif

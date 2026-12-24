@@ -31,7 +31,7 @@ enum AgentSettings {
         }
         let key = try remoteKey(name)
         let before = try await effective(key)
-        let written = try await write(key, value, scope: scope)
+        let written = try await write(key, value, scope: scope, over: before)
         await apply(key)
         // The way back: the value this scope held, or no value at this scope.
         let restore: [String] = before.scope == written
@@ -68,16 +68,33 @@ enum AgentSettings {
     /// This device first, so a test does not change someone's other screens.
     /// Keys the contract keeps wider fall through to the next scope.
     private static func scopes(_ name: String?) throws -> [SettingScopeIdentity] {
-        let all: [SettingScopeIdentity] = [.profileDevice, .profileClient, .profile, .account]
-        guard let name else { return all }
-        guard let scope = all.first(where: { $0.scope.rawValue == name }) else {
-            throw AgentError("invalid_argument", "No scope \"\(name)\". Use \(all.map(\.scope.rawValue).joined(separator: ", ")).")
+        guard let name else { return narrowestFirst }
+        guard let scope = narrowestFirst.first(where: { $0.scope.rawValue == name }) else {
+            throw AgentError("invalid_argument",
+                             "No scope \"\(name)\". Use \(narrowestFirst.map(\.scope.rawValue).joined(separator: ", ")).")
         }
         return [scope]
     }
 
-    private static func write(_ key: SettingKey, _ value: SettingJSONValue, scope: String?) async throws -> SettingScope {
+    private static let narrowestFirst: [SettingScopeIdentity] = [.profileDevice, .profileClient, .profile, .account]
+
+    /// The server only tells the value in force. A narrower one hides what
+    /// `scope` holds, so overwriting that could not be undone.
+    private static func isHidden(_ scope: SettingScopeIdentity, by current: EffectiveSettingValue) -> Bool {
+        guard let inForce = narrowestFirst.firstIndex(where: { $0.scope == current.scope }),
+              let wanted = narrowestFirst.firstIndex(of: scope) else { return false }
+        return inForce < wanted
+    }
+
+    private static func write(
+        _ key: SettingKey, _ value: SettingJSONValue, scope: String?, over current: EffectiveSettingValue
+    ) async throws -> SettingScope {
         for scope in try scopes(scope) {
+            if isHidden(scope, by: current), let inForce = current.scope?.rawValue {
+                throw AgentError("hidden_value", "\(key.rawValue) is set at \(inForce), which hides the value at "
+                    + "\(scope.scope.rawValue), so a change there could not be undone. Note this value and "
+                    + "`reset \(key.rawValue) --scope \(inForce)` first, or leave out --scope.")
+            }
             do {
                 try await SiloAPI.shared.putValue(key: key, scope: scope, value: value)
                 return scope.scope

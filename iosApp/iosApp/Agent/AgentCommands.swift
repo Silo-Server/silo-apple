@@ -207,7 +207,7 @@ struct AgentCommands {
 
     private func closePlayback() async throws {
         if root.audio.isShowingFullPlayer { root.audio.dismissFullPlayer() }
-        guard let player = automation.player, !player.needsReplacementForPresentation else {
+        guard let player = openPlayer else {
             router.presentedPlayer = nil
             return
         }
@@ -319,8 +319,7 @@ struct AgentCommands {
         let detail = try await SiloAPI.shared.itemDetail(contentId: id)
         if detail.isAudiobook {
             try await clearScreen()
-            root.audio.play(contentId: id, restart: args.flag("restart"), startPosition: args.double("at"))
-            return try await settledState()
+            return try await playAudiobook(id, args)
         }
         guard !SiloMediaType.isSeries(detail.type) else {
             throw AgentError("not_playable", "This is a series. `episodes \(id)` lists what can play.")
@@ -383,8 +382,11 @@ struct AgentCommands {
         guard Self.playerCommands.contains(command) else {
             throw AgentError("unknown_command", "This build has no command \"\(command)\".")
         }
-        guard let player = automation.player, !player.needsReplacementForPresentation else {
-            throw AgentError("no_player", "Nothing is playing. Start with `play <id>`.")
+        guard let player = openPlayer else {
+            guard root.audio.player.hasActiveSession else {
+                throw AgentError("no_player", "Nothing is playing. Start with `play <id>`.")
+            }
+            return try await controlAudiobook(command, args)
         }
         switch command {
         case "tracks":
@@ -439,7 +441,7 @@ struct AgentCommands {
         }
     }
 
-    private func expect(_ action: String, within seconds: Int = 10, _ condition: () throws -> Bool) async throws {
+    func expect(_ action: String, within seconds: Int = 10, _ condition: () throws -> Bool) async throws {
         // A switch shows its choice at once and starts loading a moment later,
         // so the effect has to last before it counts.
         var since: ContinuousClock.Instant?
@@ -526,8 +528,8 @@ struct AgentCommands {
         case "ready": { router.authState == .authenticated && AgentState.isInFront && !root.isSplashVisible() }
         case "launched": { router.authState != .loading && AgentState.isInFront && !root.isSplashVisible() }
         case "playing", "paused", "ended": { try phase() == goal }
-        case "position": { (automation.player?.currentTime ?? 0) >= position }
-        case "stopped": { automation.player?.needsReplacementForPresentation ?? true }
+        case "position": { (openPlayer?.currentTime ?? root.audio.player.currentTime) >= position }
+        case "stopped": { openPlayer == nil && !root.audio.player.hasActiveSession }
         case "skip": { try phase() != "none" && offersSkip() }
         default: throw AgentError("invalid_argument", "Cannot wait for \"\(goal)\". Use launched, ready, playing, paused, ended, position, skip or stopped.")
         }
@@ -537,9 +539,13 @@ struct AgentCommands {
         return AgentState.snapshot(root, player: automation.player)
     }
 
+    private var openPlayer: PlayerViewModel? {
+        automation.player.flatMap { $0.needsReplacementForPresentation ? nil : $0 }
+    }
+
     /// Fails at once on a playback error, which no amount of waiting fixes.
     private func phase() throws -> String {
-        guard let player = automation.player, !player.needsReplacementForPresentation else { return "none" }
+        guard let player = openPlayer else { return try audiobookPhase() }
         if let error = player.error { throw AgentError("playback_failed", error) }
         return AgentState.phase(player)
     }

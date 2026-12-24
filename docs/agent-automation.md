@@ -67,7 +67,15 @@ Keys are those of the server's settings contract, plus `device.*` for the ones
 kept only on the device. `set` writes for this device where the setting allows
 it. Some settings only exist for the whole profile, and then the change reaches
 that person's other devices. The reply says where it was written, and `restore`
-holds the arguments that undo it. Run them when you are done.
+holds the arguments that undo it. Run them when you are done. `set --scope` refuses
+a scope whose value a narrower one hides, since that value could not be put back.
+
+### Audiobooks
+
+`play` opens an audiobook in its own player. It takes `pause`, `resume`, `seek`,
+`speed`, `stop` and `wait`.
+
+### Saved player settings
 
 `speed`, `aspect`, `sub-delay` and `sub-position` save their value the way the
 player's own controls do. Put it back afterwards.
