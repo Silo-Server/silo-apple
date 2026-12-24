@@ -116,6 +116,15 @@ final class RemotePlaybackIdentityManager {
     /// cancellation. An older re-entrant `end` must not cancel or remove work
     /// after this generation has claimed the transition.
     private var activationGenerationPending: UUID?
+    /// The identity on its way out, from before its sign-out leaves the TV. The
+    /// server revokes it at some moment in between.
+    private var ending: (generationID: UUID, task: Task<Bool, Never>)?
+
+    /// The active identity is on its way out. It still owns the credentials, so
+    /// nothing may start until it is gone, not even under the TV's own profile.
+    var isEndingActiveIdentity: Bool {
+        activeIdentity != nil && activeIdentity?.generationID == ending?.generationID
+    }
 
     private init() {}
 
@@ -142,7 +151,7 @@ final class RemotePlaybackIdentityManager {
     }
 
     func matches(_ offer: SiloControlHandoffOffer, controllerDeviceId: String) -> Bool {
-        guard let activeIdentity else { return false }
+        guard let activeIdentity, !isEndingActiveIdentity else { return false }
         return ServerRegistry.serversMatch(
             serverId: activeIdentity.serverId, verifiedServerId: activeIdentity.serverIdentity,
             serverId: offer.serverId, verifiedServerId: offer.serverIdentity
@@ -308,8 +317,9 @@ final class RemotePlaybackIdentityManager {
     /// Picks the address this TV will use for the handoff. Only candidates
     /// that report `offer.serverIdentity` qualify: an address that answers
     /// with another identity is refused rather than skipped, because the
-    /// phone believes it belongs to this server. Reachability is decided
-    /// here, never by the server.
+    /// phone believes it belongs to this server. Only the address this TV had
+    /// saved is skipped: another server may have it by now. Reachability is
+    /// decided here, never by the server.
     private func resolveReachableURL(
         offer: SiloControlHandoffOffer,
         offeredURL: String
@@ -322,13 +332,15 @@ final class RemotePlaybackIdentityManager {
             offeredURL: offeredURL,
             endpoints: offer.serverEndpoints
         )
+        let offered = RemotePlaybackCandidatePolicy.candidateURLs(
+            savedURL: nil, offeredURL: offeredURL, endpoints: offer.serverEndpoints)
         for candidate in candidates {
             try Task.checkCancellation()
             switch await identityResolver.probeIdentity(serverURL: candidate) {
             case .identity(let id) where id == expectedIdentity:
                 return candidate
             case .identity:
-                throw HandoffError.identityMismatch
+                if offered.contains(candidate) { throw HandoffError.identityMismatch }
             case .unsupportedServer:
                 // Reachable, but it cannot prove who it is; the phone's own
                 // address is still trusted the legacy way.
@@ -350,7 +362,31 @@ final class RemotePlaybackIdentityManager {
         expectedGenerationID: UUID? = nil,
         notifyServer: Bool = true
     ) async -> Bool {
+        // Without an active identity, only stored credentials can be left.
+        guard let generationID = activeIdentity?.generationID else {
+            return await handBack(nil, expectedGenerationID: expectedGenerationID, notifyServer: notifyServer)
+        }
+        guard expectedGenerationID == nil || expectedGenerationID == generationID else { return false }
+        // A title that closes and the handoff that closed it both end it.
+        if let ending, ending.generationID == generationID { return await ending.task.value }
+        // Claimed before the first wait, so nothing starts under it any more,
+        // and on its own, so that a caller who gives up does not leave a
+        // revoked identity behind.
+        let task = Task {
+            await handBack(generationID, expectedGenerationID: expectedGenerationID, notifyServer: notifyServer)
+        }
+        ending = (generationID, task)
+        let ended = await task.value
+        if ending?.generationID == generationID { ending = nil }
+        return ended
+    }
+
+    private func handBack(_ claimed: UUID?, expectedGenerationID: UUID?, notifyServer: Bool) async -> Bool {
         let scope = await TokenStore.shared.getTemporaryScope()
+        // A handoff finished meanwhile. Its identity has to be claimed first.
+        guard activeIdentity?.generationID == claimed else {
+            return await end(expectedGenerationID: expectedGenerationID, notifyServer: notifyServer)
+        }
         guard activationGenerationPending == nil,
               let endingGenerationID = RemotePlaybackIdentityEndPolicy.endingGenerationID(
                   activeIdentityGenerationID: activeIdentity?.generationID,
@@ -372,16 +408,14 @@ final class RemotePlaybackIdentityManager {
         // pending marker before its own queued cancellation pass, so the old
         // generation must stop here without globally cancelling new work.
         guard activationGenerationPending == nil,
-              activeIdentity == nil || activeIdentity?.generationID == endingGenerationID,
-              !Task.isCancelled else {
+              activeIdentity == nil || activeIdentity?.generationID == endingGenerationID else {
             return false
         }
         guard let transitionLease = await HTTPClient.shared.beginIdentityTransition() else {
             return false
         }
         guard activationGenerationPending == nil,
-              activeIdentity == nil || activeIdentity?.generationID == endingGenerationID,
-              !Task.isCancelled else {
+              activeIdentity == nil || activeIdentity?.generationID == endingGenerationID else {
             return await releaseIdentityTransition(transitionLease, returning: false)
         }
         await HTTPClient.shared.cancelInFlightRequests()

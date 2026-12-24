@@ -412,6 +412,11 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             SiloControlOfferTitle.make(type: "movie", title: "Oak Street", seriesTitle: "Ignored", seasonNumber: nil, episodeNumber: nil),
             "Oak Street"
         )
+        XCTAssertEqual(
+            SiloControlOfferTitle.make(type: "episode", title: "Final", seriesTitle: "League", seasonNumber: 2026, episodeNumber: 12,
+                                       episodeLabels: "air_date", airDate: "2026-11-20"),
+            "League · Nov 20, 2026"
+        )
         XCTAssertNil(SiloControlOfferTitle.make(type: "movie", title: "  ", seriesTitle: nil, seasonNumber: nil, episodeNumber: nil))
     }
 
