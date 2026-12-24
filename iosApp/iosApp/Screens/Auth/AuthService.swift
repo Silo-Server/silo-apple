@@ -19,8 +19,8 @@ final class AuthService: @unchecked Sendable {
     private let httpClient: HTTPClient
     private let tokenStore: TokenStore
     private let accounts: AccountStore
-    /// Erases the signed-out account's diagnostics, or the whole server's when
-    /// the account isn't known.
+    /// Erases the signed-out account's diagnostics, or the whole server's
+    /// without one.
     private let purgeDiagnostics: @Sendable (_ serverID: String, _ account: Account?) async -> Bool
     /// Turns the signed-out account's push registration off
     /// (`ApplePushRegistrationCoordinator.unregister(signingOutActiveAccount:)`).
@@ -1145,8 +1145,9 @@ final class AuthService: @unchecked Sendable {
         }
         if let serverID {
             let localAccountID = signedOut.localAccountId ?? directAccountID
+            // With no other account there, everything of the server's can go.
             diagnosticsRemoved = await purgeDiagnostics(
-                serverID, savedAccounts.first { $0.localAccountId == localAccountID })
+                serverID, savedAccounts.count > 1 ? savedAccounts.first { $0.localAccountId == localAccountID } : nil)
         }
         await clearAllCaches()
         await httpClient.endIdentityTransition(lease)

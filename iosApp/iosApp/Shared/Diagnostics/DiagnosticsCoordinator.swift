@@ -1845,18 +1845,24 @@ actor DiagnosticsCoordinator {
     /// go only when `wasInUse`.
     ///
     /// Capture needs the server to have named the account's user, which also
-    /// fills in `serverUserId`. The last status saved for the account covers
-    /// one whose record was never updated.
+    /// fills in `serverUserId`. For an account saved before that, the last
+    /// status saved for it, or before there were accounts, names the data.
     func purgeDiagnostics(forSignedOut account: Account, wasInUse: Bool) -> Bool {
         let serverId = account.serverId
-        var bindings = Self.LastKnownStatusStore.bindings(ofAccount: account.localAccountId, onServer: serverId)
+        let bindings: [DiagnosticsBinding]
         if let userID = account.serverUserId {
-            bindings.insert(.hosted(serverRegistryID: serverId, accountUserID: userID))
             // As for a server: an index with no entry means the registry ID was used.
             let indexed = Self.ServerBindingIndex.serverInstanceIDs(for: serverId)
-            bindings.formUnion((indexed.isEmpty ? [serverId] : indexed).compactMap {
-                DiagnosticsBinding.selfHosted(serverInstanceID: $0, accountUserID: userID)
-            })
+            bindings = [.hosted(serverRegistryID: serverId, accountUserID: userID)]
+                + (indexed.isEmpty ? [serverId] : indexed).compactMap {
+                    DiagnosticsBinding.selfHosted(serverInstanceID: $0, accountUserID: userID)
+                }
+        } else {
+            bindings = DiagnosticsDestinationChoice.allCases.compactMap {
+                Self.LastKnownStatusStore.snapshot(
+                    for: serverId, destination: $0, account: account.localAccountId
+                )?.binding
+            }
         }
         if wasInUse {
             statusRefreshEpoch.invalidate()
@@ -3270,17 +3276,6 @@ actor DiagnosticsCoordinator {
                 return nil
             }
             return unlockedSnapshot(for: serverId, destination: destination)
-        }
-
-        /// The bindings of the snapshots that were fetched for `account`.
-        static func bindings(ofAccount account: String, onServer serverId: String) -> Set<DiagnosticsBinding> {
-            lock.lock()
-            defer { lock.unlock() }
-            let accounts = loadAccounts()
-            return Set(DiagnosticsDestinationChoice.allCases.compactMap { destination in
-                guard accounts[key(serverId: serverId, destination: destination)] == account else { return nil }
-                return unlockedSnapshot(for: serverId, destination: destination)?.binding
-            })
         }
 
         private static func key(
