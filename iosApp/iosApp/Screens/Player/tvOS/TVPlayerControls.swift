@@ -118,7 +118,9 @@ struct TVPlayerControls: View {
                 // already routes Select to the pill.
                 if viewModel.showControls && !isHUDPresented &&
                     !isTimelineScrubbing && !viewModel.isScrubbing {
-                    isSkipPillFocused = true
+                    // A turn later: the skip that brought the pill can bring
+                    // the controls up too, and they seed the timeline first.
+                    DispatchQueue.main.async { isSkipPillFocused = true }
                 }
             } else {
                 // The timed pill went, or lost its timer with the controls up.
@@ -241,7 +243,7 @@ struct TVPlayerControls: View {
     /// who is skipping or scrubbing gets the timeline instead, so the next
     /// Left or Right carries on.
     private func focusTransport() {
-        if isTimelineScrubbing || viewModel.isScrubbing {
+        if isTimelineScrubbing || viewModel.isWorkingTimeline {
             isScrubberFocused = true
         } else {
             focusedTransportButton = .playPause
@@ -297,10 +299,10 @@ struct TVPlayerControls: View {
             } else if viewModel.showBufferingPill {
                 isScrubberFocused = false
                 bufferingPillFocus.wrappedValue = .primary
-            } else if timedSkipPill != nil && !viewModel.isScrubbing {
-                // Not while a quick skip that brought the controls up is
-                // still in flight: that viewer is working the timeline, and
-                // from the scrubber the next Left or Right skips again.
+            } else if timedSkipPill != nil && !viewModel.isWorkingTimeline {
+                // Not when a skip brought the controls up: that viewer is
+                // working the timeline, and from the scrubber the next Left
+                // or Right skips again.
                 isScrubberFocused = false
                 isSkipPillFocused = true
             } else {

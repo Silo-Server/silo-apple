@@ -14,6 +14,16 @@ final class SkipScrubPreviewTests: XCTestCase {
         XCTAssertFalse(player.showsScrubPreview)
     }
 
+    /// The Apple TV controls that a skip opens give the timeline focus, so the
+    /// next Left or Right skips again instead of moving along the buttons.
+    func testASkipKeepsTheViewerOnTheTimeline() {
+        let player = makePlayer(at: 100)
+        XCTAssertFalse(player.isWorkingTimeline)
+        player.skipForward(10)
+        XCTAssertFalse(player.isScrubbing)
+        XCTAssertTrue(player.isWorkingTimeline)
+    }
+
     func testABurstAddsUpAndWaitsWithoutThePreview() {
         let player = makePlayer(at: 100)
         player.skipForward(10)

@@ -211,6 +211,9 @@ enum SkipBurst {
     /// group of frames within this shows at once; the exact one can need
     /// seconds of 4K decoded first.
     static let landingTolerance = 1.0
+    /// How long after a skip the Apple TV controls still give the timeline
+    /// focus, so the next Left or Right skips again.
+    static let timelineHold: Duration = .seconds(1)
 
     /// Screens that play together get a skip as a request, so its burst stays one.
     static func seeksAtOnce(sinceLastSkip: Duration?, isScrubbing: Bool, playsTogether: Bool) -> Bool {

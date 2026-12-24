@@ -1062,6 +1062,11 @@ class PlayerViewModel {
     /// A scrub the viewer is driving. A skip also sets `isScrubbing` while
     /// its seek waits, but it moves the playhead without the scrub preview.
     var showsScrubPreview: Bool { isScrubbing && skipDebounceTask == nil }
+    /// The viewer is scrubbing, or skipped a moment ago. A skip on its own
+    /// seeks at once without setting `isScrubbing`.
+    var isWorkingTimeline: Bool {
+        isScrubbing || lastSkipAt.map { .now - $0 < SkipBurst.timelineHold } ?? false
+    }
     #if os(iOS) || os(macOS)
     /// A two-finger trackpad swipe owns the current scrub.
     private(set) var isTrackpadScrubbing = false
