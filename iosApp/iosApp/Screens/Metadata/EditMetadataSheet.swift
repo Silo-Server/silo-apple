@@ -213,13 +213,19 @@ final class EditMetadataViewModel {
         commitTag("countries", to: \.countries)
     }
 
-    /// The metadata endpoint replaces the entire lock list and has no revision
-    /// precondition. Apply just this draft's changes to the latest server list.
-    func reconciledLocks(_ proposed: [Int], latest: [Int]) -> [Int] {
+    /// The locks this draft sets and clears. Other stored locks are left alone.
+    func lockChanges(_ proposed: [Int]) -> (lock: Set<Int>, unlock: Set<Int>) {
         let intended = Set(proposed)
         let changed = intended.symmetricDifference(original?.lockedFields ?? [])
         let touched = changed.union(computeFieldDiff().changedLocks.map(\.rawValue))
-        return Set(latest).subtracting(touched).union(intended.intersection(touched)).sorted()
+        return (intended.intersection(touched), touched.subtracting(intended))
+    }
+
+    /// Servers without `lock_changes` replace the entire lock list and have no
+    /// revision precondition. Apply just this draft's changes to the latest list.
+    func reconciledLocks(_ proposed: [Int], latest: [Int]) -> [Int] {
+        let changes = lockChanges(proposed)
+        return Set(latest).subtracting(changes.unlock).union(changes.lock).sorted()
     }
 
     func save() async -> Bool {
@@ -238,7 +244,12 @@ final class EditMetadataViewModel {
         defer { isSaving = false }
 
         do {
-            if let locks = patch.lockedFields {
+            if let locks = patch.lockedFields, access.capabilities?.lockChanges == true {
+                let changes = lockChanges(locks)
+                patch.lockedFields = nil
+                patch.lockFields = changes.lock.isEmpty ? nil : changes.lock.sorted()
+                patch.unlockFields = changes.unlock.isEmpty ? nil : changes.unlock.sorted()
+            } else if let locks = patch.lockedFields {
                 let fresh = try await SiloAPI.shared.itemDetail(contentId: target.contentId, libraryId: target.libraryId,
                                                                owner: access.auth)
                 guard access.isCurrent, fresh.contentId == target.contentId else { throw HTTPError.requestIdentityChanged }

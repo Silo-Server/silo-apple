@@ -109,7 +109,11 @@ struct AdminItemMetadataPatch: Encodable, Equatable, Sendable {
     var tvdbId: String?
     var seasonNumber: Int?
     var episodeNumber: Int?
+    /// Replaces the whole lock list. Servers that report `lock_changes` also
+    /// accept the single changes below, but not both in one request.
     var lockedFields: [Int]?
+    var lockFields: [Int]?
+    var unlockFields: [Int]?
 
     var isEmpty: Bool {
         title == nil && sortTitle == nil && originalTitle == nil &&
@@ -121,7 +125,8 @@ struct AdminItemMetadataPatch: Encodable, Equatable, Sendable {
         !ratingImdb.isChanged && !ratingTmdb.isChanged &&
         !ratingRtCritic.isChanged && !ratingRtAudience.isChanged &&
         imdbId == nil && tmdbId == nil && tvdbId == nil &&
-        seasonNumber == nil && episodeNumber == nil && lockedFields == nil
+        seasonNumber == nil && episodeNumber == nil && lockedFields == nil &&
+        lockFields == nil && unlockFields == nil
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -153,6 +158,8 @@ struct AdminItemMetadataPatch: Encodable, Equatable, Sendable {
         case seasonNumber = "season_number"
         case episodeNumber = "episode_number"
         case lockedFields = "locked_fields"
+        case lockFields = "lock_fields"
+        case unlockFields = "unlock_fields"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -185,6 +192,8 @@ struct AdminItemMetadataPatch: Encodable, Equatable, Sendable {
         try c.encodeIfPresent(seasonNumber, forKey: .seasonNumber)
         try c.encodeIfPresent(episodeNumber, forKey: .episodeNumber)
         try c.encodeIfPresent(lockedFields, forKey: .lockedFields)
+        try c.encodeIfPresent(lockFields, forKey: .lockFields)
+        try c.encodeIfPresent(unlockFields, forKey: .unlockFields)
     }
 }
 
@@ -505,6 +514,7 @@ struct MetadataCatalogCapabilities: Decodable, Sendable {
     let itemMetadataReset: Bool?
     let imageSlotLocks: Bool?
     let episodeStills: Bool?
+    let lockChanges: Bool?
 }
 
 // MARK: - Refresh Metadata & Jobs
