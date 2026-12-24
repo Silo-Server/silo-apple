@@ -8452,6 +8452,9 @@ class PlayerViewModel {
     /// the player shows loading feedback and refreshes its settings.
     func loadAndPlay(from play: TVDetailPlayback) {
         guard !isDisposed, !isWatchPartyPlayback, play.libraryId == initialLibraryId else { return }
+        #if DEBUG
+        AgentAutomation.shared.player = self
+        #endif
         TVFrameHitchMonitor.mark("player ready")
         freshLoadTask?.cancel()
         freshLoadPlayIntent = nil

@@ -7,12 +7,14 @@ extension AgentCommands {
     private var book: AudioPlayerViewModel { root.audio.player }
 
     func playAudiobook(_ id: String, _ args: AgentArguments) async throws -> SettingJSONValue {
+        // The same book may be playing already, which would look like success.
+        if book.hasActiveSession { await root.audio.close() }
         root.audio.play(contentId: id, restart: args.flag("restart"), startPosition: args.double("at"))
-        let seconds = args.double("timeout") ?? 45
-        guard try await AgentAutomation.wait(.milliseconds(Int(seconds * 1_000)), until: {
+        let limit = args.timeout(45)
+        guard try await AgentAutomation.wait(limit, until: {
             try audiobookPhase() == "playing" && book.context?.contentId == id
         }) else {
-            throw AgentError("timeout", "The audiobook did not start within \(Int(seconds)) seconds.")
+            throw AgentError("timeout", "The audiobook did not start within \(limit.components.seconds) seconds.")
         }
         return AgentState.audiobook(root.audio) ?? .null
     }

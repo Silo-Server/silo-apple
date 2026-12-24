@@ -16,6 +16,9 @@ scripts/silo-app play <id> --file 123 --audio ja --sub off --at 10:00
 scripts/silo-app state
 ```
 
+On a real device, press Home before `launch`. Restarting Silo while it is open
+counts as a crash, and the next person to open it is asked for a report.
+
 A command replies when its effect has happened, with one line of JSON on
 standard output. `play` returns once the first frame is up, `audio` once the
 track has switched. You need no `sleep` between commands. A failure prints
@@ -41,7 +44,9 @@ track has switched. You need no `sleep` between commands. A failure prints
 `launch` restarts Silo with `-agentSkipPrompts`, which keeps the "Send a
 diagnostics report?" prompt closed. In an app you started another way, look at
 `covering` in `state` before you press anything: it names what would take the
-press. `dismiss` closes the prompt without sending.
+press. `system` means a prompt from iOS or tvOS, such as the one that asks to
+allow notifications. Answer that one with a tap. `dismiss` closes the diagnostics
+prompt without sending.
 
 `login` reads the password from `SILO_DEBUG_PASSWORD` or standard input. Never
 put it in the arguments.
@@ -69,6 +74,8 @@ it. Some settings only exist for the whole profile, and then the change reaches
 that person's other devices. The reply says where it was written, and `restore`
 holds the arguments that undo it. Run them when you are done. `set --scope` refuses
 a scope whose value a narrower one hides, since that value could not be put back.
+`restore` works only on the profile that was changed. It does not notice a newer
+change made on another device.
 
 ### Audiobooks
 
@@ -103,7 +110,7 @@ Give a new button one. Settings rows get theirs from the row component.
 apps. The script writes `Library/Caches/SiloAgent/in/<id>.json` in the app's
 container, and the app writes the reply to `out/<id>.json`. There is no open
 port. On a simulator the container is a folder on the Mac. On a device the
-script copies through `devicectl`, which takes a second or two per command.
+script copies through `devicectl`, which takes 3 to 5 seconds per command.
 
 To add a command, handle it in `AgentCommands`, wait for its effect before
 returning, and add it to `build_parser` in the script. Call what the button

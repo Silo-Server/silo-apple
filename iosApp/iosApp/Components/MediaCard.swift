@@ -592,7 +592,7 @@ private struct FocusableMediaCard<Content: View>: View {
         .applyPlayPauseAction(playAction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
-        .accessibilityIdentifier(itemId.map { "card.\($0)" } ?? "card")
+        .accessibilityIdentifier(self.itemId.map { "card.\($0)" } ?? "card")
 
         button.mediaCardMenu(
             isOpen: $isMenuOpen,

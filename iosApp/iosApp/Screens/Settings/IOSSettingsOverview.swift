@@ -63,6 +63,9 @@ struct IOSSettingsOverview: View {
                     mobileOverviewLayout
                 }
             }
+            #if DEBUG
+            .onAppear { openPageForAgent(besideList: railWidth != nil) }
+            #endif
             .onChange(of: railWidth != nil) { _, expanded in
                 // Keep the selected page when the Duo changes displays.
                 guard !isPad else { return }
@@ -78,9 +81,6 @@ struct IOSSettingsOverview: View {
         .background { SettingsBackdrop() }
         .onAppear(perform: navPrefs.refresh)
         .task { await accountSignIn.load() }
-        #if DEBUG
-        .onAppear(perform: openPageForAgent)
-        #endif
         .onChange(of: downloadManager.showsDownloads) { _, available in
             if !available && selectedCategory == .downloads {
                 selectedCategory = nil
@@ -92,12 +92,11 @@ struct IOSSettingsOverview: View {
     #if DEBUG
     /// The page `AgentAutomation` asked for: selected beside the list, or
     /// pushed where the list fills the screen.
-    private func openPageForAgent() {
+    private func openPageForAgent(besideList: Bool) {
         guard let page = AgentAutomation.shared.settingsPage else { return }
         AgentAutomation.shared.settingsPage = nil
         selectedCategory = AppleSettingsCategory(rawValue: page)
-        let splits = horizontalSizeClass == .regular && !typeSize.isAccessibilitySize
-        if !splits { pushedCategory = selectedCategory }
+        if !besideList { pushedCategory = selectedCategory }
     }
     #endif
 

@@ -34,11 +34,12 @@ class Failure(Exception):
         self.code, self.message, self.status = code, message, status
 
 
-def tool(*command, check=True):
+def tool(*command, check=True, harmless=None):
     done = subprocess.run(["xcrun", *command], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if check and done.returncode != 0:
-        detail = (done.stderr or done.stdout).strip().splitlines()
-        raise Failure("tool_failed", f"{command[0]} {command[1]}: {detail[-1] if detail else 'failed'}", 3)
+    detail = (done.stderr or done.stdout).strip()
+    if check and done.returncode != 0 and not (harmless and harmless in detail):
+        last = detail.splitlines()[-1].strip() if detail else "failed"
+        raise Failure("tool_failed", f"{command[0]} {command[1]}: {last}", 3)
     return done
 
 
@@ -88,6 +89,10 @@ class Simulator:
     def forget(self, name):
         (self.folder / name).unlink(missing_ok=True)
 
+    def withdraw(self, name):
+        """A command nobody waits for must not run later, nor leave a password."""
+        (self.folder / "in" / name).unlink(missing_ok=True)
+
     def launch(self, arguments):
         tool("simctl", "launch", "--terminate-running-process", self.udid, self.bundle, *arguments)
 
@@ -124,11 +129,17 @@ class Device:
             file = Path(folder) / name
             file.touch(0o600)
             file.write_text(text)
+            # The app takes the file the moment it arrives, before devicectl
+            # has finished with it.
             tool("devicectl", "device", "copy", "to", *self._container(),
-                 "--source", str(file), "--destination", f"{FOLDER}/in/{name}")
+                 "--source", str(file), "--destination", f"{FOLDER}/in/{name}", harmless="No such file or directory")
 
     def forget(self, name):
         pass  # The app clears its replies at the next launch.
+
+    def withdraw(self, name):
+        """devicectl cannot delete, so an empty command takes its place."""
+        self.send(name, "{}")
 
     def launch(self, arguments):
         tool("devicectl", "device", "process", "launch", "--terminate-existing", "--device", self.name,
@@ -156,6 +167,10 @@ def call(target, command, args, timeout):
                 return reply["result"]
             raise Failure(reply["error"]["code"], reply["error"]["message"])
         time.sleep(target.pause)
+    try:
+        target.withdraw(name)
+    except (Failure, OSError):
+        pass  # The missing reply is the news.
     raise Failure("no_reply", f"No reply to `{command}` after {timeout:.0f} seconds. "
                   "Silo answers only while it is open on screen or playing.", 3)
 
@@ -189,6 +204,14 @@ def value(text):
         return json.loads(text)
     except json.JSONDecodeError:
         return text
+
+
+def duration(text):
+    """How long to wait, up to the ten minutes the app allows."""
+    try:
+        return min(max(float(text), 0.0), 600.0)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of seconds")
 
 
 def clock(text):
@@ -227,7 +250,7 @@ def build_parser():
         arg("arguments", nargs="*", help="more launch arguments, after --"))
     add("state", "What is on screen and playing.")
     add("wait", "Wait until something is true.", arg("for", choices=GOALS), arg("value", nargs="?", type=clock, help="for `position`"),
-        arg("--timeout", type=float, default=30))
+        arg("--timeout", type=duration, default=30))
     add("login", "Sign in. The password comes from SILO_DEBUG_PASSWORD or standard input.",
         arg("server"), arg("username"), timeout=90)
     add("profiles", "List profiles.")
@@ -248,7 +271,7 @@ def build_parser():
         arg("--audio", metavar="TRACK"), arg("--sub", dest="subtitles", metavar="TRACK|off"), arg("--quality"),
         arg("--at", type=clock, metavar="TIME", help="start here instead of resuming"),
         arg("--restart", action="store_true", help="start at the beginning"),
-        arg("--timeout", type=float, default=45))
+        arg("--timeout", type=duration, default=45), timeout=150)
     add("tracks", "List what the player offers: audio, subtitles and qualities.")
     add("pause", "Pause.")
     add("resume", "Play again.")
@@ -267,19 +290,21 @@ def build_parser():
     add("skip", "Press the skip button on screen (intro, recap or credits).")
     add("next", "Play the next episode.")
 
+    owner = arg("--profile", metavar="ID", help="refuse unless this profile is open")
     scope = arg("--scope", choices=SCOPES, help="default: this device, else the narrowest the setting allows")
     add("settings", "List settings.", arg("prefix", nargs="?", help="such as playback. or device."))
     add("get", "Read a setting.", arg("key"))
-    add("set", "Change a setting. The reply's `restore` undoes it.", arg("key"), arg("value", type=value), scope)
-    add("reset", "Clear a setting at one scope.", arg("key"), scope)
+    add("set", "Change a setting. The reply's `restore` undoes it.", arg("key"), arg("value", type=value), scope, owner)
+    add("reset", "Clear a setting at one scope.", arg("key"), scope, owner)
     return parser
 
 
-def run_over_ssh(host, argv):
+def run_over_ssh(host, argv, command):
     """The Mac needs no copy of this script: it arrives on standard input."""
+    names = ["SILO_APP_SIM", "SILO_APP_DEVICE", "SILO_APP_BUNDLE"] + (["SILO_DEBUG_PASSWORD"] if command == "login" else [])
     payload = json.dumps({
         "source": Path(__file__).read_text(), "argv": argv,
-        "env": {k: v for k, v in os.environ.items() if k in ("SILO_APP_SIM", "SILO_APP_DEVICE", "SILO_APP_BUNDLE", "SILO_DEBUG_PASSWORD")},
+        "env": {k: v for k, v in os.environ.items() if k in names},
     })
     loader = ("import json,os,sys; p=json.load(sys.stdin); os.environ.update(p['env']); sys.argv=['silo-app',*p['argv']]; "
               "exec(compile(p['source'],'silo-app','exec'),{'__name__':'__main__','__file__':'silo-app'})")
@@ -306,7 +331,7 @@ def main():
     if options.command == "login" and not os.environ.get("SILO_DEBUG_PASSWORD"):
         os.environ["SILO_DEBUG_PASSWORD"] = sys.stdin.readline().rstrip("\n")
     if host:
-        return run_over_ssh(host, without_host(argv))
+        return run_over_ssh(host, without_host(argv), options.command)
 
     try:
         if options.device or (not options.sim and os.environ.get("SILO_APP_DEVICE")):

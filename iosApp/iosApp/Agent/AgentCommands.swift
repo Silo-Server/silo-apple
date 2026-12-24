@@ -28,8 +28,11 @@ struct AgentCommands {
         case "play": return try await play(args)
         case "settings": return try await AgentSettings.list(prefix: args.string("prefix"))
         case "get": return try await AgentSettings.get(args.required("key"))
-        case "set": return try await AgentSettings.set(args.required("key"), to: args.value("value"), scope: args.string("scope"))
-        case "reset": return try await AgentSettings.reset(args.required("key"), scope: args.string("scope"))
+        case "set":
+            return try await AgentSettings.set(args.required("key"), to: args.value("value"), scope: args.string("scope"),
+                                               profile: args.string("profile"))
+        case "reset":
+            return try await AgentSettings.reset(args.required("key"), scope: args.string("scope"), profile: args.string("profile"))
         default: return try await controlPlayer(request.command, args)
         }
     }
@@ -75,7 +78,11 @@ struct AgentCommands {
         }
         guard !profile.hasPin || args.string("pin") != nil else { throw Self.pinNeeded(profile) }
         try await DebugSignIn.open(profile, pin: args.string("pin"), router: router)
-        return try await settledState()
+        let state = try await settledState()
+        guard AuthService.shared.profileId == profile.id else {
+            throw AgentError("profile_changed", "\(profile.name) opened, but another profile replaced it.")
+        }
+        return state
     }
 
     private static func pinNeeded(_ profile: UserProfile) -> AgentError {
@@ -218,7 +225,7 @@ struct AgentCommands {
     }
 
     private func goBack() async throws -> SettingJSONValue {
-        if AgentState.isPlayerOpen(router) {
+        if AgentState.isPlayerOpen(router) || root.audio.isShowingFullPlayer {
             try await closePlayback()
         } else {
             #if os(iOS)
@@ -358,7 +365,7 @@ struct AgentCommands {
         router.presentPlayer(contentId: id, fileId: version?.fileId, pinsVersion: args.int("file") != nil,
                              audioTrackIndex: audioIndex, subtitleTrackIndex: subtitleIndex,
                              startFromBeginning: args.flag("restart"), resumePosition: args.double("at"))
-        let limit = Duration.seconds(args.double("timeout") ?? 45)
+        let limit = args.timeout(45)
         let started = try await AgentAutomation.wait(limit) {
             guard let player = automation.player, player !== previous else { return false }
             return try hasStarted(player)
@@ -366,9 +373,13 @@ struct AgentCommands {
         guard started, let player = automation.player else {
             throw AgentError("timeout", "Playback did not start within \(limit.components.seconds) seconds.")
         }
+        // A TV can hold the first frame while its display changes mode.
+        _ = try await AgentAutomation.wait(.seconds(10)) { try hasStarted(player) && player.isPlaying }
+        // Quality first: without a pinned file it can move to another one,
+        // which has tracks of its own.
+        if let quality = args.string("quality") { try await selectQuality(quality, on: player) }
         if let audio { try await selectAudio(audio, on: player) }
         if let subtitles { try await selectSubtitles(subtitles, on: player) }
-        if let quality = args.string("quality") { try await selectQuality(quality, on: player) }
         return AgentState.playing(player) ?? .null
     }
 
@@ -414,7 +425,7 @@ struct AgentCommands {
         case "volume": try send(.setVolume(args.requiredDouble("volume")), to: player)
         case "mute": try send(.setMuted(!args.flag("off")), to: player)
         case "aspect": try send(.setVideoGravity(args.required("aspect")), to: player)
-        case "sub-delay": try send(.setSubtitleSyncMs(Int(args.requiredDouble("milliseconds"))), to: player)
+        case "sub-delay": try send(.setSubtitleSyncMs(args.requiredInt("milliseconds")), to: player)
         case "sub-position": try send(.setSubtitlePosition(args.required("position")), to: player)
         case "controls":
             if args.flag("off") { player.dismissControls() } else { player.revealControls() }
@@ -500,7 +511,6 @@ struct AgentCommands {
     /// `skip` takes the intro, recap or credits button on screen; `next` goes
     /// to the next episode.
     private func jump(_ command: String, on player: PlayerViewModel) async throws {
-        let actions = player.makeSiloControlPlaybackState(contentId: nil).contextActions ?? []
         if command == "next" {
             let before = AgentState.playing(player)?.objectValue?["contentId"]
             try send(.playNext, to: player)
@@ -510,8 +520,14 @@ struct AgentCommands {
             }
             return
         }
-        guard let action = actions.first(where: { $0.name.hasPrefix("skip_") }) else {
-            throw AgentError("not_offered", "No skip button is showing right now.")
+        // The button times out, sooner than a command reaches a real device.
+        // It returns while the controls are up, as it does for a viewer.
+        if skipAction(on: player) == nil {
+            player.revealControls()
+            _ = try await AgentAutomation.wait(.seconds(2)) { skipAction(on: player) != nil }
+        }
+        guard let action = skipAction(on: player) else {
+            throw AgentError("not_offered", "There is no intro, recap or credits to skip here.")
         }
         let before = player.currentTime
         try send(SiloControlCommand(name: .contextAction, value: action.id), to: player)
@@ -522,7 +538,7 @@ struct AgentCommands {
 
     private func wait(_ args: AgentArguments) async throws -> SettingJSONValue {
         let goal = try args.required("for")
-        let seconds = min(args.double("timeout") ?? 30, 600)
+        let limit = args.timeout(30)
         let position = goal == "position" ? try args.requiredDouble("value") : 0
         let reached: () throws -> Bool = switch goal {
         case "ready": { router.authState == .authenticated && AgentState.isInFront && !root.isSplashVisible() }
@@ -530,11 +546,11 @@ struct AgentCommands {
         case "playing", "paused", "ended": { try phase() == goal }
         case "position": { (openPlayer?.currentTime ?? root.audio.player.currentTime) >= position }
         case "stopped": { openPlayer == nil && !root.audio.player.hasActiveSession }
-        case "skip": { try phase() != "none" && offersSkip() }
+        case "skip": { try phase() != "none" && openPlayer.flatMap(skipAction) != nil }
         default: throw AgentError("invalid_argument", "Cannot wait for \"\(goal)\". Use launched, ready, playing, paused, ended, position, skip or stopped.")
         }
-        guard try await AgentAutomation.wait(.milliseconds(Int(seconds * 1_000)), until: reached) else {
-            throw AgentError("timeout", "Not \(goal) after \(Int(seconds)) seconds.")
+        guard try await AgentAutomation.wait(limit, until: reached) else {
+            throw AgentError("timeout", "Not \(goal) after \(limit.components.seconds) seconds.")
         }
         return AgentState.snapshot(root, player: automation.player)
     }
@@ -550,8 +566,8 @@ struct AgentCommands {
         return AgentState.phase(player)
     }
 
-    private func offersSkip() -> Bool {
-        automation.player?.makeSiloControlPlaybackState(contentId: nil).contextActions?.contains { $0.name.hasPrefix("skip_") } == true
+    private func skipAction(on player: PlayerViewModel) -> SiloControlContextAction? {
+        player.makeSiloControlPlaybackState(contentId: nil).contextActions?.first { $0.name.hasPrefix("skip_") }
     }
 }
 
@@ -589,6 +605,17 @@ struct AgentArguments {
     func requiredDouble(_ name: String) throws -> Double {
         guard let value = double(name) else { throw Self.missing(name) }
         return value
+    }
+
+    /// `Int(exactly:)` refuses what `Int(_:)` would crash on.
+    func requiredInt(_ name: String) throws -> Int {
+        guard let value = int(name) else { throw Self.missing(name) }
+        return value
+    }
+
+    /// Up to ten minutes.
+    func timeout(_ standard: Double) -> Duration {
+        .milliseconds(Int(min(max(double("timeout") ?? standard, 0), 600) * 1_000))
     }
 
     private static func missing(_ name: String) -> AgentError { AgentError("invalid_argument", "Missing or invalid `\(name)`.") }

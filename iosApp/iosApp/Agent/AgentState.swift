@@ -58,7 +58,8 @@ enum AgentState {
         router.presentedPlayer != nil || router.visiblePushedRoutes.last?.diagnosticsTarget == "player"
     }
 
-    static var isInFront: Bool { UIApplication.shared.applicationState == .active }
+    /// A system prompt or Control Center over the app counts: it still runs.
+    static var isInFront: Bool { UIApplication.shared.applicationState != .background }
 
     private static var sceneState: String {
         switch UIApplication.shared.applicationState {
@@ -93,6 +94,9 @@ enum AgentState {
         if root.diagnostics.prompt != nil, !AgentAutomation.skipsPrompts { covers.append("diagnostics_prompt") }
         if root.router.pendingRemoval != nil { covers.append("sign_out_confirmation") }
         if root.router.pendingSoloPlayback != nil { covers.append("leave_watch_party_confirmation") }
+        // The system owns its prompts, such as the one for notifications, and
+        // tells the app only that something is in front of it.
+        if UIApplication.shared.applicationState == .inactive { covers.append("system") }
         for case let alert as UIAlertController in presented {
             covers.append(.compact([
                 "alert": .text(alert.title), "message": .text(alert.message),

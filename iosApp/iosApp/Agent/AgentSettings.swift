@@ -11,16 +11,18 @@ enum AgentSettings {
         guard SettingKey.remote.contains(where: { wanted($0.rawValue) }) else { return .array(local) }
         // No keys asks for every one this server knows, so an older server
         // still answers.
-        let remote = try await read([]).settings.filter { wanted($0.key) }.map(json).sorted { name($0) < name($1) }
+        let remote = try await read([], for: openOwner()).settings.filter { wanted($0.key) }.map(json).sorted { name($0) < name($1) }
         return .array(remote + local)
     }
 
     static func get(_ key: String) async throws -> SettingJSONValue {
         if let local = LocalSetting.named(key) { return local.json }
-        return json(try await effective(remoteKey(key)))
+        return json(try await effective(remoteKey(key), for: openOwner()))
     }
 
-    static func set(_ name: String, to value: SettingJSONValue, scope: String?) async throws -> SettingJSONValue {
+    /// `profile` refuses the change unless that profile is open, so that an
+    /// undo never lands on another one.
+    static func set(_ name: String, to value: SettingJSONValue, scope: String?, profile: String?) async throws -> SettingJSONValue {
         if let local = LocalSetting.named(name) {
             let before = local.read()
             guard local.write(value) else {
@@ -30,40 +32,56 @@ enum AgentSettings {
                              "restore": .array(["set", .string(name), .string(text(before))])])
         }
         let key = try remoteKey(name)
-        let before = try await effective(key)
-        let written = try await write(key, value, scope: scope, over: before)
+        let owner = try openOwner(expecting: profile)
+        let before = try await effective(key, for: owner)
+        let written = try await write(key, value, scope: scope, over: before, for: owner)
         await apply(key)
         // The way back: the value this scope held, or no value at this scope.
         let restore: [String] = before.scope == written
             ? ["set", name, text(before.storedValue ?? before.value), "--scope", written.rawValue]
             : ["reset", name, "--scope", written.rawValue]
-        var result = json(try await effective(key)).objectValue ?? [:]
+        // The change is made. A failed read must not lose the way back.
+        let after = try? await effective(key, for: owner)
+        var result = after.map(json)?.objectValue ?? ["key": .string(name), "warning": "Written, but reading it back failed."]
         result["writtenTo"] = .string(written.rawValue)
         result["previous"] = before.value
-        result["restore"] = .array(restore.map { .string($0) })
+        result["restore"] = .array((restore + ["--profile", owner.profileId]).map { .string($0) })
         return .object(result)
     }
 
-    static func reset(_ name: String, scope: String?) async throws -> SettingJSONValue {
+    static func reset(_ name: String, scope: String?, profile: String?) async throws -> SettingJSONValue {
         guard LocalSetting.named(name) == nil else {
             throw AgentError("unsupported", "\(name) lives only on this device. Use `set` with the value you want.")
         }
         let key = try remoteKey(name)
+        let owner = try openOwner(expecting: profile)
         for scope in try scopes(scope) {
             do {
-                try await SiloAPI.shared.deleteValue(key: key, scope: scope)
+                try await SiloAPI.shared.deleteValue(key: key, scope: scope, requestIdentity: owner)
                 await apply(key)
-                return json(try await effective(key))
+                break
             } catch SettingsAPIError.scopeNotAllowed {
                 continue
             } catch SettingsAPIError.noValueAtScope {
                 break
             }
         }
-        return json(try await effective(key))
+        return json(try await effective(key, for: owner))
     }
 
     // MARK: Server settings
+
+    /// Read once per command: a profile switch midway then fails the command
+    /// instead of moving its change to the other profile.
+    private static func openOwner(expecting profile: String? = nil) throws -> HTTPRequestIdentity {
+        guard let owner = HTTPRequestIdentity.activeProfile() else {
+            throw AgentError("not_signed_in", "Settings need an open profile. Use `login` or `profile` first.")
+        }
+        guard profile == nil || profile == owner.profileId else {
+            throw AgentError("wrong_profile", "Another profile is open. Open the one this change belongs to first.")
+        }
+        return owner
+    }
 
     /// This device first, so a test does not change someone's other screens.
     /// Keys the contract keeps wider fall through to the next scope.
@@ -87,7 +105,8 @@ enum AgentSettings {
     }
 
     private static func write(
-        _ key: SettingKey, _ value: SettingJSONValue, scope: String?, over current: EffectiveSettingValue
+        _ key: SettingKey, _ value: SettingJSONValue, scope: String?, over current: EffectiveSettingValue,
+        for owner: HTTPRequestIdentity
     ) async throws -> SettingScope {
         for scope in try scopes(scope) {
             if isHidden(scope, by: current), let inForce = current.scope?.rawValue {
@@ -96,7 +115,7 @@ enum AgentSettings {
                     + "`reset \(key.rawValue) --scope \(inForce)` first, or leave out --scope.")
             }
             do {
-                try await SiloAPI.shared.putValue(key: key, scope: scope, value: value)
+                try await SiloAPI.shared.putValue(key: key, scope: scope, value: value, requestIdentity: owner)
                 return scope.scope
             } catch SettingsAPIError.scopeNotAllowed {
                 continue
@@ -121,19 +140,15 @@ enum AgentSettings {
         return key
     }
 
-    private static func effective(_ key: SettingKey) async throws -> EffectiveSettingValue {
-        guard let value = try await read([key]).value(for: key) else {
+    private static func effective(_ key: SettingKey, for owner: HTTPRequestIdentity) async throws -> EffectiveSettingValue {
+        guard let value = try await read([key], for: owner).value(for: key) else {
             throw AgentError("unknown_setting", "This server does not have \(key.rawValue).")
         }
         return value
     }
 
-    private static func read(_ keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse {
-        do {
-            return try await SiloAPI.shared.getEffectiveValues(keys: keys)
-        } catch SettingsAPIError.profileRequired {
-            throw AgentError("not_signed_in", "Settings need an open profile. Use `login` or `profile` first.")
-        }
+    private static func read(_ keys: [SettingKey], for owner: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse {
+        try await SiloAPI.shared.getEffectiveValues(keys: keys, requestIdentity: owner)
     }
 
     private static func json(_ setting: EffectiveSettingValue) -> SettingJSONValue {
