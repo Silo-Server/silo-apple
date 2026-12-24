@@ -11,6 +11,8 @@ struct SiloRemoteFailure: Equatable, Identifiable {
 
 enum SiloRemoteStatus: Equatable {
     case moving, joining
+    /// Whoever holds this phone may have to agree first.
+    case asking(String)
     case failed(SiloRemoteFailure)
 }
 
@@ -79,6 +81,8 @@ final class SiloRemoteDevices {
     /// How many others played along at last, or nil if this screen did not.
     @ObservationIgnored private var companions: Int?
 
+    private typealias Launch = (request: SiloRemoteOperation, device: SiloRemoteDevice, isTaken: Bool)
+
     /// A play, pause or seek for `group`, or for one screen on its own.
     struct Transport {
         let request: SiloRemoteOperation
@@ -108,6 +112,19 @@ final class SiloRemoteDevices {
     private(set) var invite: SiloRemoteCommand?
     private(set) var joining: SiloRemoteCommand?
     private(set) var failure: SiloRemoteFailure?
+    #if os(iOS)
+    /// The devices this one no longer asks its viewer about.
+    private(set) var permissions: [SiloRemotePermission] = []
+    @ObservationIgnored private var permissionScope = ""
+    /// Internal for tests.
+    @ObservationIgnored var savedPermissions = SiloRemotePermissions()
+    @ObservationIgnored var openPicker: (String) -> Void = { SiloRemotePickerPresenter.present(session: $0) }
+    /// The server can start a title on a screen that only has the app open.
+    private var canLaunch = false
+    #endif
+    /// Another device was asked to play something, and has not said yet
+    /// whether it does.
+    private var asking: Launch?
     private var queuedTransport: [Transport] = []
     /// A room has been joining long enough to say so outside the picker.
     private var showsProgress = false
@@ -133,12 +150,18 @@ final class SiloRemoteDevices {
     /// Counts the times the app came to the screen, for one that leaves late.
     @ObservationIgnored private var visit = 0
     @ObservationIgnored private var lingering: Task<Void, Never>?
+    /// How long it goes on without its viewer. Internal for tests.
+    @ObservationIgnored var longestLinger = Duration.seconds(90)
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
     /// What was still wanted when the system stopped the app, or went wrong
     /// while it was off the screen.
     @ObservationIgnored private var kept: Kept?
     @ObservationIgnored private var owesProblems = false
     @ObservationIgnored private var owesTransportFailure = false
+    /// Why a title did not start on another phone, if nobody saw it yet.
+    @ObservationIgnored private var owedLaunchFailure: String?
+    /// The message on screen that says so. It counts as seen once it is gone.
+    @ObservationIgnored private var launchFailure: UUID?
     @ObservationIgnored private var poll: Task<SiloRemoteSnapshot, Error>?
     /// When ``poll`` went out, if the server answers it at once.
     @ObservationIgnored private var shortPollSent: ContinuousClock.Instant?
@@ -213,7 +236,7 @@ final class SiloRemoteDevices {
     private var status: SiloRemoteStatus? {
         if let failure { return .failed(failure) }
         if awaitedNext != nil { return .joining }
-        guard showsProgress else { return nil }
+        guard showsProgress else { return (asking?.device.name).map { .asking($0) } }
         return rooms.isMoving ? .moving : .joining
     }
 
@@ -403,10 +426,8 @@ final class SiloRemoteDevices {
     private func finishRooms(_ operation: SiloRemoteSnapshot.Operation, _ change: SiloRemoteRooms.Change,
                              in result: SiloRemoteSnapshot) {
         let before = rooms.problems
-        let problem: SiloRemoteRooms.Problem = operation.reason?.contains("limit") == true ? .noStreams
-            : operation.reason == "version_unsupported" ? .unsupported
-            : operation.reason == "declined" ? .declined
-            : change.action == .remove ? .failed : .didNotStart
+        let reason = SiloRemoteRooms.Problem(reason: operation.reason)
+        let problem = reason == .didNotStart && change.action == .remove ? .failed : reason
         rooms.finished(operation.id, problem: problem) { room in
             guard operation.reason == "cancelled", let device = result.devices.first(where: { $0.id == room }) else { return false }
             return operation.skipped?.contains(device.name) != true
@@ -451,11 +472,16 @@ final class SiloRemoteDevices {
     /// switcher.
     private func keepUnreadProblems() {
         if failure != nil, !rooms.problems.isEmpty { owesProblems = true }
+        if let failure, failure.id == launchFailure { owedLaunchFailure = failure.message }
     }
 
     private func reportOwedProblems() {
         guard isWatched, snapshot != nil else { return }
         if owesTransportFailure { reportTransportFailure() }
+        if let message = owedLaunchFailure {
+            owedLaunchFailure = nil
+            showLaunchFailure(message)
+        }
         guard owesProblems else { return }
         owesProblems = false
         reportProblems(since: [:])
@@ -537,14 +563,21 @@ final class SiloRemoteDevices {
 
     private func begin(owner: CapturedOrdinaryRequestAuth, profile: UUID) {
         self.profile = profile
+        #if os(iOS)
+        permissionScope = [owner.account.serverId, owner.account.localAccountId ?? "", owner.profileId ?? ""].joined(separator: "/")
+        permissions = savedPermissions.load(for: permissionScope)
+        #endif
         if let kept, kept.profile == profile, kept.at.duration(to: .now) < .seconds(300) {
             rooms = kept.rooms
             rooms.resume(at: Date())
             selection = kept.selection
             handover = kept.handover
+            asking = kept.asking
+            owedLaunchFailure = kept.launchFailure
             owesProblems = !rooms.problems.isEmpty
             // Any that ended in the meantime is not in the first snapshot.
             underWay = Set(rooms.changes.keys)
+            if let asking { underWay.insert(asking.request.id) }
         }
         kept = nil
         let epoch = generation
@@ -566,17 +599,18 @@ final class SiloRemoteDevices {
             MainActor.assumeIsolated { self?.suspend() }
         }
         lingering = Task {
-            try? await Task.sleep(for: .seconds(90))
+            try? await Task.sleep(for: longestLinger)
             if !Task.isCancelled { suspend() }
         }
     }
 
-    private var isChangingRooms: Bool { !rooms.isSettled || stopping != nil }
+    private var isChangingRooms: Bool { !rooms.isSettled || stopping != nil || asking != nil }
 
     /// Done, or out of time. The rest waits for the app to come back.
     private func suspend() {
-        if let profile, !rooms.isSettled || owesProblems {
-            kept = Kept(profile: profile, rooms: rooms, selection: selection, handover: handover, at: .now)
+        if let profile, !rooms.isSettled || owesProblems || asking != nil || owedLaunchFailure != nil {
+            kept = Kept(profile: profile, rooms: rooms, selection: selection, handover: handover,
+                        asking: asking, launchFailure: owedLaunchFailure, at: .now)
         }
         end()
     }
@@ -594,6 +628,8 @@ final class SiloRemoteDevices {
         let rooms: SiloRemoteRooms
         let selection: SiloRemoteSnapshot.Selection?
         let handover: SiloRemoteOperation?
+        let asking: Launch?
+        let launchFailure: String?
         let at: ContinuousClock.Instant
     }
 
@@ -616,6 +652,9 @@ final class SiloRemoteDevices {
                           ["remote_devices_v1", "playback_move_v1", "playback_group_v1"].allSatisfy(capabilities.features.contains)
                     else { return }
                     datesPositions = capabilities.features.contains("remote_sample_time_v1")
+                    #if os(iOS)
+                    canLaunch = capabilities.features.contains("playback_launch_v1")
+                    #endif
                     api = service
                 }
                 let isBrisk = ContinuousClock.now < briskUntil || clock.isStale(at: SiloRemoteClock.now)
@@ -702,6 +741,10 @@ final class SiloRemoteDevices {
         handlers.removeAll()
         receipts.removeAll()
         invite = nil
+        #if os(iOS)
+        permissions = []
+        canLaunch = false
+        #endif
         endRooms()
         underWay.removeAll()
         transport = nil
@@ -886,6 +929,79 @@ final class SiloRemoteDevices {
         submit(request, via: api)
     }
 
+    #if os(iOS)
+    /// Phones and tablets that have the app open and play nothing.
+    var launchTargets: [SiloRemoteDevice] {
+        guard canLaunch, let snapshot else { return [] }
+        return snapshot.devices.filter { $0.isIdle && $0.groupId == nil && !$0.isTV && $0.id != snapshot.selfId }
+    }
+
+    /// Starts `title` on a phone or tablet that has the app open. Whoever
+    /// holds it is asked first.
+    func launch(_ title: SiloControlPlaybackRequest, on device: SiloRemoteDevice) {
+        guard let api, let file = title.fileId else { return }
+        func track(_ index: Int?, _ kind: String) -> String? {
+            index.flatMap { $0 >= 0 ? "file:\(file):\(kind):\($0)" : nil }
+        }
+        var request = SiloRemoteOperation(
+            action: "launch", targetIds: [device.id], position: title.startFromBeginning ? 0 : title.resumePosition ?? 0,
+            contentId: title.contentId, fileId: String(file), audioTrackId: track(title.audioTrackIndex, "audio"),
+            subtitlesOff: title.subtitleTrackIndex.flatMap { $0 < 0 ? true : nil }
+        )
+        dismissFailure()
+        owedLaunchFailure = nil
+        asking = (request, device, isTaken: false)
+        let epoch = generation
+        Task {
+            // The film page counts subtitles by their stream in the file.
+            let numbered = try? await SiloControlClient.rokuPlayback(title) {}
+            guard epoch == generation, asking?.request.id == request.id else { return }
+            request.subtitleTrackId = track(numbered?.subtitleTrackIndex, "subtitle")
+            submit(request, via: api)
+        }
+    }
+
+    /// The next request of that device is put to the viewer again.
+    func askAgain(_ permission: SiloRemotePermission) {
+        remember(permissions.filter { $0.id != permission.id })
+    }
+
+    private func remember(_ next: [SiloRemotePermission]) {
+        permissions = next
+        savedPermissions.save(next, for: permissionScope)
+    }
+    #endif
+
+    /// The viewer may have locked this phone meanwhile, and hears of it on
+    /// their return.
+    private func reportLaunchFailure(_ problem: SiloRemoteRooms.Problem, on device: SiloRemoteDevice) {
+        let message = Self.message(for: problem, [device.name])
+        if isWatched { showLaunchFailure(message) } else { owedLaunchFailure = message }
+    }
+
+    private func showLaunchFailure(_ message: String) {
+        report(message)
+        launchFailure = failure?.id
+    }
+
+    private func finishLaunching(_ launch: Launch, _ operation: SiloRemoteSnapshot.Operation,
+                                 in result: SiloRemoteSnapshot) {
+        asking = nil
+        if operation.status == "failed" {
+            guard operation.reason != "cancelled" else { return }
+            // Nothing here shows the phone that was asked, so it is named.
+            return reportLaunchFailure(.init(reason: operation.reason), on: launch.device)
+        }
+        #if os(iOS)
+        // It plays, so this phone can control it from here on, unless the other
+        // one went on to something else.
+        guard isWatched, !hasPlayer, panels.isEmpty, rooms.isSettled,
+              let device = result.devices.first(where: { $0.id == launch.device.id }),
+              device.contentId == launch.request.contentId, let session = device.sessionId else { return }
+        openPicker(session)
+        #endif
+    }
+
     private func clearRooms() {
         roomsRetry?.cancel()
         rooms.reset()
@@ -899,6 +1015,8 @@ final class SiloRemoteDevices {
     private func endRooms() {
         clearRooms()
         stopping = nil
+        asking = nil
+        owedLaunchFailure = nil
         handover = nil
         selection = nil
         lastPlaying = nil
@@ -933,6 +1051,9 @@ final class SiloRemoteDevices {
                     report(AppLanguage.string(.remoteDevicesFailed))
                 } else if rooms.changes[request.id] != nil {
                     refuseRooms(request, error)
+                } else if let asking, asking.request.id == request.id {
+                    self.asking = nil
+                    reportLaunchFailure(.didNotStart, on: asking.device)
                 } else if sent.removeValue(forKey: request.id) != nil {
                     report(AppLanguage.string(.remoteDevicesFailed))
                 } else {
@@ -1013,6 +1134,8 @@ final class SiloRemoteDevices {
             if failed, operation.reason != "cancelled" { report(AppLanguage.string(.remoteDevicesFailed)) }
         } else if let change = rooms.changes[operation.id] {
             finishRooms(operation, change, in: result)
+        } else if let asking, asking.request.id == operation.id {
+            finishLaunching(asking, operation, in: result)
         } else if sent.removeValue(forKey: operation.id) != nil, failed {
             report(AppLanguage.string(.remoteDevicesFailed))
         }
@@ -1021,8 +1144,11 @@ final class SiloRemoteDevices {
     /// The server lists an operation for a while after it ended. A device
     /// that slept through that would wait for it forever.
     private func forgetOperations(missingFrom result: SiloRemoteSnapshot) {
+        if result.operations.contains(where: { $0.id == asking?.request.id }) { asking?.isTaken = true }
         for id in underWay.subtracting(result.operations.map(\.id)) {
-            finish(.init(id: id, action: "", status: "failed", reason: "cancelled"), in: result)
+            // A launch the server never showed may not have reached it.
+            let isLost = id == asking?.request.id && asking?.isTaken == false
+            finish(.init(id: id, action: "", status: "failed", reason: isLost ? "timeout" : "cancelled"), in: result)
         }
         underWay = Set(result.operations.filter { $0.status == "pending" }.map(\.id))
     }
@@ -1490,15 +1616,22 @@ final class SiloRemoteDevices {
         }
     }
 
-    func answer(_ command: SiloRemoteCommand, accept: Bool) {
+    #if os(iOS)
+    func answer(_ command: SiloRemoteCommand, _ answer: SiloRemoteAnswer) {
         guard invite?.id == command.id else { return }
         invite = nil
         inviteTimeout?.cancel()
-        let ready = accept && idle
+        let allowed = answer == .always || answer == .once
+        if answer == .always || answer == .never, let device = command.requestedBy {
+            remember(permissions.filter { $0.id != device }
+                     + [.init(id: device, name: command.requestedByName ?? device, allowed: allowed)])
+        }
+        let ready = allowed && idle
         if ready { accepted = command.operationId }
         // The sender reads "declined" as somebody here saying no.
-        deliver(.init(commandId: command.id, result: ready ? "ready" : accept ? "failed" : "declined"))
+        deliver(.init(commandId: command.id, result: ready ? "ready" : allowed ? "failed" : "declined"))
     }
+    #endif
 
     private func handle(_ command: SiloRemoteCommand, serverMs: Int64) {
         guard let api else { return }
@@ -1547,6 +1680,8 @@ final class SiloRemoteDevices {
         if ["offer", "restore"].contains(command.action) {
             guard await waitForViewer(command, before: deadline) else { return nil }
         }
+        // Another profile may be here since. Its viewer must not be asked.
+        if command.action == "offer", Task.isCancelled { return nil }
         switch command.action {
         case "offer":
             guard idle, invite == nil else { return failed }
@@ -1557,12 +1692,17 @@ final class SiloRemoteDevices {
             #else
             // Turning this device on in its own picker is the consent.
             if sent[command.operationId]?.targetIds?.contains(snapshot?.selfId ?? "") != true {
-                invite = command
-                inviteTimeout = Task {
-                    try? await Task.sleep(until: deadline, clock: .continuous)
-                    if !Task.isCancelled, invite?.id == command.id { invite = nil }
+                switch permissions.first(where: { $0.id == command.requestedBy })?.allowed {
+                case true?: break
+                case false?: return .init(commandId: command.id, result: "declined")
+                case nil:
+                    invite = command
+                    inviteTimeout = Task {
+                        try? await Task.sleep(until: deadline, clock: .continuous)
+                        if !Task.isCancelled, invite?.id == command.id { invite = nil }
+                    }
+                    return nil
                 }
-                return nil
             }
             #endif
             accepted = command.operationId

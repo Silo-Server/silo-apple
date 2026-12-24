@@ -10,7 +10,16 @@ struct SiloRemoteRooms: Equatable {
     enum Action: String { case add, remove, move }
 
     /// Why a room's check went out again.
-    enum Problem: Equatable { case didNotStart, declined, unsupported, noStreams, failed }
+    enum Problem: Equatable {
+        case didNotStart, declined, unsupported, noStreams, failed
+
+        /// - Parameter reason: What the server says of a room that did not start.
+        init(reason: String?) {
+            self = reason?.contains("limit") == true ? .noStreams
+                : reason == "version_unsupported" ? .unsupported
+                : reason == "declined" ? .declined : .didNotStart
+        }
+    }
 
     struct Change: Equatable {
         let action: Action
