@@ -730,8 +730,11 @@ private struct MobilePlayerTimeline: View {
                 }
             ViewThatFits(in: .horizontal) {
                 actions(labeled: true)
-                actions(labeled: true, symbols: false)
-                actions(labeled: false)
+                // The next episode button is known by its symbol, so it gives
+                // up its name before the menus lose anything.
+                actions(labeled: true, namesNextEpisode: false)
+                actions(labeled: true, symbols: false, namesNextEpisode: false)
+                actions(labeled: false, namesNextEpisode: false)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .mediaLayoutDirection()
@@ -794,8 +797,11 @@ private struct MobilePlayerTimeline: View {
         .mediaLayoutDirection()
     }
 
-    private func actions(labeled: Bool, symbols: Bool = true) -> some View {
+    private func actions(labeled: Bool, symbols: Bool = true, namesNextEpisode: Bool = true) -> some View {
         HStack(spacing: 8) {
+            if viewModel.canPlayNextEpisode {
+                nextEpisodeButton(labeled: namesNextEpisode)
+            }
             if let openRooms {
                 // It keeps its name when the others have only their symbols.
                 Button(action: openRooms) {
@@ -821,6 +827,24 @@ private struct MobilePlayerTimeline: View {
             pill(.playback, title: .playerHudPlayback, icon: "slider.horizontal.3", labeled: labeled, symbols: symbols)
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    /// Down here with the menus, away from skip forward, so a missed tap on
+    /// that doesn't leave the episode.
+    private func nextEpisodeButton(labeled: Bool) -> some View {
+        Button {
+            viewModel.playNextEpisodeNow()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "forward.end.fill").font(.system(size: 17, weight: .medium))
+                if labeled { Text(.castRemoteNextEpisode).font(.subheadline.weight(.semibold)).lineLimit(1) }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, labeled ? 14 : 0)
+        }
+        .buttonStyle(MobilePlayerGlassButtonStyle(size: 48))
+        .accessibilityLabel(Text(.castRemoteNextEpisode))
+        .accessibilityIdentifier("player.next")
     }
 
     private func pill(

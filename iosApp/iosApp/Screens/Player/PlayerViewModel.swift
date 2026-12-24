@@ -2166,6 +2166,12 @@ class PlayerViewModel {
     /// Play Now has been pressed and the next item is not on screen yet.
     var isStartingNextUp: Bool { isNextUpTransitioning || isAdvancingShuffle }
 
+    /// The iPhone, iPad and Mac controls offer the series' next episode. A
+    /// shuffle has no next episode, and a Watch Party room decides for everyone.
+    var canPlayNextEpisode: Bool {
+        nextUpEpisode != nil && shuffleState == nil && !isWatchPartyPlayback && !isStartingNextUp
+    }
+
     var canPickAnotherShufflePick: Bool {
         shuffleState?.canPickAnother == true && !isStartingNextUp
     }
