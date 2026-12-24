@@ -331,7 +331,7 @@ actor FakeUICustomizationTransport: ScopedSettingTransport {
     ) async throws -> EffectiveSettingValuesResponse {
         let call = Call.read(keys: keys, identity: requestIdentity)
         if let gateID = start(call) { await park(gateID) }
-        return try finish(call) { resolve(keys, identity: requestIdentity) }
+        return try finish(call) { resolve(keys) }
     }
 
     func putValue(
@@ -442,7 +442,7 @@ actor FakeUICustomizationTransport: ScopedSettingTransport {
 
     // MARK: Read model
 
-    private func resolve(_ keys: [SettingKey], identity: HTTPRequestIdentity) -> EffectiveSettingValuesResponse {
+    private func resolve(_ keys: [SettingKey]) -> EffectiveSettingValuesResponse {
         if let effectiveResponse { return effectiveResponse }
         var settings: [EffectiveSettingValue] = []
         for key in keys {
@@ -453,9 +453,7 @@ actor FakeUICustomizationTransport: ScopedSettingTransport {
                     value: value,
                     source: .scope(scope),
                     scope: scope,
-                    profileId: "profile",
-                    clientFamily: scope == .profileClient ? identity.clientFamily : nil,
-                    deviceId: scope == .profileDevice ? "device" : nil
+                    profileId: "profile"
                 ))
             } else if let value = Self.contractDefault(for: key) {
                 settings.append(EffectiveSettingValue(

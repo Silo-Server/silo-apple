@@ -160,6 +160,35 @@ struct SettingsContractEnumMember: Decodable {
     let value: SettingJSONValue
 }
 
+/// How policy narrowed a value at resolution time.
+enum SettingConstraintKind: RawRepresentable, Codable, Hashable {
+    case ceiling
+    case floor
+    case allowlist
+    case locked
+    case other(String)
+
+    init(rawValue: String) {
+        switch rawValue {
+        case "ceiling": self = .ceiling
+        case "floor": self = .floor
+        case "allowlist": self = .allowlist
+        case "locked": self = .locked
+        default: self = .other(rawValue)
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .ceiling: return "ceiling"
+        case .floor: return "floor"
+        case .allowlist: return "allowlist"
+        case .locked: return "locked"
+        case .other(let raw): return raw
+        }
+    }
+}
+
 /// Binds a definition to a policy input that narrows it at resolution time.
 struct SettingsContractConstraint: Decodable, Equatable {
     let policyInput: String

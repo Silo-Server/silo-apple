@@ -41,18 +41,13 @@ extension APIv2Client {
     /// be the profile the captured session has selected: the household-parent
     /// `profile_id` override is not used, so every row answers for the caller.
     ///
-    /// Keys, libraries and series each travel as one repeated query item per
-    /// value, and library ids are sent as strings.
+    /// Keys travel as one repeated query item per value.
     func effectiveSettings(
         keys: [SettingKey],
-        libraryIds: [Int],
-        seriesIds: [String],
         profileID: String,
         expectedIdentity: HTTPRequestIdentity? = nil
     ) async throws -> EffectiveSettingValuesResponse {
         let query = keys.map { URLQueryItem(name: "keys", value: $0.rawValue) }
-            + libraryIds.map { URLQueryItem(name: "library_ids", value: String($0)) }
-            + seriesIds.map { URLQueryItem(name: "series_ids", value: $0) }
         let data = try await settingsRead(
             "/api/v2/settings/values/effective",
             query: query,
@@ -143,21 +138,14 @@ extension APIv2Client {
         // the settings coder rather than the shared snake_case one.
         let receipt = try SettingsWireCoding.makeDecoder().decode(StoredSettingValue.self, from: response.data)
         let device = AppleDeviceIdentity.current
-        var libraryID: String?
-        var seriesID: String?
-        switch scope {
-        case .profileLibrary(let id): libraryID = String(id)
-        case .profileSeries(let id): seriesID = id
-        case .account, .profile, .profileClient, .profileDevice: break
-        }
         guard receipt.key == key.rawValue,
               receipt.scope == scope.scope,
               receipt.revision > 0,
               receipt.profileId == (scope == .account ? nil : profileID),
               receipt.deviceId == (scope == .profileDevice ? device.id : nil),
               receipt.clientFamily == (scope == .profileClient ? device.clientFamily : nil),
-              receipt.libraryId == libraryID,
-              receipt.seriesId == seriesID else {
+              receipt.libraryId == nil,
+              receipt.seriesId == nil else {
             throw APIv2Error.unexpectedSettingReceipt
         }
         return receipt

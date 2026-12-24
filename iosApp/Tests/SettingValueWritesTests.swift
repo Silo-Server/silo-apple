@@ -35,8 +35,7 @@ final class SettingValueWritesTests: XCTestCase {
         value: String,
         revision: Int = 4,
         deviceId: String? = nil,
-        clientFamily: String? = nil,
-        libraryId: String? = nil
+        clientFamily: String? = nil
     ) -> String {
         var fields = [
             #""key":"\#(key)""#,
@@ -47,7 +46,6 @@ final class SettingValueWritesTests: XCTestCase {
         ]
         if let deviceId { fields.append(#""device_id":"\#(deviceId)""#) }
         if let clientFamily { fields.append(#""client_family":"\#(clientFamily)""#) }
-        if let libraryId { fields.append(#""library_id":"\#(libraryId)""#) }
         return "{" + fields.joined(separator: ",") + "}"
     }
 
@@ -74,7 +72,7 @@ final class SettingValueWritesTests: XCTestCase {
             value: ["fontSize": "large", "backgroundOpacity": 75]
         )
 
-        XCTAssertEqual(stored.settingKey, .playbackSubtitleAppearance)
+        XCTAssertEqual(stored.key, SettingKey.playbackSubtitleAppearance.rawValue)
         let request = try XCTUnwrap(stub.requests.last)
         XCTAssertEqual(request.method, "PUT")
         XCTAssertEqual(request.path, "/api/v2/settings/values/playback.subtitle_appearance")
@@ -90,21 +88,6 @@ final class SettingValueWritesTests: XCTestCase {
             String(decoding: body, as: UTF8.self),
             #"{"value":{"backgroundOpacity":75,"fontSize":"large"}}"#
         )
-    }
-
-    func testLibraryScopedWriteSendsAndChecksTheStringLibraryId() async throws {
-        stub.reply(200, receipt(
-            key: "playback.subtitle_language", scope: "profile_library", value: #""ja""#, libraryId: "7"
-        ))
-
-        let stored = try await api.putValue(
-            key: .playbackSubtitleLanguage,
-            scope: .profileLibrary(libraryId: 7),
-            value: "ja"
-        )
-
-        XCTAssertEqual(stored.libraryId, "7")
-        XCTAssertEqual(stub.requests.last?.query, ["scope": "profile_library", "library_id": "7"])
     }
 
     func testDeleteExpectsNoContentAndTreatsAMissingRowAsCleared() async throws {
@@ -214,7 +197,7 @@ final class SettingValueWritesTests: XCTestCase {
 
         let stored = try await api.putValue(key: .playerHdrEnabled, scope: .profileDevice, value: false)
 
-        XCTAssertEqual(stored.settingKey, .playerHdrEnabled)
+        XCTAssertEqual(stored.key, SettingKey.playerHdrEnabled.rawValue)
         XCTAssertEqual(stub.requests.map { "\($0.method) \($0.path)" }, [
             "PUT /api/v2/settings/values/player.hdr_enabled",
             "POST /api/v2/auth/refresh",

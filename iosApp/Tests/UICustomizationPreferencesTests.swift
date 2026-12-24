@@ -1016,8 +1016,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
                     value: try SettingJSONValue.encoding(CardPresentationPreference(posterSize: .compact)),
                     source: .scope(.profileDevice),
                     scope: .profileDevice,
-                    profileId: "profile",
-                    deviceId: "device"
+                    profileId: "profile"
                 ),
             ],
             revision: SettingKey.revision
@@ -1167,8 +1166,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
                     ),
                     source: .scope(.profileDevice),
                     scope: .profileDevice,
-                    profileId: "profile",
-                    deviceId: "device"
+                    profileId: "profile"
                 ),
             ],
             revision: SettingKey.revision
@@ -1194,8 +1192,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
                     ]),
                     source: .scope(.profileClient),
                     scope: .profileClient,
-                    profileId: "profile",
-                    clientFamily: "mobile"
+                    profileId: "profile"
                 ),
             ],
             revision: SettingKey.revision
@@ -1218,8 +1215,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
                     ),
                     source: .scope(.profileClient),
                     scope: .profileClient,
-                    profileId: "profile",
-                    clientFamily: "mobile"
+                    profileId: "profile"
                 ),
             ],
             revision: SettingKey.revision
@@ -1303,8 +1299,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
             value: try SettingJSONValue.encoding(value),
             source: .scope(scope),
             scope: scope,
-            profileId: "profile",
-            clientFamily: scope == .profileClient ? "mobile" : nil
+            profileId: "profile"
         )
     }
 

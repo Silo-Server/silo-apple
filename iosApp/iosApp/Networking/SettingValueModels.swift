@@ -222,11 +222,9 @@ extension SettingJSONValue: ExpressibleByBooleanLiteral,
 /// value at a scope this build has never heard of, and one unfamiliar row must
 /// not fail the whole batch.
 ///
-/// Coded by hand rather than by synthesis: these are open enums with an
-/// associated value, and Swift's derived `Codable` for such an enum emits a
-/// nested payload (`{"other":{"_0":"…"}}`) instead of the bare string the wire
-/// format uses.
-enum SettingScope: RawRepresentable, Hashable, Sendable {
+/// Encoded as its raw value, one bare string, as every `RawRepresentable`
+/// `Codable` type is.
+enum SettingScope: RawRepresentable, Codable, Hashable, Sendable {
     case account
     case profile
     case profileClient
@@ -262,7 +260,7 @@ enum SettingScope: RawRepresentable, Hashable, Sendable {
 
 /// Where a resolved value came from: the scope holding it, or the contract
 /// default when nothing was stored anywhere.
-enum SettingSource: RawRepresentable, Hashable, Sendable {
+enum SettingSource: RawRepresentable, Codable, Hashable, Sendable {
     case scope(SettingScope)
     case contractDefault
 
@@ -278,76 +276,9 @@ enum SettingSource: RawRepresentable, Hashable, Sendable {
     }
 }
 
-/// How policy narrowed a value at resolution time.
-enum SettingConstraintKind: RawRepresentable, Hashable, Sendable {
-    case ceiling
-    case floor
-    case allowlist
-    case locked
-    case other(String)
-
-    init(rawValue: String) {
-        switch rawValue {
-        case "ceiling": self = .ceiling
-        case "floor": self = .floor
-        case "allowlist": self = .allowlist
-        case "locked": self = .locked
-        default: self = .other(rawValue)
-        }
-    }
-
-    var rawValue: String {
-        switch self {
-        case .ceiling: return "ceiling"
-        case .floor: return "floor"
-        case .allowlist: return "allowlist"
-        case .locked: return "locked"
-        case .other(let raw): return raw
-        }
-    }
-}
-
-// Coding for the three open enums above: one bare wire string; an unknown
-// member decodes to `.other`.
-
-extension SettingScope: Codable {
-    init(from decoder: Decoder) throws {
-        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
-    }
-}
-
-extension SettingSource: Codable {
-    init(from decoder: Decoder) throws {
-        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
-    }
-}
-
-extension SettingConstraintKind: Codable {
-    init(from decoder: Decoder) throws {
-        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
-    }
-}
-
-/// A scope plus the ids that scope needs, as one value.
+/// A scope a value can be read from or written to.
 ///
-/// Modelled as an enum rather than a struct of optionals so an identity that
-/// the server would reject with 400 — `profile_library` with no library id —
-/// cannot be built in the first place. The profile and device parts are never
+/// Only the scopes this app writes. The profile and device parts are never
 /// carried here: the server takes those from the session headers so one
 /// profile cannot write another's settings by naming it in the query.
 enum SettingScopeIdentity: Hashable, Sendable {
@@ -355,8 +286,6 @@ enum SettingScopeIdentity: Hashable, Sendable {
     case profile
     case profileClient
     case profileDevice
-    case profileLibrary(libraryId: Int)
-    case profileSeries(seriesId: String)
 
     var scope: SettingScope {
         switch self {
@@ -364,25 +293,12 @@ enum SettingScopeIdentity: Hashable, Sendable {
         case .profile: return .profile
         case .profileClient: return .profileClient
         case .profileDevice: return .profileDevice
-        case .profileLibrary: return .profileLibrary
-        case .profileSeries: return .profileSeries
         }
     }
 
     /// The query the scope travels in. Scope rides the query string rather
     /// than the path so one route serves every scope.
-    var queryItems: [String: String] {
-        var query = ["scope": scope.rawValue]
-        switch self {
-        case .profileLibrary(let libraryId):
-            query["library_id"] = String(libraryId)
-        case .profileSeries(let seriesId):
-            query["series_id"] = seriesId
-        case .account, .profile, .profileClient, .profileDevice:
-            break
-        }
-        return query
-    }
+    var queryItems: [String: String] { ["scope": scope.rawValue] }
 }
 
 // MARK: - Responses
@@ -402,7 +318,6 @@ struct StoredSettingValue: Decodable, Hashable, Sendable {
     /// Increments on every write to this row, including a repeated write of
     /// the same value.
     let revision: Int
-    let updatedAt: String?
 
     enum CodingKeys: String, CodingKey {
         case key
@@ -414,11 +329,6 @@ struct StoredSettingValue: Decodable, Hashable, Sendable {
         case seriesId = "series_id"
         case value
         case revision
-        case updatedAt = "updated_at"
-    }
-
-    var settingKey: SettingKey? {
-        SettingKey(rawValue: key)
     }
 }
 
@@ -439,22 +349,13 @@ struct EffectiveSettingValue: Decodable, Hashable, Sendable {
     /// through an explicit `contains` check.
     let storedValue: SettingJSONValue?
     let constrained: Bool
-    let constraintKind: SettingConstraintKind?
     /// Advisory picker values for an open setting. These never constrain
     /// writes; they augment the generated contract floor.
     let suggestedValues: [String]?
 
-    /// The scope holding the value, so a reset can target exactly that row.
-    /// Absent for a contract default.
+    /// The scope holding the value. Absent for a contract default.
     let scope: SettingScope?
     let profileId: String?
-    let clientFamily: String?
-    let deviceId: String?
-    /// The library of the winning row. The wire sends an opaque string id;
-    /// the scope identity addresses libraries by number, so a non-numeric id
-    /// decodes as nil and that row cannot be targeted by a reset.
-    let libraryId: Int?
-    let seriesId: String?
 
     enum CodingKeys: String, CodingKey {
         case key
@@ -462,14 +363,9 @@ struct EffectiveSettingValue: Decodable, Hashable, Sendable {
         case source
         case storedValue = "stored_value"
         case constrained
-        case constraintKind = "constraint_kind"
         case suggestedValues = "suggested_values"
         case scope
         case profileId = "profile_id"
-        case clientFamily = "client_family"
-        case deviceId = "device_id"
-        case libraryId = "library_id"
-        case seriesId = "series_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -483,14 +379,9 @@ struct EffectiveSettingValue: Decodable, Hashable, Sendable {
             storedValue = SettingJSONValue?.none
         }
         constrained = try container.decodeIfPresent(Bool.self, forKey: .constrained) ?? false
-        constraintKind = try container.decodeIfPresent(SettingConstraintKind.self, forKey: .constraintKind)
         suggestedValues = try container.decodeIfPresent([String].self, forKey: .suggestedValues)
         scope = try container.decodeIfPresent(SettingScope.self, forKey: .scope)
         profileId = try container.decodeIfPresent(String.self, forKey: .profileId)
-        clientFamily = try container.decodeIfPresent(String.self, forKey: .clientFamily)
-        deviceId = try container.decodeIfPresent(String.self, forKey: .deviceId)
-        libraryId = try container.decodeIfPresent(String.self, forKey: .libraryId).flatMap { Int($0) }
-        seriesId = try container.decodeIfPresent(String.self, forKey: .seriesId)
     }
 
     init(
@@ -499,48 +390,22 @@ struct EffectiveSettingValue: Decodable, Hashable, Sendable {
         source: SettingSource,
         storedValue: SettingJSONValue? = nil,
         constrained: Bool = false,
-        constraintKind: SettingConstraintKind? = nil,
         suggestedValues: [String]? = nil,
         scope: SettingScope? = nil,
-        profileId: String? = nil,
-        clientFamily: String? = nil,
-        deviceId: String? = nil,
-        libraryId: Int? = nil,
-        seriesId: String? = nil
+        profileId: String? = nil
     ) {
         self.key = key
         self.value = value
         self.source = source
         self.storedValue = storedValue
         self.constrained = constrained
-        self.constraintKind = constraintKind
         self.suggestedValues = suggestedValues
         self.scope = scope
         self.profileId = profileId
-        self.clientFamily = clientFamily
-        self.deviceId = deviceId
-        self.libraryId = libraryId
-        self.seriesId = seriesId
     }
 
     var settingKey: SettingKey? {
         SettingKey(rawValue: key)
-    }
-
-    /// The identity a reset should target, or nil when the value is a
-    /// contract default and there is nothing to clear.
-    var storedAt: SettingScopeIdentity? {
-        guard let scope else { return nil }
-        switch scope {
-        case .account: return .account
-        case .profile: return .profile
-        case .profileClient: return .profileClient
-        case .profileDevice: return .profileDevice
-        case .profileLibrary: return libraryId.map { .profileLibrary(libraryId: $0) }
-        case .profileSeries: return seriesId.map { .profileSeries(seriesId: $0) }
-        // A scope this build does not know cannot be addressed for a reset.
-        case .other: return nil
-        }
     }
 }
 
@@ -611,11 +476,6 @@ enum SettingsCapabilitiesResult: Equatable, Sendable {
     /// about the server's version.
     case unavailable
     case failed(SettingsAPIError)
-
-    var capabilities: APIv2SettingsContractCapabilities? {
-        if case .available(let capabilities) = self { return capabilities }
-        return nil
-    }
 }
 
 // MARK: - Request body
