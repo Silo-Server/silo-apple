@@ -14,7 +14,7 @@ tags:
 # Multiple Accounts per Server — Design Spec
 
 - **Date:** 2026-11-02
-- **Status:** Draft for review
+- **Status:** Shipped, starting with `silo-apple` #992 and `silo-android` #795
 - **Repos:** `silo-apple` (iOS, iPadOS, macOS, tvOS, Top Shelf), `silo-android` (phone, tablet, Android TV)
 - **Server:** No behavior change; add tests that pin down push installation handover (§7)
 - **Baselines:** `silo-apple` `04807485`; `silo-android` `2fed2fc22`; `silo-server` `origin/main` `56e6f871c`
@@ -445,20 +445,6 @@ Each phase is one PR per repo. Each must build, pass tests and ship on its own. 
 
 Phase 1 can split further on Apple: (a) types, store and migration; (b) downloads; (c)
 preferences and caches; (d) push. Keep each PR small enough to review in one sitting.
-
-### 8.1 Reuse from `feat/multiple-accounts-per-server`
-
-Port with tests:
-- `SignInKey`, `SavedSignIn`, `SavedSignInStore` (strict reads, versioned decode, read-back, backup index)
-- `AccountScopedKeyAdoption` and the downloads `acct-` layout
-- `PendingRevocationStore` and the revoke-with-retry in `HTTPClient`
-- The migration algorithm from `TokenStore.migrateLegacySessionsIfNeeded`, rewritten without the legacy selection path
-- Optional `ProfileLaunchState` fields for backward-compatible decoding
-- Tests: `SignInKeyTests`, `SavedSignInStoreTests`, `AccountScopedLocalDataTests`, `DownloadAccountScopeTests`, `PushAccountAttributionTests`, `SignInRevocationTests`
-
-Do not port: `SiloUserIndex`/`SiloUser`, `SiloUserCoordinator`, `SiloLaunchResolver`,
-`ProfileLaunchAskFor`, the `Screens/Users/` screens, and its `AppRouter`/`ContentView` routing.
-All of these belong to the separate user-picker design.
 
 ## 9. Testing
 

@@ -588,32 +588,6 @@ choice and active-vs-remembered separation. Android has no equivalent Apple TV s
 entitlement, so its TV implementation remains device-wide unless Android/Google TV exposes a
 supported app-user storage boundary.
 
-## 13. Implementation Slices
-
-1. **Identity split and policy tests**
-   - Add `ProfileLaunchPreferences` and the launch resolver.
-   - Add atomic profile activation/deactivation.
-   - Migrate Apple client behavior without adding tvOS system-user entitlement yet.
-
-2. **Settings and picker UX**
-   - Add the setting on iOS/macOS/tvOS.
-   - Centralize Switch Profile.
-   - Add last-used focus/badge and accessibility metadata.
-
-3. **Top Shelf and recovery paths**
-   - Gate Top Shelf for Ask/pending selection.
-   - Handle stale/deleted/unverified remembered profiles as picker recovery, not account logout.
-   - Verify deep-link and temporary remote-identity boundaries.
-
-4. **tvOS Runs-as-Current-User storage migration**
-   - Add entitlements.
-   - Split current-user and user-independent Keychain audiences.
-   - Move shared server/account registry state to the user-independent store.
-   - Prove upgrade and multiuser behavior on physical hardware.
-
-Keeping the entitlement/storage cut as the final slice prevents a broad persistence migration from
-obscuring the core launch-policy behavior during review.
-
 ## 14. Testing and Acceptance Criteria
 
 ### Unit tests

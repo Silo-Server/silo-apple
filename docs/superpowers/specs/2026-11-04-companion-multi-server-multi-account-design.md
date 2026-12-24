@@ -21,7 +21,6 @@ tags:
 - **Baselines:** `silo-apple` `ffa6e518`; `silo-android` `61e4d3254`; `silo-roku` `1dd2d6cf`;
   `silo-server` `origin/main` `e3af98b06`
 - **Builds on:** `2026-06-14-companion-pairing-design.md` (protocol v1),
-  `2026-06-14-android-cross-platform-companion-pairing-design.md`,
   `2026-11-02-multi-account-design.md`, silo-roku `docs/companion-pairing.md`
 - **Amends:** `2026-11-02-multi-account-design.md` §4.6 "Phone-assisted setup" (see §4.4 here),
   and closes the 2026-06-14 "confirm-once multi-server" accepted risk (see §6).
