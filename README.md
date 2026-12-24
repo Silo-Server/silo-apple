@@ -2,7 +2,7 @@
 
 Native Apple clients for the [Silo](https://github.com/Silo-Server/silo-server) self-hosted media server.
 
-This repo builds iOS, tvOS, and the early macOS target. It preserves the existing Apple bundle IDs, keychain groups, and signing IDs for TestFlight and install continuity, but user-facing names, docs, and server references now use Silo.
+This repo builds iOS, tvOS, and the early macOS target.
 
 ## Download
 
@@ -58,14 +58,14 @@ playback setting also lets guests seek and skip intros and recaps.
 - `iosApp/Resources/` - shared Apple resources
 - `iosApp/Signing/` - checked-in signing defaults plus local override sample
 - `iosApp/project.yml` - XcodeGen project source of truth
-- `fastlane/` - iOS/tvOS release automation
+- `fastlane/` - iOS, tvOS, and macOS release automation
 - `docs/tvos-player/` - Apple TV playback notes
 
 ## Prerequisites
 
 - Xcode 26+
 - `xcodegen`
-- Ruby 3.2 with Bundler for release automation
+- Ruby 3.3 (see `.ruby-version`) with Bundler for release automation
 - A running Silo server for local auth, browsing, and playback validation
 
 ## Build
