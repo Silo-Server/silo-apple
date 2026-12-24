@@ -31,6 +31,8 @@ final class PersonMissingTitlesModel {
     private let api: SiloAPI
     private var cursor: String?
     private var seen: Set<String> = []
+    /// Requests heard of while a page is on its way: its answer may be older.
+    private var heardWhileLoading: [MediaRequest] = []
     /// Who the first page was read for. Later pages and requests are sent
     /// for this owner or not at all.
     private var owner: CapturedOrdinaryRequestAuth?
@@ -56,11 +58,15 @@ final class PersonMissingTitlesModel {
             let shown = results.count
             while hasMore, results.count == shown {
                 let startedAt = ContinuousClock.now
+                heardWhileLoading = []
                 let page = try await api.personMissingTitles(
                     personId: personId, mediaType: filter.requestMediaType, cursor: cursor, owner: owner
                 )
                 results += page.items.filter { seen.insert($0.id).inserted }
-                RequestsEventBus.shared.settleCreates(Set(page.items.map(Self.key)), readStartedAt: startedAt)
+                heardWhileLoading.forEach { results.applyRequestUpdate($0) }
+                RequestsEventBus.shared.settleCreates(
+                    Set(page.items.filter(\.request.requestable).map(Self.key)), readStartedAt: startedAt
+                )
                 moreFailed = false
                 hasMore = page.nextCursor != nil && page.nextCursor != cursor
                 cursor = page.nextCursor
@@ -122,6 +128,7 @@ final class PersonMissingTitlesModel {
 
     func applyRequestUpdate(_ record: MediaRequest) {
         results.applyRequestUpdate(record)
+        if isLoading { heardWhileLoading.append(record) }
     }
 
     func applyTitleState(_ update: RequestTitleStateUpdate) {
@@ -144,12 +151,10 @@ struct PersonMissingTitlesSection: View {
 
     var body: some View {
         content
-            .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
-                if let update { model.applyRequestUpdate(update) }
+            .onReceive(RequestsEventBus.shared.recordChanges) { change in
+                if !change.removed { model.applyRequestUpdate(change.record) }
             }
-            .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
-                if let update { model.applyTitleState(update) }
-            }
+            .onReceive(RequestsEventBus.shared.titleChanges) { model.applyTitleState($0) }
     }
 
     @ViewBuilder

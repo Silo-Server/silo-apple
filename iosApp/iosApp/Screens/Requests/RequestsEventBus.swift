@@ -60,12 +60,13 @@ final class RequestsEventBus {
 
     func releaseCreate(_ id: UUID) { createHolds[id] = nil }
 
-    /// The hold stays until a read that started later shows the title.
+    /// The hold stays until a read that started later says the title can be
+    /// requested. One that says it can't leaves older cards held.
     func createWentUnanswered(_ id: UUID) { createHolds[id]?.unansweredSince = .now }
 
-    func settleCreates(_ keys: Set<RequestDetailCache.Key>, readStartedAt: ContinuousClock.Instant) {
+    func settleCreates(_ requestable: Set<RequestDetailCache.Key>, readStartedAt: ContinuousClock.Instant) {
         createHolds = createHolds.filter { _, hold in
-            guard keys.contains(hold.key), let since = hold.unansweredSince else { return true }
+            guard requestable.contains(hold.key), let since = hold.unansweredSince else { return true }
             return readStartedAt < since
         }
     }

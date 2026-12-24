@@ -22,9 +22,9 @@ final class PersonMissingTitlesTests: XCTestCase {
         return (SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens), tokens)
     }
 
-    private static func page(_ ids: [Int], next: String? = nil) -> APIv2TestStub.Reply {
+    private static func page(_ ids: [Int], next: String? = nil, requestable: Bool = true) -> APIv2TestStub.Reply {
         let items = ids.map {
-            #"{"media_type":"movie","tmdb_id":\#($0),"title":"Title \#($0)","availability":"missing","request":{"requestable":true},"roles":["Pilot"]}"#
+            #"{"media_type":"movie","tmdb_id":\#($0),"title":"Title \#($0)","availability":"missing","request":{"requestable":\#(requestable)},"roles":["Pilot"]}"#
         }
         let page = next.map { #"{"has_more":true,"next_cursor":"\#($0)"}"# } ?? #"{"has_more":false}"#
         return .json(200, #"{"tmdb_linked":true,"items":[\#(items.joined(separator: ","))],"page":\#(page)}"#)
@@ -112,7 +112,8 @@ final class PersonMissingTitlesTests: XCTestCase {
     /// another filter's list nor the title's own page may offer it again.
     func testAnUnconfirmedRequestIsNotOfferedAgain() async throws {
         defer { RequestsEventBus.shared.reset() }
-        let page = person(try await api().0)
+        let (api, _) = try await api()
+        let page = person(api)
         stub.reply(path: capabilityPath, 200, Self.offered)
         stub.reply(path: listPath, Self.page([1]))
         stub.reply(path: createPath, .failure(URLError(.networkConnectionLost)))
@@ -132,6 +133,13 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(stub.requestedPaths.filter { $0 == createPath }.count, 1)
         RequestDetailCache.shared.seed(list.results[0])
         XCTAssertNotEqual(RequestDetailCache.shared.requestState(mediaType: .movie, tmdbId: 1)?.requestable, true)
+
+        // Another list learns that the server has it. This one's older card
+        // still says it can be requested.
+        let other = self.list(.all, api)
+        stub.sequence(path: listPath, [Self.page([1], requestable: false)])
+        await other.loadMore()
+        XCTAssertFalse(list.offersRequest(list.results[0]))
 
         // A list read afterwards says the server never got it.
         await page.openMissingTitles()
@@ -167,6 +175,35 @@ final class PersonMissingTitlesTests: XCTestCase {
         stub.release()
         await card.value
         XCTAssertFalse(list.offersRequest(list.results[0]))
+    }
+
+    /// A filter change can start a read before the request is recorded.
+    func testAPageOlderThanARequestDoesNotOfferItAgain() async throws {
+        let list = list(.movies, try await api().0)
+        stub.reply(path: listPath, Self.page([1]))
+        stub.hold(path: listPath)
+        let load = Task { await list.loadMore() }
+        await stub.waitUntilHeld()
+        list.applyRequestUpdate(try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(#"{"id":"r1","provider":"tmdb","media_type":"movie","tmdb_id":1,"title":"Title 1","status":"pending","outcome":"active","is_anime":false,"targets":[],"created_at":"2026-01-02T03:04:05.000Z","updated_at":"2026-01-02T03:04:05.000Z"}"#.utf8)))
+        stub.release()
+        await load.value
+        XCTAssertFalse(list.offersRequest(try XCTUnwrap(list.results.first)))
+    }
+
+    func testAPageOlderThanALostAnswerDoesNotOfferItAgain() async throws {
+        defer { RequestsEventBus.shared.reset() }
+        let (api, _) = try await api()
+        let first = list(.all, api), second = list(.movies, api)
+        stub.reply(path: listPath, Self.page([1]))
+        stub.reply(path: createPath, .failure(URLError(.networkConnectionLost)))
+        await first.loadMore()
+        stub.hold(path: listPath)
+        let load = Task { await second.loadMore() }
+        await stub.waitUntilHeld()
+        await first.request(first.results[0])
+        stub.release()
+        await load.value
+        XCTAssertFalse(second.offersRequest(try XCTUnwrap(second.results.first)))
     }
 
     func testACardsRequestIsNotSentForAnotherProfile() async throws {
