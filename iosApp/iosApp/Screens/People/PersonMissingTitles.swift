@@ -55,10 +55,12 @@ final class PersonMissingTitlesModel {
             // to, so read on until a page adds something.
             let shown = results.count
             while hasMore, results.count == shown {
+                let startedAt = ContinuousClock.now
                 let page = try await api.personMissingTitles(
                     personId: personId, mediaType: filter.requestMediaType, cursor: cursor, owner: owner
                 )
                 results += page.items.filter { seen.insert($0.id).inserted }
+                RequestsEventBus.shared.settleCreates(Set(page.items.map(Self.key)), readStartedAt: startedAt)
                 moreFailed = false
                 hasMore = page.nextCursor != nil && page.nextCursor != cursor
                 cursor = page.nextCursor
@@ -83,7 +85,7 @@ final class PersonMissingTitlesModel {
 
     func offersRequest(_ title: RequestMediaResult) -> Bool {
         title.request.requestable
-            && (requests.sending.contains(title.id) || !RequestsEventBus.shared.heldCreates.contains(Self.key(title)))
+            && (requests.sending.contains(title.id) || !RequestsEventBus.shared.isCreateHeld(Self.key(title)))
     }
 
     private static func key(_ title: RequestMediaResult) -> RequestDetailCache.Key {
@@ -95,20 +97,21 @@ final class PersonMissingTitlesModel {
         guard offersRequest(title), let owner, requests.sending.insert(title.id).inserted else { return }
         defer { requests.sending.remove(title.id) }
         let bus = RequestsEventBus.shared
-        bus.holdCreate(Self.key(title))
+        let hold = bus.holdCreate(Self.key(title))
         do {
             let record = try await api.createRequest(CreateRequestInput(result: title), owner: owner)
-            bus.releaseCreate(Self.key(title))
+            bus.releaseCreate(hold)
             // Another profile's screens must not hear of this request.
             guard await api.isCurrentOwner(owner) else { return }
             applyRequestUpdate(record)
             bus.publish(record)
         } catch where RequestMutationFailure.isUncertain(error) {
+            bus.createWentUnanswered(hold)
             requests.error = RequestErrorCopy.unconfirmedSubmitMessage
             // Its request page must not offer Request from this card either.
             if await api.isCurrentOwner(owner) { bus.requestTitleRefresh(Self.key(title)) }
         } catch {
-            bus.releaseCreate(Self.key(title))
+            bus.releaseCreate(hold)
             if RequestsFeatureStore.shouldReprobe(after: error) {
                 isRefused = true
             } else {

@@ -36,13 +36,39 @@ final class RequestsEventBus {
     /// The most recent request the user removed. Kept apart from
     /// `lastUpdate`: the record no longer exists, so lists drop it.
     private(set) var lastRemoval: MediaRequest?
-    /// Titles whose create is on its way, or ended without an answer. A card
-    /// with its own Request must not offer it: a second create could act
-    /// twice. The title's page reads what the server did.
-    private(set) var heldCreates: Set<RequestDetailCache.Key> = []
 
-    func holdCreate(_ key: RequestDetailCache.Key) { heldCreates.insert(key) }
-    func releaseCreate(_ key: RequestDetailCache.Key) { heldCreates.remove(key) }
+    /// A create that is on its way, or whose answer got lost. A card with its
+    /// own Request must not offer the title: a second create could act twice.
+    private struct CreateHold {
+        let key: RequestDetailCache.Key
+        var unansweredSince: ContinuousClock.Instant?
+    }
+
+    /// One per create, so overlapping creates for a title can't release each
+    /// other's.
+    private var createHolds: [UUID: CreateHold] = [:]
+
+    func isCreateHeld(_ key: RequestDetailCache.Key) -> Bool {
+        createHolds.values.contains { $0.key == key }
+    }
+
+    func holdCreate(_ key: RequestDetailCache.Key) -> UUID {
+        let id = UUID()
+        createHolds[id] = CreateHold(key: key)
+        return id
+    }
+
+    func releaseCreate(_ id: UUID) { createHolds[id] = nil }
+
+    /// The hold stays until a read that started later shows the title.
+    func createWentUnanswered(_ id: UUID) { createHolds[id]?.unansweredSince = .now }
+
+    func settleCreates(_ keys: Set<RequestDetailCache.Key>, readStartedAt: ContinuousClock.Instant) {
+        createHolds = createHolds.filter { _, hold in
+            guard keys.contains(hold.key), let since = hold.unansweredSince else { return true }
+            return readStartedAt < since
+        }
+    }
 
     func publish(_ request: MediaRequest) {
         RequestDetailCache.shared.storeOwnRecord(request)
@@ -103,7 +129,7 @@ final class RequestsEventBus {
         lastUpdate = nil
         lastTitleState = nil
         lastRemoval = nil
-        heldCreates = []
+        createHolds = [:]
         RequestDetailCache.shared.clear()
     }
 }

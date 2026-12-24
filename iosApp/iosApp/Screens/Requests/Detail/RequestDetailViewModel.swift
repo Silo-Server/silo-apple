@@ -503,11 +503,10 @@ final class RequestDetailViewModel {
         isSubmitting = true
         followErrorIntent = nil
         mutationError = nil
-        let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
-        RequestsEventBus.shared.holdCreate(key)
+        let hold = RequestsEventBus.shared.holdCreate(.init(mediaType: mediaType, tmdbId: tmdbId))
         do {
             let record = try await api.createRequest(CreateRequestInput(detail: detail))
-            RequestsEventBus.shared.releaseCreate(key)
+            RequestsEventBus.shared.releaseCreate(hold)
             RequestsEventBus.shared.publish(record)
             submittedCount += 1
             // Re-fetch so `request` reflects authoritative server state
@@ -516,6 +515,7 @@ final class RequestDetailViewModel {
         } catch where RequestMutationFailure.isUncertain(error) {
             // Never resend: hold the CTA and let a fresh read show whether
             // the server created the request.
+            RequestsEventBus.shared.createWentUnanswered(hold)
             isSubmissionUnconfirmed = true
             isSubmitting = false
             // A read under a replaced owner says nothing about this create.
@@ -526,7 +526,7 @@ final class RequestDetailViewModel {
                 mutationError = RequestErrorCopy.unconfirmedSubmitMessage
             }
         } catch {
-            RequestsEventBus.shared.releaseCreate(key)
+            RequestsEventBus.shared.releaseCreate(hold)
             mutationError = RequestErrorCopy.message(for: error)
         }
         isSubmitting = false

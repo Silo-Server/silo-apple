@@ -132,10 +132,16 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(stub.requestedPaths.filter { $0 == createPath }.count, 1)
         RequestDetailCache.shared.seed(list.results[0])
         XCTAssertNotEqual(RequestDetailCache.shared.requestState(mediaType: .movie, tmdbId: 1)?.requestable, true)
+
+        // A list read afterwards says the server never got it.
+        await page.openMissingTitles()
+        let fresh = try XCTUnwrap(page.missingTitles)
+        XCTAssertTrue(fresh.offersRequest(fresh.results[0]))
     }
 
-    /// The other way round: the title's own page lost the answer.
-    func testACardDoesNotOfferWhatTheTitlesPageCouldNotConfirm() async throws {
+    /// The title's own page can lose the answer too, and a refusal there says
+    /// nothing about a card's request that is still on its way.
+    func testACardAndTheTitlesPageShareWhatIsUnconfirmed() async throws {
         defer { RequestsEventBus.shared.reset() }
         let (api, _) = try await api()
         let list = list(.all, api)
@@ -144,11 +150,22 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertTrue(list.offersRequest(list.results[0]))
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[],"page":{"has_more":false}}"#)
         stub.reply(path: "/api/v2/requests/detail/movie/1", 200, #"{"media_type":"movie","tmdb_id":1,"title":"Title 1","genres":[],"production_companies":[],"networks":[],"cast":[],"creators":[],"recommendations":[],"availability":"missing","request":{"requestable":true}}"#)
-        stub.reply(path: createPath, .failure(URLError(.networkConnectionLost)))
         let page = RequestDetailViewModel(mediaType: .movie, tmdbId: 1, api: api, cache: RequestDetailCache())
         await page.load()
+        let lost = APIv2TestStub.Reply.failure(URLError(.networkConnectionLost))
+        stub.sequence(path: createPath, [lost])
         await page.submitRequest()
         XCTAssertTrue(stub.requestedPaths.contains(createPath))
+        XCTAssertFalse(list.offersRequest(list.results[0]))
+
+        RequestsEventBus.shared.reset()
+        stub.sequence(path: createPath, [lost, Self.problem("conflict", 409)])
+        stub.hold(path: createPath)
+        let card = Task { await list.request(list.results[0]) }
+        await stub.waitUntilHeld()
+        await page.submitRequest()
+        stub.release()
+        await card.value
         XCTAssertFalse(list.offersRequest(list.results[0]))
     }
 
