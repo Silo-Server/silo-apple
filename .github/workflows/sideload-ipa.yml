@@ -125,7 +125,6 @@ jobs:
     # iPhone Duo out of the letterboxed compatibility mode older SDKs get.
     runs-on: xcode-27
     env:
-      SILO_CACHE_NAMESPACE: production
       SILO_SOURCE_PACKAGES_PATH: ${{ github.workspace }}/.ci-cache/packages
     # Only the release-upload step needs write; scope it to the job
     # rather than the whole workflow to keep the rest at least privilege.
@@ -163,13 +162,8 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: restore
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: ${{ matrix.cache_scheme }}
 
       - name: Resolve marketing version
@@ -219,14 +213,7 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: save
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: ${{ matrix.cache_scheme }}
-          save-cache: 'true'
-          save-dependencies: 'true'
           spm-cache-hit: ${{ steps.cache.outputs.spm-cache-hit }}

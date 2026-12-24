@@ -49,7 +49,6 @@ permissions:
 env:
   TESTFLIGHT_DISTRIBUTION: external
   TESTFLIGHT_NOTIFY_EXTERNAL_TESTERS: "true"
-  SILO_CACHE_NAMESPACE: production
 
 jobs:
   # Choose the version, build number and tag once so every job agrees on them.
@@ -255,13 +254,8 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: restore
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: Silo-device
 
       - name: Build and upload iOS to TestFlight
@@ -296,16 +290,9 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: save
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: Silo-device
-          save-cache: 'true'
-          save-dependencies: 'true'
           spm-cache-hit: ${{ steps.cache.outputs.spm-cache-hit }}
 
   tvos:
@@ -342,13 +329,8 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: restore
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: SiloTV-device
 
       - name: Build and upload tvOS to TestFlight
@@ -383,16 +365,9 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: save
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: SiloTV-device
-          save-cache: 'true'
-          save-dependencies: 'true'
           spm-cache-hit: ${{ steps.cache.outputs.spm-cache-hit }}
 
 
@@ -430,13 +405,8 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: restore
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: SiloMac-device
 
       - name: Build and upload macOS to TestFlight
@@ -471,16 +441,9 @@ jobs:
         uses: ./.github/actions/cache-spm
         with:
           operation: save
-          root: '.'
-          mode: dependencies
-          namespace: ${{ env.SILO_CACHE_NAMESPACE }}
           toolchain-key: ${{ steps.metadata.outputs.toolchain_key }}
           lock-key: ${{ steps.metadata.outputs.lock_sha256 }}
-          project-key: ${{ steps.metadata.outputs.build_config_sha256 }}-xcodegen2.49.1
-          source-sha: ${{ steps.metadata.outputs.source_sha }}
           scheme: SiloMac-device
-          save-cache: 'true'
-          save-dependencies: 'true'
           spm-cache-hit: ${{ steps.cache.outputs.spm-cache-hit }}
 
   ios-distribution:
