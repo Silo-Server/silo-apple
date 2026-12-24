@@ -279,7 +279,18 @@ struct SavedListView: View {
     #if os(tvOS)
     @FocusState private var focusedSection: PersonalMediaSection?
     @State private var lastAppliedFocusRequest = 0
-    @State private var gridFocusRequest = 0
+    @State private var controlFocusRequest = 0
+    @State private var openPanel: TVBrowsePanel?
+    /// The watchlist's sort and filters. Favorites has its media type pills.
+    @State private var modelSlot = LazyModel<TVSavedListModel>()
+
+    private var tvModel: TVSavedListModel { modelSlot.value { TVSavedListModel(kind: kind) } }
+
+    /// What the watchlist's matches are read for.
+    private struct MatchesRequest: Equatable {
+        let arrangement: SavedListArrangement
+        let listRevision: UInt64
+    }
     #endif
     #if !os(macOS)
     @State private var selectedSection: PersonalMediaSection = .movies
@@ -429,6 +440,12 @@ struct SavedListView: View {
         #endif
         #if os(tvOS)
         .onChange(of: items.map(\.contentId)) { _, _ in applyFocusRequest(focusRequest) }
+        .task(id: MatchesRequest(arrangement: tvModel.arrangement, listRevision: listRevision)) {
+            if !isFavorites { await tvModel.loadMatches() }
+        }
+        .task(id: listRevision) {
+            if !isFavorites { await tvModel.loadFacets() }
+        }
         #endif
     }
 
@@ -463,18 +480,29 @@ struct SavedListView: View {
     private var tvGridContent: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 40) {
-                let visibleItems = isFavorites ? items.filter(activeSection.includes) : items
+                let visibleItems = isFavorites ? items.filter(activeSection.includes) : tvModel.visibleItems(items)
                 if usesTVTopMenu {
                     Text(title)
                         .font(.system(size: 64, weight: .bold))
                         .foregroundStyle(Color.siloOnSurface)
                 }
 
-                if isFavorites { sectionSelector }
+                if isFavorites { sectionSelector } else { arrangementControls }
 
-                if visibleItems.isEmpty {
-                    selectedSectionEmptyState
-                } else {
+                if !isFavorites, let error = tvModel.error {
+                    // A focus section, so Down from the left-aligned pills
+                    // reaches the centered button.
+                    ErrorView(state: error, onRetry: retryMatches)
+                        .focusSection()
+                } else if let visibleItems, visibleItems.isEmpty {
+                    if isFavorites {
+                        selectedSectionEmptyState
+                    } else {
+                        TVNoFilterMatchesView(onClear: clearFilters)
+                            .frame(maxWidth: .infinity, minHeight: 400)
+                            .focusSection()
+                    }
+                } else if let visibleItems {
                     TVCatalogGrid(
                         items: visibleItems,
                         isLoading: false,
@@ -488,10 +516,13 @@ struct SavedListView: View {
                         columnCount: 8,
                         cardWidth: SiloTheme.Skyline.densePosterCardWidth,
                         aspectOverride: visibleItems.savedListCoverAspect,
-                        focusRequest: gridFocusRequest,
-                        onUserStateChanged: updateMembership,
-                        onFirstRowMoveUp: isFavorites ? nil : onTopMenuFocusRequest
+                        onUserStateChanged: updateMembership
                     )
+                    .opacity(!isFavorites && tvModel.isRearranging ? 0.5 : 1)
+                } else {
+                    ProgressView()
+                        .tint(.siloOnSurface)
+                        .frame(maxWidth: .infinity, minHeight: 400)
                 }
             }
             .padding(.horizontal, SiloTheme.safePadding)
@@ -499,6 +530,74 @@ struct SavedListView: View {
             .padding(.bottom, SiloTheme.safePadding)
         }
         .modifier(TVMenuEntryScroll(request: focusRequest, isTopMenuFocused: isTopMenuFocused, onReady: applyFocusRequest))
+        .tvFocusCover(item: openPanel) { panel in
+            ZStack {
+                Color.black.opacity(0.55).ignoresSafeArea()
+                panelOverlay(panel)
+            }
+        }
+    }
+
+    private var arrangementControls: some View {
+        let arrangement = tvModel.arrangement
+        return TVBrowseControlRow(
+            sortLabel: arrangement.sort?.label ?? .catalogSortRecentlySaved,
+            sortDirection: arrangement.sort?.directionLabel(for: arrangement.effectiveOrder),
+            filterCount: arrangement.filters.activeFacetCount,
+            focusRequest: controlFocusRequest,
+            onMoveUp: onTopMenuFocusRequest,
+            onSort: { openPanel = .sort },
+            onFilter: {
+                openPanel = .filter
+                // Without them the panel lists only the fixed filters, so a
+                // failed first read is tried again here.
+                Task { await tvModel.loadFacetsIfMissing() }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func panelOverlay(_ panel: TVBrowsePanel) -> some View {
+        let arrangement = tvModel.arrangement
+        switch panel {
+        case .sort:
+            TVBrowseSortPanel(
+                options: [nil] + CatalogSortKey.availableForSavedList(
+                    shownRatingSources: RatingSourcesStore.shared.shown,
+                    current: arrangement.sort
+                ),
+                current: arrangement.sort,
+                order: arrangement.effectiveOrder,
+                onSelect: { key in
+                    tvModel.setArrangement(arrangement.selectingSort(key))
+                    openPanel = nil
+                },
+                onClose: { openPanel = nil }
+            )
+        case .filter:
+            TVBrowseFilterPanel(
+                mediaType: .mixed,
+                facets: tvModel.facets ?? CatalogFacets(),
+                initial: arrangement.filters,
+                preserveEnabled: tvModel.preserveEnabled,
+                onApply: { tvModel.setFilters($0) },
+                onPreserveChange: { tvModel.setPreserveEnabled($0) },
+                onClose: { openPanel = nil }
+            )
+        }
+    }
+
+    // Both remove the button that was pressed, so they hand focus to the
+    // pills instead of leaving the focus engine to guess.
+
+    private func clearFilters() {
+        controlFocusRequest += 1
+        tvModel.clearFilters()
+    }
+
+    private func retryMatches() {
+        controlFocusRequest += 1
+        Task { await tvModel.loadMatches() }
     }
 
     private var sectionSelector: some View {
@@ -563,7 +662,7 @@ struct SavedListView: View {
         if isFavorites {
             focusedSection = activeSection
         } else {
-            gridFocusRequest += 1
+            controlFocusRequest += 1
         }
     }
     #endif

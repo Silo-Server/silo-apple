@@ -15,7 +15,8 @@ enum TVBrowsePanel: Hashable, Identifiable {
 /// below it is reachable with d-pad Down and the top bar with Up.
 struct TVBrowseControlRow: View {
     let sortLabel: LocalizedStringResource
-    let sortDirection: LocalizedStringResource
+    /// Nil for a list's own order, which has no direction.
+    let sortDirection: LocalizedStringResource?
     let filterCount: Int
     var focusRequest: Int = 0
     var onMoveUp: (() -> Void)? = nil
@@ -38,8 +39,11 @@ struct TVBrowseControlRow: View {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.up.arrow.down")
                     Text(.librarySortPill(AppLanguage.string(sortLabel, locale: locale)))
-                    Text(sortDirection)
-                        .foregroundColor(.siloSecondaryText)
+                    if let sortDirection {
+                        // Faded, not grey: grey vanishes on the focused pill.
+                        Text(sortDirection)
+                            .opacity(0.68)
+                    }
                 }
             }
             .buttonStyle(TVBrowseControlPillStyle())
@@ -121,15 +125,17 @@ private enum TVBrowseControlFocus: Hashable {
 // MARK: - Sort panel
 
 struct TVBrowseSortPanel: View {
-    let mediaType: BrowseMediaType
-    let current: CatalogSortKey
+    /// The sorts to list. Nil is the list's own order, which has no direction.
+    let options: [CatalogSortKey?]
+    let current: CatalogSortKey?
     let order: CatalogSortOrder
-    let onSelect: (CatalogSortKey) -> Void
+    let onSelect: (CatalogSortKey?) -> Void
     let onClose: () -> Void
 
     @Environment(\.locale) private var locale
     @Namespace private var sortFocusScope
-    @FocusState private var focusedSort: CatalogSortKey?
+    /// The outer optional is "no row focused"; the inner one is a row's key.
+    @FocusState private var focusedSort: CatalogSortKey??
     @State private var listHeight: CGFloat?
 
     var body: some View {
@@ -159,35 +165,30 @@ struct TVBrowseSortPanel: View {
         .frame(maxHeight: 720)
         .modifier(TVSkylinePanelChrome())
         .focusScope(sortFocusScope)
-        .defaultFocus($focusedSort, current, priority: .userInitiated)
+        .defaultFocus($focusedSort, .some(current), priority: .userInitiated)
         .focusSection()
         .onExitCommand(perform: onClose)
     }
 
     private var rows: some View {
-        let keys = CatalogSortKey.available(
-            for: mediaType,
-            shownRatingSources: RatingSourcesStore.shared.shown,
-            current: current
-        )
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(keys, id: \.self) { key in
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(options, id: \.self) { key in
                 Button { onSelect(key) } label: {
                     HStack(spacing: 14) {
                         Image(systemName: "checkmark")
                             .opacity(key == current ? 1 : 0)
-                        Text(key.label)
+                        Text(key?.label ?? .catalogSortRecentlySaved)
                         Spacer(minLength: 0)
-                        if key == current {
+                        if let key, key == current {
                             Text(key.directionLabel(for: order))
-                                .foregroundColor(.siloSecondaryText)
+                                .opacity(0.68)
                             Image(systemName: order == .asc ? "arrow.up" : "arrow.down")
                         }
                     }
                     .font(.system(size: 26))
                 }
                 .buttonStyle(TVBrowsePanelRowStyle())
-                .focused($focusedSort, equals: key)
+                .focused($focusedSort, equals: .some(key))
                 .prefersDefaultFocus(key == current, in: sortFocusScope)
                 .id(key)
             }
@@ -588,6 +589,33 @@ struct TVBrowseFilterPanel: View {
             await Task.yield()
             resetFocus(in: panelFocusScope)
             focusedTarget = target
+        }
+    }
+}
+
+// MARK: - No matches
+
+/// Filters that hide every title, with a button that clears them.
+struct TVNoFilterMatchesView: View {
+    let onClear: () -> Void
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        VStack(spacing: 32) {
+            EmptyStateView(
+                icon: "line.3.horizontal.decrease.circle",
+                title: AppLanguage.string(.libraryNoMatches, locale: locale)
+            )
+            .fixedSize(horizontal: false, vertical: true)
+
+            Button(action: onClear) {
+                HStack(spacing: 10) {
+                    Image(systemName: "xmark.circle")
+                    Text(.libraryClearFilters)
+                }
+                .font(.system(size: 24, weight: .medium))
+            }
+            .buttonStyle(TVBrowseControlPillStyle())
         }
     }
 }

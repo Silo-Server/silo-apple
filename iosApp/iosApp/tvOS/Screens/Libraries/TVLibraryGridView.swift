@@ -133,11 +133,15 @@ struct TVLibraryGridView: View {
         switch panel {
         case .sort:
             TVBrowseSortPanel(
-                mediaType: CatalogSortKey.sortMediaType(viewModel.mediaType, filter: viewModel.filter),
+                options: CatalogSortKey.available(
+                    for: CatalogSortKey.sortMediaType(viewModel.mediaType, filter: viewModel.filter),
+                    shownRatingSources: RatingSourcesStore.shared.shown,
+                    current: viewModel.filter.sort
+                ),
                 current: viewModel.filter.sort,
                 order: viewModel.filter.effectiveOrder,
                 onSelect: { key in
-                    Task { await viewModel.setSort(key) }
+                    if let key { Task { await viewModel.setSort(key) } }
                     openPanel = nil
                 },
                 onClose: { openPanel = nil }
@@ -267,22 +271,7 @@ struct TVLibraryGridView: View {
                 subtitle: AppLanguage.string(.libraryEmptyBody, locale: locale)
             )
         case .noFilterMatches:
-            VStack(spacing: 32) {
-                EmptyStateView(
-                    icon: "line.3.horizontal.decrease.circle",
-                    title: AppLanguage.string(.libraryNoMatches, locale: locale)
-                )
-                .fixedSize(horizontal: false, vertical: true)
-
-                Button(action: clearFilters) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "xmark.circle")
-                        Text(.libraryClearFilters)
-                    }
-                    .font(.system(size: 24, weight: .medium))
-                }
-                .buttonStyle(TVBrowseControlPillStyle())
-            }
+            TVNoFilterMatchesView(onClear: clearFilters)
         }
     }
 

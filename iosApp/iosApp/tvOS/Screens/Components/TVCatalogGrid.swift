@@ -33,7 +33,6 @@ struct TVCatalogGrid: View {
     var focusRequest: Int = 0
     var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)? = nil
     var onUserStateChanged: ((BrowseItem, MediaItemUserState) -> Void)? = nil
-    var onFirstRowMoveUp: (() -> Void)? = nil
 
     @Namespace private var gridFocusNamespace
     @FocusState private var focusedItemId: String?
@@ -137,7 +136,6 @@ struct TVCatalogGrid: View {
             boxSet: boxSet,
             onUserStateChanged: onUserStateChanged.map { update in { update(item, $0) } }
         )
-        .modifier(TVCatalogFirstRowBoundary(onMoveUp: index < columnCount ? onFirstRowMoveUp : nil))
         .onAppear {
             // Eight rows of lead time still catch fast scrolls that skip cells.
             if hasMore, index >= items.count - 8 * columnCount { onNearEnd(index) }
