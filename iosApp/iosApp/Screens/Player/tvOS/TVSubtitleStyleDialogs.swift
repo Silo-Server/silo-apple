@@ -274,18 +274,13 @@ struct TVSubtitleAppearanceDialog: View {
             .modifier(HUDPaneEntry {
                 if activePicker == nil { focusedField = .style }
             })
-            .disabled(activePicker != nil)
             .opacity(activePicker != nil ? 0.28 : 1)
-
-            if let activePicker {
-                HUDPickerDialog(presentation: activePicker, onClose: closePicker)
-            }
+        }
+        .playerDialogCover(item: activePicker) { picker in
+            HUDPickerDialog(presentation: picker, onClose: { activePicker = nil })
         }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: activePicker?.id)
-        // Defensive: the picker's own exit handler consumes Menu while it has
-        // focus, but if focus ever escapes it we still want Menu to close the
-        // picker, not tear down the whole dialog.
-        .onExitCommand(perform: activePicker == nil ? onClose : closePicker)
+        .onExitCommand(perform: onClose)
     }
 
     private var closeButton: some View {
@@ -295,14 +290,6 @@ struct TVSubtitleAppearanceDialog: View {
         .buttonStyle(HUDCircleButtonStyle())
         .focused($focusedField, equals: .close)
         .accessibilityLabel(Text(.playerHudCloseAppearance))
-    }
-
-    private func closePicker() {
-        guard let field = activePicker?.returnField else { return }
-        activePicker = nil
-        DispatchQueue.main.async {
-            if activePicker == nil { focusedField = field }
-        }
     }
 
     private var opacityLabel: String {
@@ -468,15 +455,13 @@ struct TVSubtitleBrightnessDialog: View {
             .modifier(HUDPaneEntry {
                 if activePicker == nil { focusedField = matchesSystem ? .close : .range(orderedRanges[0]) }
             })
-            .disabled(activePicker != nil)
             .opacity(activePicker != nil ? 0.28 : 1)
-
-            if let activePicker {
-                HUDPickerDialog(presentation: activePicker, onClose: closePicker)
-            }
+        }
+        .playerDialogCover(item: activePicker) { picker in
+            HUDPickerDialog(presentation: picker, onClose: { activePicker = nil })
         }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: activePicker?.id)
-        .onExitCommand(perform: activePicker == nil ? onClose : closePicker)
+        .onExitCommand(perform: onClose)
     }
 
     private var closeButton: some View {
@@ -486,14 +471,6 @@ struct TVSubtitleBrightnessDialog: View {
         .buttonStyle(HUDCircleButtonStyle())
         .focused($focusedField, equals: .close)
         .accessibilityLabel(Text(.commonDone))
-    }
-
-    private func closePicker() {
-        guard let field = activePicker?.returnField else { return }
-        activePicker = nil
-        DispatchQueue.main.async {
-            if activePicker == nil { focusedField = field }
-        }
     }
 
     private static func brightnessOptions(current: Int) -> [HUDDropdownOption] {

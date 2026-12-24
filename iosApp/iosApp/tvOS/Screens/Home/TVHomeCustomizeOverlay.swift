@@ -88,7 +88,6 @@ struct TVHomeCustomizeOverlay: View {
                 HStack {
                     Spacer()
                     TVActionPopoverMenu(
-                        title: row.displayTitle,
                         items: rowOptionsItems(for: row),
                         onSelect: { item in
                             handleRowOptionSelect(item, row: row)
@@ -112,7 +111,6 @@ struct TVHomeCustomizeOverlay: View {
                 HStack {
                     Spacer()
                     TVActionPopoverMenu(
-                        title: AppLanguage.string(.homeCustomizeOptionsTitle, locale: locale),
                         items: homeOptionsItems(),
                         onSelect: { item in
                             handleHomeOptionSelect(item)

@@ -8700,7 +8700,7 @@ class PlayerViewModel {
 
     #if os(tvOS)
     /// Select on the video acts on a pending seek or prompt first. Otherwise
-    /// it reveals the controls, where a second Select can start a scrub.
+    /// it reveals the controls, where a second Select plays or pauses.
     func handleTVSelect(selectBufferingTarget: () -> Void) {
         if isHoldSeeking {
             commitHoldSeek()

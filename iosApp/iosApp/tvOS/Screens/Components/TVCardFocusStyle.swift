@@ -34,8 +34,11 @@ private struct TVCardFocusButtonStyleBody: View {
     let unfocusedShadowRadius: CGFloat
     let unfocusedShadowY: CGFloat
 
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isFocused) private var hasFocus
+    @Environment(\.isTVMenuOpen) private var isMenuOpen
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isFocused: Bool { hasFocus || isMenuOpen }
 
     var body: some View {
         configuration.label
@@ -86,8 +89,11 @@ private struct TVCardOutlineButtonStyleBody: View {
     let configuration: ButtonStyleConfiguration
     let cornerRadius: CGFloat
 
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isFocused) private var hasFocus
+    @Environment(\.isTVMenuOpen) private var isMenuOpen
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isFocused: Bool { hasFocus || isMenuOpen }
 
     var body: some View {
         configuration.label

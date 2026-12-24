@@ -265,3 +265,19 @@ extension View {
     }
 }
 #endif
+
+extension View {
+    /// `disabled(isBusy)` for a control that is busy with its own action.
+    ///
+    /// On Apple TV it only dims. Disabling the focused control throws focus
+    /// to a neighbour, and it doesn't come back when the work finishes. The
+    /// action must ignore a repeat press itself.
+    @ViewBuilder
+    func disabledWhileBusy(_ isBusy: Bool) -> some View {
+        #if os(tvOS)
+        opacity(isBusy ? 0.6 : 1)
+        #else
+        disabled(isBusy)
+        #endif
+    }
+}

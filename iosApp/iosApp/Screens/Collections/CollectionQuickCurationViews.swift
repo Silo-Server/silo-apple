@@ -201,7 +201,8 @@ struct CollectionPinActionBar: View {
                     .padding(.vertical, 12)
                 }
                 .buttonStyle(.bordered)
-                .disabled(model.isLoading || !model.hasLoadedHome || model.isUpdatingHome)
+                .disabled(model.isLoading || !model.hasLoadedHome)
+                .disabledWhileBusy(model.isUpdatingHome)
 
                 TVCircleMenuButton(
                     icon: "ellipsis",

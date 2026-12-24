@@ -337,7 +337,7 @@ final class DiagnosticsViewModel {
     }
 
     func createAndSendManualReport() async {
-        guard canSendDiagnostics else { return }
+        guard canSendDiagnostics, !isWorking else { return }
         isWorking = true
         notice = nil
         defer { isWorking = false }
@@ -362,7 +362,7 @@ final class DiagnosticsViewModel {
     }
 
     func delete(_ report: PendingReport) async {
-        guard await authorizeManagement(allowOffline: true) else { return }
+        guard !isWorking, await authorizeManagement(allowOffline: true) else { return }
         isWorking = true
         let erased = await coordinator.delete(report: report)
         isWorking = false
@@ -381,7 +381,7 @@ final class DiagnosticsViewModel {
     }
 
     func send(_ report: PendingReport) async {
-        guard canSend(report) else { return }
+        guard canSend(report), !isWorking else { return }
         isWorking = true
         defer { isWorking = false }
         let decision = await coordinator.upload(report: report)
@@ -401,7 +401,7 @@ final class DiagnosticsViewModel {
     }
 
     func sendPrompt(always: Bool) async {
-        guard canSendDiagnostics, let prompt, let snapshot = statusSnapshot else { return }
+        guard !isWorking, canSendDiagnostics, let prompt, let snapshot = statusSnapshot else { return }
         let shouldAlwaysSend = always && allowsAlwaysSend
         let startingGeneration = generation
         isWorking = true

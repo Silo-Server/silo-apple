@@ -62,10 +62,14 @@ struct TVMediaCard: View {
     }
 
     @FocusState private var isFocused: Bool
+    @State private var isMenuOpen = false
     @State private var personalState = MediaCardPersonalState()
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
 
     private static let captionSpacing: CGFloat = 16
+
+    /// Focus is in the card's long-press menu while that is open.
+    private var showsFocus: Bool { isFocused || isMenuOpen }
 
     private var resolvedCardWidth: CGFloat { artworkSize.width }
     private var cardHeight: CGFloat { artworkSize.height }
@@ -90,7 +94,7 @@ struct TVMediaCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Self.captionSpacing) {
             posterButton
-                .mediaCardMenu(hasStateActions: contentId != nil && userState != nil) {
+                .mediaCardMenu(isOpen: $isMenuOpen, locale: locale) {
                     personalState.menuItems(
                         contentId: contentId,
                         userState: userState,
@@ -105,12 +109,12 @@ struct TVMediaCard: View {
                     if boxSet != nil {
                         BoxSetCardSleeves(width: resolvedCardWidth)
                             .frame(maxHeight: .infinity, alignment: .top)
-                            .scaleEffect(isFocused ? 1 + 2 * focusedPosterOverhang / cardHeight : 1)
-                            .animation(.easeOut(duration: 0.2), value: isFocused)
+                            .scaleEffect(showsFocus ? 1 + 2 * focusedPosterOverhang / cardHeight : 1)
+                            .animation(.easeOut(duration: 0.2), value: showsFocus)
                     }
                 }
             caption.tvCardCaptionFocus(
-                isFocused: isFocused,
+                isFocused: showsFocus,
                 posterOverhang: focusedPosterOverhang,
                 spacing: Self.captionSpacing
             )
@@ -140,7 +144,7 @@ struct TVMediaCard: View {
             wired(
                 Button(action: action) {
                     posterImage.tvFocusRing(
-                        isFocused: isFocused,
+                        isFocused: showsFocus,
                         cornerRadius: SiloTheme.cornerRadius
                     )
                 }
@@ -203,7 +207,7 @@ struct TVMediaCard: View {
             }
 
             if marksCurrentFilm {
-                BoxSetCurrentFilmMarker(showsOutline: !isFocused)
+                BoxSetCurrentFilmMarker(showsOutline: !showsFocus)
                     .frame(width: resolvedCardWidth, height: cardHeight)
             }
         }
@@ -220,13 +224,13 @@ struct TVMediaCard: View {
                 .font(.siloPosterTitle)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .tvCardTitleFocus(isFocused: isFocused)
+                .tvCardTitleFocus(isFocused: showsFocus)
                 .frame(width: resolvedCardWidth, alignment: .center)
 
             if let secondLine {
                 Text(secondLine)
                     .font(.siloPosterMetadata)
-                    .tvCardSubtitleFocus(isFocused: isFocused)
+                    .tvCardSubtitleFocus(isFocused: showsFocus)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(width: resolvedCardWidth, alignment: .center)

@@ -29,23 +29,18 @@ struct AccountRemovalConfirmationModifier: ViewModifier {
 
     private func confirmation(_ content: some View) -> some View {
         #if os(tvOS)
-        content
-            // Focus stays in the dialog while it is up.
-            .disabled(isActive && router.pendingRemoval != nil)
-            .overlay {
-                if isActive, let request = router.pendingRemoval {
-                    TVSettingsConfirmationOverlay(
-                        // AppRouter writes this text in English for now.
-                        title: .verbatim(request.title),
-                        message: request.message.flatMap { $0.isEmpty ? nil : .verbatim($0) },
-                        confirmTitle: .verbatim(request.confirmTitle),
-                        cancel: cancel,
-                        confirm: { router.perform(request) }
-                    )
-                    .transition(.opacity)
-                }
+        content.tvFocusCover(isPresented: isActive && router.pendingRemoval != nil) {
+            if let request = router.pendingRemoval {
+                TVSettingsConfirmationOverlay(
+                    // AppRouter writes this text in English for now.
+                    title: .verbatim(request.title),
+                    message: request.message.flatMap { $0.isEmpty ? nil : .verbatim($0) },
+                    confirmTitle: .verbatim(request.confirmTitle),
+                    cancel: cancel,
+                    confirm: { router.perform(request) }
+                )
             }
-            .animation(.easeOut(duration: 0.2), value: router.pendingRemoval)
+        }
         #else
         content
             .alert(

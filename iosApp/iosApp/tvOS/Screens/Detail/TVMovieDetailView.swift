@@ -144,7 +144,6 @@ struct TVMovieDetailView: View {
             }
             .ignoresSafeArea()
             .focusScope(detailFocusNamespace)
-            .tvActionPopoverHost()
             .onChange(of: detail.contentId) { _, _ in
                 collectionsModel = nil
             }
