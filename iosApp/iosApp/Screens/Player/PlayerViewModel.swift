@@ -2480,6 +2480,7 @@ class PlayerViewModel {
             // outgoing load still reports its phase. A subtitle report
             // doesn't, since it keeps the running stream.
             preparingReplacement: isPreparingProtocolV3Replacement || freshLoadTask != nil,
+            isOpening: activeAetherLoadEpoch != nil && !isAetherLoadEstablished,
             now: .now
         )
     }
@@ -5966,6 +5967,8 @@ class PlayerViewModel {
         // Startup ran to completion on this epoch, so the decode route is now
         // settled and deferred track picks may drive the engine.
         establishedAetherLoadEpoch = loadEpoch
+        // Paused no longer counts as loading.
+        if isLoading { isLoading = currentPhaseIsLoading() }
         scrubPreviewProvider.activate(spec)
         if startedAetherLoadEpoch == loadEpoch {
             loadServerTrickplay(for: prepared)
