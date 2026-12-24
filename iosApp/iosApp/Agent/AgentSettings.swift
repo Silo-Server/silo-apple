@@ -25,7 +25,7 @@ enum AgentSettings {
     static func set(_ name: String, to value: SettingJSONValue, scope: String?, profile: String?) async throws -> SettingJSONValue {
         if let local = LocalSetting.named(name) {
             let before = local.read()
-            guard local.write(value) else {
+            guard await local.write(value) else {
                 throw AgentError("invalid_value", "\(name) does not accept that value. It takes \(local.accepts).")
             }
             return .compact(["key": .string(name), "value": local.read(), "scope": "device_local", "previous": before,
@@ -173,7 +173,7 @@ struct LocalSetting {
     let accepts: String
     let read: () -> SettingJSONValue
     /// False when the value does not fit.
-    let write: (SettingJSONValue) -> Bool
+    let write: (SettingJSONValue) async -> Bool
 
     var json: SettingJSONValue { ["key": .string(key), "value": read(), "source": "device_local", "accepts": .string(accepts)] }
 
@@ -193,6 +193,13 @@ struct LocalSetting {
                    player.setSubtitleMatchesSystemAppearance),
             toggle(SettingKey.navShowAudiobooks.rawValue, { AppNavPreferences.shared.showAudiobooks },
                    AppNavPreferences.shared.setShowAudiobooks),
+            // Lasts until Silo restarts.
+            LocalSetting(key: SettingKey.playbackConnectionPath.rawValue, accepts: "automatic, direct_only",
+                         read: { .string(DirectConnections.shared.connectionPath.rawValue) }) {
+                guard let path = $0.stringValue.flatMap(DirectConnectionPath.init(rawValue:)) else { return false }
+                await DirectConnections.shared.setConnectionPath(path)
+                return DirectConnections.shared.connectionPath == path
+            },
             LocalSetting(key: SettingKey.playerPassoutThreshold.rawValue, accepts: "a number", read: { .int(player.stillWatchingThreshold) }) {
                 guard let count = $0.intValue else { return false }
                 player.setStillWatchingThreshold(count)

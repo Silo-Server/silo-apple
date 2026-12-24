@@ -9,10 +9,13 @@ extension AgentCommands {
     func playAudiobook(_ id: String, _ args: AgentArguments) async throws -> SettingJSONValue {
         // The same book may be playing already, which would look like success.
         if book.hasActiveSession { await root.audio.close() }
+        // An error from an earlier book stays until the new start begins.
+        let earlier = book.activeSessionGeneration
         root.audio.play(contentId: id, restart: args.flag("restart"), startPosition: args.double("at"))
         let limit = args.timeout(45)
         guard try await AgentAutomation.wait(limit, until: {
-            try audiobookPhase() == "playing" && book.context?.contentId == id
+            guard book.activeSessionGeneration != earlier else { return false }
+            return try audiobookPhase() == "playing" && book.context?.contentId == id
         }) else {
             throw AgentError("timeout", "The audiobook did not start within \(limit.components.seconds) seconds.")
         }
