@@ -81,7 +81,7 @@ final class SiloRemoteDevices {
     /// How many others played along at last, or nil if this screen did not.
     @ObservationIgnored private var companions: Int?
 
-    private typealias Launch = (request: SiloRemoteOperation, device: SiloRemoteDevice, isSent: Bool)
+    private typealias Launch = (request: SiloRemoteOperation, device: SiloRemoteDevice, isTaken: Bool)
 
     /// A play, pause or seek for `group`, or for one screen on its own.
     struct Transport {
@@ -608,11 +608,6 @@ final class SiloRemoteDevices {
 
     /// Done, or out of time. The rest waits for the app to come back.
     private func suspend() {
-        if let asking, !asking.isSent {
-            // The server never heard of it, so nothing would tell how it went.
-            self.asking = nil
-            owedLaunchFailure = Self.message(for: .didNotStart, [asking.device.name])
-        }
         if let profile, !rooms.isSettled || owesProblems || asking != nil || owedLaunchFailure != nil {
             kept = Kept(profile: profile, rooms: rooms, selection: selection, handover: handover,
                         asking: asking, launchFailure: owedLaunchFailure, at: .now)
@@ -955,14 +950,13 @@ final class SiloRemoteDevices {
         )
         dismissFailure()
         owedLaunchFailure = nil
-        asking = (request, device, isSent: false)
+        asking = (request, device, isTaken: false)
         let epoch = generation
         Task {
             // The film page counts subtitles by their stream in the file.
             let numbered = try? await SiloControlClient.rokuPlayback(title) {}
             guard epoch == generation, asking?.request.id == request.id else { return }
             request.subtitleTrackId = track(numbered?.subtitleTrackIndex, "subtitle")
-            asking?.isSent = true
             submit(request, via: api)
         }
     }
@@ -1150,8 +1144,11 @@ final class SiloRemoteDevices {
     /// The server lists an operation for a while after it ended. A device
     /// that slept through that would wait for it forever.
     private func forgetOperations(missingFrom result: SiloRemoteSnapshot) {
+        if result.operations.contains(where: { $0.id == asking?.request.id }) { asking?.isTaken = true }
         for id in underWay.subtracting(result.operations.map(\.id)) {
-            finish(.init(id: id, action: "", status: "failed", reason: "cancelled"), in: result)
+            // A launch the server never showed may not have reached it.
+            let isLost = id == asking?.request.id && asking?.isTaken == false
+            finish(.init(id: id, action: "", status: "failed", reason: isLost ? "timeout" : "cancelled"), in: result)
         }
         underWay = Set(result.operations.filter { $0.status == "pending" }.map(\.id))
     }

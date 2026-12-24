@@ -2810,7 +2810,8 @@ final class PlaybackSessionTransportTests: XCTestCase {
                                                startFromBeginning: false, resumePosition: 61.5)
         enum Leaves { case never, untilTheAnswer, untilTheSystemStopsIt }
         for (reason, leaves) in [(nil, .never), ("declined", .never), ("timeout", .never), ("declined", .untilTheAnswer),
-                                 ("declined", .untilTheSystemStopsIt)] as [(String?, Leaves)] {
+                                 ("declined", .untilTheSystemStopsIt),
+                                 ("lost", .untilTheSystemStopsIt)] as [(String?, Leaves)] {
             let h = try await makeHarness()
             let (devices, scene) = try await openScene(h, roster(1)) {
                 if leaves == .untilTheSystemStopsIt { $0.longestLinger = .milliseconds(200) }
@@ -2838,7 +2839,9 @@ final class PlaybackSessionTransportTests: XCTestCase {
             if leaves == .untilTheSystemStopsIt {
                 try await waitUntil("stopped", timeout: .seconds(15)) { await MainActor.run { devices.snapshot == nil } }
             }
-            holdPolls(h, roster(2, plays: reason == nil, operations: #"{"id":"\#(id)","action":"launch","status":\#(status)}"#))
+            // A lost request never reached the server, which has nothing to say about it.
+            let operations = reason == "lost" ? "" : #"{"id":"\#(id)","action":"launch","status":\#(status)}"#
+            holdPolls(h, roster(2, plays: reason == nil, operations: operations))
             if leaves != .untilTheSystemStopsIt {
                 try await waitUntil("ends", timeout: .seconds(15)) { await MainActor.run { devices.rootStatus != .asking("Tablet") } }
             }
