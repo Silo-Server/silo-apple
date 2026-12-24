@@ -540,6 +540,9 @@ final class RequestDetailViewModel {
               record.mediaType == detail.mediaType,
               record.tmdbId == detail.tmdbId,
               !isSubmitting else { return }
+        // A new request shows at once: Request must not come back while the
+        // page reads the title again.
+        if record.outcome == .active { self.record = record }
         reloadTask?.cancel()
         reloadTask = Task { await load() }
     }

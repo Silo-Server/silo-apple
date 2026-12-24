@@ -30,6 +30,10 @@ final class PersonMissingTitlesTests: XCTestCase {
         return .json(200, #"{"tmdb_linked":true,"items":[\#(items.joined(separator: ","))],"page":\#(page)}"#)
     }
 
+    private static func pendingRecord() throws -> MediaRequest {
+        try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(#"{"id":"r1","provider":"tmdb","media_type":"movie","tmdb_id":1,"title":"Title 1","status":"pending","outcome":"active","is_anime":false,"targets":[],"created_at":"2026-01-02T03:04:05.000Z","updated_at":"2026-01-02T03:04:05.000Z"}"#.utf8))
+    }
+
     private static func problem(_ type: String, _ status: Int) -> APIv2TestStub.Reply {
         .json(status, #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(type)","title":"T","status":\#(status),"detail":"D","instance":"urn:silo:request:1"}"#)
     }
@@ -178,6 +182,12 @@ final class PersonMissingTitlesTests: XCTestCase {
         stub.release()
         await card.value
         XCTAssertFalse(list.offersRequest(list.results[0]))
+
+        // A record that arrives shows before the page has read the title again.
+        RequestsEventBus.shared.reset()
+        XCTAssertEqual(page.primaryAction, .request)
+        page.applyRequestUpdate(try Self.pendingRecord())
+        XCTAssertEqual(page.primaryAction, .status(.pending))
     }
 
     /// A filter change can start a read before the request is recorded.
@@ -187,7 +197,7 @@ final class PersonMissingTitlesTests: XCTestCase {
         stub.hold(path: listPath)
         let load = Task { await list.loadMore() }
         await stub.waitUntilHeld()
-        list.applyRequestUpdate(try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(#"{"id":"r1","provider":"tmdb","media_type":"movie","tmdb_id":1,"title":"Title 1","status":"pending","outcome":"active","is_anime":false,"targets":[],"created_at":"2026-01-02T03:04:05.000Z","updated_at":"2026-01-02T03:04:05.000Z"}"#.utf8)))
+        list.applyRequestUpdate(try Self.pendingRecord())
         stub.release()
         await load.value
         XCTAssertFalse(list.offersRequest(try XCTUnwrap(list.results.first)))

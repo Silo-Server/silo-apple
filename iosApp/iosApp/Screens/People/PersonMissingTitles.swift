@@ -113,10 +113,11 @@ final class PersonMissingTitlesModel {
             }
             bus.releaseCreate(hold)
         } catch where RequestMutationFailure.isUncertain(error) {
+            let isCurrent = await api.isCurrentOwner(owner)
             bus.createWentUnanswered(hold)
             requests.error = RequestErrorCopy.unconfirmedSubmitMessage
             // Its request page must not offer Request from this card either.
-            if await api.isCurrentOwner(owner) { bus.requestTitleRefresh(Self.key(title)) }
+            if isCurrent { bus.requestTitleRefresh(Self.key(title)) }
         } catch {
             bus.releaseCreate(hold)
             if RequestsFeatureStore.shouldReprobe(after: error) {
