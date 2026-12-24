@@ -2,12 +2,13 @@
 import SwiftUI
 
 /// Settings › General › Not Interested on Apple TV: the titles the profile
-/// keeps out of its recommendations, each with a way to put it back.
+/// keeps out of its recommendations. Each carries its mark, a filled
+/// thumbs-down; pressing that clears it.
 ///
 /// Focus (`docs/tvos-focus.md`): a native graph of two columns, the title and
-/// Show in Recommendations, so Up and Down stay in the column. Focus moves by
-/// itself only when the focused row leaves: to the same button on the row
-/// that takes its place.
+/// its mark, so Up and Down stay in the column. Focus moves by itself only
+/// when the focused row leaves: to the same button on the row that takes its
+/// place.
 struct TVNotInterestedView: View {
     @State private var model = NotInterestedListModel()
     @State private var listRevision: UInt64 = 0
@@ -109,17 +110,17 @@ struct TVNotInterestedView: View {
                     AsyncImageView(
                         url: item.posterUrl ?? "",
                         thumbhash: item.posterThumbhash,
-                        targetSize: CGSize(width: 60, height: 90),
+                        targetSize: CGSize(width: 72, height: 108),
                         placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(item.type)
                     )
-                    .frame(width: 60, height: 90)
+                    .frame(width: 72, height: 108)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: item.title)
                             .font(.system(size: 26, weight: .medium))
                             .lineLimit(1)
-                        Text(model.subtitle(for: item))
+                        Text(subtitle(for: item))
                             .font(.system(size: 19))
                             .opacity(0.62)
                             .lineLimit(1)
@@ -132,18 +133,26 @@ struct TVNotInterestedView: View {
             // Not disabled while the clear runs: that would drop its focus.
             // The model ignores a second press.
             Button { Task { await model.restore(item) } } label: {
-                Text(.settingsNotInterestedRestore)
-                    .font(.system(size: 22, weight: .semibold))
-                    .lineLimit(1)
-                    .opacity(model.restoring.contains(item.contentId) ? 0.5 : 1)
+                Image(systemName: model.restoring.contains(item.contentId) ? "hand.thumbsup.fill" : "hand.thumbsdown.fill")
+                    .font(.system(size: 32))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 56)
                     .frame(maxHeight: .infinity)
             }
             .buttonStyle(TVSettingsPaneRowStyle())
+            .accessibilityLabel(Text(.settingsNotInterestedRestore))
             .accessibilityValue(Text(verbatim: item.title))
             .fixedSize(horizontal: true, vertical: false)
             .focused($focused, equals: .restore(item.contentId))
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// While the mark has focus, the line under the title says what pressing
+    /// it does. A failure to clear it takes that line first.
+    private func subtitle(for item: BrowseItem) -> LocalizedStringResource {
+        focused == .restore(item.contentId) && model.failedId != item.contentId
+            ? .settingsNotInterestedRestore : model.subtitle(for: item)
     }
 
     private func followRemovedRow(old: [String], new: [String]) {

@@ -2,14 +2,15 @@
 import SwiftUI
 
 /// Settings › General › Not Interested on iPhone, iPad and Mac: the titles
-/// the profile keeps out of its recommendations, each with a way to put it
-/// back.
+/// the profile keeps out of its recommendations. Each carries its mark, a
+/// filled thumbs-down; pressing that clears it.
 struct NotInterestedSettingsView: View {
     @State private var model = NotInterestedListModel()
     @State private var listRevision: UInt64 = 0
     @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
@@ -40,57 +41,81 @@ struct NotInterestedSettingsView: View {
     }
 
     private var list: some View {
-        List {
-            Section {
-                if let items = model.items {
-                    if items.isEmpty {
-                        Text(.settingsNotInterestedEmpty)
-                            .foregroundStyle(Color.siloSecondaryText)
-                    }
-                    ForEach(items) { row($0) }
-                } else {
-                    HStack(spacing: 12) {
-                        ProgressView()
-                        Text(.settingsNotInterestedLoading)
-                            .foregroundStyle(Color.siloSecondaryText)
+        ScrollViewReader { proxy in
+            List {
+                // One section, with the text as a row: a header has its own
+                // inset on iPad and wouldn't line up with the posters.
+                Section {
+                    Text(.settingsNotInterestedDescription)
+                        .settingsFooterStyle()
+                        .font(.subheadline)
+                        .modifier(PageRowInsets())
+                    if let items = model.items {
+                        if items.isEmpty {
+                            Text(.settingsNotInterestedEmpty)
+                                .foregroundStyle(Color.siloSecondaryText)
+                                .modifier(PageRowInsets())
+                        }
+                        ForEach(items) { row($0).id($0.contentId) }
+                    } else {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text(.settingsNotInterestedLoading)
+                                .foregroundStyle(Color.siloSecondaryText)
+                        }
+                        .modifier(PageRowInsets())
                     }
                 }
-            } header: {
-                Text(.settingsNotInterestedDescription)
-                    .settingsFooterStyle()
-                    .font(.subheadline.weight(.regular))
-                    .textCase(nil)
+                // The posters sit on the page itself, not in a settings card.
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            .listRowBackground(Color.siloGroupedCell)
+            .settingsListChrome()
+            .animation(reduceMotion ? nil : .default, value: model.items?.map(\.contentId))
+            #if os(iOS)
+            // The text starts where a section header would.
+            .contentMargins(.top, 8, for: .scrollContent)
+            .refreshable { await model.load() }
+            #endif
+            .undoToast(toast) {
+                Task {
+                    guard let id = await model.undoRestore() else { return }
+                    withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .center) }
+                }
+            } onTimeout: { model.dismissUndo(id: $0) }
         }
-        .settingsListChrome()
-        #if os(iOS)
-        .refreshable { await model.load() }
-        #endif
+    }
+
+    /// Waits for an alert to close, so a second try at Undo gets its full time.
+    private var toast: UndoToastContent? {
+        guard model.notice == nil, let undoable = model.undoable else { return nil }
+        return UndoToastContent(
+            id: undoable.id,
+            message: AppLanguage.string(.settingsNotInterestedRestored, locale: locale),
+            actionTitle: AppLanguage.string(.detailRatingUndo, locale: locale)
+        )
     }
 
     private func row(_ item: BrowseItem) -> some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
+        HStack(spacing: 8) {
             Button { open(item) } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: 16) {
                     AsyncImageView(
                         url: item.posterUrl ?? "",
                         thumbhash: item.posterThumbhash,
-                        targetSize: CGSize(width: 44, height: 66),
+                        targetSize: CGSize(width: 60, height: 90),
                         placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(item.type)
                     )
-                    .frame(width: 44, height: 66)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .frame(width: 60, height: 90)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: item.title)
-                            .font(.body.weight(.medium))
+                            .font(.headline)
                             .foregroundStyle(Color.siloOnSurface)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         Text(model.subtitle(for: item))
-                            .font(.footnote)
+                            .font(.subheadline)
                             .foregroundStyle(Color.siloSecondaryText)
                     }
                     Spacer(minLength: 0)
@@ -103,18 +128,32 @@ struct NotInterestedSettingsView: View {
             #endif
             .accessibilityElement(children: .combine)
 
-            Button { Task { await model.restore(item) } } label: {
-                Text(.settingsNotInterestedRestore)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
-                    .multilineTextAlignment(.center)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityValue(Text(verbatim: item.title))
-            .disabled(model.restoring.contains(item.contentId))
+            restoreButton(item)
         }
-        .padding(.vertical, 2)
+        .modifier(PageRowInsets())
+    }
+
+    /// The mark itself. It turns to a thumbs-up while the server clears it.
+    private func restoreButton(_ item: BrowseItem) -> some View {
+        let isRestoring = model.restoring.contains(item.contentId)
+        return Button { Task { await model.restore(item) } } label: {
+            Image(systemName: isRestoring ? "hand.thumbsup.fill" : "hand.thumbsdown.fill")
+                .font(.system(size: 20))
+                .foregroundStyle(Color.siloOnSurface)
+                .contentTransition(.symbolEffect(.replace))
+                .animation(reduceMotion ? nil : .default, value: isRestoring)
+                // Its edge lines up with the page text above.
+                .frame(width: 44, height: 44, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(.settingsNotInterestedRestore))
+        .accessibilityValue(Text(verbatim: item.title))
+        .accessibilityIdentifier("settings.notInterested.restore.\(item.contentId)")
+        #if os(macOS)
+        .help(Text(.settingsNotInterestedRestore))
+        #endif
+        .disabled(isRestoring)
     }
 
     private func open(_ item: BrowseItem) {
@@ -122,6 +161,18 @@ struct NotInterestedSettingsView: View {
         openWindow(id: SiloApp.macMainWindowID)
         #endif
         router.navigate(to: .itemDetail(browseItem: item))
+    }
+}
+
+/// Keeps the posters 16 points apart: settings rows sit further apart than
+/// that on iPhone and iPad, and closer on the Mac.
+private struct PageRowInsets: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+        #else
+        content.padding(.vertical, 4)
+        #endif
     }
 }
 #endif

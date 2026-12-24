@@ -16,8 +16,19 @@ final class NotInterestedListModel {
     private(set) var restoring: Set<String> = []
     /// The title whose last Show in Recommendations failed; its row says so.
     private(set) var failedId: String?
+    /// The title that last left the list, while its toast offers Undo.
+    private(set) var undoable: Undoable?
     /// A held change, or a failure that needs an update first.
     var notice: PersonalStateNotice?
+
+    struct Undoable {
+        /// Changes with each offer, which restarts the toast.
+        let id: Int
+        let item: BrowseItem
+    }
+
+    /// Counts offers to undo, for `Undoable.id`.
+    private var undoOffers = 0
 
     /// Counts loads, so a reply overtaken by a later load is dropped.
     private var loads = 0
@@ -42,13 +53,43 @@ final class NotInterestedListModel {
         let outcome = await NotInterestedSync.set(contentId: item.contentId, to: false)
         restoring.remove(item.contentId)
         switch outcome {
-        case .applied: items?.removeAll { $0.contentId == item.contentId }
+        case .applied:
+            items?.removeAll { $0.contentId == item.contentId }
+            offerUndo(item)
         case .failed(nil):
             failedId = item.contentId
             AccessibilityNotification.Announcement(AppLanguage.string(.settingsNotInterestedRestoreFailed)).post()
         case .failed, .held: notice = PersonalStateNotice(outcome)
         case .skipped: break
         }
+    }
+
+    /// Undo in the toast: marks the title again. It comes back at the top,
+    /// where the server lists the newest mark. Returns its ID once it is back.
+    func undoRestore() async -> String? {
+        guard let item = undoable?.item else { return nil }
+        undoable = nil
+        let outcome = await NotInterestedSync.set(contentId: item.contentId, to: true)
+        guard outcome == .applied else {
+            notice = PersonalStateNotice(outcome)
+            // The notice asks for another try, so Undo has to be there.
+            if case .failed(nil) = outcome { offerUndo(item) }
+            return nil
+        }
+        if items?.contains(where: { $0.contentId == item.contentId }) == false {
+            items?.insert(item, at: 0)
+        }
+        return item.contentId
+    }
+
+    private func offerUndo(_ item: BrowseItem) {
+        undoOffers += 1
+        undoable = Undoable(id: undoOffers, item: item)
+    }
+
+    /// The toast timed out or was swiped away.
+    func dismissUndo(id: Int) {
+        if undoable?.id == id { undoable = nil }
     }
 
     /// "2019 · Movie", or why the title is still listed after a failure.
