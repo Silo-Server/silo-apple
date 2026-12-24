@@ -154,8 +154,10 @@ enum AccountSessions {
         ProfileLaunchPreferences.shared.clearRememberedProfile(forAccount: localAccountId)
         revoke(account)
         #if os(iOS) || os(tvOS)
-        guard await DiagnosticsCoordinator.shared.purgeDiagnostics(forSignedOut: account, wasInUse: wasInUse) else {
-            return .diagnosticsCleanupFailed
+        if let userID = account.serverUserId {
+            guard await DiagnosticsCoordinator.shared.purgeDiagnostics(
+                ofAccountUser: userID, onServer: serverId, wasInUse: wasInUse
+            ) else { return .diagnosticsCleanupFailed }
         }
         #endif
         return .completed

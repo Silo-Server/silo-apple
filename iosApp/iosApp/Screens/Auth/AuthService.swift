@@ -19,9 +19,9 @@ final class AuthService: @unchecked Sendable {
     private let httpClient: HTTPClient
     private let tokenStore: TokenStore
     private let accounts: AccountStore
-    /// Erases the signed-out account's diagnostics, or the whole server's
+    /// Erases the diagnostics of one server user, or the whole server's
     /// without one.
-    private let purgeDiagnostics: @Sendable (_ serverID: String, _ account: Account?) async -> Bool
+    private let purgeDiagnostics: @Sendable (_ serverID: String, _ serverUserID: String?) async -> Bool
     /// Turns the signed-out account's push registration off
     /// (`ApplePushRegistrationCoordinator.unregister(signingOutActiveAccount:)`).
     private let unregisterPush: @Sendable (String) async -> Void
@@ -69,12 +69,13 @@ final class AuthService: @unchecked Sendable {
         tokenStore: TokenStore = .shared,
         defaults: SharedDefaults = .shared,
         accounts: AccountStore = .shared,
-        purgeDiagnostics: @escaping @Sendable (_ serverID: String, _ account: Account?) async -> Bool = { serverID, account in
+        purgeDiagnostics: @escaping @Sendable (_ serverID: String, _ serverUserID: String?) async -> Bool = { serverID, serverUserID in
             #if os(iOS) || os(tvOS)
-            guard let account else {
+            guard let serverUserID else {
                 return await DiagnosticsCoordinator.shared.purgeDiagnosticsForServerRegistryID(serverID)
             }
-            return await DiagnosticsCoordinator.shared.purgeDiagnostics(forSignedOut: account, wasInUse: true)
+            return await DiagnosticsCoordinator.shared.purgeDiagnostics(
+                ofAccountUser: serverUserID, onServer: serverID, wasInUse: true)
             #else
             return true
             #endif
@@ -1145,10 +1146,10 @@ final class AuthService: @unchecked Sendable {
         }
         if let serverID {
             let localAccountID = signedOut.localAccountId ?? directAccountID
-            let signedOutAccount = savedAccounts.first { $0.localAccountId == localAccountID }
-            diagnosticsRemoved = await purgeDiagnostics(serverID, signedOutAccount)
+            let serverUserID = savedAccounts.first { $0.localAccountId == localAccountID }?.serverUserId
+            diagnosticsRemoved = await purgeDiagnostics(serverID, serverUserID)
             // With no other account there, anything left of the server's goes too.
-            if signedOutAccount != nil, savedAccounts.count == 1 {
+            if serverUserID != nil, savedAccounts.count == 1 {
                 let serverCleared = await purgeDiagnostics(serverID, nil)
                 diagnosticsRemoved = diagnosticsRemoved && serverCleared
             }

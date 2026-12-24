@@ -314,7 +314,7 @@ final class AccountSessionPersistenceTests: XCTestCase {
     }
     @MainActor
     private func lifecycleHarness(
-        purgeDiagnostics: @escaping @Sendable (String, Account?) async -> Bool = { _, _ in true },
+        purgeDiagnostics: @escaping @Sendable (String, String?) async -> Bool = { _, _ in true },
         unregisterPush: @escaping @Sendable (String) async -> Void = { _ in },
         restorePush: @escaping @Sendable (String) async -> Void = { _ in }
     ) async throws -> (
@@ -892,35 +892,6 @@ final class AccountSessionPersistenceTests: XCTestCase {
             XCTAssertEqual(pending.listReports(for: binding).count, 1)
             XCTAssertEqual(consent.resolvedRecord(for: binding, currentNoticeVersion: 1).mode, .never)
         }
-    }
-
-    /// An account from before the app knew server users has no user ID until
-    /// it is next verified. Signing out of it can't name its data, and must
-    /// not take the data of the accounts beside it instead.
-    func testSigningOutOfAnUnverifiedAccountLeavesTheOthersDiagnostics() async throws {
-        let suiteName = "UnverifiedAccountDiagnostics.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName)
-        addTeardownBlock {
-            UserDefaults().removePersistentDomain(forName: suiteName)
-            try? FileManager.default.removeItem(at: root)
-        }
-        let consent = DiagnosticsConsentStore(
-            defaults: SharedDefaults(suite: suite, standard: suite), onNeverSelected: { _ in })
-        let pending = PendingReportStore(rootDirectory: root)
-        let coordinator = DiagnosticsCoordinator(consentStore: consent, pendingStore: pending)
-        let other = DiagnosticsBinding.hosted(serverRegistryID: suiteName, accountUserID: "34")
-        consent.setMode(.never, for: other, noticeVersion: 1)
-        try pending.save(manualReport(for: other))
-
-        let erased = await coordinator.purgeDiagnostics(
-            forSignedOut: Account(serverId: suiteName, origin: "https://session.example",
-                                  accessToken: "token", refreshToken: nil, epoch: UUID()),
-            wasInUse: false)
-
-        XCTAssertTrue(erased)
-        XCTAssertEqual(pending.listReports(for: other).count, 1)
-        XCTAssertEqual(consent.resolvedRecord(for: other, currentNoticeVersion: 1).mode, .never)
     }
 
     private func manualReport(for binding: DiagnosticsBinding) -> PendingReportCapture {

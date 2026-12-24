@@ -1844,26 +1844,15 @@ actor DiagnosticsCoordinator {
     /// exit marker are the device's and describe the session in use, so they
     /// go only when `wasInUse`.
     ///
-    /// Capture needs the server to have named the account's user, which also
-    /// fills in `serverUserId`. For an account saved before that, the last
-    /// status saved for it, or before there were accounts, names the data.
-    func purgeDiagnostics(forSignedOut account: Account, wasInUse: Bool) -> Bool {
-        let serverId = account.serverId
-        let bindings: [DiagnosticsBinding]
-        if let userID = account.serverUserId {
-            // As for a server: an index with no entry means the registry ID was used.
-            let indexed = Self.ServerBindingIndex.serverInstanceIDs(for: serverId)
-            bindings = [.hosted(serverRegistryID: serverId, accountUserID: userID)]
-                + (indexed.isEmpty ? [serverId] : indexed).compactMap {
-                    DiagnosticsBinding.selfHosted(serverInstanceID: $0, accountUserID: userID)
-                }
-        } else {
-            bindings = DiagnosticsDestinationChoice.allCases.compactMap {
-                Self.LastKnownStatusStore.snapshot(
-                    for: serverId, destination: $0, account: account.localAccountId
-                )?.binding
+    /// Bindings name the server's user, so an account the server never named
+    /// can't be erased by itself.
+    func purgeDiagnostics(ofAccountUser userID: String, onServer serverId: String, wasInUse: Bool) -> Bool {
+        // As for a server: an index with no entry means the registry ID was used.
+        let indexed = Self.ServerBindingIndex.serverInstanceIDs(for: serverId)
+        let bindings = [DiagnosticsBinding.hosted(serverRegistryID: serverId, accountUserID: userID)]
+            + (indexed.isEmpty ? [serverId] : indexed).compactMap {
+                DiagnosticsBinding.selfHosted(serverInstanceID: $0, accountUserID: userID)
             }
-        }
         if wasInUse {
             statusRefreshEpoch.invalidate()
             DiagLog.ring.clear()

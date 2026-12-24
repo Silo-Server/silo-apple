@@ -1486,22 +1486,28 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertTrue(try fixture.store.hostedDeletionIntents().isEmpty)
     }
 
-    /// Without readable evidence nothing says the report was never sent, and
-    /// its files are still on the device, so the deletion has to be retried.
-    func testDeletingAnUnreadableReportIsNotReportedAsDone() async throws {
-        let fixture = try makePendingHostedReport(label: "unreadable-delete")
-        try Data("damaged".utf8).write(to: fixture.report.directoryURL.appendingPathComponent("binding.json"))
-        let api = HostedDiagnosticsAPI(
-            baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
-            session: makeSession(),
-            credentialStore: HostedTestCredentialStore(credential: nil)
-        )
-        let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
+    /// A report whose files are damaged may have been sent before, so its
+    /// deletion has to stay queued.
+    func testDeletingADamagedReportStaysQueued() async throws {
+        for damaged in ["binding.json", "state.json"] {
+            let fixture = try makePendingHostedReport(label: "damaged-\(damaged)")
+            try fixture.store.saveHostedEnvelope(
+                DiagnosticsBundleBuilder().build(report: fixture.report, logLines: [], droppedLogLines: 0),
+                for: fixture.report
+            )
+            try Data("damaged".utf8).write(to: fixture.report.directoryURL.appendingPathComponent(damaged))
+            let api = HostedDiagnosticsAPI(
+                baseURL: try XCTUnwrap(URL(string: "https://collector.example")),
+                session: makeSession(),
+                credentialStore: HostedTestCredentialStore(credential: nil)
+            )
+            let coordinator = DiagnosticsCoordinator(hostedAPI: api, pendingStore: fixture.store)
 
-        let erased = await coordinator.delete(report: fixture.report)
+            let erased = await coordinator.delete(report: fixture.report)
 
-        XCTAssertFalse(erased)
-        XCTAssertEqual(try fixture.store.hostedDeletionIntents(), [fixture.report.id])
+            XCTAssertFalse(erased, damaged)
+            XCTAssertEqual(try fixture.store.hostedDeletionIntents(), [fixture.report.id], damaged)
+        }
     }
 
     /// The first upload can be registering this device when its report is
