@@ -378,7 +378,7 @@ final class LocalRouteController {
               let url = URL(string: ServerRegistry.normalize(url: entry.url)),
               url.scheme?.lowercased() == "https",
               url.path.isEmpty || url.path == "/",
-              let origin = LocalRoute.origin(of: url) else { return nil }
+              let origin = NativeSignIn.origin(of: url) else { return nil }
         return Server(id: entry.id, savedURL: ServerRegistry.normalize(url: entry.url), savedOrigin: origin, identity: identity)
     }
 

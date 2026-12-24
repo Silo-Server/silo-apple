@@ -23,8 +23,6 @@ import Foundation
 /// cancelled (cancelling iteration tears the producer Task down via
 /// `onTermination`).
 actor AIJobPoller {
-
-
     /// Consecutive fetch failures tolerated before the stream gives up and
     /// finishes. A transient error (server hiccup, brief network drop) is
     /// retried on the next tick; a sustained outage ends the stream so the
@@ -46,12 +44,6 @@ actor AIJobPoller {
     /// Begin polling `jobId`, emitting each fetched snapshot until the job
     /// is terminal. The first fetch happens immediately (no leading delay)
     /// so the UI reflects server state as soon as possible.
-    ///
-    /// - Parameters:
-    ///   - jobId: the job to poll.
-    ///   - fetch: how to fetch one snapshot by id. Injected for testability.
-    /// - Returns: a stream of snapshots that finishes on terminal status,
-    ///   exhausted retries, or consumer cancellation.
     func poll(
         jobId: String,
         fetch: @escaping @Sendable (String) async throws -> SubtitleJob
@@ -63,7 +55,6 @@ actor AIJobPoller {
         return AsyncStream { continuation in
             let pollTask = Task {
                 var consecutiveFailures = 0
-                // Emit immediately, then on every `pollInterval` tick.
                 while !Task.isCancelled {
                     do {
                         let snapshot = try await fetch(jobId)
@@ -91,7 +82,7 @@ actor AIJobPoller {
                 continuation.finish()
             }
 
-            self.setTask(pollTask)
+            self.task = pollTask
 
             // If the consumer stops iterating (or its Task is cancelled),
             // tear the producer down so we don't keep hitting the network.
@@ -105,9 +96,5 @@ actor AIJobPoller {
     func cancel() {
         task?.cancel()
         task = nil
-    }
-
-    private func setTask(_ newTask: Task<Void, Never>) {
-        task = newTask
     }
 }

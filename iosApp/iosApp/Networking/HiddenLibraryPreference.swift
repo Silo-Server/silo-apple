@@ -62,11 +62,8 @@ enum HiddenLibraryPreference {
 
     /// Accepts the canonical array value, the legacy JSON-string encoding, or
     /// null (the contract default), matching the web's `parseLibraryIDList`.
-    nonisolated static func libraryIds(from value: SettingJSONValue) -> Set<Int> {
-        decodedIDs(value) ?? []
-    }
-
-    private nonisolated static func decodedIDs(_ value: SettingJSONValue) -> Set<Int>? {
+    /// Nil for anything else.
+    nonisolated static func decodedIDs(_ value: SettingJSONValue) -> Set<Int>? {
         let entries: [SettingJSONValue]
         switch value {
         case .array(let array):

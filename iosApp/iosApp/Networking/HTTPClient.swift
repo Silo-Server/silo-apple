@@ -1912,12 +1912,6 @@ actor HTTPClient {
     /// collector forbids it; emit it unconditionally here. On hosted evidence
     /// `msg` therefore carries the distinction, so keep "401 retry" and
     /// "401 not retried" self-sufficient.
-    ///
-    /// `path` here is the caller's route argument rather than a built URL, and
-    /// it still goes through ``HTTPDiagnosticsPath``: callers interpolate ids
-    /// into it (`"/api/v2/catalog/items/\(itemID)"`), and that helper also truncates
-    /// at the first `?` or `#`, so neither an id nor a query string can leak
-    /// through this line.
     /// A no-op on macOS, which has no diagnostics capture.
     private static func logRefreshRetry(method: String, path: String, retried: Bool) {
         #if os(iOS) || os(tvOS)

@@ -48,15 +48,11 @@ final class TVPairingBrowser {
     private nonisolated static let serviceTypes = [PairingProtocol.serviceType, PairingProtocol.rokuServiceType]
     /// Active between `start()` and `stop()`, so a deliberate stop stays
     /// stopped.
-    private let selfHeal: BonjourSelfHeal
+    private let selfHeal = BonjourSelfHeal()
     /// True between `start()` and `stop()`. While false, `found` is empty,
     /// which says nothing about any TV. Stored so views observe it.
     private(set) var isBrowsing = false
     private nonisolated static let logger = Logger(subsystem: "org.siloserver.silo", category: "pairing.browser")
-
-    init(selfHeal: BonjourSelfHeal = BonjourSelfHeal()) {
-        self.selfHeal = selfHeal
-    }
 
     func start() {
         guard browsers.isEmpty else { return }

@@ -103,7 +103,7 @@ struct AccountMigration {
             // An unreadable slot is not an absent proof: leave adoption
             // incomplete so the next launch reads it again.
             let stored: String?
-            do { stored = try legacyRead(legacyKey, in: profileKeychain) } catch {
+            do { stored = try profileKeychain.getCheckedIncludingOlderLocations(legacyKey) } catch {
                 complete = false
                 continue
             }
@@ -139,13 +139,13 @@ struct AccountMigration {
                 epoch: epoch
             )
         case .legacy:
-            guard let access = try legacyRead(SharedStorage.accessTokenAccount(for: serverId), in: accountKeychain),
+            guard let access = try accountKeychain.getCheckedIncludingOlderLocations(SharedStorage.accessTokenAccount(for: serverId)),
                   !access.isEmpty else { return nil }
-            let refresh = try legacyRead(SharedStorage.refreshTokenAccount(for: serverId), in: accountKeychain)
+            let refresh = try accountKeychain.getCheckedIncludingOlderLocations(SharedStorage.refreshTokenAccount(for: serverId))
             // The epoch a remembered profile was bound to; a session that never
             // made one gets a new one, and its remembered profile no longer
             // matches, as after any sign-in.
-            let epoch = try legacyRead(SharedStorage.accountEpochAccount(for: serverId), in: accountKeychain)
+            let epoch = try accountKeychain.getCheckedIncludingOlderLocations(SharedStorage.accountEpochAccount(for: serverId))
                 .flatMap(UUID.init(uuidString:)) ?? UUID()
             return Account(
                 serverId: serverId,
@@ -155,15 +155,6 @@ struct AccountMigration {
                 epoch: epoch
             )
         }
-    }
-
-    /// An old per-token slot as the app before accounts read it, including
-    /// the older locations `SharedKeychain.get` moves forward (tvOS ordinary
-    /// persona, access groups from before the shared one). Every location is
-    /// read strictly, so an unreadable one throws `SharedKeychain.ReadError`
-    /// instead of passing for empty.
-    private func legacyRead(_ account: String, in keychain: SharedKeychain) throws -> String? {
-        try keychain.getCheckedIncludingOlderLocations(account)
     }
 
     /// Deletes the old credential slots of each server in `serverIds`, then

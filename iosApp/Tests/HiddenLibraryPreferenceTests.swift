@@ -36,12 +36,12 @@ final class HiddenLibraryPreferenceTests: XCTestCase {
 
     func testParsesCanonicalArrayLegacyStringAndDefault() {
         XCTAssertEqual(
-            HiddenLibraryPreference.libraryIds(from: .array([.int(4), .int(4), .int(0), .string("7"), .double(9)])),
+            HiddenLibraryPreference.decodedIDs(.array([.int(4), .int(4), .int(0), .string("7"), .double(9)])),
             [4, 9]
         )
-        XCTAssertEqual(HiddenLibraryPreference.libraryIds(from: .string("[2,5]")), [2, 5])
-        XCTAssertEqual(HiddenLibraryPreference.libraryIds(from: .string("not json")), [])
-        XCTAssertEqual(HiddenLibraryPreference.libraryIds(from: .null), [])
+        XCTAssertEqual(HiddenLibraryPreference.decodedIDs(.string("[2,5]")), [2, 5])
+        XCTAssertNil(HiddenLibraryPreference.decodedIDs(.string("not json")))
+        XCTAssertEqual(HiddenLibraryPreference.decodedIDs(.null), [])
     }
 
     func testFailedReadKeepsTheProfilesLastAnswer() async {

@@ -97,7 +97,7 @@ enum AccountSessions {
         DiagnosticsCoordinator.activeProfileDidChange()
         #endif
         if switched {
-            await stores.registry.refreshFeaturesAfterGatedServerSwitch()
+            await stores.registry.refreshFeaturesAfterServerSwitch()
         } else if !stores.needsSignIn(localAccountId, onServer: serverId) {
             throw AccountSwitchError.accountUnavailable
         }

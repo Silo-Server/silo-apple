@@ -786,7 +786,7 @@ final class ReceiverPairingCoordinator {
             forAccounts: (installed.refreshedExisting ? [] : [installed.account.localAccountId]) + installed.removedAccountIds
         )
         await HTTPClient.shared.endIdentityTransition(transitionLease)
-        await ServerRegistry.shared.refreshFeaturesAfterGatedServerSwitch()
+        await ServerRegistry.shared.refreshFeaturesAfterServerSwitch()
         return CommittedAccount(serverId: id, localAccountId: installed.account.localAccountId)
     }
 }

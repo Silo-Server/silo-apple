@@ -262,7 +262,7 @@ final class ProfilesV2Tests: XCTestCase {
         let api = try await api()
         stub.reply(200, #"{"avatar_upload_enabled":true,"items":[\#(try profileJSON())]}"#)
 
-        let profiles = try await api.listProfiles()
+        let profiles = try await api.apiV2Client.householdProfiles()
 
         XCTAssertEqual(profiles.map(\.id), ["p-owner"])
         XCTAssertEqual(profiles.first?.avatarEmoji, "preset:fox")
@@ -284,7 +284,7 @@ final class ProfilesV2Tests: XCTestCase {
         XCTAssertTrue(savedProof)
         stub.reply(200, #"{"items":[\#(try profileJSON())]}"#)
 
-        let profiles = try await api.listProfiles()
+        let profiles = try await api.apiV2Client.householdProfiles()
 
         XCTAssertEqual(profiles.map(\.id), ["p-owner"])
         let request = try XCTUnwrap(stub.requests.first)

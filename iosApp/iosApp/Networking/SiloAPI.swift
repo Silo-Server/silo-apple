@@ -333,11 +333,7 @@ actor SiloAPI {
 
     /// The owner a write is sent for. Without one nothing is sent, which the
     /// error says, so the write reads as a definite failure.
-    func captureMutationAuth() async throws -> CapturedOrdinaryRequestAuth {
-        try await mutationAuth()
-    }
-
-    private func mutationAuth(_ supplied: CapturedOrdinaryRequestAuth? = nil) async throws -> CapturedOrdinaryRequestAuth {
+    func captureMutationAuth(_ supplied: CapturedOrdinaryRequestAuth? = nil) async throws -> CapturedOrdinaryRequestAuth {
         if let supplied { return supplied }
         guard let auth = await tokenStore.captureOrdinaryRequestAuth() else {
             throw APIv2OwnerChangedBeforeDispatch()
@@ -682,7 +678,7 @@ actor SiloAPI {
         name: String,
         auth: CapturedOrdinaryRequestAuth? = nil
     ) async throws -> UserCollection {
-        return try await apiV2Client.createCollection(name: name, auth: try await mutationAuth(auth))
+        return try await apiV2Client.createCollection(name: name, auth: try await captureMutationAuth(auth))
     }
 
     /// The canonical collection and the version an edit of it must send.
@@ -706,14 +702,12 @@ actor SiloAPI {
     func addItemToCollection(
         collectionId: String,
         itemId: String,
-        position: Int = 0,
         auth: CapturedOrdinaryRequestAuth? = nil
     ) async throws {
         try await apiV2Client.addItemToCollection(
             collectionId: collectionId,
             itemId: itemId,
-            position: position,
-            auth: try await mutationAuth(auth)
+            auth: try await captureMutationAuth(auth)
         )
     }
 
@@ -725,7 +719,7 @@ actor SiloAPI {
         try await apiV2Client.removeItemFromCollection(
             collectionId: collectionId,
             itemId: itemId,
-            auth: try await mutationAuth(auth)
+            auth: try await captureMutationAuth(auth)
         )
     }
 
@@ -829,7 +823,7 @@ actor SiloAPI {
     /// profile switch is refused, so it never opens a player or replaces a
     /// pick for the new owner.
     func createShuffle(scope: ShuffleScopeRequest) async throws -> APIv2Shuffle {
-        let auth = try await mutationAuth()
+        let auth = try await captureMutationAuth()
         let shuffle = try await apiV2Client.createShuffle(
             scope: scope, artwork: await artworkQuery(.shuffle), auth: auth
         )
@@ -845,7 +839,7 @@ actor SiloAPI {
     }
 
     func advanceShuffle(id: String, fromContentId: String) async throws -> APIv2Shuffle {
-        let auth = try await mutationAuth()
+        let auth = try await captureMutationAuth()
         let shuffle = try await apiV2Client.advanceShuffle(
             id: id, fromContentId: fromContentId,
             artwork: await artworkQuery(.shuffle), auth: auth
@@ -855,7 +849,7 @@ actor SiloAPI {
     }
 
     func skipShuffleItem(id: String, nextContentId: String) async throws -> APIv2Shuffle {
-        let auth = try await mutationAuth()
+        let auth = try await captureMutationAuth()
         let shuffle = try await apiV2Client.skipShuffleItem(
             id: id, nextContentId: nextContentId,
             artwork: await artworkQuery(.shuffle), auth: auth
@@ -865,14 +859,14 @@ actor SiloAPI {
     }
 
     func deleteShuffle(id: String) async throws {
-        try await apiV2Client.deleteShuffle(id: id, auth: try await mutationAuth())
+        try await apiV2Client.deleteShuffle(id: id, auth: try await captureMutationAuth())
     }
 
     // --- Collection groups (personal) ---
 
     /// `non_retryable`, like ``createCollection(name:)``.
     func createCollectionGroup(name: String) async throws -> CollectionGroup {
-        try await apiV2Client.createCollectionGroup(name: name, auth: try await mutationAuth())
+        try await apiV2Client.createCollectionGroup(name: name, auth: try await captureMutationAuth())
     }
 
     func collectionGroupEditor(id: String) async throws -> CollectionEditor<CollectionGroup> {
@@ -897,10 +891,6 @@ actor SiloAPI {
             return ProfileAvatarCatalog.legacyCategories
         }
         return catalog.categories
-    }
-
-    func listProfiles() async throws -> [UserProfile] {
-        try await apiV2Client.householdProfiles()
     }
 
     /// The profile list with the optional members this server accepts; the

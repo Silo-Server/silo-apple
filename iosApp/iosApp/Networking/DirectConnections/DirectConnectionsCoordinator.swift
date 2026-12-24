@@ -677,14 +677,9 @@ final class DirectConnectionsCoordinator {
         return stops ? DirectOnlyUnavailable() : PlaybackPlanNotRunnable()
     }
 
-    private func holds(_ planID: String) -> Bool {
+    func holds(_ planID: String) -> Bool {
         openPlans.values.contains { $0.route.planID == planID }
     }
-
-    #if DEBUG
-    /// Registration happens after the engine returns and before the open waits for authorization.
-    func holdsPlanForTesting(_ planID: String) -> Bool { holds(planID) }
-    #endif
 
     /// The ID, and the media URL and stream headers, of a plan as the server
     /// sent it.
@@ -941,7 +936,6 @@ final class DirectConnectionsCoordinator {
 
     /// Fetches the capability document and hands it to the engine. False
     /// when no document was fetched.
-    @discardableResult
     func refreshCapability() async -> Bool {
         guard !isClosed, let auth = await currentAuth() else { return false }
         do {
