@@ -24,7 +24,7 @@
 //  started→pause→synthetic-track→resume→handoff→fail experience while the
 //  poller keeps running underneath as the source of truth for
 //  `result_subtitle_id`. The websocket and the poller SHARE ONE terminal
-//  action — the persisted-track handoff — guarded by `handoffJobId` so the
+//  action — the persisted-track handoff — guarded by `handedOffJobIds` so the
 //  track is registered exactly once regardless of which path wins. When the
 //  socket is unavailable (`PlaybackRealtimeClient.isRealtimeUnavailable`) the
 //  controller only polls, with no live cues.
@@ -137,12 +137,14 @@ final class SubtitleAIController {
     /// so unit tests that only exercise the polling path can omit it.
     private let liveCoordinator: LiveSubtitleCoordinator?
 
-    /// The job id whose persisted-track handoff has been (or is being)
-    /// performed. The websocket-`completed` path and the poller-terminal path
-    /// both route through `completePersistedHandoff` and check this latch, so
-    /// the track is registered exactly once even when both fire. Cleared on a
-    /// new submission and on `reset()`.
-    private var handoffJobId: String?
+    /// The jobs whose persisted-track handoff has been performed. The
+    /// websocket-`completed` path and the poller-terminal path both route
+    /// through `completePersistedHandoff` and check this latch, so the track is
+    /// registered exactly once even when both fire. A `subtitle_ready`
+    /// broadcast adds its own `ready-<id>` key and must not displace the job's:
+    /// the poller would then select the track again. Cleared on a new
+    /// submission and on `reset()`.
+    private var handedOffJobIds: Set<String> = []
 
     /// The `result_subtitle_id` of the OWNED job whose persisted-track handoff
     /// this controller just registered (set the moment the owned handoff lands
@@ -349,7 +351,7 @@ final class SubtitleAIController {
         // `activeJob` is known.
         liveCoordinator?.cancelActivePresentation()
         livePresentationActive = false
-        handoffJobId = nil
+        handedOffJobIds = []
         ownedHandoffSubtitleId = nil
         pollerLostTrack = false
         clearEarlyFrameBuffer()
@@ -400,7 +402,7 @@ final class SubtitleAIController {
         Task { await poller.cancel() }
         liveCoordinator?.teardown()
         livePresentationActive = false
-        handoffJobId = nil
+        handedOffJobIds = []
         ownedHandoffSubtitleId = nil
         pollerLostTrack = false
         clearEarlyFrameBuffer()
@@ -487,7 +489,7 @@ final class SubtitleAIController {
         // shared handoff latch so the new job's terminal action can run.
         liveCoordinator?.teardown()
         livePresentationActive = false
-        handoffJobId = nil
+        handedOffJobIds = []
         ownedHandoffSubtitleId = nil
         pollerLostTrack = false
         // Discard any frames left buffered from a previous submit window before
@@ -618,7 +620,7 @@ final class SubtitleAIController {
         case .completed:
             phase = .completed
             errorMessage = nil
-            // Poller-as-authority terminal handoff. Shares the `handoffJobId`
+            // Poller-as-authority terminal handoff. Shares the `handedOffJobIds`
             // latch with the websocket `completed` path so the persisted track
             // is registered exactly once. If the websocket already handed off,
             // this no-ops (and just tells the coordinator the poller authority
@@ -664,7 +666,7 @@ final class SubtitleAIController {
     /// and hand it to the VM to register + auto-select via the existing sidecar
     /// path.
     ///
-    /// Whichever driver reaches completion first claims the `handoffJobId`
+    /// Whichever driver reaches completion first claims the `handedOffJobIds`
     /// latch and performs the registration; the other call no-ops the
     /// registration (so the track is never double-registered) but, when it is
     /// the poller learning the socket already finished, tells the coordinator
@@ -700,7 +702,7 @@ final class SubtitleAIController {
         // The latch is claimed after the downloaded listing and descriptor are
         // ready so a transient listing miss doesn't permanently block the other
         // completion path from retrying the same job.
-        guard handoffJobId != jobId else {
+        guard !handedOffJobIds.contains(jobId) else {
             // The other driver already (is) handling it. If this is the poller
             // arriving after the websocket, nothing more to do — the websocket
             // path also closed the live track. If this is the websocket
@@ -736,9 +738,12 @@ final class SubtitleAIController {
 
             // A handoff failure for an owned job surfaces a soft notice +
             // restores selection; for a `ready` broadcast (register-only) it is
-            // a silent no-op (nothing was selected, nothing to restore).
+            // a silent no-op (nothing was selected, nothing to restore). While
+            // the poller still runs, its completed snapshot tries this handoff
+            // again, so the websocket's attempt is not the last word.
             let softFail: (String) -> Void = { [weak self] message in
-                if autoSelect { self?.fail(with: message) }
+                guard let self, autoSelect, !viaWebsocket || self.pollerLostTrack else { return }
+                self.fail(with: message)
             }
 
             // Match by stored id (Android: `it.id == resultSubtitleId`). The
@@ -768,14 +773,14 @@ final class SubtitleAIController {
                 return
             }
 
-            guard self.handoffJobId != jobId else {
+            guard !self.handedOffJobIds.contains(jobId) else {
                 if !viaWebsocket {
                     self.liveCoordinator?.persistedHandoffAlreadyDone(trackKey: Self.trackKey(for: jobId))
                     self.refreshLivePresentationState()
                 }
                 return
             }
-            self.handoffJobId = jobId
+            self.handedOffJobIds.insert(jobId)
 
             Self.logger.info(
                 "[AI-SUB] handing off subtitle id=\(resultId, privacy: .public) combinedIndex=\(descriptor.index, privacy: .public) viaWebsocket=\(viaWebsocket, privacy: .public) autoSelect=\(autoSelect, privacy: .public)"
@@ -789,6 +794,7 @@ final class SubtitleAIController {
                 // aren't this viewer's owned job.
                 self.ownedHandoffSubtitleId = resultId
                 self.registerAndSelectDescriptor(descriptor)
+                self.liveCoordinator?.persistedHandoffDidLand()
                 // The poller normally moves the menu to `.completed`. When it
                 // gave up, this handoff is the job's only completion.
                 if self.pollerLostTrack, self.phase == .running {
@@ -981,6 +987,7 @@ final class SubtitleAIController {
         // window — discard any frames that were buffered waiting for it.
         clearEarlyFrameBuffer()
         liveCoordinator?.liveDriverDidGiveUp(message: message)
+        liveCoordinator?.persistedHandoffDidFail(message: message)
         refreshLivePresentationState()
         phase = .failed
         errorMessage = message

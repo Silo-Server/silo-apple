@@ -242,6 +242,7 @@ extension DownloadedSubtitle {
             label: label.isEmpty ? nil : label,
             source: "downloaded",
             forced: false,
+            isHearingImpaired: hearingImpaired,
             url: url
         )
     }

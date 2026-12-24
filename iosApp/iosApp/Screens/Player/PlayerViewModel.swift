@@ -10779,6 +10779,7 @@ class PlayerViewModel {
                 label: descriptor.label,
                 source: descriptor.source,
                 forced: descriptor.forced,
+                hearingImpaired: descriptor.isHearingImpaired,
                 url: descriptor.url.absoluteString
             ))
         }
@@ -10865,8 +10866,8 @@ class PlayerViewModel {
     /// than synchronously. A bounded fallback timer guarantees the row is never
     /// stranded if the persisted selection never lands (e.g. the handoff listing
     /// fetch failed after the server reported completion): the live track is
-    /// closed anyway once the window elapses.
-    func armDeferredLiveSubtitleClose(trackId: Int64) {
+    /// closed anyway once the window elapses, and `priorSelection` comes back.
+    func armDeferredLiveSubtitleClose(trackId: Int64, restoring priorSelection: Int64?) {
         // Single-slot pending id: if a DIFFERENT live track is still awaiting its
         // deferred close when a second job completes back-to-back, overwriting the
         // pending id here (and cancelling its fallback timer below) would orphan
@@ -10882,12 +10883,12 @@ class PlayerViewModel {
             try? await Task.sleep(for: .seconds(5))
             guard let self, !Task.isCancelled else { return }
             // Selection never landed — close the orphaned live row as a fallback
-            // and clear any lingering live selection.
+            // and replace any lingering live selection.
             guard self.pendingLiveSubtitleCloseTrackId == trackId else { return }
             self.pendingLiveSubtitleCloseTrackId = nil
             self.closeLiveSubtitleTrackRow(trackId: trackId)
-            if self.selectedSubtitleId.map(SubtitleTrackIdSpace.isAILive) == true {
-                self.disableSubtitles(savesPreference: false)
+            if self.selectedSubtitleId == trackId {
+                self.restoreLiveSubtitleSelection(priorSelection)
             }
             Self.logger.warning("[AI-SUB] deferred live-track close fired on fallback timeout (persisted selection never landed)")
         }
@@ -10905,16 +10906,15 @@ class PlayerViewModel {
     }
 
     /// Restore a prior subtitle selection (or disable if there was none).
-    /// Selecting an AI-live id is refused — that track is being torn down.
+    /// Only a live track gives way to it: Off or another track was the
+    /// viewer's own choice since the job began, and stays. Selecting an
+    /// AI-live id is refused — that track is being torn down.
     func restoreLiveSubtitleSelection(_ trackId: Int64?) {
+        guard selectedSubtitleId.map(SubtitleTrackIdSpace.isAILive) == true else { return }
         guard let trackId,
               !SubtitleTrackIdSpace.isAILive(trackId),
               let track = subtitleTracks.first(where: { $0.trackId == trackId }) else {
-            // Only actively disable if a live track is still the selection; a
-            // restore to "none" shouldn't clobber a selection the user changed.
-            if selectedSubtitleId.map(SubtitleTrackIdSpace.isAILive) == true {
-                disableSubtitles(savesPreference: false)
-            }
+            disableSubtitles(savesPreference: false)
             return
         }
         selectSubtitle(track, savesPreference: false)
@@ -14665,9 +14665,9 @@ extension PlayerViewModel {
         publishWatchPartySnapshot()
     }
 
-    fileprivate func resumeAfterLocalPreparation() {
+    fileprivate func resumeAfterLocalPreparation(playing: Bool = true) {
         watchPartyLocalPreparation = false
-        if !isWatchPartyPlayback { aetherPlaybackController.play() }
+        if playing, !isWatchPartyPlayback { aetherPlaybackController.play() }
         publishWatchPartySnapshot()
         // A party member does not resume locally; the room brings it back to
         // the shared position and play state.
@@ -14677,18 +14677,29 @@ extension PlayerViewModel {
 
 // MARK: - Live AI subtitle coordinator adapters
 
-/// `LivePlaybackControls` over the VM's playback transport. The coordinator is
-/// the single owner of pause/resume intent during a live job; this adapter
-/// just forwards. Holds the VM weakly so a torn-down player can't be revived
+/// `LivePlaybackControls` over the VM's playback transport. The coordinator
+/// ends the pause it made; a Play or Pause the viewer pressed since then
+/// outranks that. Holds the VM weakly so a torn-down player can't be revived
 /// by a late coordinator call.
 @MainActor
 private final class LiveSubtitlePlaybackAdapter: LivePlaybackControls {
     private weak var owner: PlayerViewModel?
+    private var viewerCommandCountAtPause: UInt64 = 0
 
     init(owner: PlayerViewModel) { self.owner = owner }
 
-    func pause() { owner?.pauseForLocalPreparation() }
-    func play() { owner?.resumeAfterLocalPreparation() }
+    func pause() {
+        guard let owner else { return }
+        viewerCommandCountAtPause = owner.viewerTransportCommandCount
+        owner.pauseForLocalPreparation()
+    }
+
+    func play() {
+        guard let owner else { return }
+        owner.resumeAfterLocalPreparation(
+            playing: owner.playIntent(since: viewerCommandCountAtPause, fallback: true)
+        )
+    }
     var isPlaying: Bool { owner?.isPlaying ?? false }
 }
 
@@ -14779,14 +14790,14 @@ private final class LiveSubtitleSinkAdapter: LiveSubtitleSink {
         converters[trackKey] = nil
     }
 
-    func closeLiveTrackAfterPersistedSelected(trackKey: String) {
+    func closeLiveTrackAfterPersistedSelected(trackKey: String, restoring priorSelection: Int64?) {
         guard let owner else { return }
         // Hand the live track id to the VM to close AFTER the persisted track is
         // selected (seamless swap). Clear our own bookkeeping now: from the
         // coordinator's perspective this track is finished, and the VM owns the
         // deferred row removal + live-cue teardown from here.
         if let trackId = installedTrackId, installedTrackKey == trackKey {
-            owner.armDeferredLiveSubtitleClose(trackId: trackId)
+            owner.armDeferredLiveSubtitleClose(trackId: trackId, restoring: priorSelection)
             installedTrackId = nil
             installedTrackKey = nil
         }

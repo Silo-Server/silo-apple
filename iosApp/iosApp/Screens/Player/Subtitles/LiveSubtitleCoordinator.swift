@@ -30,9 +30,9 @@
 //                selection, resume if we paused, surface a soft notice.
 //
 //  Design contract:
-//    - The coordinator is the SINGLE owner of pause/resume intent. Nothing
-//      else pauses/resumes during a live job; the coordinator tracks
-//      `wasPlaying` and resumes exactly once.
+//    - The coordinator tracks `wasPlaying` and ends its own pause exactly
+//      once. The viewer can still press Play or Pause during a live job; the
+//      production `LivePlaybackControls` lets that outrank the resume.
 //    - It is driver-agnostic: the same transitions run whether the driver is
 //      the websocket (premium) or the poller (authority/fallback). The owning
 //      controller forwards both.
@@ -53,9 +53,8 @@ import OSLog
 
 // MARK: - Seams
 
-/// Playback transport the coordinator drives. The coordinator is the only
-/// thing that pauses/resumes during a live job — it is pause/resume only, so
-/// the seam is just `pause`/`play`/`isPlaying`.
+/// Playback transport the coordinator drives. `play` ends the pause the
+/// coordinator made, unless the viewer has pressed Play or Pause since.
 @MainActor
 protocol LivePlaybackControls: AnyObject {
     func pause()
@@ -86,9 +85,9 @@ protocol LiveSubtitleSink: AnyObject {
     /// until AFTER the handed-off persisted track is selected. Used on the
     /// success path so there is never a frame with no subtitle selected
     /// between dropping the live row and the persisted track landing. If the
-    /// persisted selection never lands (handoff failed), the deferred close is
-    /// dropped — the failure path closes the track itself.
-    func closeLiveTrackAfterPersistedSelected(trackKey: String)
+    /// persisted selection never lands (handoff failed), the row is closed
+    /// after a short wait and `priorSelection` is restored.
+    func closeLiveTrackAfterPersistedSelected(trackKey: String, restoring priorSelection: Int64?)
     /// Restore whatever subtitle selection was active before the live job
     /// began (the snapshot the coordinator captured and passed back here).
     func restorePriorSelection(_ selection: Int64?)
@@ -230,6 +229,13 @@ final class LiveSubtitleCoordinator {
     /// on failure.
     private var priorSelection: Int64?
 
+    /// A job the websocket reported complete whose persisted track hasn't
+    /// landed yet, with the selection to go back to if it never does.
+    private struct PendingHandoff {
+        let priorSelection: Int64?
+    }
+    private var pendingHandoff: PendingHandoff?
+
     /// Whether we paused for this job (so we resume exactly once, and only if
     /// we were the ones who paused).
     private var wasPlaying = false
@@ -280,6 +286,7 @@ final class LiveSubtitleCoordinator {
     func beginPreparing() {
         guard !isActive else { return }
         generation &+= 1
+        pendingHandoff = nil
         activeTrackKey = nil
         didResume = false
         priorSelection = currentSelectionSnapshot()
@@ -412,6 +419,7 @@ final class LiveSubtitleCoordinator {
             phase = .streaming
             return
         }
+        pendingHandoff = PendingHandoff(priorSelection: priorSelection)
         sink.registerPersisted(subtitleId: subtitleId)
 
         // Seamless swap: the persisted track is being registered + selected
@@ -419,7 +427,7 @@ final class LiveSubtitleCoordinator {
         // the synthetic live row until that selection lands so there is no
         // no-subtitle flicker; the live track keeps rendering its last cues in
         // the meantime.
-        sink.closeLiveTrackAfterPersistedSelected(trackKey: completed.trackKey)
+        sink.closeLiveTrackAfterPersistedSelected(trackKey: completed.trackKey, restoring: priorSelection)
         phase = .completed
         clearJob()
         Self.logger.info("[AI-LIVE] completed trackKey=\(completed.trackKey, privacy: .public) subtitleId=\(completed.subtitleId ?? -1, privacy: .public)")
@@ -489,6 +497,23 @@ final class LiveSubtitleCoordinator {
         failOut(message: message)
     }
 
+    /// The persisted track of a job the websocket completed is registered and
+    /// selected.
+    func persistedHandoffDidLand() {
+        pendingHandoff = nil
+    }
+
+    /// The persisted track of a job the websocket completed can't be added.
+    /// The live machine is already done with that job, so this is the only
+    /// place left to restore the earlier selection and say so.
+    func persistedHandoffDidFail(message: String) {
+        guard let handoff = pendingHandoff else { return }
+        pendingHandoff = nil
+        phase = .failed
+        sink.restorePriorSelection(handoff.priorSelection)
+        sink.showFailureNotice(message)
+    }
+
     /// Called by the controller when the poller has already completed the
     /// handoff for the active job (poller-as-authority won the race). Swap off
     /// the live track and close it WITHOUT re-registering — the persisted track
@@ -509,7 +534,7 @@ final class LiveSubtitleCoordinator {
             // selected the persisted track (or is doing so on the main queue);
             // defer the live-row close until that selection lands so there is no
             // no-subtitle flicker.
-            sink.closeLiveTrackAfterPersistedSelected(trackKey: active)
+            sink.closeLiveTrackAfterPersistedSelected(trackKey: active, restoring: priorSelection)
         }
         phase = .completed
         clearJob()
@@ -523,6 +548,7 @@ final class LiveSubtitleCoordinator {
     /// outstanding scheduled work no-ops.
     func teardown() {
         generation &+= 1
+        pendingHandoff = nil
         if isActive || activeTrackKey != nil {
             teardownActiveTrack(restoreSelection: true, resume: false)
             sink.hidePreparingNotice()

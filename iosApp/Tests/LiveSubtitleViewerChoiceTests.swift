@@ -1,0 +1,81 @@
+import XCTest
+@testable import Silo
+
+/// What the viewer does while an AI subtitle job runs outranks what the
+/// player puts back when the job ends. Runs the production coordinator and
+/// adapters on a real player model.
+@MainActor
+final class LiveSubtitleViewerChoiceTests: XCTestCase {
+    private func subtitle(_ id: Int64, _ language: String) -> PlayerTrack {
+        PlayerTrack(
+            trackId: id, kind: .sub, title: nil, lang: language, codec: "subrip",
+            audioChannelCount: nil, bitrate: nil, isDefault: false, isForced: false,
+            isHearingImpaired: false, isExternal: false, isSelected: false, ffIndex: Int(id), srcId: nil
+        )
+    }
+
+    private func accept(on player: PlayerViewModel) {
+        player.subtitleAI.seedAcceptedJobForTesting(SubtitleJob(
+            id: "42", mediaFileId: 1, kind: .translate, sourceIndex: 0, sourceLanguage: nil,
+            targetLanguage: "es", engine: nil, model: nil, status: .running, progress: 0,
+            progressMessage: nil, resultSubtitleId: nil, errorMessage: nil, createdAt: nil, updatedAt: nil
+        ))
+    }
+
+    private func streamFirstCues(on player: PlayerViewModel) {
+        player.subtitleAI.handle(.started(.init(
+            fileId: 1, jobId: nil, trackKey: "ai-42", language: "es", label: "Spanish", totalCues: 10
+        )))
+        player.subtitleAI.handle(.cues(.init(
+            trackKey: "ai-42", cues: [PlaybackRealtimeSubtitleCue(start: 10, end: 12, text: "hola")], done: 1, total: 10
+        )))
+    }
+
+    private func selectionAfterASocketDrop(picking pick: ((PlayerViewModel) -> Void)?) throws -> Int64? {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        let english = subtitle(1, "en")
+        player.subtitleTracks = [english, subtitle(2, "fr")]
+        player.selectSubtitle(english)
+        player.subtitleAI.beginSubmitWindowForTesting()
+        accept(on: player)
+        streamFirstCues(on: player)
+        XCTAssertTrue(SubtitleTrackIdSpace.isAILive(try XCTUnwrap(player.selectedSubtitleId)))
+        pick?(player)
+        player.subtitleAI.realtimeDidBecomeUnavailable()
+        return player.selectedSubtitleId
+    }
+
+    func testALostLiveTranslationKeepsTheSubtitleTheViewerPickedMeanwhile() throws {
+        XCTAssertEqual(try selectionAfterASocketDrop(picking: nil), 1, "back to English")
+        XCTAssertNil(try selectionAfterASocketDrop(picking: { $0.disableSubtitles() }), "Off stays off")
+        XCTAssertEqual(
+            try selectionAfterASocketDrop(picking: { player in
+                player.selectSubtitle(player.subtitleTracks.first { $0.trackId == 2 }!)
+            }),
+            2, "French stays"
+        )
+    }
+
+    private func playsAfterFirstCues(viewer: (PlayerViewModel) -> Void) -> Bool {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        player.isPlaying = true
+        player.subtitleAI.beginSubmitWindowForTesting()
+        player.isPlaying = false
+        XCTAssertFalse(player.aetherPlaybackController.shouldPlayWhenReady, "the submit pauses")
+        viewer(player)
+        accept(on: player)
+        streamFirstCues(on: player)
+        return player.aetherPlaybackController.shouldPlayWhenReady
+    }
+
+    func testFirstCuesDoNotResumeAVideoTheViewerPausedMeanwhile() {
+        XCTAssertTrue(playsAfterFirstCues { _ in }, "the job's own pause ends")
+        XCTAssertFalse(playsAfterFirstCues { player in
+            player.togglePlayPause()
+            player.isPlaying = true
+            player.togglePlayPause()
+        })
+    }
+}
