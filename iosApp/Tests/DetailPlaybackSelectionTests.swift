@@ -84,6 +84,31 @@ final class DetailPlaybackSelectionTests: XCTestCase {
         XCTAssertEqual(selection.sanitizedSubtitleTrackIndex(-1, in: source, quality: "auto"), -1)
     }
 
+    /// A new visit on Apple TV returns to the last-played cut, and playback
+    /// can move a title to another part. Track numbers from the file before
+    /// name other tracks there; on the same file they stay.
+    func testTrackPicksLeaveWithTheFileTheyWereMadeOn() {
+        var picked = DetailPlaybackSelection()
+        picked.selectEdition("director_cut", in: source, quality: "auto")
+        picked.audioTrackIndex = 1
+        picked.audioFileId = 32
+        picked.subtitleTrackIndex = 3
+        picked.subtitleFileId = 32
+        picked.subtitleWasManuallySelected = true
+
+        var sameFile = picked
+        sameFile.reconcileTracksAfterReload(in: source, quality: "auto")
+        XCTAssertEqual(sameFile, picked)
+
+        var newVisit = picked
+        newVisit.editionId = nil
+        newVisit.reconcileTracksAfterReload(in: source, quality: "auto")
+        XCTAssertEqual(newVisit.displayVersion(in: source, quality: "auto")?.fileId, 18)
+        XCTAssertNil(newVisit.audioTrackIndex)
+        XCTAssertNil(newVisit.subtitleTrackIndex)
+        XCTAssertFalse(newVisit.subtitleWasManuallySelected, "the saved preference seeds the new file")
+    }
+
     /// A card's version overrides the page's own pick at Play.
     func testPlayPinsTheCardsVersionOverThePagePick() {
         var selection = DetailPlaybackSelection()

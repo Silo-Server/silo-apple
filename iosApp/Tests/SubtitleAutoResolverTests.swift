@@ -693,6 +693,18 @@ final class SubtitleAutoResolverTests: XCTestCase {
                 ],
                 expected: .select(1)
             ),
+            Case(
+                name: "auto_no_preferred_match_ignores_unrelated_forced_track",
+                mode: .auto, preferredLanguage: "es", showForced: true, audioLanguage: "ja", signature: nil,
+                tracks: [track(id: 0, lang: "en", forced: true)],
+                expected: .disable
+            ),
+            Case(
+                name: "auto_no_preferred_match_keeps_audio_language_forced_track",
+                mode: .auto, preferredLanguage: "en", showForced: true, audioLanguage: "de", signature: nil,
+                tracks: [track(id: 0, lang: "fr", forced: true), track(id: 1, lang: "de", forced: true)],
+                expected: .select(1)
+            ),
         ]
 
         for tc in cases {

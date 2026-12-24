@@ -1,0 +1,58 @@
+import XCTest
+@testable import Silo
+
+/// Which subtitle a start picks from the saved preferences, on the detail
+/// page and in the start request.
+final class SubtitleTrackChoiceTests: XCTestCase {
+    private func version(_ subtitleTracks: String) throws -> FileVersion {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(FileVersion.self, from: Data("""
+        { "file_id": 1, "container": "mkv", "subtitle_tracks": [\(subtitleTracks)] }
+        """.utf8))
+    }
+
+    /// Play sends the detail page's seed as an explicit pick, so the player's
+    /// own ranking never gets to correct it.
+    func testTheDetailPageDoesNotStartACommentaryForTheFilmsSubtitles() throws {
+        let nextEpisode = try version("""
+        { "index": 2, "codec": "hdmv_pgs_subtitle", "language": "eng", "title": "SDH", "hearing_impaired": true },
+        { "index": 3, "codec": "hdmv_pgs_subtitle", "language": "eng", "title": "Commentary with the director" }
+        """)
+        let seed = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
+            version: nextEpisode,
+            signature: SubtitleTrackSignature(
+                source: "embedded", language: "eng", codec: "hdmv_pgs_subtitle", label: "English",
+                forced: false, hearingImpaired: false
+            ),
+            mode: "auto",
+            showForced: true,
+            usesDeviceSettings: false
+        )
+        XCTAssertEqual(seed, 2)
+    }
+
+    /// Discs often flag a forced track as the default one too. Neither flag
+    /// makes it useful to a viewer who reads another language.
+    func testAStartIgnoresForcedSubtitlesOutsideTheAudioLanguage() throws {
+        func start(_ tracks: String, preferred: String, audio: String, showForced: Bool = true) throws -> Int? {
+            PlaybackSessionBridge.initialProtocolV3SubtitleIntent(
+                version: try version(tracks), explicitFFmpegIndex: nil, explicitCombinedIndex: nil,
+                preferredLanguage: preferred, mode: .auto, showForced: showForced,
+                trackSignature: nil, currentAudioLanguage: audio
+            ).ffmpegStreamIndex
+        }
+        let english = #"{ "index": 2, "codec": "subrip", "language": "eng", "forced": true, "default": true }"#
+        XCTAssertNil(try start(english, preferred: "es", audio: "ja"))
+        XCTAssertNil(try start(english, preferred: "es", audio: "ja", showForced: false))
+
+        let frenchThenGerman = """
+        { "index": 2, "codec": "subrip", "language": "fre", "forced": true },
+        { "index": 3, "codec": "subrip", "language": "ger", "forced": true }
+        """
+        XCTAssertEqual(try start(frenchThenGerman, preferred: "en", audio: "de"), 3)
+
+        let fullDefault = #"{ "index": 2, "codec": "subrip", "language": "eng", "default": true }"#
+        XCTAssertEqual(try start(fullDefault, preferred: "es", audio: "ja"), 2, "the file's own full default still starts")
+    }
+}

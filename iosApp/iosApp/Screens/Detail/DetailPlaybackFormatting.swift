@@ -307,14 +307,27 @@ enum DetailPlaybackFormatting {
         if SubtitleMode(rawValue: mode ?? "") == .off {
             return showForced ? nil : -1
         }
-        // The player's resolver never restores a track the server can't
-        // deliver, so the selector doesn't show one either.
-        if let signature,
-           let tracks = version?.subtitleTracks?.filter({ !$0.hasUnsupportedFormat }),
-           let match = bestSignatureMatch(signature, in: tracks) {
-            return match.selectionIndex
-        }
-        return nil
+        // The player's own match, so the selector shows the track the player
+        // would restore. It never restores one the server can't deliver.
+        guard let signature else { return nil }
+        let candidates = subtitleCandidates(version)
+        return SubtitleAutoResolver.bestSignatureMatch(
+            signature,
+            in: candidates.map(\.player).filter { !$0.hasUnsupportedFormat }
+        ).flatMap { match in candidates.first { $0.player == match }?.track.selectionIndex }
+    }
+
+    /// The file's subtitles as the player's resolver sees them, in the order
+    /// the start request ranks them (externals first). `ordinal` stays the
+    /// catalog offset, so "Track N" labels match `subtitleOptions`.
+    private static func subtitleCandidates(
+        _ version: FileVersion?
+    ) -> [(player: PlayerTrack, track: SubtitleTrack, ordinal: Int)] {
+        let catalog = Array((version?.subtitleTracks ?? []).enumerated())
+        let ordered = catalog.filter { $0.element.external == true }
+            + catalog.filter { $0.element.external != true }
+        return zip(SubtitleTrackCandidates.playerTracks(from: ordered.map(\.element)), ordered)
+            .map { ($0, $1.element, $1.offset) }
     }
 
     /// The subtitle selection once Auto's file has changed under the page.
@@ -441,56 +454,6 @@ enum DetailPlaybackFormatting {
         )
     }
 
-    /// Mirrors `SubtitleAutoResolver.bestSignatureMatch` scoring, applied
-    /// to the detail payload's `SubtitleTrack` metadata, so the selector
-    /// shows the same track the player would restore on its own.
-    private static func bestSignatureMatch(
-        _ sig: SubtitleTrackSignature,
-        in tracks: [SubtitleTrack]
-    ) -> SubtitleTrack? {
-        var best: (SubtitleTrack, Int)?
-        // Every row is a candidate, external ones included, exactly as the
-        // player's `SubtitleAutoResolver.bestSignatureMatch` scores them.
-        for track in tracks {
-            if let sigLang = sig.language, !sigLang.isEmpty,
-               let lang = track.language, !lang.isEmpty,
-               !SubtitleAutoResolver.languagesMatch(lang, sigLang) {
-                continue
-            }
-            var score = 0
-            var strongSignal = false
-            if let sigLang = sig.language, !sigLang.isEmpty,
-               let lang = track.language,
-               SubtitleAutoResolver.languagesMatch(lang, sigLang) {
-                score += 5
-                strongSignal = true
-            }
-            if sig.forced == (track.forced ?? false) {
-                score += 1
-            }
-            if sig.hearingImpaired == (track.hearingImpaired ?? false) {
-                score += 1
-            }
-            if let sigCodec = sig.codec, let codec = track.codec,
-               sigCodec.caseInsensitiveCompare(codec) == .orderedSame {
-                score += 1
-            }
-            if let sigLabel = sig.label, !sigLabel.isEmpty,
-               let title = track.title ?? track.embeddedTitle,
-               title.localizedCaseInsensitiveContains(sigLabel) {
-                score += 2
-                strongSignal = true
-            }
-            // Forced/HI/codec equality alone is meaningless (`false ==
-            // false` holds for nearly every track); require a language or
-            // label hit so a weak "match" can't override Auto.
-            if strongSignal, score > (best?.1 ?? 0) {
-                best = (track, score)
-            }
-        }
-        return best?.0
-    }
-
     /// Preview the track the player's `SubtitleAutoResolver` would auto-select
     /// for the "Auto" (no explicit override) case, applied to the detail
     /// payload's `SubtitleTrack` list. Returns nil when Auto resolves to no
@@ -507,17 +470,14 @@ enum DetailPlaybackFormatting {
         version: FileVersion?,
         context: SubtitleAutoContext
     ) -> (track: SubtitleTrack, ordinal: Int)? {
-        let catalog = Array((version?.subtitleTracks ?? []).enumerated())
-        guard !catalog.isEmpty else { return nil }
-        let ordered = catalog.filter { $0.element.external == true }
-            + catalog.filter { $0.element.external != true }
-        let candidates = SubtitleTrackCandidates.playerTracks(from: ordered.map(\.element))
+        let candidates = subtitleCandidates(version)
+        guard !candidates.isEmpty else { return nil }
         let resolution = SubtitleAutoResolver.resolve(.init(
             preferredLanguage: context.preferredLanguage,
             mode: SubtitleMode(rawValue: context.mode ?? ""),
             showForced: context.showForced,
             trackSignature: context.signature,
-            availableSubtitles: candidates,
+            availableSubtitles: candidates.map(\.player),
             currentAudioLanguage: context.audioLanguage,
             sourceContainer: version?.container
         ))
@@ -528,17 +488,11 @@ enum DetailPlaybackFormatting {
         case .disable:
             pick = nil
         case .noChange:
-            // Playback then starts the file's default track, else a forced
-            // one (`PlaybackSessionBridge.initialProtocolV3SubtitleIntent`),
-            // skipping one the server can't deliver.
-            let deliverable = candidates.filter { !$0.hasUnsupportedFormat }
-            pick = deliverable.first(where: { $0.isDefault })
-                ?? deliverable.first(where: { $0.isForced })
+            // As the start request does
+            // (`PlaybackSessionBridge.initialProtocolV3SubtitleIntent`).
+            pick = SubtitleAutoResolver.fileDefault(in: candidates.map(\.player))
         }
-        guard let pick, let position = candidates.firstIndex(of: pick) else {
-            return nil
-        }
-        return (ordered[position].element, ordered[position].offset)
+        return candidates.first { $0.player == pick }.map { ($0.track, $0.ordinal) }
     }
 
     static func subtitleOptions(
@@ -822,6 +776,28 @@ extension DetailPlaybackFormatting.SubtitleAutoContext {
                 selectedAudioTrackIndex: selectedAudioTrackIndex
             ),
             showForced: showForced
+        )
+    }
+}
+
+extension ItemDetail {
+    /// The "Auto" subtitle preview for the shown file, from the settings the
+    /// player starts with. Nil, for a bare "Auto", until the watch detail has
+    /// supplied them, and while the player follows the device's caption
+    /// settings, which a page can't predict.
+    func subtitleAutoContext(
+        version: FileVersion?,
+        selectedAudioTrackIndex: Int?
+    ) -> DetailPlaybackFormatting.SubtitleAutoContext? {
+        guard hasWatchDetailSubtitlePolicy == true,
+              !PlayerSettings.shared.subtitleMatchesSystemAppearance else { return nil }
+        return .init(
+            version: version,
+            selectedAudioTrackIndex: selectedAudioTrackIndex,
+            preferredLanguage: effectiveSubtitleLanguage,
+            mode: effectiveSubtitleMode,
+            signature: effectiveSubtitleTrackSignature,
+            showForced: showsForcedSubtitles
         )
     }
 }

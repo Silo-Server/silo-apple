@@ -285,14 +285,7 @@ struct TVSeriesDetailView: View {
                 selectedVersionFileId: selectedNextUpFileId,
                 selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
                 selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
-                subtitleMode: nextUpSubtitleOverrideCleared
-                    ? nil
-                    : matchingPlaybackDetail?.effectiveSubtitleMode,
-                subtitleSignature: nextUpSubtitleOverrideCleared
-                    ? nil
-                    : matchingPlaybackDetail?.effectiveSubtitleTrackSignature,
-                preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
-                showForcedSubtitles: matchingPlaybackDetail?.showsForcedSubtitles ?? true,
+                subtitleAutoContext: subtitleAutoContext,
                 locale: locale
             ),
             showsPlaybackSummary: heroGap == nil && (isLoadingEpisodes || playbackEpisode != nil),
@@ -510,13 +503,7 @@ struct TVSeriesDetailView: View {
                     selectedVersionFileId: selectedNextUpFileId,
                     selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
                     selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
-                    subtitleMode: nextUpSubtitleOverrideCleared
-                        ? nil
-                        : matchingPlaybackDetail?.effectiveSubtitleMode,
-                    subtitleSignature: nextUpSubtitleOverrideCleared
-                        ? nil
-                        : matchingPlaybackDetail?.effectiveSubtitleTrackSignature,
-                    showForcedSubtitles: matchingPlaybackDetail?.showsForcedSubtitles ?? true,
+                    subtitleAutoContext: subtitleAutoContext,
                     preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
                     onSelectVersion: onSelectNextUpVersion,
                     onSelectEdition: onSelectNextUpEdition,
@@ -528,6 +515,12 @@ struct TVSeriesDetailView: View {
                 )
             },
             moreMenu: { moreMenu }
+        )
+    }
+
+    private var subtitleAutoContext: DetailPlaybackFormatting.SubtitleAutoContext? {
+        nextUpSubtitleOverrideCleared ? nil : matchingPlaybackDetail?.subtitleAutoContext(
+            version: effectiveNextUpVersion, selectedAudioTrackIndex: selectedNextUpAudioTrackIndex
         )
     }
 

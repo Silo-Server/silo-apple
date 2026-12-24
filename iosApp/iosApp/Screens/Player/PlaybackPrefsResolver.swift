@@ -236,15 +236,32 @@ struct SubtitleAutoResolver {
             return .select(pick)
         }
 
-        // No matching language. `always` could fall back to anything,
-        // but unless forced subs are wanted we'd rather show nothing
-        // than a random language the user can't read.
-        if !inputs.disableWhenNoLanguageMatch,
-           inputs.showForced,
-           let forced = inputs.availableSubtitles.first(where: { $0.isForced }) {
+        // No matching language. A forced track covers the foreign lines of
+        // the audio it was made for, so only one in the audio's language
+        // helps; the shared contract's `auto_no_preferred_match_*` cases say
+        // the same. `.noChange` starts the file's own default, which must not
+        // bring back a forced track in another language.
+        if inputs.disableWhenNoLanguageMatch { return .disable }
+        if inputs.showForced,
+           let audio = inputs.currentAudioLanguage, !audio.isEmpty,
+           let forced = bestLanguageMatch(
+               audio,
+               in: inputs.availableSubtitles.filter(\.isForced),
+               preferForced: true,
+               preferAccessibility: inputs.preferAccessibilityTracks,
+               sourceContainer: inputs.sourceContainer
+           ) {
             return .select(forced)
         }
-        return inputs.disableWhenNoLanguageMatch ? .disable : .noChange
+        return fileDefault(in: inputs.availableSubtitles)?.isForced == true ? .disable : .noChange
+    }
+
+    /// The track playback starts on when the resolver answers `.noChange`:
+    /// the file's default, else a forced one, skipping any the server can't
+    /// deliver.
+    static func fileDefault(in tracks: [PlayerTrack]) -> PlayerTrack? {
+        let deliverable = tracks.filter { !$0.hasUnsupportedFormat }
+        return deliverable.first(where: \.isDefault) ?? deliverable.first(where: \.isForced)
     }
 
     /// Whether a subtitle the viewer picked for this title (the server's
@@ -302,7 +319,7 @@ struct SubtitleAutoResolver {
     /// (language or label) — forced/HI/codec equality alone is
     /// meaningless since `false == false` holds for nearly every track,
     /// and a weak "match" would hijack the Auto path.
-    private static func bestSignatureMatch(
+    static func bestSignatureMatch(
         _ sig: SubtitleTrackSignature,
         in tracks: [PlayerTrack]
     ) -> PlayerTrack? {

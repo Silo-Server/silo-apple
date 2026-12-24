@@ -152,7 +152,7 @@ struct TVItemDetailView: View {
             isPageVisible = true
             Self.focusLogger.debug("itemDetail.appear contentId=\(contentId, privacy: .public) pathDepth=\(router.path.count, privacy: .public)")
             allowRemoteTrailers = TVTrailerLaunch.canDisplayRemoteCards()
-            seedSubtitleOverrideIfNeeded()
+            reconcileTracksAfterReload()
             // Returning from the player (or an extra) resumes a poll that
             // `onDisappear` cancelled — without re-POSTing, since the server
             // already spent the item's weekly slot. Precedent:
@@ -207,6 +207,8 @@ struct TVItemDetailView: View {
                 viewModel.selection.editionId = nil
                 viewModel.nextUpSelection.editionId = nil
             }
+            // The cached page can be played before it reloads.
+            reconcileTracksAfterReload()
             if let seasonNumber = entryContext?.seasonNumber {
                 viewModel.prepareInitialSeriesSeason(
                     seasonNumber, seriesId: contentId
@@ -224,7 +226,7 @@ struct TVItemDetailView: View {
             // path can be ready by the time Play is pressed. Audiobooks play
             // on the regular path and wake nothing.
             if viewModel.detail?.isAudiobook == false { DirectConnections.shared.noteDetailOpened() }
-            seedSubtitleOverrideIfNeeded()
+            reconcileTracksAfterReload()
         }
         .onReceive(NotificationCenter.default.publisher(for: .seriesPlaybackDidReturn)) { _ in
             // The player can finish tearing down after this page reappears.
@@ -511,6 +513,8 @@ struct TVItemDetailView: View {
                 onSelectVersion: { selectVersion($0, in: detail) },
                 onSelectEdition: { selectEdition($0, in: detail) },
                 onSelectAudioTrack: { index in
+                    let version = effectiveVersion(for: detail, versionFileId: viewModel.selection.versionFileId)
+                    viewModel.selection.audioFileId = version?.fileId
                     viewModel.selection.audioTrackIndex = sanitizedAudioTrackIndex(
                         for: detail,
                         versionFileId: viewModel.selection.versionFileId,
@@ -518,13 +522,15 @@ struct TVItemDetailView: View {
                     )
                     DetailPlaybackSelection.persistAudio(
                         prefKey: DetailPlaybackSelection.prefKey(for: detail),
-                        version: effectiveVersion(for: detail, versionFileId: viewModel.selection.versionFileId),
+                        version: version,
                         requested: index,
                         sanitized: viewModel.selection.audioTrackIndex
                     )
                 },
                 onSelectSubtitleTrack: { index in
+                    let version = effectiveVersion(for: detail, versionFileId: viewModel.selection.versionFileId)
                     didClearSubtitleOverride = (index == nil)
+                    viewModel.selection.subtitleFileId = version?.fileId
                     viewModel.selection.subtitleWasManuallySelected = true
                     viewModel.selection.subtitleTrackIndex = sanitizedSubtitleTrackIndex(
                         for: detail,
@@ -533,7 +539,7 @@ struct TVItemDetailView: View {
                     )
                     DetailPlaybackSelection.persistSubtitle(
                         prefKey: DetailPlaybackSelection.prefKey(for: detail),
-                        version: effectiveVersion(for: detail, versionFileId: viewModel.selection.versionFileId),
+                        version: version,
                         requested: index,
                         sanitized: viewModel.selection.subtitleTrackIndex
                     )
@@ -618,8 +624,9 @@ struct TVItemDetailView: View {
         )
     }
 
-    private func seedSubtitleOverrideIfNeeded() {
-        viewModel.selection.seedSubtitleIfNeeded(in: viewModel.detail, quality: detailQuality)
+    private func reconcileTracksAfterReload() {
+        guard let detail = viewModel.detail else { return }
+        viewModel.selection.reconcileTracksAfterReload(in: detail, quality: detailQuality)
     }
 
     /// Whether the selected season is one the library has no files for.

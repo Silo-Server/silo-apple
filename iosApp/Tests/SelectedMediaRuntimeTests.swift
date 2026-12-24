@@ -115,10 +115,7 @@ final class SelectedMediaRuntimeTests: XCTestCase {
                 selectedVersionFileId: versions[1].fileId,
                 selectedAudioTrackIndex: nil,
                 selectedSubtitleTrackIndex: 0,
-                subtitleMode: nil,
-                subtitleSignature: nil,
-                preferredSubtitleLanguage: nil,
-                showForcedSubtitles: false
+                subtitleAutoContext: nil
             ),
             TVPlaybackSelectionSummary(
                 version: "2160p · DV",
