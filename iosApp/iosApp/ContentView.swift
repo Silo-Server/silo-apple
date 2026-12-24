@@ -348,7 +348,7 @@ struct ContentView: View {
             .map { $0 ?? "-" }.joined(separator: "|")
     }
 
-    private struct ConfigurationKey: Equatable {
+    struct ConfigurationKey: Equatable {
         let signedIn: Bool
         let server: String?
         let profile: String?
@@ -362,8 +362,67 @@ struct ContentView: View {
                          generation: configuration.generation, switching: configuration.switchingAccounts)
     }
 
+    #if os(iOS) || os(tvOS)
+    struct RemoteActivity: Equatable {
+        let profile: ConfigurationKey
+        let enabled: Bool
+
+        init(profile: ConfigurationKey, phase: ScenePhase, isReturning: Bool, hasPlayer: Bool, showingSplash: Bool,
+             pictureInPicture: Bool) {
+            self.profile = profile
+            // Playback goes on under Control Center, a banner, the app switcher
+            // or a system dialog, which make the scene inactive. It is inactive
+            // on the way back from the background as well, but would decline an
+            // invitation that waits there.
+            var isOnScreen = phase == .active || phase == .inactive && !isReturning
+            #if os(tvOS)
+            // A TV is inactive under its screen saver too. Nobody should send a
+            // film there.
+            if phase == .inactive, !hasPlayer { isOnScreen = false }
+            #endif
+            // Keep the same polling task while AVKit takes over the playing session.
+            enabled = profile.signedIn && !profile.switching && !showingSplash && (isOnScreen || pictureInPicture)
+        }
+    }
+
+    private var remoteActivity: RemoteActivity {
+        #if os(iOS)
+        let engaged = pictureInPicture.isEngaged
+        #else
+        let engaged = false
+        #endif
+        return RemoteActivity(profile: configurationKey, phase: scenePhase, isReturning: isReturningFromBackground,
+                              hasPlayer: SiloRemoteDevices.shared.staysInactive(router),
+                              showingSplash: isShowingStartupSplash, pictureInPicture: engaged)
+    }
+
+    private var remoteEventContent: some View {
+        let devices = SiloRemoteDevices.shared
+        let activity = remoteActivity
+        return appEventContent
+            #if os(iOS)
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                devices.sceneIsActive = phase == .active
+                if phase == .background { devices.enteredBackground() }
+            }
+            .onAppear { devices.control = siloControl }
+            #endif
+            .task(id: activity) {
+                guard activity.enabled, !Task.isCancelled else { return }
+                await devices.run(router: router, audio: audioStore) {
+                    #if os(iOS)
+                    siloControl.hideRemoteControl()
+                    #endif
+                }
+            }
+            .modifier(SiloRemoteOverlayModifier(devices: devices))
+    }
+    #else
+    private var remoteEventContent: some View { appEventContent }
+    #endif
+
     private var sessionTaskContent: some View {
-        appEventContent
+        remoteEventContent
         #if DEBUG
         .task {
             // Debug: auto-play from launch argument -debugPlay <contentId>

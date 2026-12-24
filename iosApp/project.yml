@@ -71,7 +71,7 @@ packages:
   # reviewed revision; Package.resolved also freezes its binary dependencies.
   AetherEngine:
     url: https://github.com/Silo-Server/AetherEngine
-    revision: 0ec76b86b802787c6afa4ad9efeb1bd38849eddd
+    revision: cede20d201ece364d2b554abae005cf69a594ada
   SwiftLibass:
     url: https://github.com/mihai8804858/swift-libass
     exactVersion: 1.5.0

@@ -10,6 +10,7 @@ struct HUDVideoPane: View {
 
     @State private var activePicker: HUDPickerPresentation<Field>?
     @State private var showStats = false
+    @State private var showingDevices = false
     @FocusState private var focusedField: Field?
 
     /// Restore the presenting row after a picker or Stats closes.
@@ -20,6 +21,7 @@ struct HUDVideoPane: View {
         case aspect
         case sleepTimer
         case stats
+        case devices
     }
 
     private var firstField: Field {
@@ -93,6 +95,13 @@ struct HUDVideoPane: View {
                     // for the room. The sleep timer stays: it is this
                     // viewer's own, and at zero it leaves the party.
                     if !viewModel.isWatchPartyPlayback {
+                        if viewModel.remoteSessionReady,
+                           SiloRemoteDevices.shared.snapshot?.local?.sessionId == viewModel.currentRemoteSessionId {
+                            HUDSettingRow(label: .remoteDevicesTitle, value: "", systemImage: "tv.and.hifispeaker.fill") {
+                                showingDevices = true
+                            }
+                            .focused($focusedField, equals: .devices)
+                        }
                         HUDSettingRow(label: .playerSettingsSpeed, value: PlaybackSpeedOptions.label(viewModel.effectivePlaybackSpeed)) {
                             activePicker = HUDPickerPresentation(
                                 returnField: .speed,
@@ -147,6 +156,9 @@ struct HUDVideoPane: View {
         .onChange(of: viewModel.tvPlaybackDetail) { old, new in
             guard let old, new == nil, viewModel.isHUDPresented else { return }
             restoreFocus(old == .chapters && viewModel.chapters.isEmpty ? firstField : .detail(old))
+        }
+        .sheet(isPresented: $showingDevices, onDismiss: { focusedField = .devices }) {
+            SiloRemoteTVPicker(preferredSession: viewModel.currentRemoteSessionId)
         }
         .disabled(activePicker != nil || showStats)
         .opacity(activePicker != nil || showStats ? 0 : 1)

@@ -9,7 +9,8 @@ struct SiloControlTargetPickerView: View {
     /// picker sheet finishes dismissing while connect + handoff run in parallel.
     var onStartPlay: ((SiloControlTarget, SiloControlPlaybackRequest) -> Void)? = nil
 
-    @State private var browser = SiloControlBrowser()
+    @Environment(\.scenePhase) private var scenePhase
+    private var browser: SiloControlBrowser { controller.browser }
     @State private var searchTimedOut = false
     /// Read once: the picker lives for one search.
     @State private var rememberedRoku = SiloControlClient.rememberedRoku
@@ -19,7 +20,7 @@ struct SiloControlTargetPickerView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if !displayedTargets.isEmpty {
+                if !displayedTargets.isEmpty || !activePlaybacks.isEmpty || canDisconnect {
                     foundList
                 } else if searchTimedOut {
                     emptyState
@@ -29,22 +30,34 @@ struct SiloControlTargetPickerView: View {
             }
             .siloSheetBackground()
             .statusColumnSheetWidth()
-            .navigationTitle(Text(.castPickerRemoteControl))
+            .navigationTitle(Text(request == nil ? .castPickerRemoteControl : .castPickerPlayOnSiloTv))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(.commonDone) { dismiss() }
                 }
             }
-            .task {
-                browser.start()
-                try? await Task.sleep(for: .seconds(8))
-                searchTimedOut = true
+            .onChange(of: SiloRemoteDevices.shared.joining?.id) { _, id in
+                if id != nil { dismiss() }
             }
-            .onDisappear { browser.stop() }
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                browser.start()
+                searchTimedOut = false
+                try? await Task.sleep(for: .seconds(8))
+                if !Task.isCancelled { searchTimedOut = true }
+            }
         }
         .preferredColorScheme(.dark)
-        .presentationDetents(displayedTargets.count > 3 ? [.medium, .large] : [.medium])
+        .presentationDetents((!activePlaybacks.isEmpty || displayedTargets.count > 3) ? [.medium, .large] : [.medium])
+    }
+
+    /// Play goes to a TV until the viewer lets go of it.
+    private var canDisconnect: Bool { request == nil && controller.remotePlaybackEngaged }
+
+    private var activePlaybacks: [SiloRemoteDevice] {
+        guard request == nil, SiloRemoteDevices.shared.isAvailable else { return [] }
+        return SiloRemoteDevices.shared.activeSources
     }
 
     private var searchingState: some View {
@@ -75,67 +88,49 @@ struct SiloControlTargetPickerView: View {
 
     private var foundList: some View {
         let targets = displayedTargets
-        return List(targets) { target in
-            Button {
-                if let request {
-                    if let onStartPlay {
-                        onStartPlay(target, request)
-                        dismiss()
-                    } else {
-                        controller.startPlay(on: target, request: request, presentRemote: true)
-                        dismiss()
+        let playbacks = activePlaybacks
+        return List {
+            if !playbacks.isEmpty {
+                Section {
+                    ForEach(playbacks) { source in
+                        SiloControlActivePlaybackRow(source: source) { control(source, among: targets) }
+                        .listRowBackground(Color.siloChromeRestingFill)
                     }
-                } else {
-                    Task {
-                        await controller.connect(to: target)
-                        dismiss()
-                    }
+                } header: {
+                    Text(.castPickerPlayingNow)
                 }
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "tv")
-                        .font(.title3)
-                        .foregroundStyle(Color.siloOnSurface)
-                        .frame(width: 38, height: 38)
-                        .background(Circle().fill(Color.siloChromeRestingFill))
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(target.pickerTitle).font(.headline)
-                            if let suffix = target.distinguishingSuffix(in: targets) {
-                                Text(verbatim: suffix)
-                                    .font(.subheadline.monospaced())
-                                    .foregroundStyle(Color.siloSecondaryText)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                        }
-                        let status = statusText(for: target)
-                        HStack(spacing: 4) {
-                            if let label = target.deviceLabel {
-                                Text(verbatim: label)
-                                if status != nil { Text(verbatim: "·") }
-                            }
-                            status
-                        }
-                        .font(.subheadline)
-                        .foregroundStyle(Color.siloSecondaryText)
-                    }
-
-                    Spacer()
-
-                    if controller.isConnecting && controller.activeTarget?.id == target.id {
-                        ProgressView().accessibilityLabel(Text(.remotePickerConnecting))
-                    }
-                }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(request != nil && target.protocolVersion < 2)
-            .listRowBackground(Color.siloSurface)
+
+            Section {
+                if !targets.isEmpty {
+                    ForEach(targets) { targetRow($0, in: targets) }
+                } else if searchTimedOut {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(.castPickerNoneFound).font(.subheadline.weight(.medium))
+                        Text(missingRokuHint ?? LocalizedStringResource.remotePickerNoneFoundHint).font(.footnote)
+                    }
+                    .foregroundStyle(Color.siloSecondaryText)
+                    .listRowBackground(Color.clear)
+                } else {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text(.castPickerSearching).font(.subheadline).foregroundStyle(Color.siloSecondaryText)
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            } header: {
+                if !playbacks.isEmpty { Text(.castRemoteChooseTv) }
+            }
+
+            if canDisconnect {
+                Button(role: .destructive) { controller.disconnect() } label: {
+                    Text(.remoteTurnOffControlMode).frame(maxWidth: .infinity)
+                }
+                .listRowBackground(Color.siloChromeRestingFill)
+            }
         }
         .safeAreaInset(edge: .bottom) {
-            if let missingRokuHint {
+            if !targets.isEmpty, let missingRokuHint {
                 Text(missingRokuHint)
                     .font(.footnote)
                     .foregroundStyle(Color.siloSecondaryText)
@@ -145,7 +140,99 @@ struct SiloControlTargetPickerView: View {
         .scrollContentBackground(.hidden)
     }
 
+    private func targetRow(_ target: SiloControlTarget, in targets: [SiloControlTarget]) -> some View {
+        Button {
+            if let request {
+                if let onStartPlay {
+                    onStartPlay(target, request)
+                    dismiss()
+                } else {
+                    controller.startPlay(on: target, request: request, presentRemote: true)
+                    dismiss()
+                }
+            } else if target.isPlaying || controller.activeTarget?.id == target.id {
+                showRemote(for: target)
+            } else {
+                Task {
+                    await controller.connect(to: target)
+                    dismiss()
+                }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "tv")
+                    .font(.title3)
+                    .foregroundStyle(Color.siloOnSurface)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(Color.siloChromeRestingFill))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(target.pickerTitle).font(.headline)
+                        if let suffix = target.distinguishingSuffix(in: targets) {
+                            Text(verbatim: suffix)
+                                .font(.subheadline.monospaced())
+                                .foregroundStyle(Color.siloSecondaryText)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    let status = statusText(for: target)
+                    HStack(spacing: 4) {
+                        if let label = target.deviceLabel {
+                            Text(verbatim: label)
+                            if status != nil { Text(verbatim: "·") }
+                        }
+                        status
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Color.siloSecondaryText)
+                }
+
+                Spacer()
+
+                if controller.isConnecting && controller.activeTarget?.id == target.id {
+                    ProgressView().accessibilityLabel(Text(.remotePickerConnecting))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled((request != nil && target.protocolVersion < 2)
+                  || (target.transport.isRoku && !target.targetsActiveServer)
+                  || (controller.isConnecting && controller.activeTarget?.id == target.id))
+        .listRowBackground(Color.siloChromeRestingFill)
+    }
+
+    /// A TV this phone can't reach by itself is still controlled through the
+    /// server.
+    private func control(_ source: SiloRemoteDevice, among targets: [SiloControlTarget]) {
+        let screens = SiloRemoteDevices.shared.snapshot?.participants(source) ?? [source]
+        let tv = ([source] + screens).filter(\.isTV).lazy
+            .compactMap { SiloControlBrowser.match($0, in: targets) }
+            .first { $0.transport != .sealed || pairingKeys.key(for: $0) != nil }
+        if let tv {
+            showRemote(for: tv, otherwise: source.sessionId)
+        } else {
+            SiloRemotePickerPresenter.present(replacing: dismiss, session: source.sessionId)
+        }
+    }
+
+    /// Shows the full remote for `target`, connecting to it first if needed.
+    /// - Parameter session: What to show instead if that fails.
+    private func showRemote(for target: SiloControlTarget, otherwise session: String? = nil) {
+        let controller = controller
+        SiloRemotePickerPresenter.close(dismiss) {
+            if await controller.connect(to: target) {
+                controller.showRemoteControl()
+            } else if let session {
+                SiloRemotePickerPresenter.present(session: session)
+            }
+        }
+    }
+
     private func statusText(for target: SiloControlTarget) -> Text? {
+        if target.transport.isRoku && !target.targetsActiveServer { return Text(.castRemoteErrorDifferentServer) }
         if target.transport == .sealed, pairingKeys.key(for: target) == nil {
             return Text(.remotePickerScanPairing)
         }
@@ -159,6 +246,95 @@ struct SiloControlTargetPickerView: View {
         guard request == nil else { return browser.found }
         guard ServerRegistry.shared.activeServer != nil else { return [] }
         return browser.found.filter(\.targetsActiveServer)
+    }
+}
+
+private struct SiloControlActivePlaybackRow: View {
+    let source: SiloRemoteDevice
+    let action: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var artwork = SiloControlArtworkResolver()
+    @State private var spoilers = EpisodeSpoilerPreferences.shared
+
+    private var detail: ItemDetail? {
+        artwork.artworkContentId == source.contentId ? artwork.detail : nil
+    }
+
+    private var title: String? {
+        detail.flatMap { SiloControlPendingLaunch.MetadataSeed.from($0).title }
+    }
+
+    private var rooms: String {
+        SiloRemoteDevices.shared.roomNames(for: source)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                if !typeSize.isAccessibilitySize {
+                    thumbnail
+                        .frame(width: 38)
+                        .accessibilityHidden(true)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    if let title {
+                        Text(verbatim: title)
+                            .font(.headline)
+                            .foregroundStyle(Color.siloOnSurface)
+                            .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                        Text(.castPlayingOn(rooms))
+                            .font(.subheadline)
+                            .foregroundStyle(Color.siloSecondaryText)
+                            .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                    } else {
+                        Text(.castPlayingOn(rooms))
+                            .font(.headline)
+                            .foregroundStyle(Color.siloOnSurface)
+                            .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                        Text(.remoteDevicesTitle)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.siloSecondaryText)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "chevron.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.siloSecondaryText)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .task(id: source.contentId) {
+            await artwork.resolve(contentId: source.contentId)
+        }
+    }
+
+    @ViewBuilder
+    private var thumbnail: some View {
+        let slot = artwork.artworkContentId == source.contentId ? (artwork.tilePosterSlot ?? artwork.posterSlot) : nil
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        if let slot, !slot.url.isEmpty {
+            AsyncImageView(url: slot.url, contentMode: .fill)
+                .episodeSpoilerBlur(slot.hidesSpoiler(with: spoilers.settings))
+                .frame(width: 34, height: 50)
+                .clipShape(shape)
+                .overlay { shape.strokeBorder(.white.opacity(0.1), lineWidth: 0.5) }
+        } else {
+            shape
+                .fill(Color.siloChromeRestingFill)
+                .frame(width: 34, height: 50)
+                .overlay {
+                    Image(systemName: SiloRemoteRoomsButton.symbol)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.siloOnSurface)
+                }
+        }
     }
 }
 
