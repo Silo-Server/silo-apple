@@ -1,7 +1,7 @@
 # Silo Companion Pairing — Design Spec
 
 - **Date:** 2026-06-14
-- **Status:** Implemented; `2026-11-04-companion-multi-server-multi-account-design.md` extends it
+- **Status:** Shipped (original v1 design); `PairingProtocol.swift` holds the shipped wire format, and `2026-11-04-companion-multi-server-multi-account-design.md` covers later changes.
 - **Repo:** silo-apple (iOS + tvOS). Server endpoints already exist; Android is a documented follow-on.
 - **Related:** tvOS first-run redesign.
 - **Review history:** 2026-06-14 adversarial review (Codex). HIGH "persist-before-verify" → fixed (persist-on-success, §5/§6). CRITICAL "confirm-once multi-server MITM" → accepted as a documented v1 risk (§6, *Accepted risk*). 2026-06-14 second adversarial review: Face ID gate removed (a signed-in phone + the confirmation tap is the authorization); receiver poll loop made cancellable so peer cancel/drop aborts immediately; confirm-once CRITICAL re-affirmed as accepted.
@@ -129,7 +129,7 @@ Each unit has one purpose, a defined interface, and is testable in isolation.
 |---------|-----------|---------|
 | `Hello` | TV → phone | `{ tvName, tvDeviceId, state, supportedVersions }` |
 | `PushServer` | phone → TV | `{ serverURL, serverName? }` |
-| `DeviceStarted` | TV → phone | `{ serverURL, userCode, matchCode, expiresAt }` |
+| `DeviceStarted` | TV → phone | `{ serverURL, userCode, matchCode }` |
 | `ServerResult` | TV → phone | `{ serverURL, status: signedIn \| failed, error? }` |
 | `Done` | phone → TV | `{}` (no more servers; finish) |
 | `Cancel` | either | `{ reason }` |

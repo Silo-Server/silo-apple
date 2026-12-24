@@ -8,18 +8,20 @@ retain bounded decoder attestation. The canonical product, ownership,
 capability, privacy, legal, and validation contract is the
 [AetherEngine-only replacement specification](aetherengine-replacement-spec.md).
 
-## Playback claims
+## Playback claims and limits
 
 - Do not infer a verified format, HDR, Atmos, PiP, AirPlay, lifecycle, or release
   claim from a successful compile.
-- Claim Dolby Vision or Atmos only after a physical device showed it. One result
-  does not cover other profiles, containers, or subtitle setups.
-- A TV can hide its Dolby Vision badge or leave it out after the first mode switch.
-  Check the TV's signal information during playback.
-- Only E-AC-3/JOC copied through keeps Atmos. Current builds play TrueHD Atmos and
+- Claim Dolby Vision or Atmos only after verifying it on a physical device. One
+  result does not cover other profiles, containers, or subtitle setups.
+- A TV can hide its Dolby Vision badge or not show it again after the first mode
+  switch, and an Apple TV forced into Dolby Vision outputs that signal for SDR
+  content too. To check, set Apple TV to an SDR format with Match Dynamic Range on,
+  start playback, and read the TV's HDMI signal information during playback.
+- Only stream-copied E-AC-3/JOC keeps Atmos. Current builds play TrueHD Atmos and
   DTS:X as channels without heights. Do not call that Atmos or TrueHD passthrough.
-- tvOS has no API for the system or TV volume. The phone remote's volume changes
-  only the player's own gain.
+- tvOS apps can read the system volume, but cannot set the system or TV volume. The
+  phone remote's volume control changes only the player's gain.
 
 ## Current source entrypoints
 
