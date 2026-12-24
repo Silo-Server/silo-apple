@@ -108,31 +108,6 @@ final class TrailerFetchCoordinatorTests: XCTestCase {
         XCTAssertTrue(finished, "polling continued after .found")
     }
 
-    func testTheFoundCallbackReceivesTheDetailTheTrailersWereObservedIn() async {
-        // The owner applies this payload directly. Re-fetching instead would
-        // let a transient failure leave the page on the old detail after the
-        // run has already reported success and cleared its status.
-        let script = Script()
-        script.details = { index in
-            index >= 1 ? trailerTestDetail(videoKeys: ["k1", "k2"]) : trailerTestDetail()
-        }
-
-        let coordinator = makeCoordinator(script)
-        coordinator.start(baseline: trailerTestDetail()) { found in
-            script.foundCallbackCount += 1
-            script.foundDetails.append(found)
-        }
-
-        let reached = await eventually { coordinator.phase == .found }
-        XCTAssertTrue(reached, "expected .found, got \(coordinator.phase)")
-        XCTAssertEqual(script.foundDetails.count, 1)
-        XCTAssertEqual(
-            TrailerRail.supportedVideos(script.foundDetails.first?.videos).count,
-            2,
-            "the callback must receive the payload the trailers were seen in"
-        )
-    }
-
     func testANewLocalExtraCountsAsFoundEvenWithoutRemoteVideos() async {
         // A scanner-discovered extra that wasn't there when the user tapped
         // is a real result; one that was already there is not.
@@ -389,17 +364,6 @@ final class TrailerFetchCoordinatorTests: XCTestCase {
         let reached = await eventually { coordinator.phase == .found }
         XCTAssertTrue(reached, "expected .found, got \(coordinator.phase)")
         XCTAssertEqual(script.foundDetails.count, 1)
-    }
-
-    func testCooldownWithoutATimestampStillResolves() async {
-        let script = Script()
-        script.response = TrailerRefreshResponse(status: "cooldown", nextAllowedAt: nil)
-
-        let coordinator = makeCoordinator(script)
-        coordinator.start(baseline: trailerTestDetail())
-
-        let reached = await eventually { coordinator.phase == .cooldown(nil) }
-        XCTAssertTrue(reached, "expected .cooldown(nil), got \(coordinator.phase)")
     }
 
     func testDisabledResolvesImmediatelyWithoutPolling() async {

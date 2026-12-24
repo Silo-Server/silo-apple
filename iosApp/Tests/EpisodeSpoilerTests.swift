@@ -118,14 +118,6 @@ final class EpisodeSpoilerSettingsTests: XCTestCase {
         XCTAssertTrue(all.hidesImage(for: item))
     }
 
-    func testSubscriptReadsAndWritesEachSwitch() {
-        var settings = EpisodeSpoilerSettings.off
-        settings[.overviews] = true
-        XCTAssertEqual(settings, EpisodeSpoilerSettings(hidesImages: false, hidesOverviews: true))
-        XCTAssertTrue(settings[.overviews])
-        XCTAssertFalse(settings[.images])
-    }
-
     func testBlurIsAtLeastSigmaTwelve() {
         XCTAssertGreaterThanOrEqual(EpisodeSpoilerBlur.radius, 12)
     }

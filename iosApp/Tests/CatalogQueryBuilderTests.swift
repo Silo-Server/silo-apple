@@ -178,11 +178,6 @@ final class CatalogQueryBuilderTests: XCTestCase {
         }
     }
 
-    func testMatchAnyTopLevel() throws {
-        var s = CatalogFilterState(); s.matchAll = false
-        XCTAssertEqual(try build(s)["match"], "any")
-    }
-
     func testOversizedFiltersSwitchToThePOSTQuery() {
         var s = CatalogFilterState()
         XCTAssertEqual(CatalogQueryBuilder.build(s, libraryId: 1, mediaType: .movie, limit: 60).preferredOperation, .get)

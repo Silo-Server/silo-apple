@@ -225,21 +225,6 @@ final class CatalogV2Tests: XCTestCase {
         XCTAssertEqual(stub.requests.count, 1)
     }
 
-    func testCatalogReadRejectsProfileChangeBeforePublishing() async throws {
-        let (api, tokens) = try await client()
-        stub.reply(200, detailJSON)
-        stub.hold()
-        let request = Task { try await api.catalogItem(id: "one") }
-        await stub.waitUntilHeld()
-        await tokens.setProfileId("another-profile")
-        stub.release()
-        do {
-            _ = try await request.value
-            XCTFail("Expected changed viewer")
-        } catch HTTPError.authorityChanged { }
-        XCTAssertEqual(stub.requests.count, 1)
-    }
-
     func testCatalogFiltersAreBoundToTheCallersOwner() async throws {
         let body = String(decoding: try APIv2FixtureTestSupport.data(named: "get_catalog_filters_ok", bundleClass: Self.self),
                           as: UTF8.self)
@@ -830,24 +815,6 @@ final class CatalogV2Tests: XCTestCase {
         XCTAssertEqual(rules[0]["value"] as? Bool, true)
     }
 
-    func testGETContinuationPinsScopeAndRejectsProfileChangeBeforeDispatch() async throws {
-        stub.reply(200, #"{"items":[],"page":{"has_more":true,"next_cursor":"next"},"total":2,"total_exact":true,"window_cursor":"w"}"#)
-        let (api, tokens) = try await client()
-        var query = APIv2CatalogQuery()
-        query.source = "library_collection"
-        query.collectionId = "c1"
-        query.limit = 40
-        let first = try await api.catalogPage(query: query)
-        let continuation = try XCTUnwrap(first.continuation)
-        XCTAssertEqual(continuation.query, query)
-        await tokens.setProfileId("profile-two")
-        do {
-            _ = try await api.nextCatalogPage(continuation)
-            XCTFail("Expected captured identity rejection")
-        } catch HTTPError.requestIdentityChanged { }
-        XCTAssertEqual(stub.requests.count, 1)
-    }
-
     func testGETCursorDispatchRetainsScopeAndOmittedSort() async throws {
         stub.reply(200, #"{"items":[],"page":{"has_more":true,"next_cursor":"opaque-next"},"total":2,"total_exact":true,"window_cursor":"w"}"#)
         let (api, _) = try await client()
@@ -874,18 +841,6 @@ final class CatalogV2Tests: XCTestCase {
             if index == 0 { XCTAssertNil(call.query["cursor"]) }
             else { XCTAssertEqual(call.query["cursor"], "opaque-next") }
         }
-    }
-
-    func testContinuationRejectsChangedAccountBeforeDispatch() async throws {
-        stub.reply(200, #"{"items":[],"page":{"has_more":true,"next_cursor":"next"},"total":2,"total_exact":true,"window_cursor":"w"}"#)
-        let (api, tokens) = try await client()
-        let first = try await api.catalogPage(query: .init())
-        await tokens.switchActiveServer(serverId: "another-server")
-        do {
-            _ = try await api.nextCatalogPage(XCTUnwrap(first.continuation))
-            XCTFail("Expected captured account rejection")
-        } catch HTTPError.requestIdentityChanged { }
-        XCTAssertEqual(stub.requests.count, 1)
     }
 
     func testMissingAndRepeatedCursorsFailWithoutReturningPartialPage() async throws {

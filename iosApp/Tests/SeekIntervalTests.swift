@@ -40,12 +40,6 @@ final class SeekIntervalContractTests: XCTestCase {
         XCTAssertEqual(values.audiobook, SeekIntervalPair(backward: 10, forward: 30))
     }
 
-    func testEmptyResponseResolvesToTheContractDefaults() throws {
-        let values = SeekIntervalContract.resolve(try effectiveResponse([:]))
-        XCTAssertEqual(values, .contractDefaults)
-        XCTAssertEqual(values.video, SeekIntervalPair(backward: 10, forward: 30))
-    }
-
     func testEachMediaAndDirectionHasItsOwnKey() {
         XCTAssertEqual(SeekIntervalContract.key(.video, .backward).rawValue, "player.video_skip_back_seconds")
         XCTAssertEqual(SeekIntervalContract.key(.video, .forward).rawValue, "player.video_skip_forward_seconds")

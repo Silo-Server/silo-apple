@@ -85,23 +85,14 @@ final class SiloControlWireCompatibilityTests: XCTestCase {
 
     /// The exact frame an old v2 phone sends when the user hits its HDR
     /// toggle. It decodes as unsupported instead of throwing, which would drop
-    /// the connection.
+    /// the connection. Any other name this build does not know takes the same
+    /// path.
     func testRetiredSetHDREnabledCommandDecodesAsUnsupportedInsteadOfThrowing() throws {
         let data = Data(
             #"{"type":"control","v":2,"control":{"name":"set_hdr_enabled","enabled":true}}"#.utf8
         )
         let message = try JSONDecoder().decode(SiloControlMessage.self, from: data)
         XCTAssertEqual(message, .unsupportedControl(name: "set_hdr_enabled"))
-    }
-
-    /// Any future-or-past name degrades the same way rather than being a
-    /// special case for this one command.
-    func testUnknownCommandNameDecodesAsUnsupported() throws {
-        let data = Data(
-            #"{"type":"control","v":2,"control":{"name":"set_something_new","value":"x"}}"#.utf8
-        )
-        let message = try JSONDecoder().decode(SiloControlMessage.self, from: data)
-        XCTAssertEqual(message, .unsupportedControl(name: "set_something_new"))
     }
 
     func testUnsupportedControlRoundTrips() throws {

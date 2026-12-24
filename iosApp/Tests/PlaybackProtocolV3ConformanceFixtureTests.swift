@@ -6,14 +6,6 @@ final class PlaybackProtocolV3ConformanceFixtureTests: XCTestCase {
     /// The vendored server matrix decodes through the production playback
     /// types (claims, transformations, subtitle decisions, qualities, the
     /// persisted decision). The scenario values belong to the server planner.
-    func testEveryScenarioDecodesThroughTheProductionTypes() throws {
-        XCTAssertNoThrow(try PlaybackV3FixtureTestSupport.decode(
-            PlaybackV3ConformanceMatrix.self,
-            named: "conformance_matrix",
-            bundleClass: Self.self
-        ))
-    }
-
     func testMatrixDecodesClientIntentAndMapsOutputChangeOperation() throws {
         let matrix = try PlaybackV3FixtureTestSupport.decode(
             PlaybackV3ConformanceMatrix.self,

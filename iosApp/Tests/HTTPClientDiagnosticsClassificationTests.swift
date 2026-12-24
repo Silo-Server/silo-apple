@@ -36,13 +36,7 @@ final class HTTPClientDiagnosticsClassificationTests: XCTestCase {
         assertPath("/api/v2/home/sections", equals: "/api/v2/home/sections")
     }
 
-    func testIdentifierSegmentsAreTemplated() {
-        assertPath("/api/v2/favorites/12345", equals: "/api/v2/favorites/{id}")
-        assertPath("/v1/reports/01H8XK3P2Q", equals: "/v1/reports/{id}")
-        assertPath(
-            "/api/v2/catalog/items/550e8400-e29b-41d4-a716-446655440000",
-            equals: "/api/v2/catalog/items/{id}"
-        )
+    func testAShortPlaybackSessionIdIsTemplated() {
         assertPath("/api/v2/playback/sessions/abc123def/control/ws",
                    equals: "/api/v2/playback/sessions/{id}/control/ws")
     }

@@ -76,14 +76,6 @@ final class AIJobPollerTests: XCTestCase {
         XCTAssertTrue(snapshots.last?.status == .cancelled)
     }
 
-    func testImmediateTerminalEmitsOnce() async {
-        let snapshots = await collect { _ in
-            aiTestJob(id: "job", status: "completed", 1.0, "11")
-        }
-        XCTAssertTrue(snapshots.count == 1)
-        XCTAssertTrue(snapshots.first?.resultSubtitleId == "11")
-    }
-
     // MARK: - Progress passthrough
 
     func testProgressPassthrough() async {

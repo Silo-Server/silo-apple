@@ -1078,16 +1078,6 @@ final class BufferingQualityPlayerTests: XCTestCase {
         XCTAssertEqual(model.bufferingPill?.kind, .prompt)
     }
 
-    func testTheViewersQualityPickTakesTheBufferingPillDown() throws {
-        let clock = ManualBufferingQualityClock()
-        let model = PlayerViewModel(bufferingQualityClock: clock)
-        defer { model.cleanup() }
-        try showPrompt(on: model, clock: clock)
-        model.switchQuality("720p")
-        XCTAssertNil(model.qualitySwitchError, "the player sent the pick")
-        XCTAssertNil(model.bufferingPill)
-    }
-
     /// A pick that gets no plan is refused: it holds the controller no
     /// longer, so the next plan's long stall asks.
     func testAQualityPickThatGetsNoPlanIsRefused() async throws {
@@ -1096,6 +1086,7 @@ final class BufferingQualityPlayerTests: XCTestCase {
         defer { model.cleanup() }
         try showPrompt(on: model, clock: clock)
         model.switchQuality("720p")
+        XCTAssertNil(model.qualitySwitchError, "the player sent the pick")
         XCTAssertNil(model.bufferingPill, "the pick hides the prompt as it is sent")
         // The bridge holds no session, so the replan comes back without a plan.
         for _ in 0..<200 where model.isQualitySwitching {

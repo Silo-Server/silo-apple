@@ -168,10 +168,10 @@ final class SubtitleSyncTests: XCTestCase {
         calls.status = #"{"revision":"r","state":"disabled","allowed":true,"auto_sync":true,"external":true}"#
         model.bind(mediaFileId: 43)
         XCTAssertFalse(model.isSyncAvailable, "nothing is offered before the new server answers")
+        XCTAssertNil(model.entry(for: Self.sidecarKey), "the other file's sync is dropped at once")
         await model.reload()
         XCTAssertFalse(model.isSyncAvailable)
         XCTAssertFalse(model.isExternalSyncAvailable)
-        XCTAssertNil(model.entry(for: Self.sidecarKey))
     }
 
     /// A timing change the model reads (a reset, a finished poll) fetches
@@ -335,15 +335,6 @@ final class SubtitleSyncTests: XCTestCase {
         let stored = try? XCTUnwrap(model.entry(for: "stored-7"))
         XCTAssertEqual(sidecar.map(model.canSync), false)
         XCTAssertEqual(stored.map(model.canSync), true)
-    }
-
-    func testAnotherFileDropsEverything() async {
-        let model = model(Calls(), list: [Self.sidecar()])
-        await model.reload()
-        XCTAssertNotNil(model.entry(for: Self.sidecarKey))
-        model.bind(mediaFileId: 43)
-        XCTAssertNil(model.entry(for: Self.sidecarKey))
-        XCTAssertNil(model.notice)
     }
 
     /// The viewer's own sync on the track on screen: progress, then

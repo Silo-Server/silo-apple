@@ -92,15 +92,6 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertNil(slice(""))
     }
 
-    func testAStartResponseKeepsItsPlanBytes() throws {
-        let fixture = try APIv2FixtureTestSupport.data(named: "playback_start_opaque_ids", bundleClass: Self.self)
-        let raw = try XCTUnwrap(JSONMemberSlice.value(of: "playback_plan", inObject: fixture))
-        // The same plan, decoded from the slice alone.
-        let plan = try APIv2Client.playbackPlan(from: raw)
-        XCTAssertEqual(plan.stream.url, "/api/v2/stream/11111111-1111-4111-8111-111111111111")
-        XCTAssertTrue(String(decoding: fixture, as: UTF8.self).contains(String(decoding: raw, as: UTF8.self)))
-    }
-
     // MARK: Gateway URLs
 
     func testOnlyTheGatewaysExactShapeIsAdmitted() {

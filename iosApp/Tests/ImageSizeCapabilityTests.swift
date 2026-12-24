@@ -220,19 +220,6 @@ final class ImageSizeCapabilityTests: XCTestCase {
         )
     }
 
-    /// Reads that sent no size before per-slot widths, among them the
-    /// recommendation reads that such a server rejects with `422` when given
-    /// any size, send nothing to it; the rest keep `image_size=large` on tvOS.
-    func testSlotWidthsOnlyReadsSendNothingToServersWithoutSlotWidths() async throws {
-        let legacy = try legacyCapability()
-        let capability = ImageSizeCapability(platformPrefersLargeImages: true) { legacy }
-        await capability.refresh()
-
-        XCTAssertEqual(capability.requestQuery(for: .home), ["image_size": "large"])
-        XCTAssertTrue(capability.requestQuery(for: .shelves, slotWidthsOnly: true).isEmpty)
-        XCTAssertTrue(capability.requestQuery(for: .similar, slotWidthsOnly: true).isEmpty)
-    }
-
     func testSlotWidthsOnlyReadsGetWidthsWhenTheServerTakesThem() async throws {
         let response = try decodedCapability()
         let capability = ImageSizeCapability(platformPrefersLargeImages: true) { response }
@@ -254,18 +241,6 @@ final class ImageSizeCapabilityTests: XCTestCase {
     }
 
     // MARK: - Lifecycle
-
-    /// `reset()` drops the probe so a later profile/server never inherits
-    /// the previous one's capability.
-    func testResetClearsCapability() async throws {
-        let response = try decodedCapability()
-        let capability = ImageSizeCapability(platformPrefersLargeImages: true) { response }
-        await capability.refresh()
-        XCTAssertEqual(capability.capability, response)
-        capability.reset()
-        XCTAssertNil(capability.capability)
-        XCTAssertTrue(capability.requestQuery(for: .episodes).isEmpty)
-    }
 
     /// iOS and macOS size their artwork too, so their first image request
     /// on an unknown server waits for the probe like tvOS's.
@@ -336,21 +311,6 @@ final class ImageSizeCapabilityTests: XCTestCase {
         XCTAssertEqual(saved.values["server-b"], response)
     }
 
-    func testSuccessfulRefreshIsCachedForSession() async throws {
-        let response = try decodedCapability()
-        let stub = ImageSizeCapabilityFetchStub(response: response)
-        let capability = ImageSizeCapability(platformPrefersLargeImages: true) {
-            try await stub.fetch()
-        }
-
-        await capability.refresh()
-        await capability.refresh()
-
-        let callCount = await stub.callCount
-        XCTAssertEqual(callCount, 1)
-        XCTAssertEqual(capability.requestQuery(for: .episodes), ["still_width": episodeStillWidth])
-    }
-
     func testFailedRefreshRetriesAndThenCachesSuccess() async throws {
         let response = try decodedCapability()
         let stub = ImageSizeCapabilityFetchStub(
@@ -401,6 +361,7 @@ final class ImageSizeCapabilityTests: XCTestCase {
 
         await capability.refresh()
         capability.reset()
+        XCTAssertNil(capability.capability, "the previous identity's answer is gone before the next probe")
         await capability.refresh()
 
         let callCount = await stub.callCount

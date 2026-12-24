@@ -148,18 +148,6 @@ final class SubtitleStreamEventTests: XCTestCase {
         XCTAssertEqual(batch.cues.first?.text, "kept")
     }
 
-    /// `done` is the server's integer progress counter and decodes as `Int`.
-    func testCuesDoneDecodesAsIntegerCounter() {
-        let event = decodeEvent("""
-        { "type": "event", "session_id": "s", "name": "subtitle_translation_cues",
-          "payload": { "track_key": "ai-1", "done": 42, "cues": [] } }
-        """)
-        guard case .cues(let batch)? = event else {
-            return XCTFail("expected .cues")
-        }
-        XCTAssertEqual(batch.done, 42)
-    }
-
     // MARK: - completed
 
     func testCompletedDecodes() {

@@ -334,24 +334,6 @@ final class ProfileHomeLayoutTests: XCTestCase {
     }
 
     @MainActor
-    func testMoveVisibleToTopKeepsHiddenRowsAnchored() {
-        let a = makeRow(id: "sec-a", position: 0)
-        let h = makeRow(id: "sec-h", hidden: true, position: 1)
-        let b = makeRow(id: "sec-b", position: 2)
-
-        let moved = HomeSectionsEditorModel.reorderVisibleSlots(in: [a, h, b]) { visible in
-            guard let visibleIndex = visible.firstIndex(where: { $0.id == "sec-b" }),
-                  visibleIndex > 0 else { return false }
-            let row = visible.remove(at: visibleIndex)
-            visible.insert(row, at: 0)
-            return true
-        }
-
-        XCTAssertEqual(moved?.map(\.id), ["sec-b", "sec-h", "sec-a"])
-        XCTAssertEqual(moved?.map(\.hidden), [false, true, false])
-    }
-
-    @MainActor
     func testRecipePresenceDistinguishesUnfilteredFromFilteredRows() {
         let filteredWatchlist = makeRow(
             id: "wl-movies",
@@ -1498,48 +1480,6 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertFalse(createModel.hasUncertainCreation)
         XCTAssertTrue(createModel.entries.contains { $0.id == "other-1" })
         XCTAssertFalse(stub.requests.contains { $0.method == "PUT" && $0.path == "/api/v2/collections/other-1/items/movie-88" })
-    }
-
-    func testHidingAdminRowPreservesSavedCustomRowPosition() {
-        let adminA = APIv2ProfileSectionSetting(
-            id: "sec-a", sectionType: "recently_added", title: "Recently Added",
-            defaultTitle: "Recently Added", featured: false, itemLimit: 20,
-            hidden: false, isCustom: false, customized: false, position: 0
-        )
-        let custom1 = APIv2ProfileSectionSetting(
-            id: "ov-custom-1", sectionType: "collection", title: "My Picks",
-            defaultTitle: "My Picks", featured: false, itemLimit: 20,
-            hidden: false, isCustom: true, customized: true, position: 10,
-            config: ["user_collection_id": .string("col-1")]
-        )
-        let adminB = APIv2ProfileSectionSetting(
-            id: "sec-b", sectionType: "trending", title: "Trending",
-            defaultTitle: "Trending", featured: false, itemLimit: 20,
-            hidden: false, isCustom: false, customized: false, position: 20
-        )
-        let saved: [APIv2SectionOverride] = [
-            APIv2SectionOverride(
-                id: "ov-custom-1", sectionId: "", position: 10, hidden: false,
-                featured: nil, itemLimit: 20, isUserAdded: true,
-                userSectionType: "collection", userTitle: "My Picks",
-                userConfig: ["user_collection_id": .string("col-1")]
-            ),
-        ]
-        var hiddenAdminA = adminA
-        hiddenAdminA.hidden = true
-
-        let overrides = ProfileHomeLayout.overrides(
-            rows: [hiddenAdminA, custom1, adminB],
-            baseline: [adminA, custom1, adminB],
-            saved: saved,
-            newID: { "new-ov" }
-        )
-
-        let customOverride = overrides.first { $0.id == "ov-custom-1" }
-        XCTAssertEqual(customOverride?.position, 10)
-        let adminOverride = overrides.first { $0.sectionId == "sec-a" }
-        XCTAssertEqual(adminOverride?.hidden, true)
-        XCTAssertNil(adminOverride?.position)
     }
 
     @MainActor

@@ -157,28 +157,6 @@ final class SeriesDownloadVersionTests: XCTestCase {
         XCTAssertTrue(rows[1].detail?.contains("22") == true)
     }
 
-    func testAutoDetailIncludesSizeForSingleEpisodeAndOmitsSizeForBatch() {
-        let remux = version(fileId: 176, codecAudio: "flac", fileSize: 7_342_499_891)
-        let encode = version(fileId: 113, codecAudio: "aac", fileSize: 984_332_049)
-
-        let episodeDetail = DownloadVersionOptions.autoDetail(
-            for: remux,
-            in: [remux, encode],
-            includeSize: true,
-            locale: locale
-        )
-        let batchDetail = DownloadVersionOptions.autoDetail(
-            for: remux,
-            in: [remux, encode],
-            includeSize: false,
-            locale: locale
-        )
-
-        XCTAssertTrue(episodeDetail.contains("GB"))
-        XCTAssertFalse(batchDetail.contains("GB"))
-        XCTAssertTrue(batchDetail.contains("1080p"))
-    }
-
     func testAutoDetailIncludesContainerWhenContainerAloneDistinguishesVersions() {
         let mkv = version(
             fileId: 401,
@@ -234,6 +212,7 @@ final class SeriesDownloadVersionTests: XCTestCase {
         )
         XCTAssertNotEqual(batchMkv, batchMp4)
         XCTAssertTrue(batchMkv.contains("MKV"))
+        XCTAssertFalse(batchMkv.contains("GB"), "a batch has no one size")
         XCTAssertTrue(batchMp4.contains("MP4"))
 
         // Single-episode mode when sizes already distinguish the two versions: keep Auto concise.

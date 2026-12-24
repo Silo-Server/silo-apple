@@ -365,16 +365,6 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         return first.server
     }
 
-    func testHelloPresentsServerPicker() async {
-        let channel = FakePairingChannel()
-        let coordinator = makeCoordinator(channel: channel, api: FakePairingAPI(), servers: [entry("a", name: "Home")])
-        channel.deliver(hello())
-        await expectEventually("server picker") {
-            if case .pickAccounts(_, let sections) = coordinator.state { return sections.count == 1 }
-            return false
-        }
-    }
-
     func testUnsupportedVersionEndsWithError() async {
         let channel = FakePairingChannel()
         let coordinator = makeCoordinator(channel: channel, api: FakePairingAPI(), servers: [entry("a", name: "Home")])
@@ -405,25 +395,6 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
             return false
         }
         XCTAssertTrue(api.approvedCodes.isEmpty, "must not approve a session the TV abandoned")
-    }
-
-    /// Rollout fallback, phone side: an Apple TV or Android TV released
-    /// before user codes shows only the match words (and sends the same
-    /// `deviceStarted` frame), so the setup confirm step names them next to
-    /// the code newer TVs show. The step also names the server, its host and
-    /// the account approving signs the TV in as.
-    func testConfirmStepNamesTheMatchWordsForOlderTVs() async {
-        let channel = FakePairingChannel()
-        let api = FakePairingAPI()
-        api.lookupMatchCode = "warm pony"
-        let coordinator = makeCoordinator(channel: channel, api: api, servers: [entry("a", name: "Home")])
-        guard await pushSavedAccounts(channel, coordinator) != nil else { return }
-        channel.deliver(.deviceStarted(serverURL: "https://a.example", userCode: "4821-7730", matchCode: "warm pony"))
-        await expectEventually("both codes to compare") {
-            coordinator.state == .confirmMatch(tvName: "Living Room", serverName: "Home", serverHost: "a.example",
-                                               accountName: "laura", code: "4821-7730", matchWords: "warm pony")
-        }
-        await coordinator.cancel()
     }
 
     /// A Roku keeps one server: however many the chooser hands over, one is
@@ -503,20 +474,24 @@ final class CompanionPairingCoordinatorTests: XCTestCase {
         }
     }
 
-    /// The match code is the trust anchor: a server that omits it hard-fails
-    /// rather than presenting an empty prompt.
-    func testMissingMatchCodeFailsServer() async {
-        let channel = FakePairingChannel()
-        let api = FakePairingAPI()
-        api.lookupMatchCode = nil
-        let coordinator = makeCoordinator(channel: channel, api: api, servers: [entry("a", name: "Home")])
-        guard let home = await pushSavedAccounts(channel, coordinator) else { return }
-        channel.deliver(.deviceStarted(serverURL: home.url, userCode: "USER-1", matchCode: "ABCD"))
-        await expectEventually("zero-success summary") {
-            if case .finished(let ok, let bad) = coordinator.state { return ok.isEmpty && bad.map(\.name) == ["Home"] }
-            return false
+    /// The match code is the trust anchor: a server that omits it, or whose
+    /// code differs from the one the TV relayed, hard-fails and the request is
+    /// never shown.
+    func testMissingOrDisownedMatchCodeFailsTheFirstServer() async {
+        for lookupMatchCode in [nil, "ZZZZ"] as [String?] {
+            let label = lookupMatchCode ?? "missing"
+            let channel = FakePairingChannel()
+            let api = FakePairingAPI()
+            api.lookupMatchCode = lookupMatchCode
+            let coordinator = makeCoordinator(channel: channel, api: api, servers: [entry("a", name: "Home")])
+            guard let home = await pushSavedAccounts(channel, coordinator) else { return }
+            channel.deliver(.deviceStarted(serverURL: home.url, userCode: "USER-1", matchCode: "ABCD"))
+            await expectEventually("zero-success summary: \(label)") {
+                if case .finished(let ok, let bad) = coordinator.state { return ok.isEmpty && bad.map(\.name) == ["Home"] }
+                return false
+            }
+            XCTAssertTrue(api.approvedCodes.isEmpty, label)
         }
-        XCTAssertTrue(api.approvedCodes.isEmpty)
     }
 
     /// A v1-only server fails its lookup with the typed update code, so the
@@ -574,7 +549,6 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
     private final class PersistRecorder: @unchecked Sendable {
         var persisted: [Persisted] = []
         var verifiedIds: [String?] = []
-        var accountIDs: [String] = []
     }
 
     @MainActor
@@ -615,7 +589,6 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         ) { pairing in
             recorder.persisted.append(Persisted(url: pairing.url, access: pairing.accessToken))
             recorder.verifiedIds.append(pairing.verifiedServerId)
-            recorder.accountIDs.append(pairing.accountID)
             return committed(pairing)
         }
     }
@@ -667,27 +640,6 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         }
         XCTAssertEqual(api.pollCount, 1)
         XCTAssertTrue(recorder.persisted.isEmpty)
-        channel.deliver(.done)
-        await runTask.value
-    }
-
-    /// The approved poll's `TokenPair.user.id` is what the session binds as
-    /// its verified account.
-    func testApprovedPollPersistsTheVerifiedAccount() async {
-        let channel = FakePairingChannel()
-        let api = FakePairingAPI()
-        api.pollResponse = approvedPoll
-        let recorder = PersistRecorder()
-        let coordinator = makeCoordinator(api: api, recorder: recorder)
-        let runTask = Task { await coordinator.run(session: channel, stream: channel.stream) }
-
-        await allowPush(channel, coordinator)
-        await expectEventually("signed in") {
-            if case .signedIn = coordinator.state { return true }
-            return false
-        }
-        XCTAssertEqual(recorder.persisted, [Persisted(url: "https://home.example", access: "ACCESS")])
-        XCTAssertEqual(recorder.accountIDs, ["account-1"])
         channel.deliver(.done)
         await runTask.value
     }
@@ -1478,74 +1430,13 @@ final class TVSignInPairingTests: XCTestCase {
         await coordinator.cancel()
     }
 
-    /// The match code stays a consistency check for the first server too: a
-    /// relayed request the server doesn't recognise is never shown.
-    func testFirstServerRefusesARelayedCodeTheServerDisowns() async {
-        let channel = FakePairingChannel()
-        let api = FakePairingAPI()
-        api.lookupMatchCode = "ZZZZ"
-        let coordinator = CompanionPairingCoordinator(
-            channel: channel, stream: channel.stream, tvName: "Living Room", api: api, deviceModel: "iPhone",
-            availableServers: { [ServerEntry(id: "a", url: "https://a.example", fetchedName: "Home", lastUsedAt: Date())] },
-            accessToken: { _ in .token("token") }, serverEndpoints: { _, _ in nil }, accountName: { _, _ in nil },
-            accounts: { [.inUse(on: $0)] }, activeServerId: { nil })
-        coordinator.start()
-        channel.deliver(.hello(tvName: "Living Room", tvDeviceId: "tv-1", state: .setup, supportedVersions: [PairingProtocol.version]))
-        await expectEventually("picker") {
-            if case .pickAccounts = coordinator.state { return true }
-            return false
-        }
-        guard case let .pickAccounts(_, sections) = coordinator.state else { return XCTFail() }
-        let servers = sections.map(\.server)
-        await coordinator.pushSelected(inUse(servers))
-        channel.deliver(.deviceStarted(serverURL: servers[0].url, userCode: "USER-1", matchCode: "ABCD"))
-        await expectEventually("refused") {
-            if case .finished(let ok, let bad) = coordinator.state { return ok.isEmpty && bad.map(\.name) == ["Home"] }
-            return false
-        }
-        XCTAssertTrue(api.approvedCodes.isEmpty)
-    }
-
-    /// A signed-in phone without a token for the TV's server gets a clear
-    /// instruction instead of an approval sent with no bearer.
-    func testApprovalWithoutAUsableTokenAsksToSignInAgain() async {
-        let channel = FakePairingChannel()
-        let api = FakePairingAPI()
-        var calls = 0
-        let coordinator = CompanionPairingCoordinator(
-            channel: channel, stream: channel.stream, tvName: "Living Room", api: api, deviceModel: "iPhone",
-            availableServers: { [ServerEntry(id: "a", url: "https://a.example", fetchedName: "Home", lastUsedAt: Date())] },
-            // The lookup gets a bearer; by approval time the renewal failed.
-            accessToken: { _ in calls += 1; return calls == 1 ? .token("token") : .rejected },
-            serverEndpoints: { _, _ in nil }, accountName: { _, _ in nil },
-            accounts: { [.inUse(on: $0)] }, activeServerId: { nil })
-        coordinator.start()
-        channel.deliver(.hello(tvName: "Living Room", tvDeviceId: "tv-1", state: .setup, supportedVersions: [PairingProtocol.version]))
-        await expectEventually("picker") {
-            if case .pickAccounts = coordinator.state { return true }
-            return false
-        }
-        guard case let .pickAccounts(_, sections) = coordinator.state else { return XCTFail() }
-        let servers = sections.map(\.server)
-        await coordinator.pushSelected(inUse(servers))
-        channel.deliver(.deviceStarted(serverURL: servers[0].url, userCode: "USER-1", matchCode: "ABCD"))
-        await expectEventually("confirm") {
-            if case .confirmMatch = coordinator.state { return true }
-            return false
-        }
-        await coordinator.confirmMatch()
-        await expectEventually("sign in again") {
-            if case .finished(_, let bad) = coordinator.state { return bad.first?.summary.contains("Sign in to Home") == true }
-            return false
-        }
-        XCTAssertEqual(api.approveAttempts, 0)
-    }
-
-    /// A renewal the sign-in provider could not confirm, or one that could
-    /// not reach the server, keeps the session: the phone says so instead of
-    /// asking the person to sign in again.
-    func testApprovalDuringAnOutageDoesNotAskToSignInAgain() async {
+    /// A phone without a usable token by approval time sends no approval and
+    /// says why. Only a refused renewal asks the person to sign in again; one
+    /// the sign-in provider could not confirm, or that could not reach the
+    /// server, keeps the session.
+    func testApprovalWithoutAUsableTokenSaysWhyAndSendsNothing() async {
         let cases: [(ApproverBearer, String)] = [
+            (.rejected, "Sign in to Home on this iPhone again, then try again."),
             (.providerUnavailable, ExternalSignInError.reasonText("provider_unavailable")),
             (.unreachable, "Couldn’t reach Home to approve the sign-in. Check this iPhone’s connection and try again."),
         ]

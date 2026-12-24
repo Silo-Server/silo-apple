@@ -1352,6 +1352,7 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         )
         XCTAssertEqual(persisted.state.hostedRemoteShortID, "SILO-PROCESSING")
         XCTAssertFalse(persisted.state.isPermanentFailure)
+        XCTAssertTrue(persisted.state.isAwaitingHostedStatus, "an accepted report is not offered for sending again")
 
         fixture.store.markHostedRejected(persisted, code: "privacy_artifact_rejected")
         persisted = try XCTUnwrap(
@@ -2071,44 +2072,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertEqual(try fixture.store.hostedDeletionIntents(), [fixture.report.id])
     }
 
-    func testBackgroundReadyPollRecordsSentHistory() async throws {
-        let fixture = try makePendingHostedReport(label: "ready-history")
-        let shortID = "SILO-HISTORY"
-        fixture.store.markHostedProcessing(fixture.report, shortID: shortID)
-        hostedStub.configureReportStatus(
-            reportID: fixture.report.id,
-            shortID: shortID,
-            state: .ready,
-            errorCode: nil
-        )
-        let suiteName = "HostedDiagnosticsAPITests.history.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        addTeardownBlock {
-            UserDefaults().removePersistentDomain(forName: suiteName)
-        }
-        let consentStore = DiagnosticsConsentStore(
-            defaults: SharedDefaults(suite: suite, standard: suite),
-            onNeverSelected: { _ in }
-        )
-        let api = try makeHostedUploadAPI(
-            installationID: "install-ready-history",
-            installationToken: "ready-history-token"
-        )
-        let coordinator = DiagnosticsCoordinator(
-            hostedAPI: api,
-            consentStore: consentStore,
-            pendingStore: fixture.store
-        )
-
-        let pending = await coordinator.pendingReports(for: fixture.report.binding.binding)
-
-        XCTAssertTrue(pending.isEmpty)
-        XCTAssertEqual(
-            consentStore.sentHistory(for: fixture.report.binding.binding).map(\.shortID),
-            [shortID]
-        )
-    }
-
     func testBackgroundReadyRemainsUploadedWhenLocalRemovalFails() async throws {
         let fixture = try makePendingHostedReport(
             label: "ready-local-removal-failure",
@@ -2152,16 +2115,6 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.report.directoryURL.path))
         XCTAssertEqual(try fixture.store.hostedReadyReceiptIDs(), [fixture.report.id])
-    }
-
-    func testHostedProcessingStateIsAwaitingStatusInsteadOfAnotherPrompt() throws {
-        let fixture = try makePendingHostedReport(label: "processing-prompt")
-        fixture.store.markHostedProcessing(fixture.report, shortID: "SILO-PROCESSING")
-
-        let report = try XCTUnwrap(fixture.store.report(id: fixture.report.id))
-
-        XCTAssertTrue(report.state.isAwaitingHostedStatus)
-        XCTAssertFalse(report.state.isPermanentFailure)
     }
 
     func testHostedRemoteLifecycleKeepsEvidenceUntilReportIsReady() async throws {

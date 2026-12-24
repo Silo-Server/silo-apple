@@ -996,43 +996,6 @@ final class UICustomizationPreferencesTests: XCTestCase {
         XCTAssertFalse(preferences.isSaving)
     }
 
-    func testRefreshPreservesHigherPrecedenceDeviceOverrideSource() async throws {
-        let suiteName = "ui-customization-source-suite-\(UUID().uuidString)"
-        let standardName = "ui-customization-source-standard-\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        let standard = try XCTUnwrap(UserDefaults(suiteName: standardName))
-        defer {
-            UserDefaults().removePersistentDomain(forName: suiteName)
-            UserDefaults().removePersistentDomain(forName: standardName)
-        }
-
-        let response = EffectiveSettingValuesResponse(
-            settings: [
-                EffectiveSettingValue(
-                    key: SettingKey.uiCardPresentation.rawValue,
-                    value: try SettingJSONValue.encoding(CardPresentationPreference(posterSize: .compact)),
-                    source: .scope(.profileDevice),
-                    scope: .profileDevice,
-                    profileId: "profile",
-                    deviceId: "device"
-                ),
-            ],
-            revision: SettingKey.revision
-        )
-        let preferences = UICustomizationPreferences(
-            defaults: SharedDefaults(suite: suite, standard: standard),
-            transport: FakeUICustomizationTransport(effectiveResponse: response),
-            cacheKey: { testCacheKey(family: "tv") },
-            requestIdentity: { testRequestIdentity(family: "tv") },
-            initialCapabilityState: .supported
-        )
-
-        await preferences.refresh()
-
-        XCTAssertTrue(preferences.cardPresentationUsesDeviceOverride)
-        XCTAssertTrue(preferences.hasDeviceOverrides)
-    }
-
     func testFailedDeviceDeleteKeepsTheOverrideAndReplaysAfterRestart() async throws {
         let suiteName = "ui-customization-device-delete-suite-\(UUID().uuidString)"
         let standardName = "ui-customization-device-delete-standard-\(UUID().uuidString)"

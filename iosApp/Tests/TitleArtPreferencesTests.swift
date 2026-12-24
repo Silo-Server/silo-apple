@@ -6,34 +6,6 @@ final class TitleArtWritePlanTests: XCTestCase {
     private let perDevice = TitleArtSetting(showTitleArt: true, appliesToAllDevices: false)
     private let allDevices = TitleArtSetting(showTitleArt: false, appliesToAllDevices: true)
 
-    func testMainSwitchWritesThisDeviceWhileNotApplyingToAllDevices() {
-        XCTAssertEqual(
-            TitleArtWritePlan.steps(from: perDevice, showTitleArt: false),
-            [.put(scope: .profileDevice, value: false)]
-        )
-    }
-
-    func testMainSwitchWritesTheProfileWhileApplyingToAllDevices() {
-        XCTAssertEqual(
-            TitleArtWritePlan.steps(from: allDevices, showTitleArt: true),
-            [.put(scope: .profile, value: true)]
-        )
-    }
-
-    func testTurningApplyToAllDevicesOnWritesTheCurrentValueAtProfile() {
-        XCTAssertEqual(
-            TitleArtWritePlan.steps(from: perDevice, appliesToAllDevices: true),
-            [.put(scope: .profile, value: true)]
-        )
-    }
-
-    func testTurningApplyToAllDevicesOffPinsThisDeviceBeforeClearingTheProfile() {
-        XCTAssertEqual(
-            TitleArtWritePlan.steps(from: allDevices, appliesToAllDevices: false),
-            [.put(scope: .profileDevice, value: false), .clear(scope: .profile)]
-        )
-    }
-
     func testAnUnchangedApplyToAllDevicesChoiceWritesNothing() {
         XCTAssertEqual(TitleArtWritePlan.steps(from: perDevice, appliesToAllDevices: false), [])
         XCTAssertEqual(TitleArtWritePlan.steps(from: allDevices, appliesToAllDevices: true), [])

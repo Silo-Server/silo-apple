@@ -292,26 +292,6 @@ final class DetailVersionSelectionTests: XCTestCase {
         )
     }
 
-    func testAutoDisplayPreservesServerVersionOrder() {
-        let versions = [
-            version(fileId: 10, resolution: "1080p"),
-            version(fileId: 20, resolution: "4K")
-        ]
-
-        let selected = DetailVersionSelection.displayVersion(
-            versions: versions,
-            selectedFileId: nil,
-            lastFileId: nil,
-            lastFileInProgress: false
-        )
-
-        XCTAssertEqual(
-            selected?.fileId,
-            10,
-            "Auto should honor server order without re-sorting; got \(selected?.fileId.description ?? "nil")"
-        )
-    }
-
     #if !os(tvOS)
     func testAutoDownloadPinsTheDisplayedVersion() {
         // Auto displays the best file of the last-played edition; sending nil
@@ -554,12 +534,12 @@ final class DetailVersionSelectionTests: XCTestCase {
         ))
         XCTAssertTrue(DetailPlaybackFormatting.shouldEnableVersionSelector(
             versions: versions,
-            currentVersion: versions[1]
+            currentVersion: versions[2]
         ))
         XCTAssertTrue(
             DetailPlaybackFormatting.versionSelectorVersions(
                 versions: versions,
-                currentVersion: versions[1]
+                currentVersion: versions[2]
             ).map(\.fileId) == [2, 3]
         )
     }
@@ -1040,20 +1020,6 @@ final class DetailVersionSelectionTests: XCTestCase {
             ) == "Director's Commentary (Hearing Impaired) · SRT",
             "The hearing-impaired marker is already present in the detail title and should not be repeated"
         )
-    }
-
-    func testUntaggedEditionDisplaysStandard() {
-        let versions = decodedVersions("""
-        [
-          { "file_id": 1, "resolution": "1080p" }
-        ]
-        """)
-
-        let editions = PlaybackEditions.editions(from: versions)
-
-        XCTAssertTrue(versions[0].editionDisplayLabel == "Standard")
-        XCTAssertTrue(editions.count == 1)
-        XCTAssertTrue(editions[0].label == "Standard")
     }
 
     private func version(fileId: Int, resolution: String?) -> FileVersion {

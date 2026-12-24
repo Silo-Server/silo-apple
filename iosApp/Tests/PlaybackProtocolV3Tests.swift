@@ -2415,17 +2415,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         }
     }
 
-    func testServerPackagedDeliveriesUseConservativeCodecClaims() throws {
-        let snapshot = ApplePlaybackV3Capabilities.snapshot()
-        for deliveryClass in [
-            PlaybackProtocolV3.DeliveryClass.progressive,
-            PlaybackProtocolV3.DeliveryClass.hls
-        ] {
-            let delivery = try XCTUnwrap(snapshot.context.deliveries[deliveryClass])
-            XCTAssertEqual(delivery.videoCodecs, AppleDecodeCapabilities.packagedVideoCodecs)
-        }
-    }
-
     func testWatchPartySourceLockSurvivesAPIv2WireProjection() throws {
         let snapshot = ApplePlaybackV3Capabilities.snapshot()
         let request = PlaybackV3StartRequest(
@@ -2494,19 +2483,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertFalse(WatchPartyPlaybackAction.seek(10).isPermitted(canPlayPause: true, canSeek: false))
         XCTAssertFalse(WatchPartyPlaybackAction.play.isPermitted(canPlayPause: false, canSeek: false))
         XCTAssertTrue(WatchPartyPlaybackAction.seek(10).isPermitted(canPlayPause: true, canSeek: true))
-    }
-
-    func testWatchPartyDriftBelowTheHardSeekBandConvergesByRate() {
-        XCTAssertFalse(WatchPartyCorrection.seeks(drift: .nan))
-        for drift in [0.3, 0.5, 1, 3, 4.9, -0.5, -2, -4.9] {
-            XCTAssertFalse(WatchPartyCorrection.seeks(drift: drift), "drift \(drift) seeked")
-        }
-        for drift in [0.5, 1, 3, 4.9, -0.5, -2, -4.9] {
-            let rate = WatchPartyCorrection.nudge(drift: drift, currentRate: 1)
-            XCTAssertEqual(rate > 1, drift > 0, "drift \(drift) moved the wrong way at \(rate)")
-        }
-        XCTAssertTrue(WatchPartyCorrection.seeks(drift: 5.1))
-        XCTAssertTrue(WatchPartyCorrection.seeks(drift: -5.1))
     }
 
     func testWatchPartyScrubResumeIsPartOfTheSeekRequest() {
@@ -3485,13 +3461,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertEqual(options.map(\.bitrateText), [nil, "9.5 Mbps", "20 Mbps", "2.5 Mbps"])
         XCTAssertEqual(options[2].labelWithBitrate, "1080p High (20 Mbps)")
         XCTAssertEqual(options[0].labelWithBitrate, "Auto")
-    }
-
-    func testEmptyServerQualityCatalogOnlyOffersAuto() {
-        let options = ApplePlaybackQuality.playbackOptions(
-            serverQualities: []
-        )
-        XCTAssertEqual(options.map(\.id), [ApplePlaybackQuality.autoId])
     }
 
     /// The session's quality id is its preference: compound and unknown

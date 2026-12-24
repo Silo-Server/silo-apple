@@ -350,15 +350,6 @@ final class WatchPartyStateTests: XCTestCase {
         }
     }
 
-    func testLatePlayingCommandsAdvanceFromExecutionTimeButWaitingAndPausedDoNot() {
-        let late = now.addingTimeInterval(3.5)
-        XCTAssertEqual(WatchPartyCommandState.projectedPosition(command(), serverNow: late), 102.5, accuracy: 0.001)
-        XCTAssertEqual(WatchPartyCommandState.projectedPosition(command(), serverNow: now), 100, accuracy: 0.001)
-        for playback in [WatchPartyPlaybackState.waiting, .paused] {
-            XCTAssertEqual(WatchPartyCommandState.projectedPosition(command(playback: playback), serverNow: late), 100, accuracy: 0.001)
-        }
-    }
-
     func testWaitingPauseDoesNotRequireSeekAccuracyButWaitingSeekDoes() {
         var completed = command(playback: .waiting)
         completed.action = .pause

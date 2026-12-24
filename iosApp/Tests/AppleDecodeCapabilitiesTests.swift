@@ -28,6 +28,9 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         XCTAssertEqual(caps.clientFeatures, [PlaybackProtocolV3.softwareVideoDecodeFeature])
         // Software-decoded codecs are never claimed as hardware video codecs.
         XCTAssertTrue(Set(["av1", "vp9", "mpeg2video", "vc1"]).isDisjoint(with: Set(caps.codecsVideo)))
+        // Downloads can't be replanned offline, so they keep the conservative
+        // list even where the engine decodes more.
+        XCTAssertFalse(caps.codecsAudio.contains("mlp"))
     }
 
     func testDownloadSoftwareClaimsRetainTheirOwnBounds() {
@@ -302,14 +305,6 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         // `mpeg`; without that token DVD-class sources could never take
         // `original_http` despite the mpeg2video claim.
         XCTAssertTrue(containers.contains("mpeg"))
-    }
-
-    func testPersistentDownloadsDoNotInheritOptimisticEngineClaims() {
-        let caps = DownloadCaps.current()
-        XCTAssertFalse(caps.codecsVideo.contains("qtrle"))
-        XCTAssertFalse(caps.codecsAudio.contains("mlp"))
-        XCTAssertFalse(caps.containers.contains("flv"))
-        XCTAssertFalse(caps.videoDecode.isEmpty)
     }
 
     func testAppleTVHDDeclaresItsHardwareLevelForStreamPlanning() throws {

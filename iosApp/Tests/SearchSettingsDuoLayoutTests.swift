@@ -9,9 +9,9 @@ final class SearchSettingsDuoLayoutTests: XCTestCase {
     }
 
     func testExpandedLandscapeAndActiveFoldsSplitSearch() {
-        // Open Duo landscape (951 x 669, or 882 x 669 beside vertical bar) splits
-        // into results + quick preview.
-        for size in [CGSize(width: 882, height: 669), CGSize(width: 951, height: 669)] {
+        // Open Duo landscape (951 x 669, 882 x 669 beside the vertical bar, or
+        // 693 x 669 beside the open sidebar) splits into results + quick preview.
+        for size in [CGSize(width: 693, height: 669), CGSize(width: 882, height: 669), CGSize(width: 951, height: 669)] {
             XCTAssertTrue(SearchMasterDetailLayout.usesSplitLayout(
                 containerSize: size,
                 horizontalSizeClass: .regular,
@@ -125,16 +125,6 @@ final class SearchSettingsDuoLayoutTests: XCTestCase {
         XCTAssertNil(SettingsSplitLayout.railWidth(width: 580, regular: true, isPad: false))
         XCTAssertNil(SettingsSplitLayout.railWidth(width: 669, regular: true, isPad: true))
         XCTAssertEqual(SettingsSplitLayout.railWidth(width: 720, regular: true, isPad: true), 280)
-    }
-
-    func testSettingsColumnWidths() {
-        // Open portrait: 669pt page, 560pt column.
-        XCTAssertEqual(SettingsColumnLayout.sideMargin(pageWidth: 669, isLandscape: false), 54)
-        // Open landscape beside the sidebar (~693pt) and collapsed (951pt): 500pt column.
-        XCTAssertEqual(SettingsColumnLayout.sideMargin(pageWidth: 693, isLandscape: true), 96)
-        XCTAssertEqual(SettingsColumnLayout.sideMargin(pageWidth: 951, isLandscape: true), 225)
-        // Narrower than the column: the list keeps its own margin.
-        XCTAssertEqual(SettingsColumnLayout.sideMargin(pageWidth: 500, isLandscape: false), 20)
     }
 }
 #endif

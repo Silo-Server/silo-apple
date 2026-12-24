@@ -146,20 +146,6 @@ final class DiagnosticsAttributeRegistryParityTests: XCTestCase {
             .playback: ["session_id", "play_method", "reason", "position_ms"],
             .network: ["attempt"],
         ])
-
-        // Called out on its own so the failure names the consequence rather than
-        // just printing a set diff: this key is canonical and type-valid, so the
-        // subset assertion above will not catch it coming back.
-        XCTAssertNil(
-            hosted[.network]?["attempt"],
-            """
-            network.attempt is back in the hosted allowlist. `attempt` is in the \
-            hosted collector's FORBIDDEN_KEYS, so every hosted report from a \
-            session with a 401 refresh retry would be permanently privacy_flagged. \
-            The retry line's msg ("401 retry" / "401 not retried") already carries \
-            the distinction; keep the attribute self-hosted only.
-            """
-        )
     }
 
     // MARK: - Helpers

@@ -268,13 +268,16 @@ final class SubtitleAIControllerTests: XCTestCase {
         h.controller.handle(cues("ai-9"))
         XCTAssertEqual(h.coordinator.phase, .streaming)
 
-        // Poller wins.
+        // Poller wins. A dropped socket stops here: its `completed` frame is
+        // lost, and the live track must not be left streaming.
         h.controller.deliverPollerTerminalForTesting(completedJob(id: "9", resultSubtitleId: 777))
         await h.waitForRegisterSelectCount(1)
 
         XCTAssertEqual(h.registerSelectCount(), 1)
         XCTAssertEqual(h.coordinator.phase, .completed, "poller authority closed the live track")
         XCTAssertEqual(h.sink.closeCount, 1, "live track closed exactly once")
+        XCTAssertTrue(h.sink.closedKeys.contains("ai-9"))
+        XCTAssertFalse(h.controller.livePresentationActive)
 
         // Websocket arrives second — must NOT double-register.
         h.controller.handle(completedEvent("ai-9", subtitleId: 777))
@@ -282,32 +285,6 @@ final class SubtitleAIControllerTests: XCTestCase {
 
         XCTAssertEqual(h.registerSelectCount(), 1, "still registered exactly once after late websocket")
         XCTAssertEqual(h.coordinator.phase, .completed)
-    }
-
-    // MARK: - (c) poller-wins-after-socket-drop
-
-    func testPollerWinsAfterSocketDropClosesCoordinator() async {
-        let h = makeHarness(downloaded: [persisted(id: 321)])
-        h.controller.seedAcceptedJobForTesting(runningJob(id: "5"))
-
-        // Live presentation is up and streaming when the socket silently drops.
-        h.controller.handle(started("ai-5"))
-        h.controller.handle(cues("ai-5"))
-        XCTAssertEqual(h.coordinator.phase, .streaming)
-        XCTAssertTrue(h.controller.livePresentationActive)
-
-        // The `completed` websocket frame is LOST (socket drop, no replay). Only
-        // the poller reaches completion.
-        h.controller.deliverPollerTerminalForTesting(completedJob(id: "5", resultSubtitleId: 321))
-        await h.waitForRegisterSelectCount(1)
-
-        // The persisted track registers once AND the coordinator closes
-        // the orphaned live track + reaches `.completed` (not stuck `.streaming`).
-        XCTAssertEqual(h.registerSelectCount(), 1, "registered exactly once")
-        XCTAssertEqual(h.coordinator.phase, .completed, "coordinator must not strand in .streaming")
-        XCTAssertEqual(h.sink.closeCount, 1, "synthetic live track closed")
-        XCTAssertTrue(h.sink.closedKeys.contains("ai-5"))
-        XCTAssertFalse(h.controller.livePresentationActive)
     }
 
     // MARK: - (c2) ready-broadcast dedup against the owned WS completion

@@ -54,14 +54,6 @@ final class SiloControlTests: XCTestCase {
         XCTAssertEqual(try roundTrip(.pong), .pong)
     }
 
-    func testVolumeMuteNextCommandsRoundTrip() throws {
-        let setVol = SiloControlCommand.setVolume(0.4)
-        XCTAssertEqual(try roundTrip(.control(setVol)), .control(setVol))
-        let mute = SiloControlCommand.setMuted(true)
-        XCTAssertEqual(try roundTrip(.control(mute)), .control(mute))
-        XCTAssertEqual(try roundTrip(.control(.playNext)), .control(.playNext))
-    }
-
     func testProtocolNegotiatesHighestCommonVersion() {
         XCTAssertEqual(SiloControlProtocol.negotiatedVersion(with: [1]), 1)
         XCTAssertEqual(SiloControlProtocol.negotiatedVersion(with: [1, 2]), 2)

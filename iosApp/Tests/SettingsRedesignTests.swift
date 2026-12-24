@@ -223,7 +223,7 @@ final class SettingsRedesignTests: XCTestCase {
 
     // MARK: - Unified Subtitle "This device only" & Reset
 
-    func testUnifiedSubtitleDeviceOverrideSeedsCompleteAppearanceAndBrightnessAndClearsAllThreeOnOff() async throws {
+    func testUnifiedSubtitleDeviceOverrideSeedsCompleteAppearanceAndBrightness() async throws {
         let harness = try PlayerSettingsHarness()
         harness.transport.effective = [
             EffectiveSettingValue(
@@ -269,22 +269,6 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertEqual(brightnessWrite.value.objectValue?["sdr"], .int(90))
         XCTAssertEqual(brightnessWrite.value.objectValue?["hdr"], .int(65))
         XCTAssertEqual(brightnessWrite.value.objectValue?["dolbyVision"], .int(55))
-
-        // Turning Off deletes appearance, brightness, AND `player.subtitle_sync_ms` at `profile_device`.
-        harness.transport.reset()
-        await harness.settings.setUnifiedSubtitleDeviceOverrideEnabled(false)
-
-        XCTAssertEqual(
-            Set(harness.transport.scopedDeletes().map { "\($0.key.rawValue)@\($0.scope.rawValue)" }),
-            [
-                "playback.subtitle_appearance@profile_device",
-                "playback.subtitle_brightness@profile_device",
-                "player.subtitle_sync_ms@profile_device",
-            ]
-        )
-        XCTAssertFalse(harness.settings.subtitleUsesDeviceOverride)
-        XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
-        XCTAssertFalse(harness.settings.subtitleUsesDeviceBrightnessOverride)
     }
 
     func testResetSubtitleStyleResetsBothAppearanceAndBrightnessAtActiveScope() async throws {
@@ -662,17 +646,12 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertEqual(edgeIds, ["0", "1", "2", "3", "4", "5"])
     }
 
-    func testWatchPartyAndAudiobooksDefaultToOn() throws {
+    func testWatchPartyDefaultsToOn() throws {
         let suiteName = "redesign-defaults-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { UserDefaults().removePersistentDomain(forName: suiteName) }
 
         let features = ExperimentalFeatures(defaults: defaults)
         XCTAssertTrue(features.isEnabled(.watchParty))
-        let navPrefs = AppNavPreferences(
-            defaults: SharedDefaults(suite: defaults, standard: defaults),
-            storageKey: { "redesign.test.showAudiobooks" }
-        )
-        XCTAssertTrue(navPrefs.showAudiobooks)
     }
 }

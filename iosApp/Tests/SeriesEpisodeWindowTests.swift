@@ -112,6 +112,8 @@ final class SeriesEpisodeWindowTests: XCTestCase {
         let seasons = try (1...38).map(season)
         model.initialResumeSeasonNumber = 38
         XCTAssertEqual(model.preferredInitialSeason(seasons: seasons)?.seasonNumber, 38)
+        model.initialResumeSeasonNumber = 0
+        XCTAssertEqual(model.preferredInitialSeason(seasons: try [1, 0].map(season))?.seasonNumber, 0, "Specials count too")
         model.initialResumeSeasonNumber = nil
         XCTAssertEqual(model.preferredInitialSeason(seasons: seasons)?.seasonNumber, 1)
     }

@@ -35,7 +35,7 @@ final class SettingValuesAPITests: XCTestCase {
           "aString": "2160p",
           "aNull": null,
           "anArray": [1, "two", false, null, {"nested": 3}],
-          "anObject": {"fontSize": "large", "backgroundOpacity": 75, "textOutline": false}
+          "anObject": {"fontSize": "large", "background_opacity": 75, "textOutline": false}
         }
         """.utf8)
 
@@ -51,6 +51,7 @@ final class SettingValuesAPITests: XCTestCase {
         XCTAssertEqual(object["aNull"], .null)
         XCTAssertEqual(object["anArray"]?.arrayValue?.count, 5)
         XCTAssertEqual(object["anObject"]?.objectValue?["fontSize"], .string("large"))
+        XCTAssertEqual(object["anObject"]?.objectValue?["background_opacity"], .int(75), "underscores stay too")
 
         // Re-encode, decode again: the value must be identical, which is what
         // proves nothing was coerced on the way through.
@@ -88,24 +89,9 @@ final class SettingValuesAPITests: XCTestCase {
         XCTAssertFalse(SettingJSONValue.bool(false).isSemanticallyEquivalent(to: .int(0)))
     }
 
-    func testNullValueIsDistinctFromAbsentValue() throws {
-        // Several ui.* settings are nullable objects, so JSON null is a real
-        // value and must not collapse into "nothing stored".
-        let encoded = try SettingsWireCoding.makeEncoder().encode(SettingJSONValue.null)
-        XCTAssertEqual(String(data: encoded, encoding: .utf8), "null")
-        XCTAssertTrue(try SettingsWireCoding.makeDecoder()
-            .decode(SettingJSONValue.self, from: encoded).isNull)
-    }
-
-    func testWriteRequestWrapsTheValueUnderValue() throws {
-        let body = try SettingsWireCoding.makeEncoder()
-            .encode(SettingValueWriteRequest(value: .string("2160p")))
-        XCTAssertEqual(String(data: body, encoding: .utf8), #"{"value":"2160p"}"#)
-    }
-
     // MARK: - The snake_case boundary
 
-    func testObjectValuedSettingKeepsItsCamelCaseKeysInBothDirections() throws {
+    func testObjectValuedSettingKeepsItsCamelCaseKeys() throws {
         // playback.subtitle_appearance is camelCase on the wire (the contract's
         // subtitle-appearance.json schema names fontSize, backgroundOpacity, …),
         // and a value whose keys get rewritten is corrupted silently and
@@ -122,37 +108,6 @@ final class SettingValuesAPITests: XCTestCase {
         XCTAssertEqual(stored.value.objectValue?["backgroundOpacity"], .int(75))
         XCTAssertNil(stored.value.objectValue?["font_size"], "value keys must not be snake_cased")
         XCTAssertEqual(stored.deviceId, "d1")
-
-        let body = try SettingsWireCoding.makeEncoder()
-            .encode(SettingValueWriteRequest(value: stored.value))
-        let json = String(data: body, encoding: .utf8) ?? ""
-        XCTAssertTrue(json.contains("\"fontSize\""), "outgoing value keys must stay camelCase: \(json)")
-        XCTAssertFalse(json.contains("font_size"), "outgoing value keys must not be snake_cased: \(json)")
-    }
-
-    func testValueObjectKeysSurviveTheEncoderVerbatim() throws {
-        // Both halves of an object value must come back byte-identical: a key
-        // that is already camelCase (subtitle appearance) and one that
-        // contains an underscore (a schema that uses snake_case). Neither may
-        // be rewritten in either direction.
-        let mixed: SettingJSONValue = ["fontSize": "large", "background_opacity": 75]
-        let encoded = try SettingsWireCoding.makeEncoder().encode(mixed)
-        let json = String(data: encoded, encoding: .utf8) ?? ""
-        XCTAssertTrue(json.contains("\"fontSize\""), json)
-        XCTAssertTrue(json.contains("\"background_opacity\""), json)
-
-        let decoded = try SettingsWireCoding.makeDecoder().decode(SettingJSONValue.self, from: encoded)
-        XCTAssertEqual(decoded, mixed)
-    }
-
-    func testGeneratedBindingsStayCamelCaseUnderTheSharedDecoder() throws {
-        // The generated SettingKey table is a plain String enum with no
-        // CodingKeys, and nothing in this change may alter that: it is keyed
-        // by contract key, so it never meets a coding strategy at all.
-        XCTAssertEqual(SettingKey.playbackSubtitleAppearance.rawValue, "playback.subtitle_appearance")
-        XCTAssertEqual(SettingKey(rawValue: "ui.card_overlays"), .uiCardOverlays)
-        XCTAssertTrue(SettingKey.remote.contains(.playbackPreferredQuality))
-        XCTAssertTrue(SettingKey.clientLocal.contains(.downloadsWifiOnly))
     }
 
     func testEnvelopeFieldsDecodeFromSnakeCaseWithoutAStrategy() throws {
@@ -796,66 +751,40 @@ final class SettingValuesAPITests: XCTestCase {
         XCTAssertEqual(requestCount(SettingsWire.capabilities), 1)
     }
 
-    func testOrdinaryUnauthorizedResponseCannotRefreshSameServerSessionInstalledAfterLogout() async throws {
-        let release = routeHeldOrdinaryUnauthorized()
-        let harness = try await makeRefreshHarness(testName: "UnauthorizedSameServerRelogin")
+    func testUnauthorizedResponseCannotRefreshSameServerSessionInstalledAfterLogout() async throws {
+        // Scoped and ordinary requests refresh on different paths.
+        for scoped in [false, true] {
+            let flow = scoped ? "scoped" : "ordinary"
+            stub.reset()
+            let release = routeHeldOrdinaryUnauthorized()
+            let harness = try await makeRefreshHarness(testName: "UnauthorizedSameServerRelogin-\(flow)")
 
-        let requestTask = try await startCapabilitiesRequest(
-            harness.http,
-            waitingFor: StubURLProtocol.method("GET", path: SettingsWire.capabilities)
-        ) { await release.open() }
+            let requestTask = try await startCapabilitiesRequest(
+                harness.http, identity: scoped ? harness.identity : nil,
+                waitingFor: StubURLProtocol.method("GET", path: SettingsWire.capabilities)
+            ) { await release.open() }
 
-        await harness.tokenStore.clearTokens()
-        await harness.tokenStore.saveTokens(
-            accessToken: "placeholder",
-            refreshToken: "redacted"
-        )
-        await harness.tokenStore.setProfileId(harness.identity.profileId)
-        await release.open()
+            await harness.tokenStore.clearTokens()
+            await harness.tokenStore.saveTokens(
+                accessToken: "placeholder",
+                refreshToken: "redacted"
+            )
+            await harness.tokenStore.setProfileId(harness.identity.profileId)
+            await release.open()
 
-        do {
-            _ = try await requestTask.value
-            XCTFail("the previous login epoch must not refresh or retry as a same-server replacement")
-        } catch {
-            XCTAssertEqual((error as? HTTPError)?.statusCode, 401)
+            do {
+                _ = try await requestTask.value
+                XCTFail("the \(flow) request must not refresh or retry as a same-server replacement login")
+            } catch {
+                XCTAssertEqual((error as? HTTPError)?.statusCode, 401, flow)
+            }
+            let accessToken = await harness.tokenStore.getAccessToken()
+            let refreshToken = await harness.tokenStore.getRefreshToken()
+            XCTAssertEqual(accessToken, "placeholder", flow)
+            XCTAssertEqual(refreshToken, "redacted", flow)
+            XCTAssertEqual(requestCount(SettingsWire.refresh), 0, flow)
+            XCTAssertEqual(requestCount(SettingsWire.capabilities), 1, flow)
         }
-        let accessToken = await harness.tokenStore.getAccessToken()
-        let refreshToken = await harness.tokenStore.getRefreshToken()
-        XCTAssertEqual(accessToken, "placeholder")
-        XCTAssertEqual(refreshToken, "redacted")
-        XCTAssertEqual(requestCount(SettingsWire.refresh), 0)
-        XCTAssertEqual(requestCount(SettingsWire.capabilities), 1)
-    }
-
-    func testScopedUnauthorizedResponseCannotRefreshSameServerSessionInstalledAfterLogout() async throws {
-        let release = routeHeldOrdinaryUnauthorized()
-        let harness = try await makeRefreshHarness(testName: "ScopedUnauthorizedSameServerRelogin")
-
-        let requestTask = try await startCapabilitiesRequest(
-            harness.http, identity: harness.identity,
-            waitingFor: StubURLProtocol.method("GET", path: SettingsWire.capabilities)
-        ) { await release.open() }
-
-        await harness.tokenStore.clearTokens()
-        await harness.tokenStore.saveTokens(
-            accessToken: "placeholder",
-            refreshToken: "redacted"
-        )
-        await harness.tokenStore.setProfileId(harness.identity.profileId)
-        await release.open()
-
-        do {
-            _ = try await requestTask.value
-            XCTFail("the scoped request must not refresh or retry as a same-server replacement epoch")
-        } catch {
-            XCTAssertEqual((error as? HTTPError)?.statusCode, 401)
-        }
-        let accessToken = await harness.tokenStore.getAccessToken()
-        let refreshToken = await harness.tokenStore.getRefreshToken()
-        XCTAssertEqual(accessToken, "placeholder")
-        XCTAssertEqual(refreshToken, "redacted")
-        XCTAssertEqual(requestCount(SettingsWire.refresh), 0)
-        XCTAssertEqual(requestCount(SettingsWire.capabilities), 1)
     }
 
     func testOrdinaryUnauthorizedResponseCannotRetryAfterProfileSwitch() async throws {

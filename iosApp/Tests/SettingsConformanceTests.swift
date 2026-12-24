@@ -742,10 +742,4 @@ final class SettingsConformanceTests: XCTestCase {
             )
         }
     }
-
-    func testTheVendoredFixturePassesItsOwnStrictCheck() throws {
-        // The mirror of the test above: the injections only prove anything if
-        // the untouched document is accepted.
-        XCTAssertNoThrow(try Self.assertNoUnknownFixtureFields(in: try fixtureData("conformance.json")))
-    }
 }

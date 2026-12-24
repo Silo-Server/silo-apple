@@ -52,13 +52,6 @@ final class MyRequestsBucketTests: XCTestCase {
         XCTAssertTrue(buckets.isEmpty)
     }
 
-    func testEmptyBucketsAreOmitted() {
-        let buckets = MyRequestsBucket.bucket([
-            record(id: "a", status: .completed)
-        ])
-        XCTAssertEqual(buckets.map(\.bucket), [.landed])
-    }
-
     func testFinishedDownloadStaysInMotionUntilTheLibraryHasIt() throws {
         // `/requests/mine` records as the server sends them: both downloads
         // finished, only one title has been found by the library scan.

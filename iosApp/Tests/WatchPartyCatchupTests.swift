@@ -159,6 +159,7 @@ final class WatchPartyCatchupTests: XCTestCase {
         }
         XCTAssertFalse(WatchPartyCorrection.seeks(drift: 1.9, band: host))
         XCTAssertTrue(WatchPartyCorrection.seeks(drift: 5.1, band: guest))
+        XCTAssertFalse(WatchPartyCorrection.seeks(drift: .nan, band: host), "an unknown drift seeks nowhere")
     }
 
     func testClockDropsSamplesFromBeforeTheDeviceClockStepped() {

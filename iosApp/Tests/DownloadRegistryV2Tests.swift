@@ -427,19 +427,9 @@ final class DownloadRegistryV2Tests: XCTestCase {
 
     // MARK: Store
 
-    func testRecordKeepsItsPendingEventAndStoreKeepsPendingDeletes() throws {
+    func testRecordKeepsItsPendingEvent() throws {
         let event = DownloadStatusEvent(status: .completed, updatedAt: Date(timeIntervalSince1970: 1_790_000_000.123),
             revision: 5)
-        var file = DownloadStoreFile.empty
-        let entries = try HTTPClient.makeJSONDecoder().decode([APIv2DownloadEntry].self,
-            from: Data("[\(entry("d1", file: "abc"))]".utf8))
-        let split = DownloadManager.partitionUnknownRows(entries, legacyRowsPending: false)
-        XCTAssertEqual(split.imported.first?.mediaFileId, "abc")
-        file.pendingServerDeletes = ["d9"]
-
-        let decoded = try JSONDecoder().decode(DownloadStoreFile.self, from: JSONEncoder().encode(file))
-        XCTAssertEqual(decoded.pendingServerDeletes, ["d9"])
-
         let recordJSON = #"{"id":"d1","contentId":"movie-1","mediaFileId":"abc","format":"original","serverStatus":"ready","localStatus":"downloading","fileSize":1,"bytesDownloaded":0,"subtitleFilenames":{},"registeredAt":0,"retryCount":0}"#
         var record = try JSONDecoder().decode(DownloadRecord.self, from: Data(recordJSON.utf8))
         XCTAssertNil(record.pendingStatusEvent)

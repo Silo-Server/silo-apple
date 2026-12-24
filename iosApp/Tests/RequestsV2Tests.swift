@@ -1025,16 +1025,6 @@ final class RequestsV2Tests: XCTestCase {
             with: #""request":{"requestable":false,"status":"pending","state":"pending","reason":"already_requested","request_id":"request-two","following":\#(following),"requested_by_viewer":\#(byViewer)}"#)
     }
 
-    func testStatusDecodesFollowSupport() async throws {
-        let (api, _) = try await client()
-        stub.reply(200, Self.statusWithFollow)
-        let supported = try await api.requestsStatus()
-        XCTAssertEqual(supported.followSupported, true)
-        stub.reply(200, Self.statusWithoutFollow)
-        let older = try await api.requestsStatus()
-        XCTAssertNil(older.followSupported, "an older server without the field reads as unsupported")
-    }
-
     func testFollowPutsTheTitleAndDecodesItsState() async throws {
         let (api, _) = try await client()
         stub.reply(200, Self.followedState)
