@@ -52,6 +52,11 @@ final class RequestsEventBus {
         createHolds.values.contains { $0.key == key }
     }
 
+    /// The title's page waits for a request sent from a card.
+    func isCreateInFlight(_ key: RequestDetailCache.Key) -> Bool {
+        createHolds.values.contains { $0.key == key && $0.unansweredSince == nil }
+    }
+
     func holdCreate(_ key: RequestDetailCache.Key) -> UUID {
         let id = UUID()
         createHolds[id] = CreateHold(key: key)

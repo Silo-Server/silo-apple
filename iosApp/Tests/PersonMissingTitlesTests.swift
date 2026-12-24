@@ -147,8 +147,8 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertTrue(fresh.offersRequest(fresh.results[0]))
     }
 
-    /// The title's own page can lose the answer too, and a refusal there says
-    /// nothing about a card's request that is still on its way.
+    /// The title's own page can lose the answer too, and it waits for a
+    /// card's request that is still on its way.
     func testACardAndTheTitlesPageShareWhatIsUnconfirmed() async throws {
         defer { RequestsEventBus.shared.reset() }
         let (api, _) = try await api()
@@ -167,11 +167,14 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(list.offersRequest(list.results[0]))
 
         RequestsEventBus.shared.reset()
-        stub.sequence(path: createPath, [lost, Self.problem("conflict", 409)])
+        stub.sequence(path: createPath, [lost])
         stub.hold(path: createPath)
+        let sent = stub.requestedPaths.filter { $0 == createPath }.count
         let card = Task { await list.request(list.results[0]) }
         await stub.waitUntilHeld()
+        XCTAssertEqual(page.primaryAction, .submitting)
         await page.submitRequest()
+        XCTAssertEqual(stub.requestedPaths.filter { $0 == createPath }.count, sent + 1)
         stub.release()
         await card.value
         XCTAssertFalse(list.offersRequest(list.results[0]))

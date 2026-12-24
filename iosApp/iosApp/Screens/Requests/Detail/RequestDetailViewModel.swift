@@ -131,7 +131,8 @@ final class RequestDetailViewModel {
         if !needsTitleRefresh, let contentId = state?.libraryItemToOpen(contentId: detail.libraryContentId) {
             return .openInLibrary(contentId: contentId)
         }
-        if isSubmitting { return .submitting }
+        let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
+        if isSubmitting || RequestsEventBus.shared.isCreateInFlight(key) { return .submitting }
         if isSubmissionUnconfirmed { return .status(.unavailable(reason: RequestErrorCopy.unconfirmedToken)) }
         if needsTitleRefresh && !canFollow { return .retry }
         // A pending title alone cannot tell us which request we may cancel.

@@ -106,11 +106,12 @@ final class PersonMissingTitlesModel {
         let hold = bus.holdCreate(Self.key(title))
         do {
             let record = try await api.createRequest(CreateRequestInput(result: title), owner: owner)
-            bus.releaseCreate(hold)
             // Another profile's screens must not hear of this request.
-            guard await api.isCurrentOwner(owner) else { return }
-            applyRequestUpdate(record)
-            bus.publish(record)
+            if await api.isCurrentOwner(owner) {
+                applyRequestUpdate(record)
+                bus.publish(record)
+            }
+            bus.releaseCreate(hold)
         } catch where RequestMutationFailure.isUncertain(error) {
             bus.createWentUnanswered(hold)
             requests.error = RequestErrorCopy.unconfirmedSubmitMessage
