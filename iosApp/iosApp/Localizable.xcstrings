@@ -258433,6 +258433,246 @@
         }
       }
     },
+    "downloads.failure.tooManyConversions" : {
+      "comment" : "Android phone and tablet, later Apple iOS/macOS: series Download sheet, opened from a series page; shown when the server refuses a season or a whole series because more episodes need converting than the account may convert at a time. Nothing was downloaded, and the sheet stays open. Fewer episodes means a smaller choice in the sheet, such as one episode instead of the season. Waiting may not help, so don't suggest it. {original}: the name of the Original quality exactly as its row in the sheet shows it, already translated. It doesn't change with the sentence, so set it off with quotation marks or a word such as quality where the grammar needs that.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن للخادم تحويل هذا العدد من الحلقات دفعة واحدة. اختر الجودة «%1$@» أو عددًا أقل من الحلقات."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сървърът не може да конвертира толкова много епизоди наведнъж. Изберете качество „%1$@“ или по-малко епизоди."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servidor no pot convertir tants episodis alhora. Tria la qualitat «%1$@» o menys episodis."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server nedokáže převést tolik dílů najednou. Vyberte kvalitu %1$@ nebo méně dílů."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serveren kan ikke konvertere så mange afsnit på én gang. Vælg kvaliteten ”%1$@” eller færre afsnit."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Server kann nicht so viele Folgen auf einmal konvertieren. Wähle „%1$@“ oder weniger Folgen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ο διακομιστής δεν μπορεί να μετατρέψει τόσα επεισόδια ταυτόχρονα. Επιλέξτε την ποιότητα «%1$@» ή λιγότερα επεισόδια."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server can’t convert this many episodes at once. Choose %1$@ or fewer episodes."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servidor no puede convertir tantos episodios a la vez. Elige la calidad %1$@ o menos episodios."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server ei saa korraga nii palju osi teisendada. Valige kvaliteet „%1$@“ või vähem osi."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Palvelin ei voi muuntaa näin montaa jaksoa kerralla. Valitse laatu ”%1$@” tai vähemmän jaksoja."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le serveur ne peut pas convertir autant d’épisodes à la fois. Choisissez la qualité %1$@ ou moins d’épisodes."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "השרת לא יכול להמיר כל כך הרבה פרקים בבת אחת. יש לבחור באפשרות ”%1$@” או בפחות פרקים."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "सर्वर एक साथ इतने एपिसोड कन्वर्ट नहीं कर सकता। “%1$@” क्वालिटी या कम एपिसोड चुनें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslužitelj ne može odjednom pretvoriti toliko epizoda. Odaberite kvalitetu „%1$@“ ili manje epizoda."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A szerver nem tud egyszerre ennyi epizódot átalakítani. Válasszon kevesebb epizódot vagy a következő minőséget: %1$@."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server tidak dapat mengonversi episode sebanyak ini sekaligus. Pilih kualitas “%1$@” atau kurangi jumlah episode."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il server non può convertire così tanti episodi alla volta. Scegli la qualità “%1$@” o meno episodi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバーは一度にこれほど多くのエピソードを変換できません。「%1$@」を選択するか、エピソードの数を減らしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서버에서 한 번에 이만큼 많은 에피소드를 변환할 수 없어요. “%1$@” 화질을 선택하거나 에피소드를 더 적게 선택하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serveris negali vienu metu konvertuoti tiek daug epizodų. Pasirinkite kokybę „%1$@“ arba mažiau epizodų."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serveris nevar vienlaikus konvertēt tik daudz epizožu. Atlasiet kvalitāti „%1$@” vai mazāku epizožu skaitu."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pelayan tidak dapat menukar episod sebanyak ini sekali gus. Pilih kualiti %1$@ atau kurangkan bilangan episod."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serveren kan ikke konvertere så mange episoder samtidig. Velg «%1$@» eller færre episoder."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De server kan niet zoveel afleveringen tegelijk converteren. Kies de kwaliteit “%1$@” of kies minder afleveringen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serwer nie może naraz przekonwertować tylu odcinków. Wybierz jakość %1$@ lub mniej odcinków."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O servidor não consegue converter tantos episódios de uma vez. Escolha a qualidade “%1$@” ou menos episódios."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O servidor não consegue converter tantos episódios de uma vez. Escolha a qualidade %1$@ ou menos episódios."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serverul nu poate converti atât de multe episoade simultan. Alegeți calitatea „%1$@” sau mai puține episoade."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сервер не может конвертировать столько серий одновременно. Выберите качество «%1$@» или меньше серий."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server nedokáže naraz prekódovať toľko epizód. Vyberte kvalitu %1$@ alebo menej epizód."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strežnik ne more hkrati pretvoriti toliko epizod. Izberite kakovost %1$@ ali manj epizod."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Servern kan inte konvertera så många avsnitt på en gång. Välj ”%1$@” eller färre avsnitt."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เซิร์ฟเวอร์แปลงตอนจำนวนมากขนาดนี้พร้อมกันไม่ได้ โปรดเลือกคุณภาพ “%1$@” หรือเลือกตอนให้น้อยลง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunucu bu kadar çok bölümü aynı anda dönüştüremez. “%1$@” kalitesini veya daha az bölüm seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сервер не може конвертувати стільки епізодів одночасно. Виберіть якість «%1$@» або менше епізодів."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy chủ không thể chuyển mã nhiều tập như vậy cùng lúc. Chọn chất lượng %1$@ hoặc chọn ít tập hơn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器无法同时转换这么多集。请选择“%1$@”画质，或减少集数。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器無法一次轉換這麼多集。請選擇「%1$@」畫質，或選擇較少的集數。"
+          }
+        }
+      }
+    },
     "downloads.failure.unauthorized" : {
       "comment" : "Apple iOS/macOS: why a download failed, shown on its Downloads row and in the failure notification ({title} didn't download: …).",
       "extractionState" : "manual",
@@ -825543,6 +825783,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法將此作品放回你的推薦中。"
+          }
+        }
+      }
+    },
+    "settings.notInterested.restored" : {
+      "comment" : "Apple (iPhone, iPad, Mac) Settings → Not Interested list: short message shown for a few seconds, beside an Undo button, after the viewer cleared a title's Not Interested mark. The subject is the movie or series that just left the list. It says recommendations may include it again, not that they will.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد يُقترح عليك مجددًا"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Може отново да се препоръчва"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es pot tornar a recomanar"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Může se znovu objevit v doporučeních"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan anbefales igen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kann wieder empfohlen werden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Μπορεί να προταθεί ξανά"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can be recommended again"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se puede volver a recomendar"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Võidakse uuesti soovitada"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voidaan suositella uudelleen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peut réapparaître dans les recommandations"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הפריט יכול להופיע שוב בהמלצות"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इसे फिर से सुझाया जा सकता है"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Može se ponovno pojaviti u preporukama"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ismét ajánlható"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dapat direkomendasikan lagi"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Può tornare tra i consigli"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再びおすすめに表示される場合があります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 추천될 수 있어요"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vėl gali būti rekomenduojama"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Var atkal parādīties ieteikumos"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boleh dicadangkan semula"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan anbefales igjen"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan weer worden aanbevolen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Może znów pojawić się w polecanych"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pode voltar a aparecer nas recomendações"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pode voltar a aparecer nas recomendações"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poate apărea din nou în recomandări"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Может снова попасть в рекомендации"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Môže sa znova objaviť v odporúčaniach"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lahko se znova pojavi med priporočili"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan rekommenderas igen"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อาจแสดงในคำแนะนำอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tekrar önerilebilir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Може знову з’являтися в рекомендаціях"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Có thể được đề xuất lại"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能会再次被推荐"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能會再次推薦"
           }
         }
       }

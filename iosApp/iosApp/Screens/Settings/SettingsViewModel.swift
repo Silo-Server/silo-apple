@@ -12,6 +12,8 @@ import Foundation
 @Observable
 final class SettingsViewModel {
     var userInfo: UserInfo?
+    /// The server lists the titles the profile marked Not interested.
+    private(set) var offersNotInterested = false
     var activeProfile: UserProfile?
     var isLoading = false
     var error: String?
@@ -443,6 +445,15 @@ final class SettingsViewModel {
         prefs.bindProfile(id: activeProfileId)
         prefs.seed(from: activeProfile)
         await prefs.load()
+    }
+
+    /// Asks until the server says yes. Kept out of `loadSettings()`, which
+    /// Diagnostics waits for. General asks too, since opening it on iPhone
+    /// cancels the overview's read.
+    @MainActor
+    func loadNotInterestedOffer() async {
+        guard !offersNotInterested, let offered = try? await SiloAPI.shared.offersNotInterested() else { return }
+        offersNotInterested = offered
     }
 
     // MARK: Account card

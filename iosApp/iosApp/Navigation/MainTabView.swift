@@ -903,11 +903,11 @@ struct MainTabView: View {
         .toolbarBackground(.hidden, for: .windowToolbar)
         .focusedSceneValue(\.macShellActions, macShellActions)
         .background(MacBackNavigationMonitor(
-            isPlayerOnScreen: isPlayerOnScreen,
+            isPlayerOnScreen: router.isPlayerOnScreen,
             canGoBack: !router.path.isEmpty,
             goBack: { router.goBack() }
         ))
-        .onChange(of: isPlayerOnScreen) { _, isPlaying in
+        .onChange(of: router.isPlayerOnScreen) { _, isPlaying in
             // The player gets the whole window; the sidebar comes back as it
             // was when playback ends.
             withAnimation(.easeInOut(duration: SiloTheme.normalDuration)) {
@@ -922,18 +922,11 @@ struct MainTabView: View {
         }
     }
 
-    private var isPlayerOnScreen: Bool {
-        switch router.visiblePushedRoutes.last {
-        case .player, .playerWithFile, .offlinePlayer: return true
-        default: return false
-        }
-    }
-
     /// The menu bar's commands for this window.
     private var macShellActions: MacShellActions {
         MacShellActions(
             canGoBack: !router.path.isEmpty,
-            isPlayerOnScreen: isPlayerOnScreen,
+            isPlayerOnScreen: router.isPlayerOnScreen,
             destinationGroups: macSidebarSectionList.map { section in
                 section.items.map { MacShellActions.Destination(id: $0.id, title: $0.title) }
             },

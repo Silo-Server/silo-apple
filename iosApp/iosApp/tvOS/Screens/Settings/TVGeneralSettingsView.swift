@@ -13,6 +13,7 @@ struct TVGeneralSettingsPane: View {
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
     let changePairedProfile: () -> Void
+    let openNotInterested: () -> Void
     let onRequestDisableWatchParty: () -> Void
 
     @State private var appLanguage = AppLanguagePreferences.shared
@@ -44,6 +45,7 @@ struct TVGeneralSettingsPane: View {
             navPrefs.refresh()
             await appLanguage.refresh()
         }
+        .task { await viewModel.loadNotInterestedOffer() }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task { await appLanguage.refresh() }
@@ -166,6 +168,11 @@ struct TVGeneralSettingsPane: View {
             }
         }
         .focused(detailFocus, equals: .generalWatchParty)
+
+        if viewModel.offersNotInterested {
+            TVSettingsPickerRow(title: .settingsNotInterestedTitle, action: openNotInterested)
+                .focused(detailFocus, equals: .generalNotInterested)
+        }
     }
 
     private var pairedProfileName: LocalizedStringResource {

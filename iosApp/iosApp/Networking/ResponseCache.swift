@@ -239,6 +239,9 @@ enum CacheKey {
     static let favorites = "personal:favorites"
     static let history = "personal:history:v2"
     static let watchlist = "personal:watchlist"
+    /// Never holds a list. A changed mark invalidates it, so a read already
+    /// under way can't bring a cleared title back.
+    static let notInterested = "personal:not-interested"
     /// Libraries visible to the active profile — drives the Skyline
     /// type-derived tabs on tvOS.
     static let userLibraries = "user:libraries"

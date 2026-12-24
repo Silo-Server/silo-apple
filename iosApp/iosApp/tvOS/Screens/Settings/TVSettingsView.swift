@@ -526,6 +526,7 @@ struct TVSettingsView: View {
                 detailFocus: $detailFocus,
                 presentPicker: presentPicker,
                 changePairedProfile: router.switchProfile,
+                openNotInterested: { router.navigate(to: .notInterested) },
                 onRequestDisableWatchParty: { modal = .leaveWatchParty }
             )
         case .appearance:
@@ -633,6 +634,8 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsGeneralAudiobooksSubtitle, locale: locale)
         case .generalWatchParty:
             return AppLanguage.string(.settingsGeneralWatchPartySubtitle, locale: locale)
+        case .generalNotInterested:
+            return AppLanguage.string(.settingsNotInterestedSummary, locale: locale)
         case .appearanceHome, .appearanceLibrary:
             return AppLanguage.string(.homeCustomizeSettingsDescription, locale: locale)
         case .appearancePosterSize:
@@ -725,6 +728,7 @@ enum TVSettingsDetailFocus: Hashable {
     case generalMetadataLanguage
     case generalAudiobooks
     case generalWatchParty
+    case generalNotInterested
     case appearanceHome
     case appearanceLibrary(Int)
     case appearancePosterSize

@@ -56,6 +56,10 @@ enum Route: Hashable {
     case serverList
     /// Settings › Accounts: saved servers and their accounts (spec §4.5).
     case accounts
+    #if os(tvOS)
+    /// Settings › General › Not Interested.
+    case notInterested
+    #endif
     /// Change Account: every saved account, grouped by server (spec §4.1).
     case changeAccount
 

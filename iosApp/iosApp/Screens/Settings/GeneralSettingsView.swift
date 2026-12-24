@@ -43,11 +43,25 @@ struct GeneralSettingsView: View {
             if isAuthenticated {
                 featuresSection
             }
+
+            if isAuthenticated, activeViewModel.offersNotInterested {
+                TheatreGlassSection {
+                    TheatreGlassNavigationRow(
+                        title: .settingsNotInterestedTitle,
+                        subtitle: .settingsNotInterestedSummary
+                    ) {
+                        NotInterestedSettingsView()
+                    }
+                }
+            }
         }
         .settingsPage(title: .settingsCategoryGeneral)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .onAppear(perform: navPrefs.refresh)
+        .task {
+            if isAuthenticated { await activeViewModel.loadNotInterestedOffer() }
+        }
         .task {
             async let language: Void = appLanguage.refresh()
             if viewModel == nil, isAuthenticated {

@@ -461,6 +461,10 @@ struct IOSSettingsOverview: View {
                 "every time", "hours", "who's watching", "pin", "language", "metadata",
                 "audiobooks", "watch party", "features"
             ) || matches(.settingsSearchIosTermsAudiobooks, "audiobooks", "navigation", "library")
+                || (viewModel.offersNotInterested && matches(
+                    .settingsSearchIosTermsNotInterested,
+                    "not interested", "recommendations", "recommended", "for you", "hidden", "hide", "thumbs down"
+                ))
         case .appearance:
             return matches(
                 .settingsSearchIosTermsInterface,
