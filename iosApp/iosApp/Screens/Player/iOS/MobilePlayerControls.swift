@@ -34,7 +34,7 @@ enum MobileSpinnerPlacement: PreferenceKey {
 }
 
 private enum PlayerSheet: Identifiable {
-    case audio, subtitles, playback
+    case audio, subtitles, catchUp, playback
     var id: Self { self }
 }
 
@@ -183,7 +183,11 @@ struct MobilePlayerControls: View {
                                 viewModel: viewModel,
                                 showsRemainingTime: $showsRemainingTime,
                                 cameraColumn: bottomCameraColumn,
-                                open: { activeSheet = $0 },
+                                open: { sheet in
+                                    // It opens on what fits this moment.
+                                    if sheet == .catchUp { viewModel.companion.open() }
+                                    activeSheet = sheet
+                                },
                                 openRooms: roomsAction
                             )
                             // The Duo's status indicators occupy the top of one
@@ -249,7 +253,12 @@ struct MobilePlayerControls: View {
         .sheet(item: modalSheetBinding) { sheet in
             menuContent(for: sheet)
         }
+        // Another file, a move back or lost access closes it from inside.
+        .onChange(of: viewModel.companion.isOpen) { _, isOpen in
+            if !isOpen, activeSheet == .catchUp { activeSheet = nil }
+        }
         .onChange(of: activeSheet) { _, newValue in
+            if newValue != .catchUp { viewModel.companion.close() }
             // Keep controls pinned while a sheet or drawer is up, and restart
             // auto-hide once it closes (unless tabletop keeps the deck pinned).
             viewModel.keepsControlsPinned = newValue != nil || tabletopLayout != nil
@@ -284,6 +293,7 @@ struct MobilePlayerControls: View {
             // the view model pin so Keep Watching restores auto-hide.
             viewModel.keepsControlsPinned = false
             viewModel.playerSheetCoversPlayer(false)
+            viewModel.companion.close()
         }
     }
 
@@ -297,6 +307,20 @@ struct MobilePlayerControls: View {
                 nestedSheetCoversPlayer: $tracksNestedSheetCovers,
                 onDismiss: { activeSheet = nil }
             )
+            .presentationDetents([.medium, .large], selection: $tracksDetent)
+            .presentationDragIndicator(.visible)
+        case .catchUp:
+            PhoneCompanionPanel(
+                companion: viewModel.companion,
+                canSeek: viewModel.canRequestSeek,
+                onPlay: { seconds in
+                    activeSheet = nil
+                    viewModel.playFromCompanion(at: seconds)
+                },
+                onClose: { activeSheet = nil }
+            )
+            // A sheet's grabber takes the space above the tabs.
+            .padding(.top, usesTrailingInspectorDrawer ? 0 : 12)
             .presentationDetents([.medium, .large], selection: $tracksDetent)
             .presentationDragIndicator(.visible)
         case .playback:
@@ -681,7 +705,7 @@ struct MobilePlayerControls: View {
         }
         return switch activeSheet {
         case .playback: true
-        case .audio, .subtitles: tracksDetent == .large || verticalSizeClass == .compact || tracksNestedSheetCovers
+        case .audio, .subtitles, .catchUp: tracksDetent == .large || verticalSizeClass == .compact || tracksNestedSheetCovers
         case nil: false
         }
     }
@@ -732,6 +756,7 @@ private struct MobilePlayerTimeline: View {
                 actions(labeled: true)
                 actions(labeled: true, symbols: false)
                 actions(labeled: false)
+                actions(labeled: false, namesDevices: false)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .mediaLayoutDirection()
@@ -794,21 +819,25 @@ private struct MobilePlayerTimeline: View {
         .mediaLayoutDirection()
     }
 
-    private func actions(labeled: Bool, symbols: Bool = true) -> some View {
+    private func actions(labeled: Bool, symbols: Bool = true, namesDevices: Bool = true) -> some View {
         HStack(spacing: 8) {
             if let openRooms {
-                // It keeps its name when the others have only their symbols.
+                // It keeps its name when the others have only their symbols,
+                // until large text leaves no room for it.
                 Button(action: openRooms) {
                     HStack(spacing: 6) {
                         if symbols {
                             Image(systemName: SiloRemoteRoomsButton.symbol).font(.system(size: 15, weight: .medium))
                         }
-                        Text(.remoteDevicesTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        if namesDevices {
+                            Text(.remoteDevicesTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        }
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, namesDevices ? 14 : 0)
                 }
                 .buttonStyle(MobilePlayerGlassButtonStyle(size: 48))
+                .accessibilityLabel(Text(.remoteDevicesTitle))
                 .accessibilityIdentifier("player.remote-devices")
             }
             if viewModel.audioTracks.count > 1 {
@@ -817,6 +846,9 @@ private struct MobilePlayerTimeline: View {
             if !viewModel.subtitleTracks.isEmpty || viewModel.subtitleSearchEnabled
                 || SubtitleTranslateMenu.hasActionableSource(viewModel) {
                 pill(.subtitles, title: .playerTracksSubtitles, icon: "captions.bubble", labeled: labeled, symbols: symbols)
+            }
+            if let companion = viewModel.companionButton {
+                pill(.catchUp, title: companion.title, icon: companion.symbol, labeled: labeled, symbols: symbols)
             }
             pill(.playback, title: .playerHudPlayback, icon: "slider.horizontal.3", labeled: labeled, symbols: symbols)
         }
@@ -856,7 +888,7 @@ private struct MobilePlayerTimeline: View {
         case .subtitles:
             viewModel.subtitleTracks.first { $0.trackId == viewModel.selectedSubtitleId }?.singleLineLabel
                 ?? AppLanguage.string(.playerTracksSubtitlesOff, locale: locale)
-        case .playback:
+        case .catchUp, .playback:
             ""
         }
     }

@@ -489,6 +489,7 @@ struct PhoneEpisodeCard: View {
     #if os(iOS)
     @Environment(\.metadataSeries) private var metadataSeries
     @Environment(\.browseLibraryId) private var metadataLibrary
+    @Environment(\.catchMeUpEpisode) private var catchMeUpEpisode
     #endif
     @Environment(\.locale) private var locale
     let episode: EpisodeListItem
@@ -576,6 +577,9 @@ struct PhoneEpisodeCard: View {
             }
             WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload (D44)
                 episode: episode)
+            #if os(iOS)
+            if let catchMeUp = catchMeUpEpisode?(episode) { CatchMeUpMenuButton(action: catchMeUp) }
+            #endif
             MediaStateMenuItems(
                 isWatched: episode.userData?.played == true,
                 isFavorite: isFavorite,

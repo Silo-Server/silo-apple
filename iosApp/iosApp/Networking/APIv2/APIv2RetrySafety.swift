@@ -233,6 +233,8 @@ enum APIv2MutationCatalog {
         .init("POST", "/api/v2/playback/{session_id}/replan", .domainIdentity, clientSingleDispatch: true),
         // Kept single-dispatch from the old table; loosening is a separate change.
         .init("POST", "/api/v2/catalog/items/{id}/translate-description", .coalescing, clientSingleDispatch: true),
+        // Watch Companion: a recap costs AI money, so only the viewer asks again.
+        .init("POST", "/api/v2/watch/{id}/companion/recaps", .coalescing, clientSingleDispatch: true),
         // Kept single-dispatch from the old table; loosening is a separate change.
         .init("POST", "/api/v2/devices/push/apple", .domainIdentity, clientSingleDispatch: true),
     ]

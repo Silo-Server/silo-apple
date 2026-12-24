@@ -62,6 +62,7 @@ struct TVMovieDetailView: View {
     /// disabled meanwhile so remote presses have nowhere else to go.
     @State private var isRatingEditing = false
     @State private var collectionsModel: AddToCollectionModel?
+    @State private var catchMeUp = TVCatchMeUpPage()
     @ObservedObject private var profilePrefsStore = ProfilePrefsStore.shared
     @Environment(\.locale) private var locale
 
@@ -148,6 +149,7 @@ struct TVMovieDetailView: View {
                 collectionsModel = nil
             }
             .tvAddToCollectionErrorAlert(collectionsModel)
+            .tvCatchMeUp(catchMeUp, title: catchMeUpTitle)
         }
         .onDisappear { pageScroller.detach() }
     }
@@ -238,7 +240,7 @@ struct TVMovieDetailView: View {
     // MARK: - More menu
 
     private enum MoreAction: String {
-        case watchParty, favorite, watched, translate, notInterested
+        case catchMeUp, watchParty, favorite, watched, translate, notInterested
     }
 
     @Environment(AppRouter.self) private var partyRouter
@@ -269,12 +271,21 @@ struct TVMovieDetailView: View {
                     ),
                 ]
                 items.append(TVAddToCollectionMenu.item(model: collectionsModel, locale: locale))
+                let offersCatchMeUp = catchMeUp.offers.offersInMore(catchMeUpTitle)
+                if offersCatchMeUp {
+                    items.append(TVActionPopoverItem(
+                        id: MoreAction.catchMeUp.rawValue,
+                        title: AppLanguage.string(.watchCompanionCatchMeUpAction, locale: locale),
+                        systemImage: "sparkles",
+                        startsSection: true
+                    ))
+                }
                 if WatchPartyEntry.isAvailable {
                     items.append(TVActionPopoverItem(
                         id: MoreAction.watchParty.rawValue,
                         title: WatchPartyEntry.actionTitle,
                         systemImage: "person.3",
-                        startsSection: true
+                        startsSection: !offersCatchMeUp
                     ))
                 }
                 var startedUtilitySection = false
@@ -306,6 +317,8 @@ struct TVMovieDetailView: View {
             onSelect: { item in
                 if TVAddToCollectionMenu.handle(item, model: collectionsModel) { return }
                 switch MoreAction(rawValue: item.id) {
+                case .catchMeUp:
+                    catchMeUp.open(catchMeUpSubject) { onPlay(false) }
                 case .watchParty:
                     WatchPartyEntry.open(contentId: detail.contentId, title: detail.title, type: detail.type,
                         fileId: watchPartyFileId, libraryId: partyLibraryId,
@@ -386,6 +399,16 @@ struct TVMovieDetailView: View {
             TVSectionHeader(title: AppLanguage.string(.detailDetails, locale: locale))
             TVDetailFactsSection(detail: detail)
         }
+    }
+
+    // MARK: - Catch Me Up
+
+    private var catchMeUpSubject: CatchMeUpSubject { .init(movie: detail, version: currentVersion) }
+
+    /// Nil until the page knows its files, and for anything but a movie.
+    private var catchMeUpTitle: CatchMeUpOffers.Title? {
+        guard SiloMediaType.isMovieLibrary(detail.type), currentVersion != nil else { return nil }
+        return .init(catchMeUpSubject, userData: detail.userData)
     }
 
     // MARK: - Version data

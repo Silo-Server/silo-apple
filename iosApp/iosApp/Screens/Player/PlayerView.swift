@@ -559,6 +559,7 @@ struct PlayerView: View {
         }
         #endif
         .modifier(RemotePlayerObserver(viewModel: viewModel))
+        .modifier(PlayerCompanionObserver(viewModel: viewModel))
         .onChange(of: viewModel.remoteDismissToken) { _, newValue in
             guard newValue != nil else { return }
             dismissPlayer()

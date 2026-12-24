@@ -1,0 +1,394 @@
+#if !os(macOS)
+import Foundation
+import Observation
+
+/// Watch Companion in the player: Previously on, So far and Just said.
+///
+/// A playback reads once, for free, to learn what its library offers. Nothing
+/// else is sent until the viewer opens the panel, and everything stops and is
+/// forgotten when it closes.
+@MainActor
+@Observable
+final class PlayerCompanionModel {
+    enum Section: String, CaseIterable, Identifiable {
+        case previously, soFar, justSaid
+        var id: Self { self }
+    }
+
+    struct Playback: Equatable {
+        let contentId: String
+        let fileId: Int
+        let attemptId: String
+        let isMovie: Bool
+        var isPart = false
+
+        func isSameVideo(as other: Playback) -> Bool {
+            contentId == other.contentId && fileId == other.fileId
+        }
+    }
+
+    /// Where playback is when the viewer opens something.
+    struct Moment {
+        var position: Double
+        var isPaused: Bool
+        /// The language of the subtitles on screen.
+        var subtitleLanguage: String?
+    }
+
+    enum Offer: Equatable {
+        /// Nothing shows: unknown yet, or the server offers nothing.
+        case none
+        case justSaid
+        /// `hasEarlier`: this season or the one before has something to recap.
+        case recaps(hasEarlier: Bool)
+    }
+
+    enum JustSaid: Equatable {
+        case loading
+        case lines([WatchRecapLine])
+        case noSubtitles
+        case failed
+    }
+
+    /// The pages before the episodes Previously on covers.
+    struct Earlier: Equatable {
+        var episodes: [WatchEarlierEpisode] = []
+        var nextCursor: String?
+        var isLoading = true
+        var hasFailed = false
+    }
+
+    private(set) var playback: Playback?
+    private(set) var offer: Offer = .none
+    private(set) var isOpen = false
+    private(set) var section: Section = .justSaid
+    private(set) var recap: RecapModel?
+    private(set) var isLastSeasonOpen = false
+    /// The row whose subtitle line shows.
+    private(set) var openRowId: String?
+
+    private(set) var justSaid: JustSaid = .loading
+    /// The position the lines come before, in whole seconds.
+    private(set) var justSaidPoint = 0
+    /// The language the lines are in, when it isn't the viewer's own choice.
+    private(set) var justSaidLanguage: String?
+    /// Nil while the recap itself shows.
+    private(set) var earlier: Earlier?
+
+    @ObservationIgnored private let api: APIv2Client
+    @ObservationIgnored private var auth: CapturedOrdinaryRequestAuth?
+    @ObservationIgnored private var offerTask: Task<Void, Never>?
+    @ObservationIgnored private var linesTask: Task<Void, Never>?
+    @ObservationIgnored private var earlierTask: Task<Void, Never>?
+    @ObservationIgnored private var lastPosition: Double = 0
+    @ObservationIgnored private let moment: @MainActor () -> Moment
+    @ObservationIgnored private let reportProgress: @MainActor () async -> Double?
+
+    /// `reportProgress` returns the position once the server accepted it.
+    init(
+        api: APIv2Client = SiloAPI.shared.apiV2Client,
+        moment: @escaping @MainActor () -> Moment,
+        reportProgress: @escaping @MainActor () async -> Double?
+    ) {
+        self.api = api
+        self.moment = moment
+        self.reportProgress = reportProgress
+    }
+
+    // MARK: Playback
+
+    /// Another file or another title forgets everything. A new session of the
+    /// same video, as after a reconnect, keeps the text.
+    func playbackChanged(to playback: Playback?, capability: WatchCompanionCapability?) {
+        let old = self.playback
+        self.playback = playback
+        guard let playback, let capability, capability.justSaid else {
+            offerTask?.cancel()
+            offer = .none
+            close()
+            return
+        }
+        if let old, old.isSameVideo(as: playback) {
+            recap?.sourceChanged(to: source(playback))
+            if case .recaps = offer, !capability.recaps { setOffer(.justSaid) }
+            if offer != .none, !(offer == .justSaid && capability.recaps) { return }
+        } else {
+            offer = .none
+            close()
+        }
+        offerTask?.cancel()
+        guard capability.recaps else { return setOffer(.justSaid) }
+        offerTask = Task { [weak self] in await self?.readOffer(for: playback) }
+    }
+
+    private func readOffer(for playback: Playback) async {
+        for failure in 1...3 {
+            var wait = Double(failure) * 3
+            do {
+                let answer = try await api.watchCompanion(
+                    contentId: playback.contentId, fileId: playback.fileId, titlePage: false,
+                    language: AppLanguage.displayedLanguage, auth: api.captureRequestOwner()
+                )
+                guard !Task.isCancelled else { return }
+                return setOffer(answer.isOff ? .justSaid : .recaps(
+                    hasEarlier: answer.previously.isOffered || answer.lastSeason.isOffered
+                ))
+            } catch WatchCompanionError.off {
+                return setOffer(.justSaid)
+            } catch WatchCompanionError.denied {
+                return setOffer(.none)
+            } catch {
+                guard !Task.isCancelled else { return }
+                if case WatchCompanionError.busy(let seconds) = error { wait = max(wait, seconds) }
+            }
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+        }
+        // The library may have recaps off, so none are asked for.
+        setOffer(.justSaid)
+    }
+
+    private func setOffer(_ offer: Offer) {
+        guard offer != self.offer else { return }
+        self.offer = offer
+        if isOpen, !sections.contains(section) { close() }
+    }
+
+    /// The server took the title, or the library's recaps, away. The panel goes
+    /// with all it read.
+    private func lost(_ error: WatchCompanionError) {
+        setOffer(error == .off ? .justSaid : .none)
+    }
+
+    var sections: [Section] {
+        switch offer {
+        case .none: []
+        case .justSaid: [.justSaid]
+        case .recaps: playback?.isMovie == true ? [.soFar, .justSaid] : [.previously, .soFar, .justSaid]
+        }
+    }
+
+    // MARK: Opening and closing
+
+    func open() {
+        guard !isOpen, offer != .none, playback != nil else { return }
+        let now = moment()
+        lastPosition = now.position
+        isOpen = true
+        auth = nil
+        show(sections.count == 1 ? .justSaid : Self.firstSection(now, offer: offer))
+    }
+
+    /// Before So far can exist, the viewer wants the episodes before this one.
+    /// Paused later, they want what happened. Otherwise a line they missed.
+    static func firstSection(_ now: Moment, offer: Offer) -> Section {
+        guard case .recaps(let hasEarlier) = offer else { return .justSaid }
+        guard Int(now.position) >= RecapModel.earliestPoint else { return hasEarlier ? .previously : .justSaid }
+        return now.isPaused ? .soFar : .justSaid
+    }
+
+    func close() {
+        guard isOpen else { return }
+        isOpen = false
+        recap?.stop()
+        recap = nil
+        linesTask?.cancel()
+        earlierTask?.cancel()
+        earlier = nil
+        openRowId = nil
+        isLastSeasonOpen = false
+        justSaid = .loading
+        justSaidLanguage = nil
+        auth = nil
+    }
+
+    /// Opens a section. That is what asks for its recap.
+    func select(_ section: Section) {
+        guard isOpen, sections.contains(section) else { return }
+        // The lines are a snapshot. Choosing them again takes a new one.
+        guard section != self.section || section == .justSaid else { return }
+        show(section)
+    }
+
+    private func show(_ section: Section) {
+        // The row that was open there is closed.
+        if let kind = self.section.recapKind { recap?.setReading(kind, false) }
+        self.section = section
+        openRowId = nil
+        linesTask?.cancel()
+        closeEarlier()
+        switch section {
+        case .justSaid:
+            recap?.want([])
+            readLines()
+        case .soFar:
+            openedRecap()?.want([.soFar])
+        case .previously:
+            openedRecap()?.want(isLastSeasonOpen ? [.previously, .lastSeason] : [.previously])
+        }
+    }
+
+    private func openedRecap() -> RecapModel? {
+        guard let playback else { return nil }
+        if let recap { return recap }
+        let created = RecapModel(source: source(playback), api: api) { [moment, reportProgress] in
+            // Playback may have moved back while the server took the report.
+            guard let position = await reportProgress(), position <= moment().position + 0.5 else { return nil }
+            return position
+        }
+        created.onLost = { [weak self] error in self?.lost(error) }
+        recap = created
+        return created
+    }
+
+    private func source(_ playback: Playback) -> RecapModel.Source {
+        .player(contentId: playback.contentId, fileId: playback.fileId, attemptId: playback.attemptId)
+    }
+
+    func toggleLastSeason() {
+        isLastSeasonOpen.toggle()
+        openRowId = nil
+        recap?.want(isLastSeasonOpen ? [.previously, .lastSeason] : [.previously])
+    }
+
+    func toggleRow(_ id: String) {
+        openRowId = openRowId == id ? nil : id
+    }
+
+    /// The app left the screen: nothing asks while nobody looks.
+    func suspend() {
+        recap?.stop()
+        linesTask?.cancel()
+        earlierTask?.cancel()
+    }
+
+    func resume() {
+        guard isOpen else { return }
+        if section == .justSaid {
+            if justSaid == .loading { readLines() }
+        } else {
+            recap?.resume()
+            if earlier?.isLoading == true { readEarlier() }
+        }
+    }
+
+    // MARK: Moving
+
+    /// After a move backwards nothing past the new position stays on screen.
+    func positionChanged(to position: Double) {
+        guard isOpen else { return }
+        let movedBack = position < lastPosition - 1
+        lastPosition = position
+        if movedBack { recap?.movedBack() }
+        let droppedSoFar = recap?.dropSoFar(beyond: position) ?? false
+        if section == .soFar, droppedSoFar { return close() }
+        guard section == .justSaid, Double(justSaidPoint) > position + 0.5 else { return }
+        readLines(at: position)
+    }
+
+    // MARK: Just said
+
+    private func readLines(at position: Double? = nil) {
+        guard let playback else { return }
+        var now = moment()
+        if let position { now.position = position }
+        justSaid = .loading
+        justSaidLanguage = nil
+        justSaidPoint = max(0, Int(now.position))
+        linesTask?.cancel()
+        linesTask = Task { [weak self] in
+            await self?.followLines(playback, language: now.subtitleLanguage)
+        }
+    }
+
+    private func followLines(_ playback: Playback, language: String?) async {
+        var failures = 0
+        while !Task.isCancelled {
+            var wait: Double = 3
+            do {
+                let answer = try await api.watchDialogueLines(
+                    contentId: playback.contentId, fileId: playback.fileId, at: justSaidPoint,
+                    language: language, auth: owner()
+                )
+                guard !Task.isCancelled else { return }
+                failures = 0
+                justSaidLanguage = answer.fallback == true ? answer.language : nil
+                switch answer.state {
+                case .ready: return justSaid = .lines(answer.lines)
+                case .noSubtitles: return justSaid = .noSubtitles
+                case .failed: return justSaid = .failed
+                case .preparing: break
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                switch error {
+                case WatchCompanionError.off, WatchCompanionError.denied:
+                    // Even the lines are gone, which no library switch does.
+                    return setOffer(.none)
+                case WatchCompanionError.busy(let seconds):
+                    wait = max(wait, seconds)
+                    failures += 1
+                default:
+                    failures += 1
+                }
+                guard failures < 4 else { return justSaid = .failed }
+            }
+            try? await Task.sleep(for: .seconds(wait))
+        }
+    }
+
+    private func owner() async throws -> CapturedOrdinaryRequestAuth {
+        if let auth { return auth }
+        let captured = try await api.captureRequestOwner()
+        auth = captured
+        return captured
+    }
+
+    // MARK: Earlier episodes
+
+    /// Pages through what is stored. It asks for nothing.
+    func showEarlier() {
+        openRowId = nil
+        earlier = Earlier()
+        readEarlier()
+    }
+
+    func showMoreEarlier() {
+        guard var current = earlier, !current.isLoading else { return }
+        current.isLoading = true
+        current.hasFailed = false
+        earlier = current
+        readEarlier()
+    }
+
+    func closeEarlier() {
+        earlierTask?.cancel()
+        openRowId = nil
+        earlier = nil
+    }
+
+    private func readEarlier() {
+        guard let playback, let cursor = earlier.map(\.nextCursor) else { return }
+        earlierTask?.cancel()
+        earlierTask = Task { [weak self, api] in
+            guard let self else { return }
+            do {
+                let page = try await api.watchCompanionEarlier(
+                    contentId: playback.contentId, fileId: playback.fileId, cursor: cursor,
+                    language: AppLanguage.displayedLanguage, auth: owner()
+                )
+                guard !Task.isCancelled, var current = earlier else { return }
+                current.episodes += page.items
+                current.nextCursor = page.nextCursor
+                current.isLoading = false
+                earlier = current
+            } catch {
+                guard !Task.isCancelled else { return }
+                if let loss = WatchCompanionError.loss(error) { return lost(loss) }
+                earlier?.isLoading = false
+                earlier?.hasFailed = true
+            }
+        }
+    }
+}
+#endif

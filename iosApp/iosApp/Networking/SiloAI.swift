@@ -30,6 +30,11 @@ actor SiloAI {
         try await v2.metadataAIStatus()
     }
 
+    /// Whether this server offers the Watch Companion, and AI recaps with it.
+    func watchCompanionCapability() async throws -> WatchCompanionCapability {
+        try await v2.watchCompanionCapability()
+    }
+
     /// The owner an AI action runs for. Capture it before the first await and
     /// pass it to ``translateDescription(contentId:targetLanguage:auth:)`` or
     /// ``translateSubtitle(_:auth:)``.

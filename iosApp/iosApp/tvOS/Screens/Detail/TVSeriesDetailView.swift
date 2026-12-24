@@ -153,6 +153,7 @@ struct TVSeriesDetailView: View {
     @State private var pageScroller = TVDetailPageScroller()
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var shuffleLauncher = ShuffleLauncher()
+    @State private var catchMeUp = TVCatchMeUpPage()
     /// True while the star button edits; the season row, episodes and the
     /// rest of the page are disabled meanwhile.
     @State private var isRatingEditing = false
@@ -198,6 +199,7 @@ struct TVSeriesDetailView: View {
                 selectedHeroPartId = nil
             }
             .tvAddToCollectionErrorAlert(collectionsModel)
+            .tvCatchMeUp(catchMeUp, title: catchMeUpTitle)
         }
         // A handoff belongs to the rail that led when it was asked for; once
         // another rail leads, it is dropped rather than delivered late.
@@ -1055,6 +1057,12 @@ struct TVSeriesDetailView: View {
                     onSetWatched: onSetEpisodeWatched,
                     onSetFavorite: onSetEpisodeFavorite,
                     onSetWatchlist: onSetEpisodeWatchlist,
+                    catchMeUp: { episode in
+                        guard catchMeUp.offers.offersOnCard(
+                            episode, opensSeries: episodeWindow.episodes.opensSeries(episode, seasons: seasons)
+                        ) else { return nil }
+                        return { openCatchMeUp(for: episode) }
+                    },
                     currentContentId: displayedEpisode?.contentId,
                     episodeLabels: detail.episodeLabels,
                     favoriteStates: episodeFavoriteStates,
@@ -1198,7 +1206,7 @@ struct TVSeriesDetailView: View {
     }
 
     private enum MoreAction: String {
-        case episodeWatched, watched, seriesWatched, watchParty, shuffleSeason, shuffleSeries,
+        case episodeWatched, watched, seriesWatched, catchMeUp, watchParty, shuffleSeason, shuffleSeries,
             favorite, translate, notInterested
     }
 
@@ -1312,8 +1320,18 @@ struct TVSeriesDetailView: View {
                     items.append(seriesWatchedItem)
                 }
 
-                // Section 2: Playback modes (Shuffle, Watch Party).
+                // Section 2: Catch Me Up and playback modes (Shuffle, Watch Party).
                 var startedPlaybackSection = false
+                if let episode = menuEpisode, catchMeUp.offers.offersInMore(catchMeUpTitle) {
+                    items.append(TVActionPopoverItem(
+                        id: MoreAction.catchMeUp.rawValue,
+                        title: AppLanguage.string(.watchCompanionCatchMeUpAction, locale: locale),
+                        detail: episodeCode(for: episode),
+                        systemImage: "sparkles",
+                        startsSection: true
+                    ))
+                    startedPlaybackSection = true
+                }
                 if let season = shuffleSeason {
                     items.append(TVActionPopoverItem(
                         id: MoreAction.shuffleSeason.rawValue,
@@ -1388,6 +1406,8 @@ struct TVSeriesDetailView: View {
                     if let selectedSeason { setSeasonWatched(selectedSeason) }
                 case .seriesWatched:
                     toggleSeriesWatched()
+                case .catchMeUp:
+                    if let episode = menuEpisode { openCatchMeUp(for: episode) }
                 case .watchParty:
                     if let episode = menuEpisode {
                         WatchPartyEntry.open(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload (D44)
@@ -1415,6 +1435,27 @@ struct TVSeriesDetailView: View {
                 }
             }
         )
+    }
+
+    // MARK: - Catch Me Up
+
+    /// The episode Play starts, once the page knows which file that is.
+    private var catchMeUpTitle: CatchMeUpOffers.Title? {
+        guard let episode = menuEpisode, matchingPlaybackDetail != nil else { return nil }
+        return .init(catchMeUpSubject(for: episode), userData: episode.userData)
+    }
+
+    private func catchMeUpSubject(for episode: EpisodeListItem) -> CatchMeUpSubject {
+        CatchMeUpSubject(
+            episode: episode, episodeLabels: detail.episodeLabels,
+            // Another episode's card doesn't know its files: the server takes Play's.
+            version: matchingPlaybackDetail?.contentId == episode.contentId ? effectiveNextUpVersion : nil,
+            versions: nextUpVersions
+        )
+    }
+
+    private func openCatchMeUp(for episode: EpisodeListItem) {
+        catchMeUp.open(catchMeUpSubject(for: episode)) { quickPlayEpisode(episode.contentId) }
     }
 
     // MARK: - Episode state and version selection

@@ -26,6 +26,10 @@ final class AICapabilities {
     /// `GET /api/v2/subtitles/ai/quota`. Fetched on demand (when the subtitle
     /// menu opens), not as part of `refresh()`.
     private(set) var subtitleQuota: SubtitleAIQuota?
+    /// `GET /api/v2/capabilities/watch-companion`. Nil until fetched or after
+    /// `reset()`; a failed probe keeps the previous value. Never fetched on
+    /// the Mac, which has no Watch Companion yet.
+    private(set) var watchCompanion: WatchCompanionCapability?
 
     private let api: SiloAI
 
@@ -65,7 +69,7 @@ final class AICapabilities {
 
     // MARK: - Lifecycle
 
-    /// Fetch the two status probes concurrently. Each is independently
+    /// Fetch the status probes concurrently. Each is independently
     /// failure-tolerant, so one disabled feature never hides the other. A
     /// failed subtitle probe is not an answer: it keeps the previous value,
     /// and the next foreground or session refresh asks again.
@@ -73,7 +77,8 @@ final class AICapabilities {
         let gen = generation
         async let metadata = fetchMetadataStatus()
         async let subtitle = fetchSubtitleStatus()
-        let (meta, subs) = await (metadata, subtitle)
+        async let companion = fetchWatchCompanion()
+        let (meta, subs, recaps) = await (metadata, subtitle, companion)
         // Discard if a reset (sign-out / profile switch) happened while the
         // probes were in flight — otherwise we'd repopulate the next
         // account's capabilities with the previous one's results.
@@ -84,6 +89,7 @@ final class AICapabilities {
             if self === Self.shared { SessionConfiguration.shared.record { $0.metadataSettings = meta.enabled } }
         }
         if let subs { subtitleStatus = subs }
+        if let recaps, recaps != watchCompanion { watchCompanion = recaps }
     }
 
     /// Fetch the ASR quota on demand. Leaves the previous value in place
@@ -105,6 +111,7 @@ final class AICapabilities {
         metadataStatus = nil
         subtitleStatus = nil
         subtitleQuota = nil
+        watchCompanion = nil
     }
 
     // MARK: - Internals
@@ -115,5 +122,13 @@ final class AICapabilities {
 
     private func fetchSubtitleStatus() async -> SubtitleAIStatus? {
         try? await api.subtitleAIStatus()
+    }
+
+    private func fetchWatchCompanion() async -> WatchCompanionCapability? {
+        #if os(macOS)
+        nil
+        #else
+        try? await api.watchCompanionCapability()
+        #endif
     }
 }
