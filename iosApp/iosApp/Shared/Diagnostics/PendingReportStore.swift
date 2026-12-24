@@ -625,14 +625,15 @@ final class PendingReportStore {
             intents[deletionCandidate.id.uuidString.lowercased()] = DiagnosticsTimestamp.string(from: now)
             try saveHostedDeletionIntentsLocked(intents)
         }
-        // An envelope is written before a report can be sent, and outlives a
-        // damaged state file. An unreadable report may have been sent too.
+        // An envelope is written before a report can be sent. Files can be
+        // damaged since the caller read the report, so what it knew counts too.
+        let wasKnownSent = report.state.hostedEnvelopeGeneration != nil || report.state.hostedRemoteShortID != nil
         let files = try? fileManager.contentsOfDirectory(atPath: report.directoryURL.path)
         let hasEnvelope = files?.contains { $0.hasPrefix(Self.hostedEnvelopePrefix) } == true
         if let current {
             try fileManager.removeItem(at: current.directoryURL)
         }
-        return current == nil || readyReceipt != nil || crossedCreateBoundary || hasEnvelope
+        return current == nil || readyReceipt != nil || crossedCreateBoundary || hasEnvelope || wasKnownSent
     }
 
     /// Stages every potentially remote hosted report before clearing a
