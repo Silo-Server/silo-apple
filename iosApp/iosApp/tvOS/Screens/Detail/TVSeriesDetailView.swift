@@ -198,7 +198,6 @@ struct TVSeriesDetailView: View {
                 selectedHeroPartId = nil
             }
             .tvAddToCollectionErrorAlert(collectionsModel)
-            .tvActionPopoverHost()
         }
         // A handoff belongs to the rail that led when it was asked for; once
         // another rail leads, it is dropped rather than delivered late.
@@ -768,7 +767,7 @@ struct TVSeriesDetailView: View {
                 id: season.id,
                 title: season.displayName(locale: locale),
                 isWatched: season.userData?.played == true,
-                canSetWatched: !isUpdatingWatched && season.episodeCount != 0
+                canSetWatched: season.episodeCount != 0
             )
         case .unavailable, .run, .fold:
             guard let text = entry.gapPillText(locale: locale) else {
@@ -1659,6 +1658,7 @@ private struct TVSeriesSeasonRow: View {
     @State private var focusAppearanceTask: Task<Void, Never>?
     @State private var hasPositioned = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -1687,9 +1687,7 @@ private struct TVSeriesSeasonRow: View {
                         }
                         .id(tab.id)
                         .focused($focusedId, equals: tab.id)
-                        .contextMenu {
-                            if tab.gapKind == nil { watchedMenuItem(for: tab) }
-                        }
+                        .tvCardMenu { watchedMenu(for: tab) }
                         // The episode row is entered natively and lands on its
                         // anchored card. Only a row with nothing focusable
                         // (still loading, or empty) needs Down handed on to
@@ -1781,18 +1779,18 @@ private struct TVSeriesSeasonRow: View {
         }
     }
 
-    private func watchedMenuItem(for tab: Tab) -> some View {
-        Button {
+    /// Nothing for a gap tab or an empty season. The page ignores a change
+    /// while another is being saved.
+    private func watchedMenu(for tab: Tab) -> [TVCardMenuAction] {
+        guard tab.gapKind == nil, tab.canSetWatched else { return [] }
+        return [TVCardMenuAction(
+            title: AppLanguage.string(
+                tab.isWatched ? .detailMoreMarkSeasonUnwatched : .detailMoreMarkSeasonWatched, locale: locale
+            ),
+            systemImage: tab.isWatched ? "checkmark.circle.fill" : "checkmark.circle"
+        ) {
             onToggleWatched(tab.id)
-        } label: {
-            Label(
-                tab.isWatched
-                    ? LocalizedStringResource.detailMoreMarkSeasonUnwatched
-                    : .detailMoreMarkSeasonWatched,
-                systemImage: tab.isWatched ? "checkmark.circle.fill" : "checkmark.circle"
-            )
-        }
-        .disabled(!tab.canSetWatched)
+        }]
     }
 
     /// Own the row's focus paint in one place so rapid lateral input can show
@@ -1804,7 +1802,8 @@ private struct TVSeriesSeasonRow: View {
         presentedFocusedId = nil
 
         guard let id else { return }
-        if id == selectedId {
+        // Back from the tab's own menu is not a new arrival: no dwell.
+        if id == selectedId || TVActionMenuPresenter.shared.isReturningFocus {
             presentedFocusedId = id
             return
         }
@@ -1839,7 +1838,7 @@ struct TVSeriesModeTab: View {
         .buttonStyle(
             TVSeriesModeTabStyle(
                 isSelected: isSelected,
-                rendersFocusedAppearance: rendersFocusedAppearance
+                isFocused: rendersFocusedAppearance
             )
         )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1900,7 +1899,10 @@ private struct TVSeasonGapTabStyle: ButtonStyle {
 
 private struct TVSeriesModeTabStyle: ButtonStyle {
     let isSelected: Bool
-    let rendersFocusedAppearance: Bool
+    let isFocused: Bool
+    @Environment(\.isTVMenuOpen) private var isMenuOpen
+
+    private var rendersFocusedAppearance: Bool { isFocused || isMenuOpen }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

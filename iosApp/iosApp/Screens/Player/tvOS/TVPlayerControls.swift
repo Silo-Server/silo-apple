@@ -104,7 +104,7 @@ struct TVPlayerControls: View {
             } else if TVPlayerMenu.controls(for: viewModel).contains(menu) {
                 focusedTransportButton = .menu(menu)
             } else {
-                isScrubberFocused = true
+                focusTransport()
             }
         }
         .onChange(of: timedSkipPill) { _, segment in
@@ -132,7 +132,7 @@ struct TVPlayerControls: View {
                 if viewModel.showControls && !isHUDPresented &&
                     focusedTransportButton == nil && !isScrubberFocused &&
                     !viewModel.showBufferingPill {
-                    isScrubberFocused = true
+                    focusTransport()
                 }
             }
         }
@@ -154,7 +154,7 @@ struct TVPlayerControls: View {
                 if viewModel.showControls && !isHUDPresented &&
                     focusedTransportButton == nil && !isScrubberFocused &&
                     timedSkipPill == nil {
-                    isScrubberFocused = true
+                    focusTransport()
                 }
             }
         }
@@ -231,8 +231,20 @@ struct TVPlayerControls: View {
             } else if timedSkipPill != nil && !isTimelineScrubbing && !isSkipPillFocused {
                 isSkipPillFocused = true
             } else if focusedTransportButton == nil && !isScrubberFocused {
-                isScrubberFocused = true
+                focusTransport()
             }
+        }
+    }
+
+    /// Where focus goes when nothing more pressing holds it: Play/Pause, whose
+    /// filled disc is easy to see and whose Select is safe to guess. A viewer
+    /// who is skipping or scrubbing gets the timeline instead, so the next
+    /// Left or Right carries on.
+    private func focusTransport() {
+        if isTimelineScrubbing || viewModel.isScrubbing {
+            isScrubberFocused = true
+        } else {
+            focusedTransportButton = .playPause
         }
     }
 
@@ -275,13 +287,13 @@ struct TVPlayerControls: View {
             guard !isHUDPresented else { return }
             focusedTransportButton = nil
             // When a buffering or timed skip pill is showing, let it own
-            // first focus instead of racing this scrubber seed — otherwise
-            // revealing the controls while it is up lands focus
-            // nondeterministically on the scrubber or the pill. The pills
-            // are disabled mid-scrub. The untimed skip pill that comes
-            // back with the controls leaves first focus to the scrubber.
+            // first focus instead of racing this seed — otherwise revealing
+            // the controls while it is up lands focus nondeterministically
+            // on the transport or the pill. The pills are disabled
+            // mid-scrub. The untimed skip pill that comes back with the
+            // controls leaves first focus to the transport.
             if isTimelineScrubbing {
-                isScrubberFocused = true
+                focusTransport()
             } else if viewModel.showBufferingPill {
                 isScrubberFocused = false
                 bufferingPillFocus.wrappedValue = .primary
@@ -292,7 +304,7 @@ struct TVPlayerControls: View {
                 isScrubberFocused = false
                 isSkipPillFocused = true
             } else {
-                isScrubberFocused = true
+                focusTransport()
             }
         }
     }

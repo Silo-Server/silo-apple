@@ -86,7 +86,8 @@ struct TVSupportAboutSettingsPane: View {
         }
         .buttonStyle(TVSettingsPaneRowStyle())
         .focused(detailFocus, equals: .supportDiagnosticsSend)
-        .disabled(!diagnosticsModel.featureState.isUploadAvailable || diagnosticsModel.isWorking)
+        .disabled(!diagnosticsModel.featureState.isUploadAvailable)
+        .disabledWhileBusy(diagnosticsModel.isWorking)
 
         if !diagnosticsModel.debugLoggingEnabled {
             TVSettingsFooter(.diagnosticsSendDebugOffFooterTv)

@@ -222,8 +222,8 @@ struct MediaRow: View {
     /// A single write races two things that both win by coming later: the
     /// engine's remembered-focus repair after the top bar resigns, and the
     /// layout that mounts the requested card after scrolling. @FocusState
-    /// reflects actual focus, so a rejected write reads back as a different
-    /// value. Restoration ownership cancels retries when focus leaves the row.
+    /// reflects actual focus, so a write that hasn't landed reads back as a
+    /// different value. Restoration ownership cancels retries when focus leaves the row.
     private func claimRequestedItemFocus(
         _ targetItem: SectionItem,
         generation: Int,
@@ -235,13 +235,23 @@ struct MediaRow: View {
         focusedItemId = targetItem.contentId
         lastFocusedItemId = targetItem.contentId
         onItemFocus?(targetItem)
+        // While a card in another row holds focus, tvOS queues this write
+        // until focus next changes. Ask for that change now.
+        DispatchQueue.main.async {
+            if focusedItemId == nil { TVFocusSystemProbe.requestFocusUpdate() }
+        }
         // Allow a bounded window for lazy layout and the engine's entry repair.
-        guard attempt < 8 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            guard generation == focusRestorationGeneration,
+            guard focusedItemId != targetItem.contentId else { return }
+            guard attempt < 8, generation == focusRestorationGeneration,
                   focusRestorationOwner?.isOwner != false,
-                  items.contains(where: { $0.contentId == targetItem.contentId }),
-                  focusedItemId != targetItem.contentId else { return }
+                  items.contains(where: { $0.contentId == targetItem.contentId }) else {
+                // Withdraw a claim that never landed. Left queued, it takes
+                // focus away from wherever the viewer goes next. A value here
+                // means they are on another card in this row: leave that alone.
+                if focusedItemId == nil { focusedItemId = nil }
+                return
+            }
             Self.focusLogger.debug("mediaRow.reclaimFocus attempt=\(attempt + 1, privacy: .public)")
             claimRequestedItemFocus(
                 targetItem,

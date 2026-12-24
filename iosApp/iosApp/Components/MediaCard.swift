@@ -532,6 +532,7 @@ private struct FocusableMediaCard<Content: View>: View {
     let removalTitle: LocalizedStringResource
     let stateMenu: MediaStateMenuItems?
     @ViewBuilder var content: () -> Content
+    @State private var isMenuOpen = false
     @Environment(\.locale) private var locale
 
     @ViewBuilder
@@ -565,6 +566,7 @@ private struct FocusableMediaCard<Content: View>: View {
                 focusedItemId: focusedItemId,
                 itemId: itemId,
                 standaloneFocused: standaloneFocused,
+                isMenuOpen: isMenuOpen,
                 spacing: tvMediaCardCaptionSpacing
             )
         }
@@ -591,13 +593,14 @@ private struct FocusableMediaCard<Content: View>: View {
         .accessibilityLabel(accessibilityDescription)
 
         button.mediaCardMenu(
-            hasStateActions: stateMenu != nil,
+            isOpen: $isMenuOpen,
             playTitle: contextPlayTitle,
             play: playAction,
             detailTitle: contextDetailTitle,
             openDetail: onOpenContextDetail,
             removalTitle: removalTitle,
-            remove: onRemoveFromContinueWatching
+            remove: onRemoveFromContinueWatching,
+            locale: locale
         ) { stateMenu }
     }
 
@@ -638,9 +641,12 @@ struct TVMediaCardCaption: View {
     let focusedItemId: FocusState<String?>.Binding?
     let itemId: String?
     let standaloneFocused: FocusState<Bool>.Binding?
+    /// The card's long-press menu is open and has the focus.
+    let isMenuOpen: Bool
     let spacing: CGFloat
 
     private var isFocused: Bool {
+        if isMenuOpen { return true }
         guard let focusedItemId, let itemId else { return standaloneFocused?.wrappedValue ?? false }
         return focusedItemId.wrappedValue == itemId
     }

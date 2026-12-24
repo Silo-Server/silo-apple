@@ -10,24 +10,18 @@ import SwiftUI
 /// owner. Each pane is a `.focusSection()`; vertical movement stays in-pane
 /// and Left/Right bridges panes natively. Both panes give their entry target
 /// user-initiated default priority: Right enters the top enabled detail row
-/// and Left returns to the selected category. All modals mount as root
-/// overlays so their focus graphs are fully isolated.
+/// and Left returns to the selected category. Every modal is a
+/// `tvFocusCover`, so its focus graph is separate and closing it returns to
+/// the row that opened it.
 struct TVSettingsView: View {
     @State private var viewModel = SettingsViewModel()
     @State private var diagnosticsModel = DiagnosticsViewModel()
     @State private var launchPreferences = ProfileLaunchPreferences.shared
-    @State private var showPlaybackAdvanced = false
-    @State private var showPlaybackResetConfirm = false
-    @State private var showSubtitleResetConfirm = false
-    @State private var showLeaveWatchPartyConfirm = false
-    @State private var showPrivacyPolicy = false
-    @State private var showSourceCode = false
-    @State private var showOpenSourceAcknowledgements = false
     @State private var selectedCategory: TVSettingsCategory = .general
     @State private var subtitlePreviewRange: SubtitleDynamicRange = .sdr
-    @State private var activePicker: TVSettingsPickerRequest?
-    @State private var pendingPickerFocus: TVSettingsDetailFocus?
-    @State private var isRestoringDetailFocus = false
+    @State private var modal: Modal?
+    /// Set when closing a modal removes the row that opened it.
+    @State private var focusAfterModal: TVSettingsDetailFocus?
     @State private var preferredFocusOwner: FocusOwner = .rail
     @State private var preferredRailFocus: RailItem = .category(.general)
     @State private var preferredDetailFocus: TVSettingsDetailFocus = .generalProfileLaunch
@@ -50,100 +44,21 @@ struct TVSettingsView: View {
             SettingsBackdrop()
 
             settingsContent
-
-            if let activePicker {
-                TVSettingsPickerSheet(
-                    title: activePicker.title,
-                    options: activePicker.options,
-                    selection: activePicker.selection,
-                    subtitlePreviewAppearance: activePicker.subtitlePreviewAppearance,
-                    onDismiss: dismissPicker
-                )
-                .onDisappear(perform: restorePickerFocus)
-                .zIndex(2)
-            }
-
-            if showPlaybackAdvanced {
-                TVPlaybackAdvancedOverlay(
-                    viewModel: viewModel,
-                    dismiss: dismissPlaybackAdvanced
-                )
-                .transition(.opacity)
-                .zIndex(3)
-            }
-
-            if showPlaybackResetConfirm {
-                TVSettingsConfirmationOverlay(
-                    title: .settingsPlaybackResetForDeviceConfirmTitle,
-                    message: .settingsPlaybackResetForDeviceConfirmMessage,
-                    confirmTitle: .settingsSubtitlesResetConfirm,
-                    cancel: dismissPlaybackResetConfirm,
-                    confirm: confirmPlaybackReset
-                )
-                .transition(.opacity)
-                .zIndex(4)
-            }
-
-            if showSubtitleResetConfirm {
-                TVSettingsConfirmationOverlay(
-                    title: .settingsSubtitlesResetStyleTitle,
-                    message: .settingsSubtitlesResetStyleMessage,
-                    confirmTitle: .settingsSubtitlesResetConfirm,
-                    cancel: dismissSubtitleResetConfirm,
-                    confirm: confirmSubtitleReset
-                )
-                .transition(.opacity)
-                .zIndex(4)
-            }
-
-            if showLeaveWatchPartyConfirm {
-                TVSettingsConfirmationOverlay(
-                    title: .watchPartyOptionsLeave,
-                    message: .settingsGeneralWatchPartySubtitle,
-                    confirmTitle: .watchPartyOptionsLeave,
-                    cancel: dismissLeaveWatchPartyConfirm,
-                    confirm: confirmDisableWatchParty
-                )
-                .transition(.opacity)
-                .zIndex(4)
-            }
-
-            if showPrivacyPolicy {
-                TVPrivacyPolicyOverlay(dismiss: dismissPrivacyPolicy)
-                    .transition(.opacity)
-                    .zIndex(5)
-            }
-
-            if showSourceCode {
-                TVURLQROverlay(
-                    title: .settingsAboutSourceCode,
-                    systemImage: "chevron.left.forwardslash.chevron.right",
-                    prompt: .settingsPrivacyPolicyScanPrompt,
-                    url: SiloLegalLinks.sourceCode,
-                    dismiss: dismissSourceCode
-                )
-                .transition(.opacity)
-                .zIndex(5)
-            }
-
-            if showOpenSourceAcknowledgements {
-                TVOpenSourceAcknowledgementsOverlay(
-                    dismiss: dismissOpenSourceAcknowledgements
-                )
-                .transition(.opacity)
-                .zIndex(6)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .tvFocusCover(item: modal, onDismiss: {
+            if let target = focusAfterModal {
+                focusAfterModal = nil
+                detailFocus = target
+            }
+        }, content: modalContent)
         .onAppear(perform: focusGeneralOnEntry)
         .task {
             await viewModel.loadSettings()
             await diagnosticsModel.load(profile: viewModel.activeProfile)
         }
         .onChange(of: railFocus) { _, focus in
-            if let focus,
-               !isModalPresented,
-               !isRestoringDetailFocus {
+            if let focus {
                 preferredFocusOwner = .rail
                 preferredRailFocus = focus
             }
@@ -160,9 +75,7 @@ struct TVSettingsView: View {
             }
         }
         .onChange(of: detailFocus) { _, focus in
-            if let focus,
-               !isModalPresented,
-               !isRestoringDetailFocus {
+            if let focus {
                 preferredDetailFocus = focus
                 preferredFocusOwner = .detail
                 syncSubtitlePreviewRange(for: focus)
@@ -170,15 +83,91 @@ struct TVSettingsView: View {
         }
     }
 
-    private var isModalPresented: Bool {
-        activePicker != nil
-            || showPlaybackAdvanced
-            || showPlaybackResetConfirm
-            || showSubtitleResetConfirm
-            || showLeaveWatchPartyConfirm
-            || showPrivacyPolicy
-            || showSourceCode
-            || showOpenSourceAcknowledgements
+    private enum Modal: Identifiable {
+        case picker(TVSettingsPickerRequest)
+        case playbackAdvanced
+        case playbackReset
+        case subtitleReset
+        case leaveWatchParty
+        case privacyPolicy
+        case sourceCode
+        case acknowledgements
+
+        var id: String {
+            switch self {
+            case .picker: "picker"
+            default: String(describing: self)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func modalContent(_ modal: Modal) -> some View {
+        switch modal {
+        case .picker(let request):
+            TVSettingsPickerSheet(
+                title: request.title,
+                options: request.options,
+                selection: request.selection,
+                subtitlePreviewAppearance: request.subtitlePreviewAppearance,
+                onDismiss: closeModal
+            )
+        case .playbackAdvanced:
+            TVPlaybackAdvancedOverlay(viewModel: viewModel, dismiss: closeModal)
+        case .playbackReset:
+            TVSettingsConfirmationOverlay(
+                title: .settingsPlaybackResetForDeviceConfirmTitle,
+                message: .settingsPlaybackResetForDeviceConfirmMessage,
+                confirmTitle: .settingsSubtitlesResetConfirm,
+                cancel: closeModal,
+                confirm: confirmPlaybackReset
+            )
+        case .subtitleReset:
+            TVSettingsConfirmationOverlay(
+                title: .settingsSubtitlesResetStyleTitle,
+                message: .settingsSubtitlesResetStyleMessage,
+                confirmTitle: .settingsSubtitlesResetConfirm,
+                cancel: closeModal,
+                confirm: {
+                    closeModal()
+                    Task { await viewModel.resetSubtitleStyle() }
+                }
+            )
+        case .leaveWatchParty:
+            TVSettingsConfirmationOverlay(
+                title: .watchPartyOptionsLeave,
+                message: .settingsGeneralWatchPartySubtitle,
+                confirmTitle: .watchPartyOptionsLeave,
+                cancel: closeModal,
+                confirm: {
+                    ExperimentalFeature.watchParty.setEnabled(false)
+                    closeModal()
+                }
+            )
+        case .privacyPolicy:
+            TVPrivacyPolicyOverlay(dismiss: closeModal)
+        case .sourceCode:
+            TVURLQROverlay(
+                title: .settingsAboutSourceCode,
+                systemImage: "chevron.left.forwardslash.chevron.right",
+                prompt: .settingsPrivacyPolicyScanPrompt,
+                url: SiloLegalLinks.sourceCode,
+                dismiss: closeModal
+            )
+        case .acknowledgements:
+            TVOpenSourceAcknowledgementsOverlay(dismiss: closeModal)
+        }
+    }
+
+    private func closeModal() {
+        modal = nil
+    }
+
+    private func confirmPlaybackReset() {
+        // The reset row goes away with the settings it resets.
+        focusAfterModal = .playbackAdvanced
+        closeModal()
+        Task { await viewModel.resetPlaybackDeviceSettings() }
     }
 
     private func syncSubtitlePreviewRange(for focus: TVSettingsDetailFocus) {
@@ -207,7 +196,7 @@ struct TVSettingsView: View {
 
         Task { @MainActor in
             await Task.yield()
-            guard !isModalPresented else { return }
+            guard modal == nil else { return }
             resetFocus(in: settingsFocusScope)
             resetFocus(in: railFocusScope)
             railFocus = .category(.general)
@@ -219,7 +208,6 @@ struct TVSettingsView: View {
             rail
                 .padding(.vertical, 20)
                 .frame(width: 472)
-                .disabled(isModalPresented || isRestoringDetailFocus)
                 .defaultFocus(
                     $railFocus,
                     preferredFocusOwner == .detail ? .category(selectedCategory) : preferredRailFocus,
@@ -232,7 +220,6 @@ struct TVSettingsView: View {
 
             detailPane
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .disabled(isModalPresented)
                 .defaultFocus(
                     $detailFocus,
                     preferredDetailFocus,
@@ -359,21 +346,7 @@ struct TVSettingsView: View {
         preferredFocusOwner = .detail
         let initialFocus = initialDetailFocus(for: category)
         preferredDetailFocus = initialFocus
-        restoreDetailFocus(to: initialFocus)
-        railFocus = nil
         detailFocus = initialFocus
-    }
-
-    private func restoreDetailFocus(to target: TVSettingsDetailFocus) {
-        isRestoringDetailFocus = true
-        Task { @MainActor in
-            await Task.yield()
-            resetFocus(in: settingsFocusScope)
-            resetFocus(in: detailFocusScope)
-            detailFocus = target
-            try? await Task.sleep(for: .milliseconds(120))
-            isRestoringDetailFocus = false
-        }
     }
 
     /// Always returns an enabled focusable row for every category.
@@ -404,7 +377,7 @@ struct TVSettingsView: View {
     }
 
     private func returnFocusToRail() {
-        guard !isModalPresented, !isRestoringDetailFocus else { return }
+        guard modal == nil else { return }
         preferredFocusOwner = .rail
         preferredRailFocus = .category(selectedCategory)
         detailFocus = nil
@@ -412,131 +385,8 @@ struct TVSettingsView: View {
         resetFocus(in: railFocusScope)
     }
 
-    private func presentModal(_ target: TVSettingsDetailFocus, show: () -> Void) {
-        preferredFocusOwner = .detail
-        preferredDetailFocus = target
-        railFocus = nil
-        detailFocus = nil
-        withAnimation(.easeOut(duration: SiloTheme.fastDuration), show)
-    }
-
-    private func dismissModal(returnTo target: TVSettingsDetailFocus, hide: () -> Void) {
-        withAnimation(.easeOut(duration: SiloTheme.fastDuration), hide)
-        preferredFocusOwner = .detail
-        preferredDetailFocus = target
-        restoreDetailFocus(to: target)
-    }
-
-    private func presentPlaybackAdvanced() {
-        presentModal(.playbackAdvanced) { showPlaybackAdvanced = true }
-    }
-
-    private func dismissPlaybackAdvanced() {
-        dismissModal(returnTo: .playbackAdvanced) { showPlaybackAdvanced = false }
-    }
-
-    private func presentPlaybackResetConfirm() {
-        presentModal(.playbackResetForDevice) { showPlaybackResetConfirm = true }
-    }
-
-    private func dismissPlaybackResetConfirm() {
-        dismissModal(returnTo: .playbackResetForDevice) { showPlaybackResetConfirm = false }
-    }
-
-    private func confirmPlaybackReset() {
-        dismissModal(returnTo: .playbackAdvanced) { showPlaybackResetConfirm = false }
-        Task { await viewModel.resetPlaybackDeviceSettings() }
-    }
-
-    private func presentSubtitleResetConfirm() {
-        presentModal(.subtitleResetStyle) { showSubtitleResetConfirm = true }
-    }
-
-    private func dismissSubtitleResetConfirm() {
-        dismissModal(returnTo: .subtitleResetStyle) { showSubtitleResetConfirm = false }
-    }
-
-    private func confirmSubtitleReset() {
-        dismissModal(returnTo: .subtitleResetStyle) { showSubtitleResetConfirm = false }
-        Task { await viewModel.resetSubtitleStyle() }
-    }
-
-    private func presentLeaveWatchPartyConfirm() {
-        presentModal(.generalWatchParty) { showLeaveWatchPartyConfirm = true }
-    }
-
-    private func dismissLeaveWatchPartyConfirm() {
-        dismissModal(returnTo: .generalWatchParty) { showLeaveWatchPartyConfirm = false }
-    }
-
-    private func confirmDisableWatchParty() {
-        ExperimentalFeature.watchParty.setEnabled(false)
-        dismissModal(returnTo: .generalWatchParty) { showLeaveWatchPartyConfirm = false }
-    }
-
-    private func presentPrivacyPolicy() {
-        presentModal(.supportPrivacyPolicy) { showPrivacyPolicy = true }
-    }
-
-    private func dismissPrivacyPolicy() {
-        dismissModal(returnTo: .supportPrivacyPolicy) { showPrivacyPolicy = false }
-    }
-
-    private func presentSourceCode() {
-        presentModal(.supportSourceCode) { showSourceCode = true }
-    }
-
-    private func dismissSourceCode() {
-        dismissModal(returnTo: .supportSourceCode) { showSourceCode = false }
-    }
-
-    private func presentOpenSourceAcknowledgements() {
-        presentModal(.supportAcknowledgements) { showOpenSourceAcknowledgements = true }
-    }
-
-    private func dismissOpenSourceAcknowledgements() {
-        dismissModal(returnTo: .supportAcknowledgements) { showOpenSourceAcknowledgements = false }
-    }
-
     private func presentPicker(_ request: TVSettingsPickerRequest) {
-        preferredFocusOwner = .detail
-        preferredDetailFocus = request.returnFocus
-        railFocus = nil
-        detailFocus = nil
-        activePicker = request
-    }
-
-    private func dismissPicker() {
-        guard let target = activePicker?.returnFocus else {
-            activePicker = nil
-            return
-        }
-        preferredFocusOwner = .detail
-        preferredDetailFocus = target
-        pendingPickerFocus = target
-        isRestoringDetailFocus = true
-        activePicker = nil
-    }
-
-    private func restorePickerFocus() {
-        guard let target = pendingPickerFocus else { return }
-        preferredFocusOwner = .detail
-        preferredDetailFocus = target
-        railFocus = nil
-        detailFocus = nil
-        resetFocus(in: settingsFocusScope)
-        Task { @MainActor in
-            await Task.yield()
-            railFocus = nil
-            resetFocus(in: settingsFocusScope)
-            await Task.yield()
-            detailFocus = nil
-            await Task.yield()
-            detailFocus = target
-            try? await Task.sleep(for: .milliseconds(120))
-            pendingPickerFocus = nil
-            isRestoringDetailFocus = false
-        }
+        modal = .picker(request)
     }
 
     private func exitSettingsToHome() {
@@ -589,7 +439,7 @@ struct TVSettingsView: View {
                             previewRange: $subtitlePreviewRange,
                             detailFocus: $detailFocus,
                             presentPicker: presentPicker,
-                            presentResetConfirmation: presentSubtitleResetConfirm
+                            presentResetConfirmation: { modal = .subtitleReset }
                         )
                     }
                     .equatable()
@@ -658,7 +508,7 @@ struct TVSettingsView: View {
                 detailFocus: $detailFocus,
                 presentPicker: presentPicker,
                 changePairedProfile: router.switchProfile,
-                onRequestDisableWatchParty: presentLeaveWatchPartyConfirm
+                onRequestDisableWatchParty: { modal = .leaveWatchParty }
             )
         case .appearance:
             TVAppearanceSettingsPane(detailFocus: $detailFocus)
@@ -668,8 +518,8 @@ struct TVSettingsView: View {
                     viewModel: viewModel,
                     detailFocus: $detailFocus,
                     presentPicker: presentPicker,
-                    presentAdvanced: presentPlaybackAdvanced,
-                    presentResetConfirmation: presentPlaybackResetConfirm
+                    presentAdvanced: { modal = .playbackAdvanced },
+                    presentResetConfirmation: { modal = .playbackReset }
                 )
             }
             .equatable()
@@ -681,9 +531,9 @@ struct TVSettingsView: View {
             TVSupportAboutSettingsPane(
                 diagnosticsModel: diagnosticsModel,
                 detailFocus: $detailFocus,
-                presentPrivacyPolicy: presentPrivacyPolicy,
-                presentAcknowledgements: presentOpenSourceAcknowledgements,
-                presentSourceCode: presentSourceCode
+                presentPrivacyPolicy: { modal = .privacyPolicy },
+                presentAcknowledgements: { modal = .acknowledgements },
+                presentSourceCode: { modal = .sourceCode }
             )
         }
     }

@@ -129,6 +129,47 @@ bar.focusedItem -> Calendar
 When this happens, stop adding press interceptors. Decide which focus model the
 control should use, then remove the other one.
 
+## Menus and Overlays
+
+Anything that opens over a page and takes focus gets its own view controller.
+Two helpers do this, and nothing else should:
+
+- `tvCardMenu` is the long-press menu on a card, episode or tab.
+  `TVCircleMenuButton` opens the same menu from a detail page pill.
+- `tvFocusCover` shows a picker, confirmation or panel.
+
+While one is up, the focus engine only looks inside it. When it closes, the
+engine puts focus back on the exact control that opened it, a frame later. So:
+
+- Don't write focus on close. No `@FocusState` write, `resetFocus`, `yield`
+  or delay. If you need one, the overlay is in the wrong place.
+- Don't disable the page underneath. That throws focus off the control you
+  want it back on, and rebuilds the whole page twice.
+- Don't use `.contextMenu` or `Menu`. The system closes them with an animation
+  of about a second, and nothing on screen is focused until it ends.
+- An overlay belongs to its page. `tvFocusCover` hides it while something else
+  is on top, such as a page opened from a link or a system dialog, and shows it
+  again afterwards.
+- Don't use `fullScreenCover` for a small overlay. Menu closes it through the
+  same slow animation. It is fine for a full screen that slides in, such as
+  the player.
+- Don't hide the opener with `opacity(0)`. tvOS takes focus off a fully clear
+  view at once, so the engine forgets where to return. Use a faint opacity.
+- Keep the control that opened the menu drawn as focused until focus is back.
+  The button and its style read `isTVMenuOpen` for this. A caption or shadow
+  outside the button uses `tvCardMenu(isOpen:)`.
+- Keep `tvCardMenu` attached when there are no actions yet. Adding it later
+  gives a focused card a new identity, and the card loses focus.
+
+Dialogs opened from a player menu use `playerDialogCover`, the same cover placed
+where the menu sits.
+
+## Busy Controls
+
+Never disable the control the viewer just pressed. tvOS moves focus off a
+disabled control at once and doesn't bring it back. Use `disabledWhileBusy`,
+which only dims on Apple TV, and have the action ignore a repeat press.
+
 ## Every Page Needs a Focus Owner
 
 A page that renders no focusable view leaves the focus engine with nothing
@@ -174,15 +215,15 @@ outage at the root escalates to the top menu (`tvFocusRepairAction`).
 Settings uses two native focus sections. Right from a category enters its
 first available detail control. Left from any detail row returns to that
 same category, including after scrolling or dismissing a picker. Up/Down
-continues through the controls in the current pane.
+continues through the controls in the current pane. Every picker and
+confirmation is a `tvFocusCover`.
 
 Give both pane entry targets `defaultFocus` with `.userInitiated` priority.
 Do not downgrade the rail's selected-category target while the detail pane
 owns focus: doing so lets Left choose a different category by geometry.
-The outer focus scope still chooses the active pane for entry and modal
-restoration. Remember the rail's current control separately from the selected
-category so cancelling Sign Out restores Sign Out, while Left from the details
-still restores the category. Back returns to the category, then exits Settings
+The outer focus scope still chooses the active pane for entry. Remember the
+rail's current control separately from the selected category, so Left from the
+details restores the category even after focus was on Sign Out. Back returns to the category, then exits Settings
 to Home.
 
 ## Top Menu Ownership
@@ -206,9 +247,9 @@ page input to that comparison. A page asks for the top menu through
 `TVTopMenuFocusRelay`, not a closure over the shell: a page that skipped an
 update would call an outdated copy of the shell.
 
-Library Sort and Filter use `fullScreenCover(item:)`. The cover gives the
-panel its own focus environment, with the grid and top bar behind it. Set
-the default focus on the list inside the panel. Sort opens on the current
+Library Sort and Filter use `tvFocusCover`. The cover gives the panel its own
+focus environment, with the grid and top bar behind it. Set the default focus
+on the list inside the panel. Sort opens on the current
 key. Filter opens on the first available facet and remembers the facet when
 returning from its values. Check that Up from the top row stays in the
 panel and Menu returns to the button that opened it.

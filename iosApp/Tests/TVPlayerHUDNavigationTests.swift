@@ -1,4 +1,5 @@
 #if os(tvOS)
+import SwiftUI
 import XCTest
 @testable import Silo
 
@@ -83,6 +84,56 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
         player.isPlaying = false
         player.closeHUD()
         XCTAssertTrue(player.showControls)
+    }
+
+    func testRevealedControlsFocusPlayPauseButASkipFocusesTheTimeline() async throws {
+        let revealed = try await focusedWidth(revealingWith: { $0.revealControls() })
+        XCTAssertLessThan(revealed, 100, "Focus isn't on a transport button.")
+
+        let skipped = try await focusedWidth(revealingWith: { $0.skipForward() })
+        XCTAssertGreaterThan(skipped, 1000, "Focus isn't on the timeline.")
+    }
+
+    /// The width of what has focus once the controls are up: a transport disc
+    /// is 66 points wide and the timeline spans the screen.
+    private func focusedWidth(revealingWith reveal: (PlayerViewModel) -> Void) async throws -> CGFloat {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        player.isLoading = false
+        player.duration = 120
+        player.isPlaying = true
+        player.dismissControls()
+
+        let previousKeyWindow = TVFocusSystemProbe.keyWindow
+        let window = try makeTestWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIHostingController(rootView: ControlsHost(player: player))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previousKeyWindow?.makeKeyAndVisible()
+        }
+        try await Task.sleep(for: .milliseconds(100))
+
+        reveal(player)
+        XCTAssertTrue(player.showControls)
+        try await Task.sleep(for: .milliseconds(500))
+        return try XCTUnwrap(TVFocusSystemProbe.focusedItemFrame(), "Nothing has focus.").width
+    }
+
+    private struct ControlsHost: View {
+        let player: PlayerViewModel
+        @FocusState private var bufferingAction: TVBufferingQualityPill.Action?
+
+        var body: some View {
+            TVPlayerControls(
+                viewModel: player,
+                showsTimelinePreview: false,
+                bufferingPillFocus: $bufferingAction,
+                showsCornerCapsule: false,
+                onTimelineScrubbingChange: { _ in },
+                onDismiss: {}
+            )
+        }
     }
 
     private func track(_ kind: PlayerTrack.Kind, id: Int64 = 1) -> PlayerTrack {

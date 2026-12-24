@@ -142,7 +142,8 @@ struct TVPlaybackSettingsPane: View {
                 }
             }
             .buttonStyle(TVSettingsPaneRowStyle())
-            .disabled(viewModel.connectionSpeedSkippedText != nil || viewModel.isTestingConnectionSpeed)
+            .disabled(viewModel.connectionSpeedSkippedText != nil)
+            .disabledWhileBusy(viewModel.isTestingConnectionSpeed)
             .focused(detailFocus, equals: .playbackConnectionSpeedTest)
 
             if let message = viewModel.connectionSpeedMessage {
@@ -380,16 +381,14 @@ struct TVPlaybackSettingsPane: View {
             TVSettingsPickerRequest(
                 title: .settingsControlResolution,
                 options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.resolution,
-                selection: selection(.resolution),
-                returnFocus: .top
+                selection: selection(.resolution)
             )
         case .maxBitrate:
             TVSettingsPickerRequest(
                 title: .settingsControlBitrate,
                 options: [TVSettingsOptions.useProfileSetting]
                     + TVSettingsOptions.maxBitrate(viewModel.maxBitrateChoicesKbps),
-                selection: selection(.maxBitrate),
-                returnFocus: .playbackMaxBitrate
+                selection: selection(.maxBitrate)
             )
         case .audioLanguage:
             TVSettingsPickerRequest(
@@ -398,16 +397,14 @@ struct TVPlaybackSettingsPane: View {
                     viewModel.audioLanguageOptions,
                     language: AppLanguage.language(of: locale)
                 ),
-                selection: selection(.audioLanguage),
-                returnFocus: .playbackAudioLanguage
+                selection: selection(.audioLanguage)
             )
         case .stillWatching:
             TVSettingsPickerRequest(
                 title: .settingsManifestPlayerPassoutThresholdLabel,
                 options: SettingsViewModel.stillWatchingChoices(including: viewModel.stillWatchingThreshold)
                     .map { TVSettingsOption(id: $0.id, label: $0.label) },
-                selection: $viewModel.stillWatchingSelection,
-                returnFocus: .playbackStillWatching
+                selection: $viewModel.stillWatchingSelection
             )
         case .skipInterval(let media, let direction):
             TVSettingsPickerRequest(
@@ -421,8 +418,7 @@ struct TVPlaybackSettingsPane: View {
                         guard let seconds = Int(value) else { return }
                         seekIntervals.setInterval(seconds, media: media, direction: direction)
                     }
-                ),
-                returnFocus: Self.focus(media, direction)
+                )
             )
         }
     }

@@ -727,15 +727,7 @@ struct TVEpisodeCard: View {
             locale: locale
         ))
 
-        let hasContextMenu = onSetWatched != nil || onSetFavorite != nil || onSetWatchlist != nil
-            || EpisodeSpoilerPreferences.shared.awaitingAnswer
-        Group {
-            if hasContextMenu {
-                button.contextMenu { contextActions }
-            } else {
-                button
-            }
-        }
+        button.tvCardMenu(menuActions)
         .onPlayPauseCommand {
             onPlay?(episode.contentId)
         }
@@ -766,83 +758,57 @@ struct TVEpisodeCard: View {
         favoriteOverride ?? initialIsFavorite
     }
 
-    @ViewBuilder
-    private var contextActions: some View {
+    /// Watched first, then the personal lists, as in the detail More menu.
+    /// `actionFeedback` ignores a change while another is being saved.
+    private func menuActions() -> [TVCardMenuAction] {
+        var actions: [TVCardMenuAction] = []
         if EpisodeSpoilerPreferences.shared.awaitingAnswer {
-            Button(.commonRetry, systemImage: "arrow.clockwise") {
+            actions.append(TVCardMenuAction(
+                title: AppLanguage.string(.commonRetry, locale: locale), systemImage: "arrow.clockwise"
+            ) {
                 Task { await EpisodeSpoilerPreferences.shared.refresh() }
-            }
+            })
         }
-        // Section 1: Watch state (consistent with the detail More menu).
         if let onSetWatched {
-            Section {
-                Button {
-                    let value = !isPlayed
-                    let previous = playedOverride
-                    actionFeedback.perform {
-                        playedOverride = value
-                        let outcome = await onSetWatched(episode.contentId, value)
-                        if outcome != .applied { playedOverride = previous }
-                        return outcome
-                    }
-                } label: {
-                    Label(
-                        AppLanguage.string(
-                            isPlayed ? .detailMoreMarkEpisodeUnwatched : .detailMoreMarkEpisodeWatched,
-                            locale: locale
-                        ),
-                        systemImage: isPlayed ? "checkmark.circle.fill" : "checkmark.circle"
-                    )
-                }
-                .disabled(actionFeedback.isUpdating)
-            }
+            actions.append(toggle(
+                isPlayed ? .detailMoreMarkEpisodeUnwatched : .detailMoreMarkEpisodeWatched,
+                systemImage: isPlayed ? "checkmark.circle.fill" : "checkmark.circle",
+                $playedOverride, to: !isPlayed, write: onSetWatched
+            ))
         }
+        if let onSetFavorite {
+            actions.append(toggle(
+                isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
+                systemImage: isFavorite ? "heart.fill" : "heart",
+                $favoriteOverride, to: !isFavorite, write: onSetFavorite
+            ))
+        }
+        if let onSetWatchlist {
+            actions.append(toggle(
+                inWatchlist ? .detailWatchlistRemove : .detailWatchlistAdd,
+                systemImage: inWatchlist ? "bookmark.fill" : "bookmark",
+                $watchlistOverride, to: !inWatchlist, write: onSetWatchlist
+            ))
+        }
+        return actions
+    }
 
-        // Section 2: Personal lists.
-        if onSetFavorite != nil || onSetWatchlist != nil {
-            Section {
-                if let onSetFavorite {
-                    Button {
-                        let value = !isFavorite
-                        let previous = favoriteOverride
-                        actionFeedback.perform {
-                            favoriteOverride = value
-                            let outcome = await onSetFavorite(episode.contentId, value)
-                            if outcome != .applied { favoriteOverride = previous }
-                            return outcome
-                        }
-                    } label: {
-                        Label(
-                            AppLanguage.string(
-                                isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
-                                locale: locale
-                            ),
-                            systemImage: isFavorite ? "heart.fill" : "heart"
-                        )
-                    }
-                    .disabled(actionFeedback.isUpdating)
-                }
-                if let onSetWatchlist {
-                    Button {
-                        let value = !inWatchlist
-                        let previous = watchlistOverride
-                        actionFeedback.perform {
-                            watchlistOverride = value
-                            let outcome = await onSetWatchlist(episode.contentId, value)
-                            if outcome != .applied { watchlistOverride = previous }
-                            return outcome
-                        }
-                    } label: {
-                        Label(
-                            AppLanguage.string(
-                                inWatchlist ? .detailWatchlistRemove : .detailWatchlistAdd,
-                                locale: locale
-                            ),
-                            systemImage: inWatchlist ? "bookmark.fill" : "bookmark"
-                        )
-                    }
-                    .disabled(actionFeedback.isUpdating)
-                }
+    /// Shows `value` at once and restores what the card showed before when
+    /// the server doesn't take it.
+    private func toggle(
+        _ title: LocalizedStringResource,
+        systemImage: String,
+        _ shown: Binding<Bool?>,
+        to value: Bool,
+        write: @escaping (_ contentId: String, _ value: Bool) async -> PersonalStateOutcome
+    ) -> TVCardMenuAction {
+        TVCardMenuAction(title: AppLanguage.string(title, locale: locale), systemImage: systemImage) {
+            let previous = shown.wrappedValue
+            actionFeedback.perform {
+                shown.wrappedValue = value
+                let outcome = await write(episode.contentId, value)
+                if outcome != .applied { shown.wrappedValue = previous }
+                return outcome
             }
         }
     }
@@ -865,7 +831,8 @@ private struct EpisodeCardLabel: View {
     /// lift.
     let usesAnchoredStyle: Bool
 
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isFocused) private var hasFocus
+    @Environment(\.isTVMenuOpen) private var isMenuOpen
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -940,6 +907,7 @@ private struct EpisodeCardLabel: View {
 
     /// The focused card, or the episode Play acts on while focus is
     /// elsewhere, gets the outline and the bright caption.
+    private var isFocused: Bool { hasFocus || isMenuOpen }
     private var isHighlighted: Bool { isFocused || isCurrent }
 
     /// How far the lifted still extends below its frame. Only the anchored

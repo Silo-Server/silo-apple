@@ -827,9 +827,6 @@ struct LibraryCollectionDetailView: View {
             guard kind == .userCollections, (note.object as? String) == collectionId else { return }
             Task { await loadItems(reset: true) }
         }
-        #if os(tvOS)
-        .tvActionPopoverHost()
-        #endif
     }
 
     private var content: some View {
