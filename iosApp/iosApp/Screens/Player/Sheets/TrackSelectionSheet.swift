@@ -1,11 +1,23 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import SwiftUI
 
-/// Scrollable audio, subtitle, and secondary-subtitle picker for iPhone and
-/// iPad. Track inventories can be much taller than a landscape popover, so the
-/// rows live in a `List` instead of a native `Menu`.
+/// The mobile player opens one list at a time. The Mac popover keeps both
+/// lists available for successive track changes.
 struct TrackSelectionSheet: View {
+    enum Scope {
+        case all, audio, subtitles
+
+        var title: LocalizedStringResource {
+            switch self {
+            case .all: .playerTracksTitle
+            case .audio: .playerTracksAudio
+            case .subtitles: .playerTracksSubtitles
+            }
+        }
+    }
+
     let viewModel: PlayerViewModel
+    var scope: Scope = .all
     /// A sheet this one opened covers the whole player.
     @Binding var nestedSheetCoversPlayer: Bool
     let onDismiss: () -> Void
@@ -22,12 +34,16 @@ struct TrackSelectionSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if !viewModel.audioTracks.isEmpty {
-                    Section { audioRows } header: { Text(.playerTracksAudio) }
+                if scope != .subtitles, !viewModel.audioTracks.isEmpty {
+                    Section { audioRows } header: {
+                        if scope == .all { Text(.playerTracksAudio) }
+                    }
                 }
 
-                if !viewModel.subtitleTracks.isEmpty {
-                    Section { subtitleRows(isSecondary: false) } header: { Text(.playerTracksSubtitles) }
+                if scope != .audio, !viewModel.subtitleTracks.isEmpty {
+                    Section { subtitleRows(isSecondary: false) } header: {
+                        if scope == .all { Text(.playerTracksSubtitles) }
+                    }
 
                     timingSection
 
@@ -42,17 +58,20 @@ struct TrackSelectionSheet: View {
                     }
                 }
 
-                if aiSubtitlesAvailable || viewModel.subtitleSearchEnabled {
+                if scope != .audio, aiSubtitlesAvailable || viewModel.subtitleSearchEnabled {
                     subtitleToolsSection
                 }
             }
+            #if os(iOS)
             .listStyle(.insetGrouped)
+            #endif
             .onAppear {
+                guard scope != .audio else { return }
                 viewModel.refreshSubtitleSync()
                 viewModel.refreshSubtitleProviders()
             }
-            .navigationTitle(Text(.playerTracksTitle))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(Text(scope.title))
+            .siloNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button { onDismiss() } label: { Text(.commonDone) }
@@ -103,6 +122,7 @@ struct TrackSelectionSheet: View {
                 isSelected: viewModel.selectedAudioId == track.trackId
             ) {
                 viewModel.selectAudio(track)
+                if scope != .all { onDismiss() }
             }
         }
     }
@@ -122,6 +142,7 @@ struct TrackSelectionSheet: View {
             } else {
                 viewModel.disableSubtitles()
             }
+            if scope != .all { onDismiss() }
         }
 
         ForEach(
@@ -142,6 +163,7 @@ struct TrackSelectionSheet: View {
                 status: track.hasUnsupportedFormat
                     ? PlayerTrack.unsupportedFormatLabel
                     : viewModel.subtitleSyncStatus(for: track),
+                showsFullTitle: scope == .subtitles,
                 isSelected: isSelected,
                 isDisabled: isDisabled
             ) {
@@ -150,6 +172,7 @@ struct TrackSelectionSheet: View {
                 } else {
                     viewModel.selectSubtitle(track)
                 }
+                if scope != .all { onDismiss() }
             }
         }
     }
@@ -268,6 +291,7 @@ private struct TrackSelectionRow: View {
     var pills: [String] = []
     /// A subtitle's sync status ("Syncing… 40%", "Synced −3.0 s").
     var status: String? = nil
+    var showsFullTitle = false
     let isSelected: Bool
     var isDisabled: Bool = false
     let action: () -> Void
@@ -276,20 +300,29 @@ private struct TrackSelectionRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(name)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                    if showsFullTitle {
+                        // Same-language tracks can differ only at the end of
+                        // their titles. Give the title the whole second line.
+                        FlowLayout(spacing: 6, lineSpacing: 4, clampsSubviewsToWidth: true) {
+                            Text(name).fontWeight(.medium)
+                            badges
+                        }
                         if let detail {
                             Text(detail)
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                    }
-
-                    if !pills.isEmpty {
-                        pillRow
+                    } else {
+                        HStack(spacing: 6) {
+                            Text(name)
+                            if let detail { Text(detail).foregroundStyle(.secondary) }
+                        }
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        if !pills.isEmpty {
+                            HStack(spacing: 4) { badges }
+                        }
                     }
 
                     if let status {
@@ -314,19 +347,17 @@ private struct TrackSelectionRow: View {
         .opacity(isDisabled ? 0.4 : 1)
     }
 
-    private var pillRow: some View {
-        HStack(spacing: 4) {
-            ForEach(pills, id: \.self) { pill in
-                Text(pill.uppercased(with: locale))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.primary.opacity(0.09))
-                    )
-            }
+    private var badges: some View {
+        ForEach(pills, id: \.self) { pill in
+            Text(pill.uppercased(with: locale))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.primary.opacity(0.09))
+                )
         }
     }
 }

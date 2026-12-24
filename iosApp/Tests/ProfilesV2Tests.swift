@@ -1,4 +1,8 @@
 import Foundation
+#if os(iOS) || os(tvOS)
+import SwiftUI
+import UIKit
+#endif
 import XCTest
 @testable import Silo
 
@@ -44,6 +48,172 @@ final class ProfilesV2Tests: XCTestCase {
     private static func problem(_ type: String, status: Int, detail: String, errors: String = "") -> String {
         let extra = errors.isEmpty ? "" : #","errors":\#(errors)"#
         return #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(type)","title":"\#(type)","status":\#(status),"detail":"\#(detail)"\#(extra)}"#
+    }
+
+    private func household(_ api: SiloAPI, target: String = "p-other", modern: Bool = true) async throws -> HouseholdProfileEdit {
+        let other = try APIv2FixtureTestSupport.mutatedBody(named: "update_profile_ok", bundleClass: Self.self) {
+            $0["id"] = "p-other"
+            $0["is_primary"] = false
+            $0["avatar_source"] = "upload"
+            $0["avatar"] = "upload:existing"
+            $0["has_pin"] = true
+            $0["max_advisory_age"] = 12
+            $0["require_advisory_age"] = true
+            $0["max_content_rating"] = "PG"
+            $0["requests_allowed"] = false
+        }
+        let flags = modern ? #","requests_allowed_supported":true,"max_advisory_age_supported":true,"require_advisory_age_supported":true,"avatar_upload_enabled":true"# : ""
+        stub.reply(200, """
+            {"items":[\(try profileJSON()),\(String(decoding: other, as: UTF8.self))]\(flags)}
+            """)
+        let auth = await api.captureOrdinaryRequestAuth()
+        return try await api.apiV2Client.householdEdit(id: target, manager: XCTUnwrap(auth))
+    }
+
+    func testHouseholdRenameUsesPrimaryProofAndPreservesUploadPINAndAccess() async throws {
+        let (api, tokens) = try await client()
+        _ = await tokens.saveTokens(accessToken: "access", refreshToken: "refresh")
+        addTeardownBlock { _ = await tokens.clearTokens() }
+        await tokens.setProfileId("p-owner")
+        _ = await tokens.setProfileToken("proof")
+        let edit = try await household(api)
+        var draft = ProfileDraft(profile: edit.profile)
+        XCTAssertNil(draft.patch(for: edit))
+        draft.name = "  Sam\n"
+        stub.reply(200, try profileJSON(id: "p-other"))
+        _ = try await api.apiV2Client.saveHouseholdProfile(edit, patch: XCTUnwrap(draft.patch(for: edit)))
+        let request = try XCTUnwrap(stub.requests.last)
+        XCTAssertEqual(stub.methods, ["GET", "PATCH"])
+        XCTAssertEqual(request.path, "/api/v2/profiles/p-other")
+        XCTAssertEqual(request.header("X-Profile-Id"), "p-owner")
+        XCTAssertEqual(request.header("X-Profile-Token"), "proof")
+        XCTAssertEqual(try body(request) as? [String: String], ["name": "Sam"])
+    }
+
+    func testChildPresetAndItsReversalOnlyChangeTheIntendedFields() async throws {
+        let api = try await api(profileId: "p-owner")
+        let edit = try await household(api)
+        var draft = ProfileDraft(profile: edit.profile)
+        draft.isChild = true
+        let child = try XCTUnwrap(draft.patch(for: edit))
+        XCTAssertEqual(child.isChild, true)
+        XCTAssertEqual(child.libraryRestrictionsEnabled, true)
+        XCTAssertEqual(child.allowedLibraryIds, ["3"])
+
+        draft.name = "Sam"
+        draft.isChild = false
+        var rename = APIv2ProfilePatch()
+        rename.name = "Sam"
+        XCTAssertEqual(draft.patch(for: edit), rename)
+    }
+
+    func testExplicitClearsAndRestrictionsUseTheV2WireForms() async throws {
+        let api = try await api(profileId: "p-owner")
+        let edit = try await household(api)
+        var draft = ProfileDraft(profile: edit.profile)
+        draft.chooseAvatar(nil)
+        draft.removePin = true
+        draft.access.maxContentRating = ""
+        draft.access.maxAdvisoryAge = nil
+        draft.access.maxPlaybackQuality = ""
+        draft.access.libraryRestrictionsEnabled = true
+        draft.access.allowedLibraryIds = [7, 2]
+        draft.access.requestsAllowed = true
+        let patch = try XCTUnwrap(draft.patch(for: edit))
+        let json = try APIv2FixtureTestSupport.jsonObject(JSONEncoder().encode(patch))
+        for field in ["avatar", "pin", "max_content_rating", "max_advisory_age", "max_playback_quality"] {
+            XCTAssertTrue(json[field] is NSNull, field)
+        }
+        XCTAssertEqual(json["require_advisory_age"] as? Bool, false)
+        XCTAssertEqual(json["requests_allowed"] as? Bool, true)
+        XCTAssertEqual(json["library_restrictions_enabled"] as? Bool, true)
+        XCTAssertEqual(json["allowed_library_ids"] as? [String], ["2", "7"])
+    }
+
+    func testPrimaryProfileAndOlderServersOmitUnsupportedLimits() async throws {
+        let api = try await api(profileId: "p-owner")
+        let edit = try await household(api, target: "p-owner", modern: false)
+        var draft = ProfileDraft(profile: edit.profile)
+        draft.access.libraryRestrictionsEnabled = true
+        draft.access.maxAdvisoryAge = 15
+        draft.access.requireAdvisoryAge = true
+        draft.access.requestsAllowed = false
+        XCTAssertNil(draft.patch(for: edit))
+        draft.chooseAvatar(.init(id: "farm-cow", label: "Cow", url: "/profile-avatars/farm-cow.png"))
+        draft.pin = "4321"
+        let patch = try XCTUnwrap(draft.patch(for: edit))
+        XCTAssertEqual(patch.avatar, .set("preset:farm-cow"))
+        XCTAssertEqual(patch.pin, .set("4321"))
+        do {
+            try await api.apiV2Client.deleteHouseholdProfile(edit)
+            XCTFail("The primary profile must not be deletable")
+        } catch APIv2Error.invalidCatalogQuery {}
+        XCTAssertEqual(stub.methods, ["GET"])
+    }
+
+    func testAvatarUploadAndDeleteUseSeparateOperationsAndRejectAChangedManager() async throws {
+        let (api, tokens) = try await client(profileId: "p-owner")
+        let edit = try await household(api)
+        stub.reply(200, try profileJSON(id: "p-other"))
+        _ = try await api.apiV2Client.uploadHouseholdAvatar(edit, jpeg: Data([0xff, 0xd8, 0xff, 0xd9]))
+        let upload = try XCTUnwrap(stub.requests.last)
+        XCTAssertEqual(upload.path, "/api/v2/profiles/p-other/avatar")
+        XCTAssertTrue(upload.header("Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+        XCTAssertTrue(String(decoding: try XCTUnwrap(upload.body), as: UTF8.self).contains("name=\"avatar\""))
+        stub.reply(204, "")
+        try await api.apiV2Client.deleteHouseholdProfile(edit)
+        XCTAssertEqual(stub.requests.last?.path, "/api/v2/profiles/p-other")
+        await tokens.setProfileId("replacement")
+        do {
+            try await api.apiV2Client.deleteHouseholdProfile(edit)
+            XCTFail("A stale editor cannot delete under the new profile")
+        } catch is APIv2OwnerChangedBeforeDispatch {}
+        XCTAssertEqual(stub.methods, ["GET", "PUT", "DELETE"])
+    }
+
+    func testWrongProfileInSuccessResponseLeavesSaveUnconfirmed() async throws {
+        let api = try await api(profileId: "p-owner")
+        let edit = try await household(api)
+        var draft = ProfileDraft(profile: edit.profile)
+        draft.name = "Sam"
+        let patch = try XCTUnwrap(draft.patch(for: edit))
+        for method in ["PATCH", "PUT"] {
+            stub.reply(200, try profileJSON(id: "p-owner"))
+            do {
+                if method == "PATCH" {
+                    _ = try await api.apiV2Client.saveHouseholdProfile(edit, patch: patch)
+                } else {
+                    _ = try await api.apiV2Client.uploadHouseholdAvatar(edit, jpeg: Data([0xff, 0xd8, 0xff, 0xd9]))
+                }
+                XCTFail("Accepted a response for another profile")
+            } catch {
+                XCTAssertEqual(MutationDelivery(error), .unconfirmed, method)
+            }
+        }
+        XCTAssertEqual(stub.methods, ["GET", "PATCH", "PUT"])
+    }
+
+    func testMaturityExceptionsKeepCursorAndSeparateCollectionScopes() async throws {
+        let api = try await api(profileId: "p-owner")
+        let edit = try await household(api)
+        XCTAssertTrue(edit.hasMaturityLimit)
+        stub.reply(200, #"{"items":[],"page":{"has_more":true,"next_cursor":"second"}}"#)
+        let first = try await api.apiV2Client.allowedTitles(edit, cursor: nil)
+        XCTAssertTrue(first.items.isEmpty)
+        stub.reply(200, #"{"items":[{"content_id":"movie:5","type":"movie","title":"Example"}],"page":{"has_more":false}}"#)
+        let last = try await api.apiV2Client.allowedTitles(edit, cursor: first.page?.nextCursor)
+        XCTAssertEqual(last.items.first?.contentId, "movie:5")
+        XCTAssertTrue(stub.requests.last?.url?.query?.contains("cursor=second") == true)
+        stub.reply(204, "")
+        try await api.apiV2Client.setAllowance(edit, kind: .title, id: "movie-6", allow: true)
+        try await api.apiV2Client.setAllowance(edit, kind: .personal, id: "abc", allow: false)
+        try await api.apiV2Client.setAllowance(edit, kind: .server, id: "42", allow: false)
+        XCTAssertEqual(stub.methods.suffix(3), ["PUT", "DELETE", "DELETE"])
+        XCTAssertEqual(stub.requestedPaths.suffix(3), [
+            "/api/v2/profiles/p-other/allowed-titles/movie-6",
+            "/api/v2/profiles/p-other/allowed-collections/abc",
+            "/api/v2/profiles/p-other/allowed-server-collections/42"
+        ])
     }
 
     // MARK: User libraries
@@ -122,6 +292,59 @@ final class ProfilesV2Tests: XCTestCase {
         // On a playback handoff the server declares the bound profile itself
         // and checks this proof.
         XCTAssertEqual(request.header("X-Profile-Token"), "proof")
+    }
+
+    func testAvatarCatalogRequestsAppLanguageAtAccountScopeAndKeepsServerOrder() async throws {
+        let (api, tokens) = try await client(profileId: "p-owner")
+        await tokens.setServerUrl("https://profiles.example/prefix")
+        stub.reply(200, """
+            {"categories":[
+              {"id":"new","label":"Novidades","presets":[
+                {"id":"farm-red-tractor","label":"Trator vermelho","url":"/profile-avatars/farm-red-tractor.png",
+                 "image_url":"/api/v2/profile-avatars/farm-red-tractor.0a.png?exp=1&sig=a"}]},
+              {"id":"animals","label":"Animais","presets":[
+                {"id":"farm-cow","label":"Vaca","url":"/profile-avatars/farm-cow.png",
+                 "image_url":"https://other.example/api/v2/profile-avatars/farm-cow.0a.png"}]}
+            ]}
+            """)
+
+        let categories = await api.profileAvatarCatalog(locale: "pt-BR")
+
+        let request = try XCTUnwrap(stub.requests.first)
+        XCTAssertEqual(request.url?.absoluteString,
+                       "https://profiles.example/prefix/api/v2/profiles/avatar-catalog?locale=pt-BR")
+        XCTAssertEqual(request.header("X-Profile-Id") ?? "", "")
+        XCTAssertEqual(categories.map(\.label), ["Novidades", "Animais"])
+        let preset = try XCTUnwrap(categories.first?.presets.first)
+        XCTAssertEqual(preset.label, "Trator vermelho")
+        XCTAssertEqual(preset.ref, "preset:farm-red-tractor")
+        XCTAssertEqual(ProfileAvatarCatalog.imagePath(for: preset.id), preset.url)
+        XCTAssertEqual(categories.flatMap(\.presets).map(\.pictureURL), [
+            "/api/v2/profile-avatars/farm-red-tractor.0a.png?exp=1&sig=a",
+            "/profile-avatars/farm-cow.png",
+        ])
+    }
+
+    func testMissingOrUnsafeCatalogFallsBackToLegacyChoices() async throws {
+        let api = try await api()
+        func catalog(id: String, url: String) -> APIv2TestStub.Reply {
+            .json(200, """
+                {"categories":[{"id":"new","label":"New","presets":[
+                  {"id":"\(id)","label":"Cow","url":"\(url)"}]}]}
+                """)
+        }
+
+        let replies: [APIv2TestStub.Reply] = [
+            .json(404, Self.problem("not_found", status: 404, detail: "No catalog")),
+            catalog(id: "farm-cow", url: "https://other.example/profile-avatars/farm-cow.png"),
+            catalog(id: "farm-../other", url: "/profile-avatars/farm-../other.png"),
+        ]
+        for reply in replies {
+            stub.reply(reply)
+            let categories = await api.profileAvatarCatalog(locale: "en")
+            XCTAssertEqual(categories.flatMap(\.presets).count, 40)
+            XCTAssertEqual(categories.first?.presets.first?.ref, "preset:farm-cow")
+        }
     }
 
     func testProfileListReportsWhetherTheServerAcceptsRequestsAllowed() async throws {
@@ -285,6 +508,19 @@ final class ProfilesV2Tests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testStaleTileCannotStartSelectionAfterDeletionOrPINChange() {
+        let tile = UserProfile(id: "p", name: "Sam", avatarEmoji: nil, hasPin: false, isChild: false)
+        let locked = UserProfile(id: "p", name: "Sam", avatarEmoji: nil, hasPin: true, isChild: false)
+        let picker = ProfileSelectionViewModel()
+        picker.profiles = []
+        XCTAssertFalse(picker.beginSelection(tile))
+        picker.profiles = [locked]
+        XCTAssertFalse(picker.beginSelection(tile))
+        picker.profiles = [tile]
+        XCTAssertTrue(picker.beginSelection(tile))
+    }
+
     func testProfileWithoutAPINIsSelectedWithoutARequest() async throws {
         let api = try await api()
         let token = try await api.verifyProfileSelection(profileId: "p-2", pin: nil)
@@ -297,7 +533,7 @@ final class ProfilesV2Tests: XCTestCase {
         stub.reply(201, try profileJSON(id: "p-new"), headers: ["Location": "/api/v2/profiles/p-new"])
 
         let created = try await api.createProfile(
-            name: "Kid", avatarEmoji: "preset:fox", pin: nil, isChild: true, maxContentRating: "PG",
+            name: "Kid", avatarEmoji: "preset:farm-red-tractor", pin: nil, isChild: true, maxContentRating: "PG",
             libraryRestrictionsEnabled: true, allowedLibraryIds: [3, 12]
         )
 
@@ -305,6 +541,7 @@ final class ProfilesV2Tests: XCTestCase {
         XCTAssertEqual(stub.methods, ["POST"])
         XCTAssertEqual(stub.requestedPaths, ["/api/v2/profiles"])
         let sent = try body(XCTUnwrap(stub.requests.first))
+        XCTAssertEqual(sent["avatar"] as? String, "preset:farm-red-tractor")
         XCTAssertEqual(sent["allowed_library_ids"] as? [String], ["3", "12"])
         XCTAssertEqual(sent["max_content_rating"] as? String, "PG")
         XCTAssertEqual(sent["library_restrictions_enabled"] as? Bool, true)
@@ -365,7 +602,7 @@ final class ProfilesV2Tests: XCTestCase {
             errors: #"[{"location":"body.allowed_library_ids","code":"invalid","detail":"unknown library identifier: 9"}]"#))
         let failure = await createFailure(api)
         XCTAssertEqual(failure.message, "unknown library identifier: 9")
-        XCTAssertFalse(failure.closesForm)
+        XCTAssertNil(failure.resultOnDismiss)
     }
 
     func testCreateThatNeverConnectedIsADefiniteFailure() async throws {
@@ -373,7 +610,7 @@ final class ProfilesV2Tests: XCTestCase {
         stub.fail(.cannotConnectToHost)
         let failure = await createFailure(api)
         XCTAssertEqual(failure.title, "Couldn't Create Profile")
-        XCTAssertFalse(failure.closesForm)
+        XCTAssertNil(failure.resultOnDismiss)
     }
 
     /// Sent without an answer: the profile may exist, so the form is closed
@@ -383,7 +620,7 @@ final class ProfilesV2Tests: XCTestCase {
         stub.fail(.networkConnectionLost)
         let failure = await createFailure(api)
         XCTAssertEqual(failure.title, "Profile May Have Been Created")
-        XCTAssertTrue(failure.closesForm)
+        XCTAssertEqual(failure.resultOnDismiss, .reload)
         XCTAssertEqual(stub.requests.count, 1)
     }
 
@@ -401,7 +638,7 @@ final class ProfilesV2Tests: XCTestCase {
 
         let failure = await create.value
         XCTAssertEqual(failure.title, "Profile May Have Been Created")
-        XCTAssertTrue(failure.closesForm)
+        XCTAssertEqual(failure.resultOnDismiss, .reload)
         XCTAssertEqual(stub.requests.count, 1)
     }
 
@@ -410,7 +647,7 @@ final class ProfilesV2Tests: XCTestCase {
     func testCreateAnsweredWithAnUnexpectedSuccessStatusClosesTheForm() {
         let failure = CreateProfileFailure(APIv2Error.httpStatus(200))
         XCTAssertEqual(failure.title, "Profile May Have Been Created")
-        XCTAssertTrue(failure.closesForm)
+        XCTAssertEqual(failure.resultOnDismiss, .reload)
         XCTAssertEqual(MutationDelivery(APIv2Error.httpStatus(204)), .unconfirmed)
         XCTAssertEqual(MutationDelivery(APIv2Error.httpStatus(500)), .definite)
     }
@@ -438,3 +675,65 @@ final class ProfilesV2Tests: XCTestCase {
         }
     }
 }
+
+#if os(iOS) || os(tvOS)
+extension ProfilesV2Tests {
+    @MainActor
+    func testProfileEditorRendersTheSavedNameAndKeepsThePINPrivate() async throws {
+        let api = try await api(profileId: "p-owner")
+        let edit = try await household(api)
+        let host = UIHostingController(rootView: ProfileEditorView(edit: edit) { _ in })
+        #if os(tvOS)
+        let sizes = [CGSize(width: 1920, height: 1080)]
+        #else
+        // Include the short sheet on both Duo displays, with room reserved
+        // for the system toolbar on the cover display.
+        let sizes = [
+            CGSize(width: 375, height: 780), CGSize(width: 382, height: 662),
+            CGSize(width: 652, height: 661), CGSize(width: 690, height: 940)
+        ]
+        #endif
+        let window = try makeTestWindow(frame: CGRect(origin: .zero, size: sizes[0]))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func fields(in view: UIView) -> [UITextField] {
+            if let field = view as? UITextField { return [field] }
+            return view.subviews.flatMap { fields(in: $0) }
+        }
+        for size in sizes {
+            window.frame = CGRect(origin: .zero, size: size)
+            window.layoutIfNeeded()
+            let deadline = ContinuousClock.now + .seconds(2)
+            while fields(in: host.view).count < 2 && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            host.view.layoutIfNeeded()
+            let inputs = fields(in: host.view)
+            XCTAssertTrue(inputs.contains { !$0.isSecureTextEntry && $0.text == edit.profile.name })
+            XCTAssertTrue(inputs.contains { $0.isSecureTextEntry && ($0.text ?? "").isEmpty })
+            for field in inputs {
+                let rect = field.convert(field.bounds, to: host.view)
+                XCTAssertGreaterThan(rect.width, 0)
+                XCTAssertGreaterThanOrEqual(rect.minX, -1)
+                XCTAssertLessThanOrEqual(rect.maxX, host.view.bounds.width + 1)
+                #if os(iOS)
+                // A Form can mount rows beyond its visible bounds.
+                var visible = host.view.safeAreaLayoutGuide.layoutFrame
+                var ancestor = field.superview
+                while let view = ancestor, view !== host.view {
+                    if let scroll = view as? UIScrollView {
+                        let viewport = scroll.bounds.inset(by: scroll.adjustedContentInset)
+                        visible = visible.intersection(scroll.convert(viewport, to: host.view))
+                    } else if view.clipsToBounds {
+                        visible = visible.intersection(view.convert(view.bounds, to: host.view))
+                    }
+                    ancestor = view.superview
+                }
+                XCTAssertTrue(visible.insetBy(dx: -1, dy: -1).contains(rect), "\(rect) outside \(visible) at \(size)")
+                #endif
+            }
+        }
+    }
+}
+#endif

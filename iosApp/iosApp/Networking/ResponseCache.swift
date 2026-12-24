@@ -64,8 +64,19 @@ final class ResponseCache {
     }
 
     func wasInvalidated(_ key: String, after token: UInt64) -> Bool {
-        if let invalidated = keyInvalidations[key], invalidated > token { return true }
-        return prefixInvalidations.contains { key.hasPrefix($0.key) && $0.value > token }
+        invalidationToken(for: key) > token
+    }
+
+    /// The highest invalidation token that covers `key` (exact key or any
+    /// matching prefix), or `0` if `key` has not been invalidated. Callers that
+    /// join a shared request pool can include this token in a freshness
+    /// discriminator so post-invalidation reads never join an obsolete flight.
+    func invalidationToken(for key: String) -> UInt64 {
+        var latest = keyInvalidations[key] ?? 0
+        for (prefix, value) in prefixInvalidations where key.hasPrefix(prefix) {
+            if value > latest { latest = value }
+        }
+        return latest
     }
 
     func remove(_ key: String) {
@@ -255,8 +266,9 @@ enum CacheKey {
         "browse:v2:\(libraryId.map(String.init) ?? "all"):\(filterKey)" + (mediaScope.map { ".type-\($0)" } ?? "")
     }
     /// Per-library facet vocabulary from `/catalog/filters`.
+    static let catalogFiltersPrefix = "catalogFilters:"
     static func catalogFilters(libraryId: Int?, includeTechnical: Bool = true) -> String {
-        "catalogFilters:\(libraryId.map(String.init) ?? "all"):\(includeTechnical ? "technical" : "basic")"
+        catalogFiltersPrefix + "\(libraryId.map(String.init) ?? "all"):\(includeTechnical ? "technical" : "basic")"
     }
     static func librarySections(_ libraryId: Int) -> String {
         "library:\(libraryId):sections"
@@ -292,7 +304,7 @@ enum CacheKey {
         // Browse pages and facet lists are access-filtered per profile, and
         // watch-status filters make a page profile-specific.
         "tvlibrary:",
-        "catalogFilters:",
+        catalogFiltersPrefix,
         // Letter indexes count what the profile may see.
         "browseletters:",
     ]

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 @testable import Silo
 
@@ -23,6 +24,248 @@ final class WatchPartyStateTests: XCTestCase {
     private func suggestion(id: String = "suggestion-one", voted: Bool = false, count: Int = 0) -> WatchPartySuggestion {
         WatchPartySuggestion(id: id, roomId: "room-one", suggesterUserId: "1", suggesterProfileId: "profile-one",
             contentId: "movie:123", contentType: "movie", title: "Movie", voteCount: count, votedByMe: voted, createdAt: now)
+    }
+
+    /// A Direct only device with no direct path is stopped before its play
+    /// has a session, and the room says so. Once the viewer has switched to
+    /// Automatic and the title is ready, the room stops saying it.
+    func testAPlaybackFailureNoticeGoesWhenThePlayStartsAfterAll() {
+        var notice = WatchPartyPlaybackFailureNotice()
+        notice.failed("Direct unavailable", session: nil)
+        XCTAssertTrue(notice.ready(session: "s-1", showing: "Direct unavailable"))
+        XCTAssertFalse(notice.ready(session: "s-2", showing: "Direct unavailable"), "it is withdrawn once")
+    }
+
+    /// The session that failed withdraws nothing. Another one that is
+    /// ready shows that the title loads.
+    func testAPlaybackFailureNoticeStandsWhileOnlyTheFailedSessionIsReported() {
+        var notice = WatchPartyPlaybackFailureNotice()
+        notice.failed("The stream stopped", session: "s-1")
+        XCTAssertFalse(notice.ready(session: "s-1", showing: "The stream stopped"))
+        XCTAssertTrue(notice.ready(session: "s-2", showing: "The stream stopped"))
+    }
+
+    /// What the room has said since is not the failure's to withdraw.
+    func testAPlaybackFailureNoticeLeavesALaterMessageAlone() {
+        var notice = WatchPartyPlaybackFailureNotice()
+        notice.failed("Direct unavailable", session: nil)
+        XCTAssertFalse(notice.ready(session: "s-1", showing: "The party ended"))
+        XCTAssertFalse(notice.ready(session: "s-2", showing: "Direct unavailable"), "and the failure is done with")
+
+        var none = WatchPartyPlaybackFailureNotice()
+        XCTAssertFalse(none.ready(session: "s-1", showing: "Direct unavailable"), "no failure, nothing to withdraw")
+    }
+
+    func testPreparationStartRetriesFailureAndReconnectWithoutDuplicatingFrames() throws {
+        var notice = WatchPartyStartNotice()
+        let first = UUID(), replacement = UUID()
+        let attempt = try XCTUnwrap(notice.begin(session: "episode", connection: first))
+        XCTAssertNil(notice.begin(session: "episode", connection: first))
+        notice.finish(attempt, delivered: false)
+        let retry = try XCTUnwrap(notice.begin(session: "episode", connection: first))
+        notice.finish(retry, delivered: true)
+        XCTAssertNil(notice.begin(session: "episode", connection: first))
+
+        let reattached = try XCTUnwrap(notice.begin(session: "episode", connection: replacement))
+        notice.finish(retry, delivered: false)
+        XCTAssertNil(notice.begin(session: "episode", connection: replacement))
+        notice.finish(reattached, delivered: true)
+        XCTAssertNotNil(notice.begin(session: "different", connection: replacement))
+    }
+
+    func testMemberHistoryRejectsLateReadsAfterAReplacementRequestRoomOrOwner() {
+        let engagement = UUID(), selection = UUID()
+        let owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
+        func query(_ room: String = "one", generation: UUID? = nil, user: CredentialOwnerSnapshot? = nil,
+                   revision: UUID? = nil) -> WatchPartyMemberHistory.Query {
+            .init(scope: .init(engagement: generation ?? engagement, owner: user ?? owner,
+                               selection: revision ?? selection, roomId: room), contentIds: ["episode"])
+        }
+        let season = query()
+        let changedOwner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
+        let changedProfile = CredentialOwnerSnapshot(credentialGenerationID: owner.credentialGenerationID, profileId: "two")
+        let response = WatchPartyMemberState(members: [], items: [.init(contentId: "episode", members: [])])
+        var history = WatchPartyMemberHistory()
+        let first = history.begin(season)
+        let replacement = history.begin(season)
+        history.finish(response, request: first, current: season)
+        XCTAssertNil(history.value(for: season))
+        XCTAssertTrue(history.isLoading)
+        history.finish(response, request: replacement, current: season)
+        XCTAssertEqual(history.value(for: season), response)
+        for next in [query("two"), query(generation: UUID()), query(user: changedOwner), query(user: changedProfile),
+                     query(revision: UUID())] {
+            XCTAssertNil(history.value(for: next))
+            let request = history.begin(season)
+            history.finish(response, request: request, current: next)
+            XCTAssertNil(history.value(for: season))
+        }
+    }
+
+    func testHideAndUndoRequireAFreshPickerForTheCorrectShelf() throws {
+        var picker = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode", "other"], watchlistUnion: [])
+        let hide = WatchPartyVisibilityChange(id: "episode", personal: true, hidden: true)
+        let undo = WatchPartyVisibilityChange(id: "episode", personal: true, hidden: false)
+        let shared = WatchPartyVisibilityChange(id: "episode", personal: false, hidden: true)
+        XCTAssertTrue(hide.matches(picker))
+        XCTAssertFalse(undo.matches(picker), "An old hidden list must not complete Undo")
+        XCTAssertFalse(shared.matches(picker), "An unavailable shared shelf is not confirmation")
+        picker.hiddenPersonal = ["other"]
+        XCTAssertTrue(undo.matches(picker))
+        XCTAssertFalse(hide.matches(picker))
+        picker.sharedHistory = []
+        XCTAssertTrue(shared.matches(picker))
+        let data = Data(#"{"item":{"content_id":"episode","title":"Sample","type":"episode"},"members":[]}"#.utf8)
+        picker.sharedHistory = [try HTTPClient.makeJSONDecoder().decode(WatchPartyPickerEntry.self, from: data)]
+        XCTAssertFalse(shared.matches(picker))
+        XCTAssertTrue(WatchPartyVisibilityChange(id: "episode", personal: false, hidden: false).matches(picker))
+    }
+
+    private func visibilityRead() -> WatchPartyPickerRead {
+        let owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
+        let scope = WatchPartyMemberHistory.Scope(engagement: UUID(), owner: owner, selection: UUID(), roomId: "room")
+        return WatchPartyPickerRead(requestId: "hide", scope: scope,
+                                    change: .init(id: "episode", personal: true, hidden: true))
+    }
+
+    func testPickerCompletionBeforeTheFirstReadQueuesOneFollowUpWithoutReplacingTheReader() {
+        var read = visibilityRead()
+        let scope = read.scope
+        let stale = WatchPartyPicker(members: [], continueTogether: [], watchlistUnion: [])
+        let saved = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode"], watchlistUnion: [])
+        XCTAssertFalse(read.requestRetry(in: scope, after: "hide"), "The first read already owns the request")
+        XCTAssertFalse(read.requestRetry(in: scope, after: nil), "Coalesce a simultaneous reconnect")
+        XCTAssertEqual(read.didRead(stale), .retry)
+        XCTAssertFalse(read.requestRetry(in: scope, after: "hide"), "A late receipt cannot interrupt the follow-up")
+        XCTAssertEqual(read.didRead(saved), .confirmed, "A matching read wins over a queued retry")
+    }
+
+    func testStaleReconnectReadRetainsTheWriteUntilTheMatchingShelfArrives() {
+        var read = visibilityRead()
+        let scope = read.scope
+        let stale = WatchPartyPicker(members: [], continueTogether: [], watchlistUnion: [])
+        XCTAssertEqual(read.didRead(nil), .waiting, "The first HTTP read failed while offline")
+        XCTAssertTrue(read.requestRetry(in: scope, after: nil))
+        XCTAssertEqual(read.didRead(stale), .waiting, "Reconnecting alone cannot confirm the write")
+        XCTAssertTrue(read.requestRetry(in: scope, after: "hide"))
+        let saved = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode"], watchlistUnion: [])
+        XCTAssertEqual(read.didRead(saved), .confirmed)
+    }
+
+    func testPickerReadRetriesOnlyForTheSameRoomProfileAndWrite() {
+        var read = visibilityRead()
+        let scope = read.scope
+        XCTAssertEqual(read.didRead(nil), .waiting)
+        XCTAssertFalse(read.requestRetry(in: scope, after: "previous"))
+        XCTAssertFalse(read.requestRetry(in: nil, after: "hide"))
+        let changed = CredentialOwnerSnapshot(credentialGenerationID: scope.owner.credentialGenerationID, profileId: "two")
+        XCTAssertFalse(read.requestRetry(in: .init(engagement: scope.engagement, owner: changed,
+                                                  selection: scope.selection, roomId: scope.roomId), after: nil))
+        XCTAssertFalse(read.requestRetry(in: .init(engagement: scope.engagement, owner: scope.owner,
+                                                  selection: scope.selection, roomId: "other"), after: nil))
+        XCTAssertTrue(read.requestRetry(in: scope, after: "hide"))
+        XCTAssertEqual(read.didRead(nil), .waiting, "Rejected signals must not schedule a retry")
+    }
+
+    private func titleChangeRooms() -> (WatchPartyRoom, WatchPartyRoom) {
+        var preparing = room(revision: 4)
+        preparing.selfCanManageRoom = true
+        preparing.upNext = .init(transitionId: "one", startsAt: now, readyCount: 1, participantCount: 2)
+        var lobby = room(revision: 5, phase: .lobby)
+        lobby.selfCanManageRoom = true
+        return (preparing, lobby)
+    }
+
+    @MainActor
+    func testWrittenChangeTitleSurvivesReceiptTimeoutUntilLateLobby() async {
+        let (preparing, lobby) = titleChangeRooms()
+        let receipt = WatchPartyControlReceipt(action: "advance_action")
+        var change = WatchPartyTitleChange(requestId: receipt.id, roomId: preparing.roomId,
+                                          transitionId: "one", revision: 4, contentId: "movie:123")
+        receipt.didWrite(true)
+        let timeout = await receipt.outcome(timeout: .zero)
+        XCTAssertEqual(timeout, .unconfirmed)
+        change.update(preparing, outcome: timeout)
+        change.update(preparing)
+        XCTAssertEqual(change.state, .awaitingLobby)
+        change.update(lobby)
+        XCTAssertEqual(change.state, .ready)
+    }
+
+    func testChangeTitleWaitsForBothWriteAndLobbyInEitherOrder() {
+        let (preparing, lobby) = titleChangeRooms()
+        var change = WatchPartyTitleChange(requestId: "request", roomId: preparing.roomId,
+                                          transitionId: "one", revision: 4, contentId: "movie:123")
+        var earlyReceipt = change
+        earlyReceipt.update(preparing, outcome: .accepted)
+        XCTAssertEqual(earlyReceipt.state, .awaitingLobby)
+        earlyReceipt.update(lobby)
+        XCTAssertEqual(earlyReceipt.state, .ready)
+
+        change.update(lobby)
+        XCTAssertEqual(change.state, .awaitingResult)
+        var denied = change
+        denied.update(lobby, outcome: .rejected)
+        XCTAssertEqual(denied.state, .cancelled)
+        change.update(lobby, outcome: .unconfirmed)
+        XCTAssertEqual(change.state, .ready)
+    }
+
+    func testChangeTitleCannotSurviveDenialOrInterveningRoomChanges() {
+        let (preparing, lobby) = titleChangeRooms()
+        var change = WatchPartyTitleChange(requestId: "request", roomId: preparing.roomId,
+                                          transitionId: "one", revision: 4, contentId: "movie:123")
+        change.update(preparing, outcome: .unconfirmed)
+        for failed in [WatchPartyControlReceipt.Outcome.dropped, .rejected] {
+            var pending = change
+            pending.update(preparing, outcome: failed)
+            pending.update(lobby)
+            XCTAssertEqual(pending.state, .cancelled)
+        }
+        var replacement = preparing
+        replacement.upNext = .init(transitionId: "two", startsAt: now, readyCount: 0, participantCount: 2)
+        var started = preparing
+        started.upNext = nil
+        var placeholder = lobby
+        placeholder.preparationPending = true
+        var newer = lobby
+        newer.selectionRevision = 7
+        var demoted = preparing
+        demoted.selfCanManageRoom = false
+        var other = lobby
+        other.selectedContentId = "another-episode"
+        var otherRoom = lobby
+        otherRoom.roomId = "another-room"
+        for incoming in [replacement, started, placeholder, newer, demoted, other, otherRoom] {
+            var pending = change
+            pending.update(incoming)
+            pending.update(lobby, outcome: .accepted)
+            XCTAssertEqual(pending.state, .cancelled)
+        }
+    }
+
+    func testTVGuestControlsToggleRevokesBothLimitedAndFullGrants() {
+        var current = room()
+        current.guestControlPolicy = .guestPlayPause
+        for canSeek in [false, true] {
+            current.guestsCanSeek = canSeek
+            XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .hostOnly)
+        }
+        // A seek grant still displays Everyone if the policy field disagrees.
+        current.guestControlPolicy = .hostOnly
+        current.guestsCanSeek = true
+        XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .hostOnly)
+        current.guestsCanSeek = false
+        XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .guestPlayPause)
+    }
+
+    func testResumePickerAcceptsMovieAndEpisodeAliasesButExcludesOtherMedia() {
+        for value in ["episode", "  EpIsOdEs ", "film", "Movies"] {
+            XCTAssertTrue(WatchPartyLobbyPolicy.canResume(value), value)
+        }
+        for value in ["series", "audiobook", "book", "mixed"] {
+            XCTAssertFalse(WatchPartyLobbyPolicy.canResume(value), value)
+        }
     }
 
     func testSocketReadinessSurvivesAnOlderSameGenerationHTTPRead() {
@@ -423,6 +666,192 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertFalse(session.isEngaged)
     }
 
+    /// A playback failure says why in the room. When the player then has a
+    /// session of its own ready, here in a room that plays, the room stops
+    /// saying it. The failure and the snapshots are fed to the adapter
+    /// directly; the player's own retry is not run here.
+    @MainActor
+    func testTheRoomWithdrawsAPlaybackFailureOnceTheTitlePlays() async throws {
+        let handler = StubURLProtocol.Handler()
+        let socketGate = StubURLProtocol.Gate()
+        let caps = sessionCapabilities
+        handler.route(StubURLProtocol.pathSuffix("/capabilities")) { _ in .json(caps) }
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.dateEncodingStrategy = .iso8601
+        let receipt = String(decoding: try encoder.encode(WatchPartyRoomResponse(room: room(), roomAccessToken: "room-proof")), as: UTF8.self)
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in
+            await socketGate.wait()
+            return .status(503)
+        }
+        // The selected title's details are optional to the room.
+        handler.route({ $0.path.contains("/catalog/") }) { _ in .status(500) }
+        let session = try await sessionClient(urlSession: handler.makeSession())
+        defer { session.leave() }
+        let entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        let context = try XCTUnwrap(session.playbackContext)
+        let player = PlayerViewModel()
+        let adapter = WatchPartyPlaybackAdapter(player: player)
+        defer { adapter.stop() }
+        adapter.prepare(context)
+        session.bind(adapter, context: context)
+
+        adapter.onFailure?(nil, "Direct unavailable")
+        XCTAssertEqual(session.errorMessage, "Direct unavailable")
+        var snapshot = WatchPartyPlaybackSnapshot()
+        snapshot.fileId = context.fileId
+        snapshot.sessionId = "session-one"
+        snapshot.sourceTime = 100
+        snapshot.isReady = true
+        snapshot.isBuffering = true
+        adapter.update(snapshot)
+        XCTAssertEqual(session.errorMessage, "Direct unavailable", "a session that only buffers plays nothing yet")
+
+        snapshot.isBuffering = false
+        snapshot.isPlaying = true
+        adapter.update(snapshot)
+        XCTAssertNil(session.errorMessage)
+        session.leave()
+        await socketGate.open()
+    }
+
+    /// A playback failure belongs to the room it happened in. In the next
+    /// room the same words, shown for another reason, are not withdrawn by
+    /// a title that plays.
+    @MainActor
+    func testAPlaybackFailureIsForgottenWithItsRoom() async throws {
+        let handler = StubURLProtocol.Handler()
+        let socketGate = StubURLProtocol.Gate()
+        let caps = sessionCapabilities
+        let supportIsDown = OSAllocatedUnfairLock(initialState: false)
+        handler.route(StubURLProtocol.pathSuffix("/capabilities")) { _ in
+            if supportIsDown.withLock({ $0 }) { throw URLError(.notConnectedToInternet) }
+            return .json(caps)
+        }
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.dateEncodingStrategy = .iso8601
+        let receipt = String(decoding: try encoder.encode(WatchPartyRoomResponse(room: room(), roomAccessToken: "room-proof")), as: UTF8.self)
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in
+            await socketGate.wait()
+            return .status(503)
+        }
+        handler.route({ $0.path.contains("/catalog/") }) { _ in .status(500) }
+        let session = try await sessionClient(urlSession: handler.makeSession())
+        defer { session.leave() }
+
+        // What the room says when its support check fails, to use as the
+        // failure's words.
+        supportIsDown.withLock { $0 = true }
+        await session.refreshCapabilities()
+        let words = try XCTUnwrap(session.errorMessage)
+        supportIsDown.withLock { $0 = false }
+
+        var entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        var context = try XCTUnwrap(session.playbackContext)
+        let player = PlayerViewModel()
+        let first = WatchPartyPlaybackAdapter(player: player)
+        defer { first.stop() }
+        first.prepare(context)
+        session.bind(first, context: context)
+        first.onFailure?(nil, words)
+        XCTAssertEqual(session.errorMessage, words)
+        session.leave()
+
+        entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        context = try XCTUnwrap(session.playbackContext)
+        // The first room's player on purpose. Leaving that room disposed it,
+        // so it starts no load here. A new player's own load could fail and
+        // replace the remembered failure, and this test would then pass
+        // without the reset it is here for.
+        let second = WatchPartyPlaybackAdapter(player: player)
+        defer { second.stop() }
+        second.prepare(context)
+        session.bind(second, context: context)
+        supportIsDown.withLock { $0 = true }
+        await session.refreshCapabilities()
+        XCTAssertEqual(session.errorMessage, words, "the same words, for another reason")
+
+        var snapshot = WatchPartyPlaybackSnapshot()
+        snapshot.fileId = context.fileId
+        snapshot.sessionId = "session-two"
+        snapshot.sourceTime = 100
+        snapshot.isReady = true
+        snapshot.isPlaying = true
+        second.update(snapshot)
+        XCTAssertEqual(session.errorMessage, words)
+        session.leave()
+        await socketGate.open()
+    }
+
+    /// In a paused room the title loads and waits. The room stops saying
+    /// why it could not play all the same: the new session is ready.
+    @MainActor
+    func testAPausedRoomWithdrawsAPlaybackFailureOnceTheTitleIsReady() async throws {
+        let handler = StubURLProtocol.Handler()
+        let socketGate = StubURLProtocol.Gate()
+        let caps = sessionCapabilities
+        handler.route(StubURLProtocol.pathSuffix("/capabilities")) { _ in .json(caps) }
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.dateEncodingStrategy = .iso8601
+        // The room stays in the playing phase while its transport is paused.
+        var pausedRoom = room()
+        pausedRoom.playbackState = .paused
+        pausedRoom.isPaused = true
+        let response = WatchPartyRoomResponse(room: pausedRoom, roomAccessToken: "room-proof")
+        let receipt = String(decoding: try encoder.encode(response), as: UTF8.self)
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
+        handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in
+            await socketGate.wait()
+            return .status(503)
+        }
+        handler.route({ $0.path.contains("/catalog/") }) { _ in .status(500) }
+        let session = try await sessionClient(urlSession: handler.makeSession())
+        defer { session.leave() }
+        let entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        let context = try XCTUnwrap(session.playbackContext)
+        let player = PlayerViewModel()
+        let adapter = WatchPartyPlaybackAdapter(player: player)
+        defer { adapter.stop() }
+        adapter.prepare(context)
+        session.bind(adapter, context: context)
+
+        // A session that was ready, paused, fails.
+        var snapshot = WatchPartyPlaybackSnapshot()
+        snapshot.fileId = context.fileId
+        snapshot.sessionId = "session-one"
+        snapshot.sourceTime = 100
+        snapshot.isReady = true
+        adapter.update(snapshot)
+        adapter.onFailure?(nil, "The stream stopped")
+        adapter.update(snapshot)
+        XCTAssertEqual(session.errorMessage, "The stream stopped", "the session that failed says nothing by being ready")
+
+        // The session that replaces it loads, and waits for the room. While
+        // it loads or seeks the player reports it as not ready.
+        snapshot.sessionId = "session-two"
+        snapshot.isReady = false
+        adapter.update(snapshot)
+        XCTAssertEqual(session.errorMessage, "The stream stopped", "not ready yet")
+        snapshot.isReady = true
+        adapter.update(snapshot)
+        XCTAssertNil(session.errorMessage, "ready, and paused as the room is")
+        XCTAssertEqual(session.room?.playbackState, .paused)
+        XCTAssertEqual(session.room?.isPaused, true)
+        session.leave()
+        await socketGate.open()
+    }
+
     @MainActor
     func testLostVoteReplyRefreshesPersonalVoteWithoutReplayingMutation() async throws {
         let handler = StubURLProtocol.Handler()
@@ -558,6 +987,23 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertFalse(store.save(WatchPartyRecentRoom(roomId: "room-one", code: "CODE", selectedTitle: nil),
             owner: try recentOwner(), now: now, expectedGeneration: pendingGeneration))
         XCTAssertNil(keychain.get(WatchPartyRecentStore.key))
+    }
+
+    @MainActor
+    func testMenuRetriesFailedStartupProbeAndKeepsResolvedSupport() async throws {
+        let stub = APIv2TestStub()
+        let session = try await sessionClient(urlSession: stub.makeSession())
+        defer { session.leave() }
+        stub.fail(.notConnectedToInternet)
+        await session.refreshSupportIfNeeded()
+        XCTAssertFalse(session.supportsSynchronizedParty)
+
+        stub.reply(200, sessionCapabilities)
+        await session.refreshSupportIfNeeded()
+        XCTAssertTrue(session.supportsSynchronizedParty)
+        let requestCount = stub.requests.count
+        await session.refreshSupportIfNeeded()
+        XCTAssertEqual(stub.requests.count, requestCount)
     }
 
     @MainActor

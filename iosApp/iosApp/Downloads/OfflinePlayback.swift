@@ -89,6 +89,7 @@ enum OfflinePlaybackBuilder {
         }
 
         let leafId = record.leafMediaItemId
+        let progress = manager.localProgress(forMediaItemId: leafId)
         let prepared = makePreparedPlayback(
             leafContentId: leafId,
             manifest: manifest,
@@ -99,22 +100,34 @@ enum OfflinePlaybackBuilder {
             resumePosition: resolvedResumePosition(
                 startFromBeginning: startFromBeginning,
                 explicitPosition: resumePositionOverride,
-                storedPosition: manager.localProgress(forMediaItemId: leafId)?.position,
+                storedPosition: progress?.position,
                 duration: manifest.durationSeconds
             ),
             episodeLabels: record.episodeLabels,
             airDate: record.airDate
         )
-        let posterFileURL = manager.posterImageURL(for: record)
         return OfflinePreparedPlayback(
             prepared: prepared,
             downloadId: record.id,
             mediaItemId: leafId,
-            posterFileURL: posterFileURL,
+            posterFileURL: posterFileURL(
+                type: manifest.type, progress: progress, spoilers: EpisodeSpoilerPreferences.shared.settings,
+                poster: manager.posterImageURL(for: record), seriesPoster: manager.seriesPosterImageURL(for: record)
+            ),
             isServerPreparedFile: manifest.isServerPreparedFile,
             owner: owner,
             trackPrefKey: trackPrefKey
         )
+    }
+
+    /// An episode's cached poster is a still. Now Playing cannot blur it,
+    /// so use only the series poster when the Downloads row would blur it.
+    static func posterFileURL(
+        type: String, progress: LocalProgressEntry?, spoilers: EpisodeSpoilerSettings,
+        poster: @autoclosure () -> URL?, seriesPoster: @autoclosure () -> URL?
+    ) -> URL? {
+        let state = EpisodeWatchState(played: progress?.completed == true, positionSeconds: progress?.position)
+        return SiloMediaType.isEpisode(type) && spoilers.hidesImage(for: state) ? seriesPoster() : poster()
     }
 
     /// Map the manifest's sidecar subtitles to their cached on-disk files.
@@ -266,7 +279,7 @@ enum OfflinePlaybackBuilder {
             // original-language sentinel names no language the player can
             // match; only the server resolves it, so the profile's applies.
             effectiveAudioLanguage: audioPref.map(\.audioLanguage).flatMap {
-                $0.isEmpty || $0.caseInsensitiveCompare(PlaybackPrefSentinel.originalLanguage) == .orderedSame ? nil : $0
+                $0.isEmpty || PlaybackPrefSentinel.isOriginalLanguage($0) ? nil : $0
             }
         )
 

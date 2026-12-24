@@ -61,6 +61,8 @@ enum DownloadSessionEvent: Sendable {
     /// All background events for this launch have been delivered; the app
     /// may call the system-provided completion handler.
     case allEventsDelivered
+    /// The shared transfer slot can be used again, including after cancellation.
+    case transferEnded
 }
 
 /// Why a transfer ended without a file, where that changes what happens next.
@@ -177,16 +179,6 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
         ) == expected
     }
 
-    /// `servers` attributes an untagged task; see `isOwned`.
-    func cancel(taskId: Int, expecting expected: DownloadTaskTag, servers: [(id: String, url: String)]) {
-        session.getAllTasks { tasks in
-            guard let task = tasks.first(where: {
-                $0.taskIdentifier == taskId && Self.isOwned($0, by: expected, servers: servers)
-            }) else { return }
-            task.cancel()
-        }
-    }
-
     /// Cancels the task only while it still requests a retired URL, so an
     /// identifier the session has since given a current transfer is left
     /// alone.
@@ -246,6 +238,12 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
             $0.taskIdentifier == taskId && Self.isOwned($0, by: expected, servers: servers)
         }) as? URLSessionDownloadTask else { return nil }
         return await task.cancelByProducingResumeData()
+    }
+
+    /// Background tasks from all profiles share a single transfer slot.
+    func hasActiveTransfer() async -> Bool {
+        let tasks = await session.allTasks
+        return tasks.contains { $0.state != .completed }
     }
 
     /// Tasks still live in the (possibly relaunched) session, of every
@@ -390,6 +388,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
         lastProgressYield[task.taskIdentifier] = nil
         // Success path is handled in didFinishDownloadingTo. Only act on a
         // real transport error / cancellation here.
+        defer { continuation.yield(.transferEnded) }
         guard let error else { return }
         let nsError = error as NSError
         let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data

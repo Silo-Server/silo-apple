@@ -11,7 +11,7 @@ struct MyRequestsView: View {
         #if os(tvOS)
         TVRequestsPage(mode: .mine)
         #else
-        PhoneMyRequestsView()
+        RequestsAccessGate { PhoneMyRequestsView() }
         #endif
     }
 }

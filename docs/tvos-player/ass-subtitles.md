@@ -1,15 +1,17 @@
 # Local ASS subtitles
 
 The Apple video player renders primary ASS/SSA tracks with libass through
-SwiftLibass 1.4.0. Aether retains raw ASS events for the primary channel and exposes
+SwiftLibass 1.5.0. Aether retains raw ASS events for the primary channel and exposes
 script headers and embedded fonts. The overlay renders these over the video
 without encoding new video frames. The server receives ASS styling and font
 capabilities for the original and packaged video routes; audio-only playback
 still advertises no subtitles.
 
 `ASSSubtitleSession` owns each load's font requests and selection generation.
-Embedded fonts come from Aether. Sidecar fonts use the selected inventory's
-font-bundle URL with the same origin-scoped headers as subtitle artifacts.
+Each embedded ASS row in the server's inventory carries a font-bundle URL,
+fetched with the same origin-scoped headers as subtitle artifacts. The load
+then skips the container's own fonts, so every row the player binds registers
+its bundle. Without bundles, embedded fonts come from Aether.
 Network requests time out after 20 seconds; local font bundles use the file
 system directly. A failed font request produces a visible subtitle error;
 switching off and back on retries it. A stale request cannot change the next

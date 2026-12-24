@@ -66,9 +66,14 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// site (which owns the view model) and rendered under the overview.
     @ViewBuilder let belowOverview: () -> BelowOverview
 
+    #if os(iOS)
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
     #if os(iOS)
     @Environment(AppRouter.self) private var router
+    @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
+    @Environment(SiloControlClient.self) private var siloControl: SiloControlClient?
     #endif
     /// The position the resume prompt offers; non-nil while it is shown.
     @State private var pendingResumePosition: Double?
@@ -76,8 +81,9 @@ struct MovieDetailContent<BelowOverview: View>: View {
     @State private var pendingResumeWatchState: LeafItemUserData?
     /// The Play tap's in-flight watch-state read. A second tap replaces it.
     @State private var resumeLookupTask: Task<Void, Never>?
-    /// The download options sheet, opened from the More menu.
-    @State private var showDownloadOptions = false
+    /// The page's download actions and the prompts they raise, shared by
+    /// the action row's Download control and the open Duo's More menu.
+    @State private var downloads = DownloadActions()
     /// Personal collection quick-add half-sheet.
     @State private var isShowingAddToCollection = false
     #if os(iOS)
@@ -97,13 +103,27 @@ struct MovieDetailContent<BelowOverview: View>: View {
             hero(pane: pane)
         } sidebarExtras: {
             if let effectiveVersion {
-                playbackSelectors(for: effectiveVersion)
+                PhonePlaybackSelectorRow(selection: playbackSelection(for: effectiveVersion))
             }
         } belowOverview: {
             belowOverview()
         } belowFold: {
             belowFold
         }
+        #if os(iOS)
+        .toolbar {
+            if usesDuoLandscapeCanvas {
+                duoToolbarRail
+            }
+        }
+        .downloadActionsHost(
+            downloads,
+            target: showsDownloadButton ? downloadTarget : nil,
+            alertsStartFailure: usesDuoLandscapeCanvas
+        )
+        #else
+        .downloadActionsHost(downloads, target: showsDownloadButton ? downloadTarget : nil)
+        #endif
         .siloResumePlaybackAlert(
             isPresented: Binding(
                 get: { pendingResumePosition != nil },
@@ -153,15 +173,15 @@ struct MovieDetailContent<BelowOverview: View>: View {
             posterThumbhash: detail.posterThumbhash,
             backdropUrl: detail.backdropUrl,
             backdropThumbhash: detail.backdropThumbhash,
-            eyebrow: PhoneHeroMetadata.eyebrow(from: detail),
-            sourceTokens: PhoneHeroMetadata.movieSourceTokens(from: detail),
-            ratingChip: PhoneHeroMetadata.contentRatingChip(from: detail),
+            eyebrow: DetailHeroMetadata.eyebrow(from: detail),
+            sourceTokens: DetailHeroMetadata.movieSourceTokens(from: detail),
+            ratingChip: DetailHeroMetadata.contentRatingChip(from: detail),
             overview: detail.overview,
-            factsLine: PhoneHeroMetadata.movieFactsLine(from: detail, version: effectiveVersion),
+            factsLine: DetailHeroMetadata.movieFactsLine(from: detail, version: effectiveVersion),
             // A card carries only some of the ratings row; it waits for the
             // detail rather than growing under the viewer.
             ratings: isProvisional ? [] : detail.displayRatings,
-            creditText: PhoneHeroMetadata.creditText(from: detail),
+            creditText: DetailHeroMetadata.creditText(from: detail),
             overlayData: OverlayData.from(detail),
             enablesArtworkParallax: SiloMediaType.isMovieLibrary(detail.type),
             pane: pane,
@@ -169,8 +189,109 @@ struct MovieDetailContent<BelowOverview: View>: View {
             fallbackPosterUrl: seedArtwork?.poster,
             // A card seed's rating is unknown until the detail loads.
             personalRating: isProvisional ? nil : ratingSlot,
-            actions: { actionStack },
-            belowOverview: { heroExtras }
+            actions: {
+                if pane == .duoCanvas {
+                    duoCanvasActionStack
+                } else {
+                    actionStack
+                }
+            },
+            belowOverview: {
+                if pane == .duoCanvas {
+                    belowOverview()
+                } else {
+                    heroExtras
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var duoCanvasActionStack: some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 12) {
+            DuoCanvasPlayRow {
+                PhoneVideoPlayButton(title: playTitle, action: handlePlayTap, fullWidth: false, progress: playProgress)
+                    .disabled(isProvisional)
+            } selectors: {
+                if isProvisional || effectiveVersion != nil {
+                    PhonePlaybackSelectorPill(
+                        selection: playbackSelection(for: effectiveVersion),
+                        isLoading: isProvisional
+                    )
+                }
+            }
+
+            if let trailerStatusMessage {
+                PhoneTrailerStatusPill(
+                    message: trailerStatusMessage,
+                    isFetching: isFindingTrailers,
+                    onAutoDismiss: onTrailerStatusShown
+                )
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: trailerStatusMessage)
+        #else
+        actionStack
+        #endif
+    }
+
+    #if os(iOS)
+    @ToolbarContentBuilder
+    private var duoToolbarRail: some ToolbarContent {
+        DetailDuoToolbarRail(
+            scrollState: scrollState,
+            playTitle: playTitle,
+            canPlay: !isProvisional,
+            play: handlePlayTap,
+            ratingSlot: ratingSlot,
+            toggles: actionToggles,
+            isProvisional: isProvisional
+        ) {
+            if showsDownloadButton {
+                DownloadMenuItems(actions: downloads, target: downloadTarget)
+            } else if showsUnavailableDownload {
+                Button { downloads.showsRestrictedReason = true } label: {
+                    Label(.audiobookDetailDownload, systemImage: "arrow.down.to.line")
+                }
+            }
+        } overflowItems: {
+            if hasOverflowMenu {
+                overflowMenuItems
+            }
+        }
+    }
+    #endif
+
+    /// The TV that plays this title now.
+    private var playingOn: String? {
+        #if os(iOS)
+        siloControl?.targetName(playing: detail.contentId)
+        #else
+        nil
+        #endif
+    }
+
+    private var playProgress: Double? {
+        guard !isProvisional, playingOn == nil else { return nil }
+        return DetailPlayLabel.resumeFraction(detail.userData, shown: effectiveVersion, in: availableVersions)
+    }
+
+    /// Play's title: a seed has no watch state, so neither Play nor Resume
+    /// is known yet.
+    private var playTitle: String {
+        if let playingOn { return AppLanguage.string(.castPlayingOn(playingOn), locale: locale) }
+        return isProvisional
+            ? AppLanguage.string(.commonLoading, locale: locale)
+            : DetailPlayLabel.item(detail.userData, shown: effectiveVersion, in: availableVersions)
+    }
+
+    private var downloadTarget: DownloadTarget {
+        DownloadTarget(
+            detail: detail,
+            versions: availableVersions,
+            selectedVersionFileId: selectedVersionFileId,
+            selectedEditionId: selectedEditionId
         )
     }
 
@@ -180,68 +301,39 @@ struct MovieDetailContent<BelowOverview: View>: View {
         VStack(spacing: 14) {
             belowOverview()
             if let effectiveVersion {
-                playbackSelectors(for: effectiveVersion)
+                PhonePlaybackSelectorRow(selection: playbackSelection(for: effectiveVersion))
             }
         }
+    }
+
+    private var actionToggles: [DetailActionToggle] {
+        [
+            .favorite(isFavorite, action: onToggleFavorite),
+            .watchlist(inWatchlist, action: onToggleWatchlist),
+            DetailActionToggle(
+                title: .detailWatched,
+                spokenAction: isWatched ? .detailMoreMarkUnwatched : .detailMoreMarkWatched,
+                systemImage: "checkmark.circle",
+                isOn: isWatched,
+                action: onToggleWatched
+            ),
+        ]
     }
 
     /// Play, the named secondary actions, then the trailer status pill.
     @ViewBuilder
     private var actionStack: some View {
         VStack(spacing: 14) {
-            PhoneVideoPlayButton(
-                // A seed has no watch state, so neither Play nor Resume is known.
-                title: isProvisional
-                    ? AppLanguage.string(.commonLoading, locale: locale)
-                    : DetailPlayLabel.item(detail.userData, shown: effectiveVersion, in: availableVersions),
-                action: handlePlayTap
-            )
-            .disabled(isProvisional)
+            PhoneVideoPlayButton(title: playTitle, action: handlePlayTap, progress: playProgress)
+                .disabled(isProvisional)
 
-            PhoneLabeledActionRow {
-                PhoneLabeledAction(
-                    icon: "heart",
-                    iconActive: "heart.fill",
-                    isActive: isFavorite,
-                    label: AppLanguage.string(.detailFavorite, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
-                        locale: locale
-                    ),
-                    action: onToggleFavorite
-                )
-                PhoneLabeledAction(
-                    icon: "bookmark",
-                    iconActive: "bookmark.fill",
-                    isActive: inWatchlist,
-                    label: AppLanguage.string(.detailWatchlist, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        inWatchlist ? .personalWatchlistRemove : .cardMenuAddWatchlist,
-                        locale: locale
-                    ),
-                    action: onToggleWatchlist
-                )
-                PhoneLabeledAction(
-                    icon: "checkmark.circle",
-                    iconActive: "checkmark.circle.fill",
-                    isActive: isWatched,
-                    label: AppLanguage.string(.detailWatched, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        isWatched ? .detailMoreMarkUnwatched : .detailMoreMarkWatched,
-                        locale: locale
-                    ),
-                    action: onToggleWatched
-                )
+            PhoneLabeledActionRow(toggles: actionToggles) {
                 if showsDownloadButton {
-                    DownloadActionButton(
-                        detail: detail,
-                        versions: availableVersions,
-                        selectedVersionFileId: selectedVersionFileId,
-                        selectedEditionId: selectedEditionId,
-                        showOptions: $showDownloadOptions
-                    )
+                    DownloadActionButton(actions: downloads, target: downloadTarget)
                 } else if showsUnavailableDownload {
                     DownloadUnavailableButton()
+                } else if detail.type == "movie", DownloadManager.shared.showsDownloads {
+                    DownloadUnavailableButton().disabled(true)
                 }
                 if hasOverflowMenu {
                     PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
@@ -266,15 +358,14 @@ struct MovieDetailContent<BelowOverview: View>: View {
         .animation(.easeInOut(duration: 0.18), value: trailerStatusMessage)
     }
 
-    private func playbackSelectors(for version: FileVersion) -> some View {
-        PhonePlaybackSelectorRow(
+    private func playbackSelection(for version: FileVersion?) -> PhonePlaybackSelection {
+        PhonePlaybackSelection(
             versions: availableVersions,
             variants: detail.playbackVariants,
             currentVersion: version,
             selectedVersionFileId: selectedVersionFileId,
             selectedAudioTrackIndex: selectedAudioTrackIndex,
             selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-            // The effective settings arrive with the watch-detail enrichment.
             previewsAutoSubtitle: !subtitleOverrideCleared && detail.hasWatchDetailSubtitlePolicy == true,
             subtitleLanguage: detail.effectiveSubtitleLanguage,
             subtitleMode: detail.effectiveSubtitleMode,
@@ -288,6 +379,12 @@ struct MovieDetailContent<BelowOverview: View>: View {
     }
 
     private func handlePlayTap() {
+        #if os(iOS)
+        if playingOn != nil {
+            siloControl?.showRemoteControl()
+            return
+        }
+        #endif
         resumeLookupTask?.cancel()
         resumeLookupTask = Task {
             let state = await refreshResumeState()
@@ -310,29 +407,31 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// Download is offered for movies once the
     /// server advertises the capability for this profile.
     private var showsDownloadButton: Bool {
-        DownloadManager.shared.downloadsEnabled
+        DownloadManager.shared.selectedAccess == .usable
             && detail.type == "movie"
     }
 
     /// The server offers downloads but this account may not use them:
     /// Download stays in its place, unavailable, and says why when tapped.
     private var showsUnavailableDownload: Bool {
-        DownloadManager.shared.downloadsRestricted
+        DownloadManager.shared.selectedAccess == .restricted
             && detail.type == "movie"
     }
 
     /// Movies always get the More menu: it holds "Find Trailers" and, with
     /// downloads on, the download options sheet.
     private var hasOverflowMenu: Bool {
+        #if os(iOS)
+        SiloMediaType.isMovieLibrary(detail.type)
+        #else
         detail.type == "movie"
+        #endif
     }
     /// Menu contents for the action row's named "More" entry.
     @ViewBuilder
     private var overflowMenuItems: some View {
-        #if os(iOS)
         WatchPartyMenuButton(contentId: detail.contentId, title: detail.title, type: detail.type,
             fileId: watchPartyFileId, preview: WatchPartySelectedItem(previewing: detail))
-        #endif
         Button {
             #if os(iOS)
             if !hasDeferredRefitForCollectionSheet {
@@ -346,7 +445,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
         }
         if showsDownloadButton {
             Button {
-                showDownloadOptions = true
+                downloads.showsOptions = true
             } label: {
                 Label(.detailMoreDownloadOptions, systemImage: "slider.horizontal.3")
             }
@@ -358,12 +457,15 @@ struct MovieDetailContent<BelowOverview: View>: View {
             .disabled(isFindingTrailers)
         }
         NotInterestedMenuButton(isNotInterested: isNotInterested, action: onToggleNotInterested)
+        #if os(iOS)
+        MetadataManageMenu(target: .from(detail: detail, libraryId: metadataLibrary))
+        #endif
     }
 
     // MARK: - Below the fold
 
     private var belowFold: some View {
-        VStack(alignment: .leading, spacing: 36) {
+        PhoneDetailBelowFold {
             if let cast = detail.cast, !cast.isEmpty {
                 castSection(cast: cast)
             }

@@ -641,7 +641,7 @@ private final class FakeAppLanguageSystem: AppLanguageSystem {
 /// Stores values the way the server resolves them: this device's row, then
 /// the profile's, then the default `null`.
 @MainActor
-private final class FakeAppLanguageTransport: TitleArtTransport, @unchecked Sendable {
+private final class FakeAppLanguageTransport: ScopedSettingTransport, @unchecked Sendable {
     enum Call: Equatable {
         case put(SettingScope, String, SettingJSONValue)
         case delete(SettingScope, String)

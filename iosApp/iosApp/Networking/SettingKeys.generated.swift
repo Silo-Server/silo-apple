@@ -67,10 +67,14 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case playbackCellularMaxBitrateKbps = "playback.cellular_max_bitrate_kbps"
     /// Cellular quality
     case playbackCellularPreferredQuality = "playback.cellular_preferred_quality"
+    /// Connection path
+    case playbackConnectionPath = "playback.connection_path"
     /// Skip intros
     case playbackIntroSkipMode = "playback.intro_skip_mode"
     /// Maximum bitrate
     case playbackMaxBitrateKbps = "playback.max_bitrate_kbps"
+    /// Show Next Up
+    case playbackNextUpEnabled = "playback.next_up_enabled"
     /// Next up prompt
     case playbackNextUpPromptSeconds = "playback.next_up_prompt_seconds"
     /// Preferred quality
@@ -83,6 +87,8 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case playbackShowMarkerSource = "playback.show_marker_source"
     /// Subtitle appearance
     case playbackSubtitleAppearance = "playback.subtitle_appearance"
+    /// Subtitle brightness
+    case playbackSubtitleBrightness = "playback.subtitle_brightness"
     /// Preferred subtitle language
     case playbackSubtitleLanguage = "playback.subtitle_language"
     /// Subtitles
@@ -141,6 +147,8 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case uiCardQuickActions = "ui.card_quick_actions"
     /// Card quick actions enabled
     case uiCardQuickActionsEnabled = "ui.card_quick_actions_enabled"
+    /// Episode counts on unstarted shows
+    case uiCardUnstartedEpisodeCounts = "ui.card_unstarted_episode_counts"
     /// Custom CSS
     case uiCustomCss = "ui.custom_css"
     /// Custom theme variables
@@ -182,7 +190,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
 }
 
 public extension SettingKey {
-    static let revision = 30
+    static let revision = 37
 
     /// Keys the server stores. The rest never leave the device.
     static let remote: [SettingKey] = [
@@ -205,12 +213,14 @@ public extension SettingKey {
         .playbackCellularPreferredQuality,
         .playbackIntroSkipMode,
         .playbackMaxBitrateKbps,
+        .playbackNextUpEnabled,
         .playbackNextUpPromptSeconds,
         .playbackPreferredQuality,
         .playbackShowForcedSubtitles,
         .playbackShowMarkerConfidence,
         .playbackShowMarkerSource,
         .playbackSubtitleAppearance,
+        .playbackSubtitleBrightness,
         .playbackSubtitleLanguage,
         .playbackSubtitleMode,
         .playerAudioSyncMs,
@@ -236,6 +246,7 @@ public extension SettingKey {
         .uiCardPresentation,
         .uiCardQuickActions,
         .uiCardQuickActionsEnabled,
+        .uiCardUnstartedEpisodeCounts,
         .uiCustomCss,
         .uiCustomThemeVars,
         .uiDateFormat,
@@ -262,6 +273,7 @@ public extension SettingKey {
         .downloadsKeepWatched,
         .downloadsWifiOnly,
         .navShowAudiobooks,
+        .playbackConnectionPath,
         .playerPassoutThreshold,
         .playerPictureInPictureEnabled,
         .playerResumeRewindSeconds,
@@ -276,6 +288,16 @@ public extension SettingKey {
         .uiCustomCss,
         .uiCustomThemeVars,
         .uiTheme,
+    ]
+
+    /// Keys whose value names something on one server (a library, section,
+    /// collection or uploaded image). Never carry one to another server.
+    static let serverLocal: Set<SettingKey> = [
+        .navShortcuts,
+        .uiCardOverlays,
+        .uiDisabledLibraryIds,
+        .uiLibraryOrder,
+        .uiSidebarPins,
     ]
 }
 
@@ -456,7 +478,7 @@ public enum SettingPresentationMetadata {
         ),
         .playbackAudioLanguage: SettingPresentation(
             suggestedOptions: "playback_audio_languages",
-            unsetLabel: "No preference"
+            unsetLabel: "Original language"
         ),
         .playbackSubtitleLanguage: SettingPresentation(
             suggestedOptions: "playback_subtitle_languages",

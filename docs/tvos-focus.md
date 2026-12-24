@@ -45,6 +45,10 @@ actionable item can be a real focus target.
   control draws its own focus appearance, and keep that appearance visually
   consistent with the platform (scale, lift, highlight).
 - Keep the focused subtree mounted and structurally stable while moving focus.
+- A row or grid that binds its cards to one `@FocusState` runs its body on
+  every move. Wrap each card in `TVFocusContent`, as `MediaRow` and
+  `TVCatalogGrid` do, so only the cards losing and gaining focus are rebuilt.
+  Pass it everything else the card reads from the row.
 - Attach `onMoveCommand` only at intentional boundaries, and never as the only
   route across one. A Siri Remote touch-surface swipe that finds no native
   target does not fire it, so a boundary that depends on it ignores swipes. Do not intercept normal in-zone movement.
@@ -125,6 +129,47 @@ bar.focusedItem -> Calendar
 When this happens, stop adding press interceptors. Decide which focus model the
 control should use, then remove the other one.
 
+## Menus and Overlays
+
+Anything that opens over a page and takes focus gets its own view controller.
+Two helpers do this, and nothing else should:
+
+- `tvCardMenu` is the long-press menu on a card, episode or tab.
+  `TVCircleMenuButton` opens the same menu from a detail page pill.
+- `tvFocusCover` shows a picker, confirmation or panel.
+
+While one is up, the focus engine only looks inside it. When it closes, the
+engine puts focus back on the exact control that opened it, a frame later. So:
+
+- Don't write focus on close. No `@FocusState` write, `resetFocus`, `yield`
+  or delay. If you need one, the overlay is in the wrong place.
+- Don't disable the page underneath. That throws focus off the control you
+  want it back on, and rebuilds the whole page twice.
+- Don't use `.contextMenu` or `Menu`. The system closes them with an animation
+  of about a second, and nothing on screen is focused until it ends.
+- An overlay belongs to its page. `tvFocusCover` hides it while something else
+  is on top, such as a page opened from a link or a system dialog, and shows it
+  again afterwards.
+- Don't use `fullScreenCover` for a small overlay. Menu closes it through the
+  same slow animation. It is fine for a full screen that slides in, such as
+  the player.
+- Don't hide the opener with `opacity(0)`. tvOS takes focus off a fully clear
+  view at once, so the engine forgets where to return. Use a faint opacity.
+- Keep the control that opened the menu drawn as focused until focus is back.
+  The button and its style read `isTVMenuOpen` for this. A caption or shadow
+  outside the button uses `tvCardMenu(isOpen:)`.
+- Keep `tvCardMenu` attached when there are no actions yet. Adding it later
+  gives a focused card a new identity, and the card loses focus.
+
+Dialogs opened from a player menu use `playerDialogCover`, the same cover placed
+where the menu sits.
+
+## Busy Controls
+
+Never disable the control the viewer just pressed. tvOS moves focus off a
+disabled control at once and doesn't bring it back. Use `disabledWhileBusy`,
+which only dims on Apple TV, and have the action ignore a repeat press.
+
 ## Every Page Needs a Focus Owner
 
 A page that renders no focusable view leaves the focus engine with nothing
@@ -140,6 +185,11 @@ they are inert by nature, so it is easy to ship one that is the whole content
 of a page. Apply `tvPageFocusOwner` to any placeholder that can be a page's
 entire content. It makes the placeholder a real focus target, routes Up back to
 the top menu, and seeds itself from the shell's content hand-down token.
+
+While the player loads its first frame, a single `TVPressCaptureView` keeps
+Play/Pause and Menu in the player's responder chain. Play/Pause toggles
+whether the pending start should play. Select and the arrows act only on a
+visible buffering prompt. The normal controls take over after startup.
 
 Signed-out screens (setup, sign-in, the pairing panels) seed their first
 focus with `marqueeTVSeedFocus`, because `defaultFocus` alone leaves a newly
@@ -165,15 +215,15 @@ outage at the root escalates to the top menu (`tvFocusRepairAction`).
 Settings uses two native focus sections. Right from a category enters its
 first available detail control. Left from any detail row returns to that
 same category, including after scrolling or dismissing a picker. Up/Down
-continues through the controls in the current pane.
+continues through the controls in the current pane. Every picker and
+confirmation is a `tvFocusCover`.
 
 Give both pane entry targets `defaultFocus` with `.userInitiated` priority.
 Do not downgrade the rail's selected-category target while the detail pane
 owns focus: doing so lets Left choose a different category by geometry.
-The outer focus scope still chooses the active pane for entry and modal
-restoration. Remember the rail's current control separately from the selected
-category so cancelling Sign Out restores Sign Out, while Left from the details
-still restores the category. Back returns to the category, then exits Settings
+The outer focus scope still chooses the active pane for entry. Remember the
+rail's current control separately from the selected category, so Left from the
+details restores the category even after focus was on Sign Out. Back returns to the category, then exits Settings
 to Home.
 
 ## Top Menu Ownership
@@ -197,14 +247,12 @@ page input to that comparison. A page asks for the top menu through
 `TVTopMenuFocusRelay`, not a closure over the shell: a page that skipped an
 update would call an outdated copy of the shell.
 
-A page that opens its own panel over its content, like the library Sort panel,
-publishes `TVPagePanelOpenKey`, and the shell disables the bar while the panel
-is open. The bar sits outside the page, so disabling the page's own content
-does not stop Up from the panel's first row from reaching a tab. Explicit bar
-claims, such as the focus watchdog's last-resort repair, lift that lock until
-the panel closes. Only publish it for a panel that reliably claims focus when it
-opens: with the bar disabled, a failed claim leaves nothing focused until that
-last-resort repair, about ten seconds later.
+Library Sort and Filter use `tvFocusCover`. The cover gives the panel its own
+focus environment, with the grid and top bar behind it. Set the default focus
+on the list inside the panel. Sort opens on the current
+key. Filter opens on the first available facet and remembers the facet when
+returning from its values. Check that Up from the top row stays in the
+panel and Menu returns to the button that opened it.
 
 The bar's own menus stay mounted when closed, so dwell-opening one does not
 mount a new panel subtree. A closed menu is invisible but still covers the page, and
@@ -228,6 +276,8 @@ while bar focus rests on one of them (`isPageBehindMenu`), so before the preview
 opens a Down click has no native target and the tab's move handler opens and
 enters the menu. A swipe fires no move handler; it enters once the preview is
 up. Home, Calendar, and Search have no menu and Down goes to the page.
+Turning off hit testing does not stop every control from holding focus, so page
+placeholders and `ErrorView` also step aside on `isTVPageBehindMenu`.
 
 Implementation details may use booleans, but the state machine above is the
 contract. In entered mode, it should be impossible for the bar to accept focus

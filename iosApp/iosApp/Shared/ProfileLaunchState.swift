@@ -27,10 +27,14 @@ struct ProfileLaunchState: Codable, Equatable, Sendable {
     /// once adopted) so an older build can decode this state.
     var rememberedByServerID: [String: RememberedProfile] = [:]
     var selectionRequiredServerIDs: Set<String> = []
-    /// The start of the current interval away from Silo. Persisting this in
-    /// the current device-user domain makes timed policies independent of
-    /// whether the process survives in the background.
+    /// The start of the current interval away from Silo, kept until someone
+    /// is back. Persisting this in the current device-user domain makes timed
+    /// policies independent of whether the process survives in the background.
     var backgroundedAt: Date? = nil
+    /// Playback or CarPlay goes on using the profile after `backgroundedAt`,
+    /// so none of that time counts. Never saved: the use ends with this
+    /// process, however it ends, and the next one counts from the start.
+    var isUsedWhileAway = false
     /// Set on a fresh Apple TV: the first profile picked there is offered as
     /// the one to open automatically. Optional so state saved by earlier
     /// builds still decodes; nil means no offer is due.
@@ -50,9 +54,15 @@ struct ProfileLaunchState: Codable, Equatable, Sendable {
         self.rememberOfferPending = rememberOfferPending
     }
 
+    /// Everything but `isUsedWhileAway`.
     private enum CodingKeys: String, CodingKey {
-        case behavior, rememberedByAccountID, selectionRequiredAccountIDs
-        case rememberedByServerID, selectionRequiredServerIDs, backgroundedAt, rememberOfferPending
+        case behavior
+        case rememberedByAccountID
+        case selectionRequiredAccountIDs
+        case rememberedByServerID
+        case selectionRequiredServerIDs
+        case backgroundedAt
+        case rememberOfferPending
     }
 
     /// Every field but the behavior is optional, so state saved by any
@@ -119,7 +129,7 @@ struct ProfileLaunchState: Codable, Equatable, Sendable {
     /// Warm foreground returns require an actual background marker, avoiding
     /// false locks for inactive-only interruptions such as system prompts.
     func requiresSelectionAfterBackground(at now: Date = .now) -> Bool {
-        guard backgroundedAt != nil else { return false }
+        guard backgroundedAt != nil, !isUsedWhileAway else { return false }
         if behavior == .askEveryLaunch { return true }
         return hasExpiredAwayInterval(at: now)
     }
@@ -146,7 +156,8 @@ struct ProfileLaunchState: Codable, Equatable, Sendable {
     }
 
     private func hasExpiredAwayInterval(at now: Date) -> Bool {
-        guard let backgroundedAt,
+        guard !isUsedWhileAway,
+              let backgroundedAt,
               let timeout = behavior.awayTimeout else {
             return false
         }

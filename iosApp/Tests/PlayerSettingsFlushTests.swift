@@ -924,6 +924,15 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(snapshot[.playbackMaxBitrateKbps], .int(3_000))
     }
 
+    func testLegacyOriginalAudioLanguageMigratesAsTheContractSentinel() throws {
+        let harness = try PlayerSettingsHarness()
+        harness.defaults.set("original", forKey: "preferredAudioLanguage")
+
+        let snapshot = harness.settings.legacySnapshot()
+
+        XCTAssertEqual(snapshot[.playbackAudioLanguage], .string("x-silo-original"))
+    }
+
     func testLegacy328pAliasesMigrateTo480pWithTheir700KbpsCap() throws {
         for legacyId in ["328p", "420p"] {
             let harness = try PlayerSettingsHarness()
@@ -1055,7 +1064,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         let settings = harness.settings
         // The snapshot carries this device's own appearance, which only an
         // edit made while the device keeps its own appearance stores.
-        await settings.setSubtitleDeviceOverrideEnabled(true)
+        await settings.setUnifiedSubtitleDeviceOverrideEnabled(true)
         // Store every synced key the way this device would have.
         settings.setQualityPreset(try XCTUnwrap(SiloQualityPresets.preset(id: "1080p-high")))
         settings.setAudioLanguage("ja")
@@ -1378,11 +1387,14 @@ final class PlayerSettingsFlushTests: XCTestCase {
             .init(key: SettingKey.playerHdrEnabled.rawValue, value: .bool(!initialHDR), source: .scope(.profile)),
         ]
 
-        var switchingBatches = [SettingKey.playerReadSettings]
-        #if os(iOS)
-        switchingBatches.append(SettingKey.playerCellularQualitySettings)
-        #endif
-        switchingBatches.append(SettingKey.playerBufferingQualitySettings)
+        // The player batch, the revision-gated batch, buffering and brightness.
+        let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
+        let switchingBatches = [
+            SettingKey.playerReadSettings,
+            cellular + SettingKey.playerNextUpSettings,
+            SettingKey.playerBufferingQualitySettings,
+            SettingKey.playerSubtitleBrightnessSettings,
+        ]
         for batch in switchingBatches {
             scope.value = "scope-a"
             transport.onEffectiveValues = { keys in
@@ -1426,11 +1438,14 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await settings.flushPendingDeviceSettings()
         try await waitUntil("the change is held") { settings.heldDeviceSettingKeys == [.playerHdrEnabled] }
 
-        var switchingBatches = [SettingKey.playerReadSettings]
-        #if os(iOS)
-        switchingBatches.append(SettingKey.playerCellularQualitySettings)
-        #endif
-        switchingBatches.append(SettingKey.playerBufferingQualitySettings)
+        // The player batch, the revision-gated batch, buffering and brightness.
+        let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
+        let switchingBatches = [
+            SettingKey.playerReadSettings,
+            cellular + SettingKey.playerNextUpSettings,
+            SettingKey.playerBufferingQualitySettings,
+            SettingKey.playerSubtitleBrightnessSettings,
+        ]
         for batch in switchingBatches {
             scope.value = "scope-a"
             transport.onEffectiveValues = { keys in
@@ -1892,6 +1907,18 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(harness.settings.deviceChangedSettingCount, 0)
     }
 
+    func testDeinterlacingKeepsTheViewersChoiceAcrossLaunches() throws {
+        let harness = try PlayerSettingsHarness()
+        let initial = harness.settings.deinterlaceFieldRate
+        let choice: DeinterlaceFieldRatePreference = initial == .film ? .fullMotion : .film
+        harness.settings.setDeinterlaceFieldRate(choice)
+        let restored = PlayerSettings(defaults: harness.defaults)
+        XCTAssertEqual(restored.deinterlaceFieldRate, choice)
+        XCTAssertEqual(restored.deviceChangedSettingCount, 1)
+        restored.setDeinterlaceFieldRate(initial)
+        XCTAssertEqual(restored.deviceChangedSettingCount, 0)
+    }
+
     func testSubtitleAppearanceIsSentAsAnObjectWithItsCamelCaseKeys() async throws {
         let harness = try PlayerSettingsHarness()
         await harness.settings.refreshFromServer()
@@ -2123,15 +2150,20 @@ final class PlayerSettingsFlushTests: XCTestCase {
 
         await harness.settings.refreshFromServer()
 
-        // One batch for the player's keys. iPhone and iPad read the cellular
-        // pair in a second one, and every platform reads the buffering mode
-        // in its own, since a server that predates a newer key would refuse
-        // the whole first batch over it.
+        // One batch for the player's keys, one for the keys gated on the
+        // manifest revision (Show Next Up Off, plus the cellular pair on
+        // iPhone and iPad) and separate buffering and brightness reads. A server that
+        // predates a newer key would refuse the whole first batch over it.
         let calls = harness.transport.effectiveCalls()
-        let cellular = PlayerSettings.offersCellularQuality ? [SettingKey.playerCellularQualitySettings] : []
-        XCTAssertEqual(calls.count, 2 + cellular.count, "a refresh must be batched, not one call per key")
+        let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
+        let expectedFollowUps = [
+            cellular + SettingKey.playerNextUpSettings,
+            SettingKey.playerBufferingQualitySettings,
+            SettingKey.playerSubtitleBrightnessSettings,
+        ]
+        XCTAssertEqual(calls.count, 1 + expectedFollowUps.count, "a refresh must be batched, not one call per key")
         XCTAssertEqual(Set(calls[0]), Set(SettingKey.playerReadSettings))
-        XCTAssertEqual(Array(calls.dropFirst()), cellular + [SettingKey.playerBufferingQualitySettings])
+        XCTAssertEqual(Set(calls.dropFirst().map(Set.init)), Set(expectedFollowUps.map(Set.init)))
     }
 
     /// Apple has no player setting for recaps: the player follows the
@@ -2178,7 +2210,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         )
 
         harness.transport.effective = []
-        await harness.settings.resetAllDeviceSettings()
+        await harness.settings.resetPlaybackDeviceOverrides()
 
         XCTAssertTrue(harness.transport.deletes().contains(.playbackAutoSkipRecap))
         XCTAssertFalse(harness.settings.autoSkipRecap)
@@ -2293,21 +2325,39 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitleAppearance.fontSize, SubtitleAppearance.default.fontSize)
     }
 
-    func testResetClearsEveryKeyThePlayerReadsAtTheDeviceScope() async throws {
+    func testResetClearsOnlyPlaybackKeysAtTheDeviceScope() async throws {
         let harness = try PlayerSettingsHarness()
 
-        await harness.settings.resetAllDeviceSettings()
+        await harness.settings.resetPlaybackDeviceOverrides()
 
-        // iPhone and iPad also clear the cellular pair this device can hold,
-        // and every platform the buffering mode.
-        let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
-        XCTAssertEqual(
-            Set(harness.transport.deletes()),
-            Set(SettingKey.playerReadSettings + cellular + SettingKey.playerBufferingQualitySettings)
-        )
+        // Playback reset is strictly scoped to Playback keys:
+        // subtitles, brightness, subtitle sync, playback speed, video gravity,
+        // orientation, and HDR/DV/SeekCache hardware settings stay untouched.
+        XCTAssertEqual(Set(harness.transport.deletes()), Set(SettingKey.playbackResetKeys))
     }
 
-    func testAnOldServerResetAppliesContractDefaultsAndDoesNotQueueDeletes() async throws {
+    func testOldServerResetLeavesANewerQualitySelectionAlone() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.settings.setIntroSkipMode(.always)
+        let gate = SettingsWriteGate()
+        await gate.block()
+        harness.transport.effectiveGate = gate
+        harness.transport.effectiveError = .serverUpgradeRequired
+        harness.transport.failNextDeletes(SettingKey.playbackResetKeys.count, with: .serverUpgradeRequired)
+        let reset = Task { await harness.settings.resetPlaybackDeviceOverrides() }
+        await gate.waitUntilEntered()
+        harness.transport.failNextWrites(1, with: .serverUpgradeRequired)
+        harness.settings.setQualityResolution("720p")
+        let expected = harness.settings.preferredQualityResolution
+        XCTAssertNotEqual(expected, "auto")
+        await gate.release()
+        await reset.value
+        XCTAssertEqual(harness.settings.preferredQualityResolution, expected)
+        XCTAssertTrue(harness.settings.deviceOverriddenKeys.contains(.playbackPreferredQuality))
+        XCTAssertEqual(harness.settings.introSkipMode, .ask)
+    }
+
+    func testAnOldServerResetAppliesPlaybackContractDefaultsAndPreservesSubtitlesAndHardware() async throws {
         let harness = try PlayerSettingsHarness()
         harness.settings.setQualityPreset(try XCTUnwrap(SiloQualityPresets.preset(id: "720p")))
         harness.settings.setIntroSkipMode(.always)
@@ -2317,19 +2367,18 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await harness.settings.setSubtitleAppearance(appearance)
         harness.transport.reset()
         harness.transport.failNextDeletes(
-            SettingKey.playerReadSettings.count,
+            SettingKey.playbackResetKeys.count,
             with: .serverUpgradeRequired
         )
         harness.transport.effectiveError = .serverUpgradeRequired
 
-        await harness.settings.resetAllDeviceSettings()
+        await harness.settings.resetPlaybackDeviceOverrides()
 
         XCTAssertEqual(harness.settings.preferredQualityResolution, "auto")
         XCTAssertNil(harness.settings.maxBitrateKbps)
         XCTAssertEqual(harness.settings.introSkipMode, .ask)
-        XCTAssertTrue(harness.settings.hdrEnabled)
-        XCTAssertEqual(harness.settings.subtitleAppearance, .default)
-        XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
+        XCTAssertFalse(harness.settings.hdrEnabled, "hardware settings stay untouched by Playback reset")
+        XCTAssertEqual(harness.settings.subtitleAppearance.fontSize, .xlarge, "subtitles stay untouched by Playback reset")
 
         let attemptedDeletes = harness.transport.deletes().count
         harness.transport.succeedFromNowOn()
@@ -2688,8 +2737,10 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     /// When set, each `effectiveValues` call waits here first, so a test can
     /// hold a refresh mid-read.
     var effectiveGate: SettingsWriteGate?
+    /// Suspend delivery after taking the snapshot, so an edit can finish first.
+    var nextUpResponseGate: SettingsWriteGate?
 
-    private let lock = NSLock()
+    private let lock = NSRecursiveLock()
     private var recordedWrites: [Write] = []
     private var recordedDeletes: [Delete] = []
     private var recordedEffectiveCalls: [[SettingKey]] = []
@@ -2764,18 +2815,20 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
 
     func effectiveValues(keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse {
         if let effectiveGate { await effectiveGate.waitIfBlocked() }
-        onEffectiveValues?(keys)
-        lock.lock()
-        recordedEffectiveCalls.append(keys)
-        let requested = Set(keys.map(\.rawValue))
-        let settings = effective.filter { requested.contains($0.key) }
-        let error = effectiveError
-        let reportedRevision = revision
-        let alsoDefines = alsoDefines
-        lock.unlock()
+        let (settings, error, reportedRevision, additionalKeys) = lock.withLock {
+            // The callback can change effectiveError while other refresh batches run.
+            onEffectiveValues?(keys)
+            recordedEffectiveCalls.append(keys)
+            let requested = Set(keys.map(\.rawValue))
+            let values = effective.filter { requested.contains($0.key) }
+            return (values, effectiveError, revision, alsoDefines)
+        }
+        if keys.contains(.playbackNextUpEnabled) {
+            await nextUpResponseGate?.waitIfBlocked()
+        }
         if let error { throw error }
         // Like the server, refuse a batch naming a key it doesn't define.
-        if let undefined = keys.first(where: { !$0.isServed(atRevision: reportedRevision) && !alsoDefines.contains($0) }) {
+        if let undefined = keys.first(where: { !$0.isServed(atRevision: reportedRevision) && !additionalKeys.contains($0) }) {
             throw SettingsAPIError.unknownSetting(key: undefined.rawValue)
         }
         return EffectiveSettingValuesResponse(settings: settings, revision: reportedRevision)
@@ -2800,30 +2853,29 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
             profileId: profileId ?? currentProfileId?(),
             scope: scope
         )
-        lock.lock()
-        recordedWrites.append(write)
-        let shouldFail = writeFailures > 0
-        if shouldFail { writeFailures -= 1 }
-        let error = writeError
-        lock.unlock()
-
+        let error = lock.withLock { () -> SettingsAPIError? in
+            recordedWrites.append(write)
+            guard writeFailures > 0 else { return nil }
+            writeFailures -= 1
+            return writeError
+        }
         onWrite?(write)
-        if shouldFail { throw error }
+        if let error { throw error }
     }
 
     func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?) async throws {
         try failIfCancelled()
         await writeGate.waitIfBlocked()
         try failIfCancelled()
-        lock.lock()
         let delete = Delete(key: key, scope: scope)
-        recordedDeletes.append(delete)
-        let shouldFail = deleteFailures > 0
-        if shouldFail { deleteFailures -= 1 }
-        let error = deleteError
-        lock.unlock()
+        let error = lock.withLock { () -> SettingsAPIError? in
+            recordedDeletes.append(delete)
+            guard deleteFailures > 0 else { return nil }
+            deleteFailures -= 1
+            return deleteError
+        }
         onDelete?(delete)
-        if shouldFail { throw error }
+        if let error { throw error }
     }
 
     /// Behave the way `URLSession` does when the enclosing task is cancelled.
@@ -3022,6 +3074,13 @@ final class PlayerSettingsHarness {
         let suiteName = "player-settings-flush-tests-\(UUID().uuidString)"
         self.suiteName = suiteName
         self.defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        // Reset and relaunch must use the same partition as the cache. If the
+        // test host has a profile, start its isolated suite with no overrides
+        // and no legacy settings to import. Migration tests seed their own scope.
+        if let scope = PlayerSettings.currentScopeIdentifier {
+            defaults.set(true, forKey: "player.serverDeviceSettingsMigration.\(scope)")
+            defaults.set([String](), forKey: "player.serverDeviceSettings.\(scope).player.deviceOverriddenKeys")
+        }
         self.transport = FakeSettingsTransport()
         self.settings = PlayerSettings(
             defaults: defaults,

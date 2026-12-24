@@ -23,6 +23,9 @@ struct TVPlaybackActionSelectors: View {
     /// The action row's focus, so the row can return to the selector the
     /// viewer left.
     let focus: TVDetailActionFocus
+    /// Every selector off, and reported so: the row's entry falls back to
+    /// a control that can take focus.
+    var isDisabled = false
 
     @Environment(\.locale) private var locale
 
@@ -39,6 +42,7 @@ struct TVPlaybackActionSelectors: View {
             subtitleMenu
                 .tvDetailActionFocus(.subtitles, focus)
         }
+        .disabled(isDisabled)
         .preference(key: TVDisabledDetailActionsKey.self, value: disabledActions)
         // The parent observes the store, so hydration repaints it.
         .task { await ProfilePrefsStore.shared.hydrateIfNeeded() }
@@ -73,12 +77,15 @@ struct TVPlaybackActionSelectors: View {
     /// can open the popover to inspect a single version's details instead of
     /// having focus skip over the button.
     private var isVersionDisabled: Bool { currentVersion == nil || scopedVersions.isEmpty }
-    private var isAudioDisabled: Bool { currentVersion == nil || audioOptions.isEmpty }
+    // A single track is inspectable on TV. Format the track labels and
+    // channel layouts only when the viewer opens Audio.
+    private var isAudioDisabled: Bool { !DetailPlaybackFormatting.shouldShowAudioValue(version: currentVersion) }
     private var isSubtitleDisabled: Bool { currentVersion == nil }
 
     /// Includes Edition while it is unmounted, so the row never returns
     /// focus to a button that is gone.
     private var disabledActions: Set<TVDetailAction> {
+        if isDisabled { return [.edition, .version, .audio, .subtitles] }
         var actions: Set<TVDetailAction> = []
         if isEditionDisabled { actions.insert(.edition) }
         if isVersionDisabled { actions.insert(.version) }
@@ -93,7 +100,6 @@ struct TVPlaybackActionSelectors: View {
             title: AppLanguage.string(.detailEdition, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailEditionSpoken(editionValue), locale: locale),
             stabilizesFocusMotion: true,
-            menuTitle: AppLanguage.string(.detailEdition, locale: locale),
             items: {
                 editions.map { edition in
                     TVActionPopoverItem(
@@ -120,7 +126,6 @@ struct TVPlaybackActionSelectors: View {
             title: AppLanguage.string(.detailVersion, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailVersionSpoken(versionValue), locale: locale),
             stabilizesFocusMotion: true,
-            menuTitle: AppLanguage.string(.detailVersion, locale: locale),
             items: {
                 [
                     TVActionPopoverItem(
@@ -155,7 +160,6 @@ struct TVPlaybackActionSelectors: View {
             title: AppLanguage.string(.detailAudio, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailAudioSpoken(audioValue), locale: locale),
             stabilizesFocusMotion: true,
-            menuTitle: AppLanguage.string(.detailAudio, locale: locale),
             items: {
                 [
                     TVActionPopoverItem(
@@ -190,7 +194,6 @@ struct TVPlaybackActionSelectors: View {
             title: AppLanguage.string(.detailSubtitles, locale: locale),
             accessibilityLabel: AppLanguage.string(.detailSubtitlesSpoken(subtitleValue), locale: locale),
             stabilizesFocusMotion: true,
-            menuTitle: AppLanguage.string(.detailSubtitles, locale: locale),
             items: {
                 [
                     TVActionPopoverItem(

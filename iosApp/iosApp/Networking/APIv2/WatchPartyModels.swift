@@ -58,6 +58,7 @@ struct WatchPartyCapabilities: Codable, Equatable, Sendable {
     var selectionModeSwitch = false
     var memberState = false
     var picker = false
+    var partyUpgrades = false
     var voteHostOverride = false
     var stopPlayback = false
     var maxMemberStateIds = 0
@@ -79,11 +80,35 @@ extension WatchPartyCapabilities {
         selectionModeSwitch = try c.decodeIfPresent(Bool.self, forKey: .selectionModeSwitch) ?? false
         memberState = try c.decodeIfPresent(Bool.self, forKey: .memberState) ?? false
         picker = try c.decodeIfPresent(Bool.self, forKey: .picker) ?? false
+        partyUpgrades = try c.decodeIfPresent(Bool.self, forKey: .partyUpgrades) ?? false
         voteHostOverride = try c.decodeIfPresent(Bool.self, forKey: .voteHostOverride) ?? false
         stopPlayback = try c.decodeIfPresent(Bool.self, forKey: .stopPlayback) ?? false
         maxMemberStateIds = try c.decodeIfPresent(Int.self, forKey: .maxMemberStateIds) ?? 0
         socketProtocol = try c.decodeIfPresent(String.self, forKey: .socketProtocol) ?? ""
     }
+}
+
+struct WatchPartyPreparation: Codable, Equatable, Sendable {
+    let roomId: String
+    let transitionId: String
+}
+
+struct WatchPartyUpNext: Codable, Equatable, Sendable {
+    let transitionId: String
+    let startsAt: Date
+    let readyCount: Int
+    let participantCount: Int
+
+    func secondsRemaining(serverNow: Date) -> Int {
+        max(0, Int(ceil(startsAt.timeIntervalSince(serverNow))))
+    }
+}
+
+struct WatchPartyActivity: Decodable, Equatable, Sendable {
+    let eventId: String
+    let actorName: String
+    let action: String
+    let positionSeconds: Double?
 }
 
 struct WatchPartyRoom: Codable, Equatable, Sendable, Identifiable {
@@ -105,6 +130,21 @@ struct WatchPartyRoom: Codable, Equatable, Sendable, Identifiable {
     var hostConnected = false
     var selfRole: WatchPartyMemberRole = .guest
     var selfCanControlTransport = false
+    var selfCanSeek: Bool?
+    var guestsCanSeek = false
+    var autoAdvance = true
+    var resumePositionSeconds: Double?
+    var upNext: WatchPartyUpNext?
+    var preparationPending = false
+
+    var permitsSeeking: Bool { upNext == nil && (selfCanSeek ?? (selfRole == .host)) }
+    var permitsPlayPause: Bool { upNext == nil && selfCanControlTransport }
+    var bookmark: Double? {
+        guard phase == .lobby, selectionMode == .hostPick,
+              let seconds = resumePositionSeconds, seconds.isFinite, seconds > 0 else { return nil }
+        return seconds
+    }
+
     var selfCanManageRoom = false
     var selfIgnoreWait = false
     var attachedSessionId: String? = nil
@@ -136,6 +176,12 @@ extension WatchPartyRoom {
         hostConnected = try c.decode(Bool.self, forKey: .hostConnected)
         selfRole = try c.decode(WatchPartyMemberRole.self, forKey: .selfRole)
         selfCanControlTransport = try c.decode(Bool.self, forKey: .selfCanControlTransport)
+        selfCanSeek = try c.decodeIfPresent(Bool.self, forKey: .selfCanSeek)
+        guestsCanSeek = try c.decodeIfPresent(Bool.self, forKey: .guestsCanSeek) ?? false
+        autoAdvance = try c.decodeIfPresent(Bool.self, forKey: .autoAdvance) ?? true
+        resumePositionSeconds = try c.decodeIfPresent(Double.self, forKey: .resumePositionSeconds)
+        upNext = try c.decodeIfPresent(WatchPartyUpNext.self, forKey: .upNext)
+        preparationPending = try c.decodeIfPresent(Bool.self, forKey: .preparationPending) ?? false
         selfCanManageRoom = try c.decode(Bool.self, forKey: .selfCanManageRoom)
         selfIgnoreWait = try c.decode(Bool.self, forKey: .selfIgnoreWait)
         attachedSessionId = try c.decodeIfPresent(String.self, forKey: .attachedSessionId)
@@ -284,6 +330,9 @@ struct WatchPartyMemberWatchState: Codable, Equatable, Sendable {
 struct WatchPartyPicker: Codable, Sendable {
     var members: [WatchPartyMember]
     var continueTogether: [WatchPartyPickerEntry]
+    var sharedHistory: [WatchPartyPickerEntry]?
+    var hiddenPersonal: [String]?
+    var together: [WatchPartyPickerEntry] { sharedHistory ?? continueTogether }
     var watchlistUnion: [WatchPartyPickerEntry]
 }
 
@@ -291,6 +340,7 @@ struct WatchPartyPickerEntry: Codable, Sendable, Identifiable {
     var item: BrowseItem
     var members: [WatchPartyPickerMember]
     var nextUp: WatchPartyPickerNextUp?
+    var resumePositionSeconds: Double?
     var id: String { item.contentId }
 }
 

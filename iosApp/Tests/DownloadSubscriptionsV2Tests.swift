@@ -346,6 +346,8 @@ final class DownloadSubscriptionsV2Tests: XCTestCase {
         } catch {
             XCTAssertEqual(APIv2Client.downloadRegistryFailure(error), .notApplied)
         }
+        XCTAssertEqual(APIv2Client.downloadRegistryFailure(HTTPError.network(underlying: URLError(.timedOut))), .uncertain)
+        XCTAssertEqual(APIv2Client.downloadRegistryFailure(HTTPError.network(underlying: URLError(.timedOut), duringRefresh: true)), .notApplied)
         XCTAssertEqual(stub.requests.count, 1)
     }
 

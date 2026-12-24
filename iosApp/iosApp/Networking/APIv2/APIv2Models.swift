@@ -205,6 +205,10 @@ struct APIv2Profile: Decodable, Hashable, Sendable {
     let isChild: Bool
     let isPrimary: Bool
     let maxContentRating: String?
+    let maxAdvisoryAge: Int?
+    let requireAdvisoryAge: Bool?
+    let maxPlaybackQuality: String?
+    let libraryRestrictionsEnabled: Bool?
     let preferredMetadataLanguage: String
     let subtitleLanguage: String
     let subtitleMode: String
@@ -227,6 +231,10 @@ struct APIv2ProfileCollection: Decodable {
     /// The server accepts and enforces `requests_allowed`. Absent on a server
     /// that predates the per-profile requests switch.
     let requestsAllowedSupported: Bool?
+    let farmAvatarsSupported: Bool?
+    let avatarUploadEnabled: Bool?
+    let maxAdvisoryAgeSupported: Bool?
+    let requireAdvisoryAgeSupported: Bool?
     /// How many profiles the account may have. Absent on a remote-playback
     /// handoff session, when the server could not read the limit, and on a
     /// server that predates it.
@@ -249,12 +257,15 @@ enum APIv2Patch<Value: Encodable & Sendable>: Sendable {
 /// Only the `APIv2Patch` members accept `null` (which clears them); the server
 /// answers 422 `invalid_type` for `null` on any other member, so those are
 /// plain optionals that cannot encode `null` at all.
-struct APIv2ProfilePatch: Encodable, Sendable {
+struct APIv2ProfilePatch: Encodable, Sendable, Equatable {
     var name: String?
     var avatar: APIv2Patch<String> = .unchanged
     var pin: APIv2Patch<String> = .unchanged
     var isChild: Bool?
     var maxContentRating: APIv2Patch<String> = .unchanged
+    var maxAdvisoryAge: APIv2Patch<Int> = .unchanged
+    var requireAdvisoryAge: Bool?
+    var requestsAllowed: Bool?
     var qualityPreference: APIv2QualityPreference?
     var language: APIv2Patch<String> = .unchanged
     var preferredMetadataLanguage: APIv2Patch<String> = .unchanged
@@ -279,6 +290,9 @@ struct APIv2ProfilePatch: Encodable, Sendable {
         case pin
         case isChild = "is_child"
         case maxContentRating = "max_content_rating"
+        case maxAdvisoryAge = "max_advisory_age"
+        case requireAdvisoryAge = "require_advisory_age"
+        case requestsAllowed = "requests_allowed"
         case qualityPreference = "quality_preference"
         case language
         case preferredMetadataLanguage = "preferred_metadata_language"
@@ -297,14 +311,17 @@ struct APIv2ProfilePatch: Encodable, Sendable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(name, forKey: .name)
-        try Self.encode(avatar, forKey: .avatar, into: &container)
-        try Self.encode(pin, forKey: .pin, into: &container)
+        try container.encodePatch(avatar, forKey: .avatar)
+        try container.encodePatch(pin, forKey: .pin)
         try container.encodeIfPresent(isChild, forKey: .isChild)
-        try Self.encode(maxContentRating, forKey: .maxContentRating, into: &container)
+        try container.encodePatch(maxContentRating, forKey: .maxContentRating)
+        try container.encodePatch(maxAdvisoryAge, forKey: .maxAdvisoryAge)
+        try container.encodeIfPresent(requireAdvisoryAge, forKey: .requireAdvisoryAge)
+        try container.encodeIfPresent(requestsAllowed, forKey: .requestsAllowed)
         try container.encodeIfPresent(qualityPreference, forKey: .qualityPreference)
-        try Self.encode(language, forKey: .language, into: &container)
-        try Self.encode(preferredMetadataLanguage, forKey: .preferredMetadataLanguage, into: &container)
-        try Self.encode(subtitleLanguage, forKey: .subtitleLanguage, into: &container)
+        try container.encodePatch(language, forKey: .language)
+        try container.encodePatch(preferredMetadataLanguage, forKey: .preferredMetadataLanguage)
+        try container.encodePatch(subtitleLanguage, forKey: .subtitleLanguage)
         try container.encodeIfPresent(subtitleMode, forKey: .subtitleMode)
         try container.encodeIfPresent(autoSkipIntro, forKey: .autoSkipIntro)
         try container.encodeIfPresent(autoSkipCredits, forKey: .autoSkipCredits)
@@ -313,21 +330,31 @@ struct APIv2ProfilePatch: Encodable, Sendable {
         try container.encodeIfPresent(showForcedSubtitles, forKey: .showForcedSubtitles)
         try container.encodeIfPresent(libraryRestrictionsEnabled, forKey: .libraryRestrictionsEnabled)
         try container.encodeIfPresent(allowedLibraryIds, forKey: .allowedLibraryIds)
-        try Self.encode(maxPlaybackQuality, forKey: .maxPlaybackQuality, into: &container)
+        try container.encodePatch(maxPlaybackQuality, forKey: .maxPlaybackQuality)
     }
+}
 
-    private static func encode<Value: Encodable>(
+extension APIv2Patch: Equatable where Value: Equatable {}
+
+extension APIv2Patch {
+    var isChanged: Bool {
+        if case .unchanged = self { return false }
+        return true
+    }
+}
+
+extension KeyedEncodingContainer {
+    mutating func encodePatch<Value: Encodable>(
         _ patch: APIv2Patch<Value>,
-        forKey key: CodingKeys,
-        into container: inout KeyedEncodingContainer<CodingKeys>
+        forKey key: Key
     ) throws {
         switch patch {
         case .unchanged:
             break
         case .clear:
-            try container.encodeNil(forKey: key)
+            try encodeNil(forKey: key)
         case .set(let value):
-            try container.encode(value, forKey: key)
+            try encode(value, forKey: key)
         }
     }
 }

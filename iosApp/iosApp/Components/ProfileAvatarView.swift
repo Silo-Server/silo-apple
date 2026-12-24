@@ -67,12 +67,14 @@ struct ProfileAvatarView: View {
         return trimmedAvatar
     }
 
-    private var resolvedServerImageURL: String? {
-        ProfileAvatarResolver.serverResolvedImageURL(imageUrl)
+    private var resolvedImageURL: String? {
+        Self.resolvedImageURL(avatar: avatar, imageUrl: imageUrl)
     }
 
-    private var resolvedImageURL: String? {
-        if let serverURL = resolvedServerImageURL { return serverURL }
+    /// The picture to load for a profile: the server-resolved URL when there
+    /// is one, otherwise an image `avatar` value resolved on the client.
+    static func resolvedImageURL(avatar: String?, imageUrl: String?) -> String? {
+        if let serverURL = ProfileAvatarResolver.serverResolvedImageURL(imageUrl) { return serverURL }
 
         guard let trimmedAvatar = avatar?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmedAvatar.isEmpty,

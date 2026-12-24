@@ -106,6 +106,10 @@ enum APIv2MutationCatalog {
         .init("POST", "/api/v2/playback/start", .domainIdentity),
         .init("POST", "/api/v2/playback/{session_id}/progress", .domainIdentity),
         .init("DELETE", "/api/v2/playback/{session_id}", .domainIdentity),
+        // Direct connections: enrolling the same device and node key again
+        // renews the lease, and a withdrawal of nothing succeeds.
+        .init("POST", "/api/v2/direct-connections/enrollment", .naturalIdempotent),
+        .init("DELETE", "/api/v2/direct-connections/enrollment", .naturalIdempotent),
         // Shuffle: advance and skip name the item they act on, so a replay
         // after that item has moved changes nothing.
         .init("POST", "/api/v2/shuffles/{shuffle_id}/advance", .naturalIdempotent),
@@ -210,6 +214,14 @@ enum APIv2MutationCatalog {
         .init("POST", "/api/v2/diagnostics/reports", .nonRetryable),
         .init("POST", "/api/v2/diagnostics/reports/uploads", .nonRetryable),
         .init("POST", "/api/v2/diagnostics/reports/uploads/{upload_id}/complete", .nonRetryable),
+        // Metadata curation
+        .init("PATCH", "/api/v2/admin/items/{id}/metadata", .nonRetryable),
+        .init("POST", "/api/v2/admin/items/{id}/refresh-metadata", .nonRetryable),
+        .init("POST", "/api/v2/admin/items/{id}/match/search", .nonRetryable),
+        .init("POST", "/api/v2/admin/items/{id}/match/apply", .nonRetryable),
+        .init("POST", "/api/v2/admin/items/{id}/images/apply", .nonRetryable),
+        .init("POST", "/api/v2/admin/items/{id}/images/upload", .nonRetryable),
+        .init("POST", "/api/v2/admin/items/{id}/metadata-translation", .nonRetryable),
     ]
 
     /// The contract permits a replay; the client sends these once.

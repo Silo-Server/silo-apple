@@ -72,6 +72,8 @@ final class SeekIntervalPreferences {
     /// landed.
     @ObservationIgnored private var confirmed: [SettingKey: Int] = [:]
     @ObservationIgnored private var latestWriteGeneration: [SettingKey: Int] = [:]
+    func invalidateRead() { refreshSequence &+= 1 }
+
     @ObservationIgnored private var refreshSequence = 0
     @ObservationIgnored private var localMutationRevision = 0
     /// Writes still in flight, per profile cache key.
@@ -100,9 +102,9 @@ final class SeekIntervalPreferences {
 
     init(
         defaults: SharedDefaults = .shared,
-        transport: ProfileScopedSettingTransport = SiloProfileScopedSettingTransport(),
+        transport: ProfileScopedSettingTransport = SiloSettingTransport(),
         requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? =
-            SeekIntervalPreferences.activeRequestIdentity
+            HTTPRequestIdentity.activeProfile
     ) {
         self.defaults = defaults
         self.transport = transport
@@ -438,9 +440,5 @@ final class SeekIntervalPreferences {
     /// before accounts.
     private func adoptedCacheKey(for identity: HTTPRequestIdentity) -> String {
         identity.adoptedAccountScopedKey(Self.cachePrefix, defaults: defaults)
-    }
-
-    static func activeRequestIdentity() -> HTTPRequestIdentity? {
-        HTTPRequestIdentity.activeProfile()
     }
 }

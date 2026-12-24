@@ -35,7 +35,15 @@ struct DownloadUnavailableButton: View {
         // the state as the value and the reason as the hint.
         .accessibilityValue(Text(.downloadsManagerUnavailableTitle))
         .accessibilityHint(Text(.requestsErrorPermission))
-        .alert(Text(.downloadsManagerUnavailableTitle), isPresented: $showsReason) {
+        .downloadRestrictedReason(isPresented: $showsReason)
+    }
+}
+
+extension View {
+    /// Says why this account can't download, for an unavailable Download
+    /// control.
+    func downloadRestrictedReason(isPresented: Binding<Bool>) -> some View {
+        alert(Text(.downloadsManagerUnavailableTitle), isPresented: isPresented) {
             Button(.shellNoticeOk, role: .cancel) {}
         } message: {
             Text(.requestsErrorPermission)

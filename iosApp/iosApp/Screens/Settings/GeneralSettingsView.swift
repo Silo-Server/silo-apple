@@ -1,116 +1,226 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// Device-local startup preferences that do not belong to playback or
-/// interface customization.
+/// Unified General settings screen for iOS, iPadOS, and macOS:
+/// Startup (Profile selection), Languages (App language, localization-gated
+/// Metadata language), and Features (Audiobooks & Watch Party, default On).
 struct GeneralSettingsView: View {
+    var viewModel: SettingsViewModel? = nil
+
+    @Environment(AppRouter.self) private var router
+    @Environment(\.locale) private var locale
     @State private var launchPreferences = ProfileLaunchPreferences.shared
-    @StateObject private var advisoryAgePreference = AdvisoryAgePreferenceStore.shared
     @State private var appLanguage = AppLanguagePreferences.shared
+    @State private var navPrefs = AppNavPreferences.shared
+    @State private var experimental = ExperimentalFeatures.shared
+    @State private var fallbackViewModel = SettingsViewModel()
+    @State private var showLeaveWatchPartyAlert = false
+
+    private var activeViewModel: SettingsViewModel {
+        viewModel ?? fallbackViewModel
+    }
+
+    private var isAuthenticated: Bool {
+        router.authState == .authenticated && AccountScope.current?.profileId != nil
+    }
 
     var body: some View {
-        List {
-            profileSection
-            if appLanguage.currentChoice != nil {
-                languageSection
+        let _ = locale
+        TheatreGlassScrollPage {
+            startupSection
+
+            if showsLanguagesSection {
+                languagesSection
             }
-            if advisoryAgePreference.isSupported {
-                advisoryAgeSection
+
+            if activeViewModel.prefs.hasHeldChanges {
+                TheatreGlassHeldChangesCard(
+                    retry: { await activeViewModel.prefs.retryHeldChanges() },
+                    discard: { await activeViewModel.prefs.discardHeldChanges() }
+                )
+            }
+
+            if isAuthenticated {
+                featuresSection
             }
         }
-        .settingsListChrome()
-        .navigationTitle(Text(.settingsGeneral))
+        .settingsPage(title: .settingsCategoryGeneral)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
+        .onAppear(perform: navPrefs.refresh)
         .task {
-            async let advisory: Void = advisoryAgePreference.refresh()
             async let language: Void = appLanguage.refresh()
-            _ = await (advisory, language)
-        }
-    }
-
-    private var profileSection: some View {
-        Section {
-            Picker(.settingsControlProfileSelection, selection: $launchPreferences.behavior) {
-                ForEach(ProfileLaunchBehavior.allCases) { behavior in
-                    Text(behavior.title)
-                        .accessibilityHint(Text(behavior.standardDescription))
-                        .tag(behavior)
-                }
+            if viewModel == nil, isAuthenticated {
+                async let settings: Void = fallbackViewModel.loadSettings()
+                _ = await (language, settings)
+            } else {
+                await language
             }
-            .foregroundStyle(Color.siloOnSurface)
-            .settingsPickerStyle()
-            .accessibilityValue(Text(launchPreferences.behavior.title))
-            .accessibilityHint(Text(launchPreferences.behavior.standardDescription))
-        } header: {
-            Text(.settingsGeneralProfilesHeader)
-                .foregroundStyle(Color.siloSecondaryText)
-        } footer: {
-            Text(launchPreferences.behavior.standardDescription)
-                .foregroundStyle(Color.siloSecondaryText)
         }
-        .listRowBackground(Color.siloGroupedCell)
+        .alert(
+            Text(.watchPartyOptionsLeave),
+            isPresented: $showLeaveWatchPartyAlert
+        ) {
+            Button(.watchPartyOptionsLeave, role: .destructive) {
+                WatchPartyEntry.setEnabled(false)
+            }
+            Button(.commonCancel, role: .cancel) {}
+        } message: {
+            Text(.settingsGeneralWatchPartySubtitle)
+        }
     }
 
-    private var languageSection: some View {
-        Section {
-            Picker(
-                .settingsAppLanguageTitle,
+    // MARK: - Startup
+
+    private var startupSection: some View {
+        TheatreGlassSection(
+            title: .settingsSectionStartup,
+            footer: launchPreferences.behavior.standardDescription
+        ) {
+            TheatreGlassPickerRow(
+                title: .settingsControlProfileSelection,
+                value: launchPreferences.behavior.title,
+                options: ProfileLaunchBehavior.allCases.map {
+                    SettingsChoice(id: $0.rawValue, label: $0.title)
+                },
                 selection: Binding(
-                    get: { appLanguage.currentChoice?.tag ?? "" },
-                    set: { id in Task { await appLanguage.select(id.isEmpty ? nil : id) } }
-                )
-            ) {
-                ForEach(appLanguage.options) { option in
-                    Text(option.label).tag(option.id)
-                }
-            }
-            .foregroundStyle(Color.siloOnSurface)
-            .settingsPickerStyle()
-            .disabled(appLanguage.isBusy)
-            .accessibilityValue(Text(appLanguage.selectedLabel))
-        } header: {
-            Text(.settingsAppLanguageHeader)
-                .foregroundStyle(Color.siloSecondaryText)
-        } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(appLanguage.footer)
-                if let message = appLanguage.errorMessage {
-                    Text(message)
-                }
-            }
-            .foregroundStyle(Color.siloSecondaryText)
-        }
-        .listRowBackground(Color.siloGroupedCell)
-    }
-
-    private var advisoryAgeSection: some View {
-        Section {
-            Toggle(
-                .settingsGeneralShowAdvisoryAge,
-                isOn: Binding(
-                    get: { advisoryAgePreference.showsAdvisoryAge },
-                    set: { value in
-                        Task { await advisoryAgePreference.setShowsAdvisoryAge(value) }
+                    get: { launchPreferences.behavior.rawValue },
+                    set: { raw in
+                        if let behavior = ProfileLaunchBehavior(rawValue: raw) {
+                            launchPreferences.behavior = behavior
+                        }
                     }
                 )
             )
-            .foregroundStyle(Color.siloOnSurface)
-            .tint(.siloSwitchOn)
-            .disabled(advisoryAgePreference.isSaving)
-        } header: {
-            Text(.settingsGeneralRatingsHeader)
-                .foregroundStyle(Color.siloSecondaryText)
-        } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(.settingsGeneralShowAdvisoryAgeFooter)
-                if let writeError = advisoryAgePreference.writeError {
-                    Text(verbatim: writeError)
-                }
-            }
-            .foregroundStyle(Color.siloSecondaryText)
         }
-        .listRowBackground(Color.siloGroupedCell)
+    }
+
+    // MARK: - Languages
+
+    private var showsAppLanguage: Bool {
+        appLanguage.currentChoice != nil
+    }
+
+    /// Metadata language is gated on localization availability (canonical
+    /// settings contract support), NOT AI-only.
+    private var showsMetadataLanguage: Bool {
+        isAuthenticated && !activeViewModel.prefs.serverUpgradeRequired
+    }
+
+    private var showsLanguagesSection: Bool {
+        showsAppLanguage || showsMetadataLanguage
+    }
+
+    private var languagesSection: some View {
+        TheatreGlassSection(
+            title: .settingsSectionLanguages,
+            footer: languagesFooter
+        ) {
+            if showsAppLanguage {
+                TheatreGlassPickerRow(
+                    title: .settingsControlAppLanguage,
+                    subtitle: .settingsGeneralAppLanguageFooter,
+                    value: appLanguage.selectedLabel,
+                    options: appLanguage.options.map {
+                        SettingsChoice(id: $0.id, label: $0.label)
+                    },
+                    selection: Binding(
+                        get: { appLanguage.currentChoice?.tag ?? "" },
+                        set: { id in Task { await appLanguage.select(id.isEmpty ? nil : id) } }
+                    )
+                )
+                .disabled(appLanguage.isBusy)
+                if let message = appLanguage.errorMessage { languageError(message) }
+            }
+
+            if showsAppLanguage && showsMetadataLanguage {
+                TheatreGlassDivider()
+            }
+
+            if showsMetadataLanguage {
+                TheatreGlassPickerRow(
+                    title: .settingsControlMetadataLanguage,
+                    subtitle: .settingsGeneralMetadataLanguageFooter,
+                    value: metadataLanguageValue,
+                    options: metadataLanguageChoices,
+                    selection: Binding(
+                        get: { activeViewModel.prefs.preferredMetadataLanguage },
+                        set: { value in
+                            Task { await activeViewModel.prefs.setPreferredMetadataLanguage(value) }
+                        }
+                    )
+                )
+                if let message = activeViewModel.prefs.metadataError { languageError(message) }
+            }
+        }
+    }
+
+    private func languageError(_ message: LocalizedStringResource) -> some View {
+        Text(message)
+            .font(.subheadline)
+            .foregroundStyle(Color.siloError)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
+    }
+
+    private var languagesFooter: LocalizedStringResource? {
+        if let stored = appLanguage.currentChoice?.tag,
+           AppLanguage.match(stored, shipped: appLanguage.shipped) == nil {
+            return .settingsAppLanguageUnshippedFooter(AppLanguage.endonym(stored))
+        }
+        return nil
+    }
+
+    private var metadataLanguageChoices: [SettingsChoice] {
+        let unsetLabel = SettingPresentationMetadata.unsetLabel(
+            for: .catalogMetadataLanguage,
+            fallback: "Library default",
+            language: AppLanguage.language(of: locale)
+        )
+        return [SettingsChoice(id: PlaybackPrefSentinel.none, label: .verbatim(unsetLabel))]
+            + activeViewModel.metadataLanguageOptions.map {
+                SettingsChoice(id: $0.code, label: .verbatim($0.label))
+            }
+    }
+
+    private var metadataLanguageValue: LocalizedStringResource {
+        let current = activeViewModel.prefs.preferredMetadataLanguage
+        return metadataLanguageChoices.first(where: { $0.id == current })?.label
+            ?? .verbatim(PlaybackLanguageOption.label(forCode: current))
+    }
+
+    // MARK: - Features
+
+    private var featuresSection: some View {
+        TheatreGlassSection(title: .settingsSectionFeatures) {
+            TheatreGlassToggleRow(
+                title: .settingsGeneralAudiobooksTitle,
+                subtitle: .settingsGeneralAudiobooksSubtitle,
+                isOn: Binding(
+                    get: { navPrefs.showAudiobooks },
+                    set: { navPrefs.setShowAudiobooks($0) }
+                )
+            )
+
+            TheatreGlassDivider()
+
+            TheatreGlassToggleRow(
+                title: .settingsGeneralWatchPartyTitle,
+                subtitle: .settingsGeneralWatchPartySubtitle,
+                isOn: Binding(
+                    get: { experimental.isEnabled(.watchParty) },
+                    set: { enabled in
+                        if !enabled && WatchPartySession.shared.isEngaged {
+                            showLeaveWatchPartyAlert = true
+                        } else {
+                            WatchPartyEntry.setEnabled(enabled)
+                        }
+                    }
+                )
+            )
+        }
     }
 }
 #endif

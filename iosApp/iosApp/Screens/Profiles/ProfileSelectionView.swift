@@ -10,11 +10,16 @@ struct ProfileSelectionView: View {
     @State private var wrongPINCount = 0
     @State private var pinError: String?
     @State private var isVerifyingPIN = false
-    @State private var showCreateProfile: Bool = false
+    @State private var managing = false
+    @State private var isPreparingManagement = false
+    @State private var editingID: String?
+    @State private var edit: HouseholdProfileEdit?
+    @State private var showsEditor = false
+    @State private var refreshAfterDismissal = false
+    @State private var managementError: String?
     /// The profile under a finger, then the one being opened; either tints
     /// the backdrop with that profile's color.
     @State private var pressedProfileID: String?
-    @State private var selectingProfileID: String?
     /// The person asked for this picker (Switch Profile), so it shows even
     /// when there is only one profile to choose.
     @State private var requestedByPerson = false
@@ -22,6 +27,8 @@ struct ProfileSelectionView: View {
     /// whose only profile has no PIN draws the loading state instead of its
     /// tile, so a picker that opens that profile is never drawn (spec §4.2).
     @State private var hasSettled: Bool
+    /// A profile chosen in the switcher is opening, so its picker isn't drawn.
+    @State private var isOpeningChosenProfile: Bool
     #if !os(tvOS)
     @State private var headerHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
@@ -33,6 +40,7 @@ struct ProfileSelectionView: View {
     private enum PickerFocus: Hashable {
         case profile(String)
         case add
+        case manage
         case changeAccount
         case signOut
     }
@@ -42,8 +50,6 @@ struct ProfileSelectionView: View {
     /// sign-out confirmation, so focus goes back to it when that
     /// closes rather than to the first profile.
     @State private var returnFocus: PickerFocus?
-    /// Add Profile is opening the primary profile to create one.
-    @State private var isPreparingManagement = false
     @Environment(\.isStartupSplashVisible) private var isStartupSplashVisible
     #endif
 
@@ -69,6 +75,9 @@ struct ProfileSelectionView: View {
         self.router = router
         // A picker the person asked for shows even a single profile, at once.
         _hasSettled = State(initialValue: router.pickerRequestedByPerson && !router.skipsSingleProfilePicker)
+        var opensProfile = false
+        if case .open = router.pickerStart { opensProfile = true }
+        _isOpeningChosenProfile = State(initialValue: opensProfile)
     }
 
     var body: some View {
@@ -76,7 +85,7 @@ struct ProfileSelectionView: View {
             background
 
             pickerContent
-                .disabled(viewModel.isClearingTemporaryManagementContext || isPINEntryPresented || isCancellingSwitch)
+                .disabled(viewModel.isClearingTemporaryManagementContext || isPINEntryPresented || isCancellingSwitch || isPreparingManagement)
                 .accessibilityHidden(isPINEntryPresented)
                 .opacity(isPINEntryPresented ? 0 : 1)
         }
@@ -86,8 +95,27 @@ struct ProfileSelectionView: View {
             MarqueeScene.shared.focus = .profiles
             requestedByPerson = router.pickerRequestedByPerson
             router.pickerRequestedByPerson = false
+            let picker = router.profileFlowRevision
+            let start = router.takePickerStart()
+            if case .open(let id, let pin) = start {
+                await openChosenProfile(id, pin: pin, picker: picker)
+                isOpeningChosenProfile = false
+                guard router.authState == .needsProfile, router.profileFlowRevision == picker else { return }
+                // It didn't open: the picker asks for its PIN or says why.
+                router.uncoverApp()
+            }
             async let account: Void = viewModel.loadAccount()
             await loadProfilesAndSettle()
+            // The password change, or another route, takes over instead. That
+            // can be another account's picker, which this choice isn't for.
+            if !viewModel.requiresPasswordChange, !Task.isCancelled,
+               router.authState == .needsProfile, router.profileFlowRevision == picker {
+                switch start {
+                case .manage: managing = true
+                case .add: beginManagement()
+                case .open, nil: break
+                }
+            }
             await account
         }
         .onChange(of: viewModel.requiresPasswordChange) { _, required in
@@ -96,32 +124,51 @@ struct ProfileSelectionView: View {
         .onChange(of: tintedProfileID) { _, id in
             MarqueeScene.shared.personalTint = id.map { ProfileTilePalette.tint(for: $0) }
         }
+        #if os(iOS)
+        .toolbar {
+            if isPINEntryPresented {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: closePINEntry) {
+                        Label(.commonBack, systemImage: "chevron.backward")
+                    }
+                    .disabled(isVerifyingPIN)
+                    .accessibilityLabel(Text(.commonBack))
+                }
+            } else {
+                ToolbarItem(placement: .topBarLeading) {
+                    SiloWordmarkView(width: 92)
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
+            }
+        }
+        .marqueeTransparentNavigation(showsNavigationBar: true)
+        #else
         .marqueeTransparentNavigation()
+        #endif
         .overlay {
             profileOverlay
         }
         #if os(tvOS)
-        .fullScreenCover(isPresented: $showCreateProfile, onDismiss: handleCreateProfileDismissed) {
-            CreateProfileView {
-                showCreateProfile = false
-                Task { await viewModel.loadProfiles() }
-            }
-        }
+        .fullScreenCover(isPresented: $showsEditor, onDismiss: editorDismissed) { editor }
         #else
-        .sheet(isPresented: $showCreateProfile, onDismiss: handleCreateProfileDismissed) {
-            CreateProfileView {
-                showCreateProfile = false
-                Task { await viewModel.loadProfiles() }
-            }
-            .presentationDetents([.large])
+        .sheet(isPresented: $showsEditor, onDismiss: editorDismissed) {
+            editor.presentationDetents([.large])
         }
         #endif
+        .alert(.profilesEditManage, isPresented: Binding(
+            get: { managementError != nil }, set: { if !$0 { managementError = nil } }
+        )) {
+            Button(.newProfileOk, role: .cancel) {}
+        } message: {
+            Text(verbatim: managementError ?? "")
+        }
         .sensoryFeedback(.error, trigger: wrongPINCount)
         #if os(tvOS)
         // Back on a picker Switch Profile opened goes back to the profile and
         // page it left. Any other picker leaves Back to the system, so on the
         // launch picker it still closes the app.
-        .onExitCommand(perform: router.profileSwitchReturn != nil && router.path.isEmpty ? cancelSwitch : nil)
+        .onExitCommand(perform: (managing || router.profileSwitchReturn != nil) && router.path.isEmpty ? cancelSwitch : nil)
         .defaultFocus($pickerFocus, defaultPickerFocus)
         .onAppear {
             if acceptsFocus { restoreFocus() }
@@ -129,27 +176,34 @@ struct ProfileSelectionView: View {
         .onChange(of: acceptsFocus) { _, accepts in
             if accepts { restoreFocus() }
         }
-        .alert(
-            Text(rememberOfferTitle),
-            isPresented: Binding(
-                get: { viewModel.rememberOffer != nil },
-                // Only the buttons answer: Menu runs the cancel button's action.
-                set: { _ in }
+        // Not a system alert: over the launch picker one opened with nothing
+        // focused until the viewer pressed a direction.
+        .tvFocusCover(isPresented: viewModel.rememberOffer != nil) {
+            TVSettingsConfirmationOverlay(
+                title: rememberOfferTitle,
+                message: .profilesRememberOfferBodyAppleTv,
+                cancelTitle: .launchOfferAsk,
+                confirmTitle: .launchOfferRemember,
+                isDestructive: false,
+                cancel: { answerRememberOffer(remember: false) },
+                confirm: { answerRememberOffer(remember: true) }
             )
-        ) {
-            Button(.launchOfferRemember) {
-                viewModel.answerRememberOffer(remember: true, router: router)
-            }
-            Button(.launchOfferAsk, role: .cancel) {
-                viewModel.answerRememberOffer(remember: false, router: router)
-            }
-        } message: {
-            Text(.profilesRememberOfferBodyAppleTv)
         }
         #endif
     }
 
     #if os(tvOS)
+    private func answerRememberOffer(remember: Bool) {
+        guard viewModel.rememberOffer != nil, router.authState == .needsProfile else { return }
+        viewModel.rememberOffer = nil
+        if launchPreferences.answerRememberOffer(remember: remember) {
+            router.resetToHome()
+        } else {
+            // The saved offer is still pending. Show a usable picker for a retry.
+            hasSettled = true
+        }
+    }
+
     private var rememberOfferTitle: LocalizedStringResource {
         guard let name = viewModel.rememberOffer?.name else { return .profilesRememberOfferTitleUnnamed }
         return .launchOfferTitle(name)
@@ -165,10 +219,11 @@ struct ProfileSelectionView: View {
             // which then owns focus.
             && router.path.isEmpty
             && !isPINEntryPresented
-            && !showCreateProfile
+            && !showsEditor
             && router.pendingRemoval == nil
             && !viewModel.isClearingTemporaryManagementContext
             && !router.isCancellingProfileSwitch
+            && viewModel.rememberOffer == nil
             && !showsLoading
     }
 
@@ -197,8 +252,8 @@ struct ProfileSelectionView: View {
         case .profile(let id):
             viewModel.profiles.contains { $0.id == id } ? target : nil
         case .add:
-            viewModel.profiles.isEmpty && viewModel.error != nil ? nil : target
-        case .changeAccount, .signOut:
+            canAddProfile && !(viewModel.profiles.isEmpty && viewModel.error != nil) ? target : nil
+        case .manage, .changeAccount, .signOut:
             target
         }
     }
@@ -206,14 +261,22 @@ struct ProfileSelectionView: View {
 
     // MARK: - Background
 
-    /// The shared backdrop shows through; this
-    /// only darkens it so names stay legible.
+    /// Give the editor a neutral canvas behind the system sheet.
+    @ViewBuilder
     private var background: some View {
+        #if os(iOS)
+        if managing {
+            SiloPageBackdrop()
+        } else {
+            MarqueeScrim(style: .ambient)
+        }
+        #else
         MarqueeScrim(style: .ambient)
+        #endif
     }
 
     private var tintedProfileID: String? {
-        pinEntryContext?.profile.id ?? selectingProfileID ?? pressedProfileID
+        pinEntryContext?.profile.id ?? viewModel.selectingProfileID ?? pressedProfileID
     }
 
     /// Loads the list and opens its only profile when that is due;
@@ -231,6 +294,32 @@ struct ProfileSelectionView: View {
         if viewModel.rememberOffer == nil { hasSettled = true }
     }
 
+    /// Opens the profile chosen in the switcher. If it can't, the picker
+    /// stays, asking for the PIN when the profile has one after all.
+    private func openChosenProfile(_ id: String, pin: String?, picker: Int) async {
+        if pin == nil {
+            // The server isn't asked again before a profile without a PIN
+            // opens, so a PIN added since the list was read must show here.
+            // Offline, the cached list still opens it.
+            await viewModel.loadProfiles()
+            // A picker that replaced this one asks for its own choice.
+            guard !viewModel.requiresPasswordChange, !Task.isCancelled,
+                  router.profileFlowRevision == picker else { return }
+        }
+        guard let profile = viewModel.profiles.first(where: { $0.id == id }) else { return }
+        if let pin, profile.hasPin {
+            do {
+                try await viewModel.selectProfileWithPIN(profile, pin: pin, router: router)
+            } catch {
+                managementError = ErrorState(error).message
+            }
+        } else if profile.hasPin {
+            pinEntryContext = PINEntryContext(profile: profile, purpose: .profileSelection)
+        } else if viewModel.beginSelection(profile) {
+            await viewModel.completeSelection(profile, router: router)
+        }
+    }
+
     /// A household with one profile and no PIN doesn't need a picker after
     /// signing in: go straight to Home. A failed load keeps the request, so a
     /// successful Retry still skips, and so does the picker shown after a
@@ -240,7 +329,8 @@ struct ProfileSelectionView: View {
               !viewModel.requiresPasswordChange else { return }
         router.skipsSingleProfilePicker = false
         guard viewModel.profiles.count == 1, let only = viewModel.profiles.first, !only.hasPin else { return }
-        await viewModel.selectProfile(only, router: router)
+        guard viewModel.beginSelection(only) else { return }
+        await viewModel.completeSelection(only, router: router)
     }
 
     /// With one profile and no PIN there is nothing to choose: open it
@@ -251,7 +341,8 @@ struct ProfileSelectionView: View {
         guard viewModel.error == nil, !viewModel.requiresPasswordChange,
               router.authState == .needsProfile, viewModel.rememberOffer == nil,
               viewModel.profiles.count == 1, let only = viewModel.profiles.first, !only.hasPin else { return }
-        await viewModel.selectProfile(only, router: router)
+        guard viewModel.beginSelection(only) else { return }
+        await viewModel.completeSelection(only, router: router)
     }
 
     // MARK: - Content
@@ -260,7 +351,7 @@ struct ProfileSelectionView: View {
     /// lands, keep the loading state rather than flash a refusal.
     private var showsLoading: Bool {
         viewModel.requiresPasswordChange || (viewModel.isLoading && viewModel.profiles.isEmpty)
-            || awaitsOnlyProfile
+            || awaitsOnlyProfile || isOpeningChosenProfile
     }
 
     /// The list is one profile without a PIN and the picker has yet to
@@ -280,19 +371,20 @@ struct ProfileSelectionView: View {
         } else if showsLoading {
             LoadingView(message: AppLanguage.string(.profilesLoading))
         } else if let error = viewModel.error, viewModel.profiles.isEmpty {
-            #if os(tvOS)
-            // Apple TV shows refusals it can't fix here, such as a temporary
-            // password, so changing account and signing out stay offered.
+            // A saved server can stay offline across launches. Keep the
+            // account switcher reachable even when no profile tiles loaded.
             VStack(spacing: 0) {
                 errorView(error)
                 footerActions
                     .frame(maxWidth: .infinity)
+                    #if os(tvOS)
                     .focusSection()
                     .padding(.bottom, 60)
+                    #else
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, Self.bottomGap)
+                    #endif
             }
-            #else
-            errorView(error)
-            #endif
         } else {
             content
         }
@@ -311,13 +403,16 @@ struct ProfileSelectionView: View {
             header
             accountLine
                 .padding(.top, 14)
-            tileRow
-                .padding(.horizontal, 80)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 84)
-                // Room for a focused name in the last row, which drops below
-                // the tile's frame, so it clears the footer.
-                .padding(.bottom, ProfileTile.focusedNameDrop)
+            // Long names and account labels can make even two rows too
+            // tall. Keep the footer outside the grid's scroll area.
+            ViewThatFits(in: .vertical) {
+                tileRow.fixedSize(horizontal: false, vertical: true)
+                ScrollView { tileRow.padding(.vertical, 36) }
+            }
+            .padding(.horizontal, 80)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 84)
+            .padding(.bottom, ProfileTile.focusedNameDrop)
             Spacer(minLength: 0)
             // Full width so Down from any avatar column finds the section,
             // not only from the avatars directly above the two buttons.
@@ -353,6 +448,9 @@ struct ProfileSelectionView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
+        #if os(iOS)
+        .marqueeDisplayCentered(maxContentWidth: 440, horizontalPadding: 24)
+        #else
         .safeAreaInset(edge: .top, spacing: 0) {
             MarqueeTopBar {
                 SiloWordmarkView(width: 92)
@@ -361,11 +459,12 @@ struct ProfileSelectionView: View {
             .padding(.top, 6)
         }
         #endif
+        #endif
     }
 
     private var header: some View {
         #if os(tvOS)
-        Text(.profilesHeadline)
+        Text(managing ? LocalizedStringResource.profilesEditManage : .profilesHeadline)
             .font(.system(size: titleSize, weight: .heavy))
             .kerning(-titleSize * 0.025)
             .foregroundStyle(Color.siloOnSurface)
@@ -374,7 +473,7 @@ struct ProfileSelectionView: View {
             .frame(maxWidth: .infinity)
             .accessibilityAddTraits(.isHeader)
         #else
-        MarqueeHeadline(title: AppLanguage.string(.profilesHeadline), alignment: .center)
+        MarqueeHeadline(title: AppLanguage.string(managing ? .profilesEditManage : .profilesHeadline), alignment: .center)
         #endif
     }
 
@@ -392,26 +491,47 @@ struct ProfileSelectionView: View {
 
     /// Changing account and signing out are utilities, kept small and below
     /// the people. Signing out asks first, naming the account and server.
+    @ViewBuilder
     private var footerActions: some View {
         #if os(tvOS)
         HStack(spacing: footerSpacing) {
+            manageButton
             changeAccountButton
             signOutButton
         }
         #else
-        // Longer translations don't fit side by side on a narrow phone;
-        // stack them rather than truncate a label.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: footerSpacing) {
-                changeAccountButton
-                signOutButton
-            }
-            VStack(spacing: 4) {
-                changeAccountButton
-                signOutButton
+        VStack(spacing: 4) {
+            manageButton
+            // Longer translations don't fit side by side on a narrow phone;
+            // stack them rather than truncate a label.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: footerSpacing) {
+                    changeAccountButton
+                    signOutButton
+                }
+                VStack(spacing: 4) {
+                    changeAccountButton
+                    signOutButton
+                }
             }
         }
         #endif
+    }
+
+    @ViewBuilder
+    private var manageButton: some View {
+        if !viewModel.profiles.isEmpty {
+            Button {
+                managing.toggle()
+            } label: {
+                Label(managing ? LocalizedStringResource.commonDone : .profilesEditManage,
+                      systemImage: managing ? "checkmark" : "pencil")
+            }
+            .buttonStyle(.marquee(footerKind, fullWidth: false, compact: true))
+            #if os(tvOS)
+            .focused($pickerFocus, equals: .manage)
+            #endif
+        }
     }
 
     private var changeAccountButton: some View {
@@ -461,19 +581,22 @@ struct ProfileSelectionView: View {
             spacing: rowSpacing
         ) {
             ForEach(viewModel.profiles) { profile in
-                TVProfileTile(
+                ProfileTile(
                     profile: profile,
-                    isRemembered: profile.id == rememberedProfileID
+                    isRemembered: profile.id == rememberedProfileID,
+                    isEditing: managing
                 ) {
                     handleProfileTap(profile)
                 }
                 .focused($pickerFocus, equals: .profile(profile.id))
             }
-            AddProfileTile(title: .profilesAdd) {
-                returnFocus = .add
-                handleAddProfileTap()
+            if canAddProfile {
+                AddProfileTile(title: .profilesAdd) {
+                    returnFocus = .add
+                    beginManagement()
+                }
+                .focused($pickerFocus, equals: .add)
             }
-            .focused($pickerFocus, equals: .add)
         }
 
         // A focus section, so Up from either footer button finds the
@@ -507,7 +630,7 @@ struct ProfileSelectionView: View {
         guard headerHeight > 0, footerHeight > 0 else { return nil }
         let fixed = Self.topGap + Self.gridGap + Self.footerGap + Self.bottomGap
         return ProfilePickerLayout(
-            tileCount: viewModel.profiles.count + 1,
+            tileCount: viewModel.profiles.count + (canAddProfile ? 1 : 0),
             width: min(size.width - 48, 440),
             height: size.height - headerHeight - footerHeight - fixed
         )
@@ -516,7 +639,7 @@ struct ProfileSelectionView: View {
     /// Rows are centered, so a short last row sits in the middle instead of
     /// hanging off the left.
     private func tileRows(_ layout: ProfilePickerLayout?) -> some View {
-        let items = viewModel.profiles.map(PickerItem.profile) + [.add]
+        let items = viewModel.profiles.map(PickerItem.profile) + (canAddProfile ? [.add] : [])
         let perRow = layout?.perRow ?? 3
         let rememberedProfileID = self.rememberedProfileID
         let rows = stride(from: 0, to: items.count, by: perRow).map {
@@ -535,6 +658,7 @@ struct ProfileSelectionView: View {
                                 ProfileTile(
                                     profile: profile,
                                     isRemembered: profile.id == rememberedProfileID,
+                                    isEditing: managing,
                                     size: layout?.avatarSize ?? 0,
                                     onPressChange: { pressed in
                                         pressedProfileID = pressed ? profile.id : nil
@@ -543,7 +667,7 @@ struct ProfileSelectionView: View {
                                     handleProfileTap(profile)
                                 }
                             case .add:
-                                AddProfileTile(size: layout?.addSize ?? 0, title: .profilesAdd) { handleAddProfileTap() }
+                                AddProfileTile(size: layout?.addSize ?? 0, title: .profilesAdd) { beginManagement() }
                             }
                         }
                         .frame(width: layout?.columnWidth ?? 0)
@@ -558,6 +682,11 @@ struct ProfileSelectionView: View {
     }
     #endif
 
+    private var canAddProfile: Bool {
+        guard let limit = AccountDirectory.shared.openAccount?.maxProfiles else { return true }
+        return viewModel.profiles.count < limit
+    }
+
     /// "Last used": the profile Automatic opens for the open account.
     private var rememberedProfileID: String? {
         let account = ServerRegistry.shared.activeServerId.flatMap { AccountScope.localAccountId(onServer: $0) }
@@ -565,26 +694,27 @@ struct ProfileSelectionView: View {
     }
 
     private func handleProfileTap(_ profile: UserProfile) {
+        guard viewModel.selectingProfileID == nil, viewModel.rememberOffer == nil,
+              !isPINEntryPresented, !isVerifyingPIN, !isPreparingManagement, !isCancellingSwitch else { return }
         #if os(tvOS)
         returnFocus = .profile(profile.id)
         #endif
-        if profile.hasPin {
+        if managing {
+            beginManagement(editing: profile.id)
+        } else if profile.hasPin {
             pinEntryContext = PINEntryContext(profile: profile, purpose: .profileSelection)
         } else {
-            selectingProfileID = profile.id
-            Task {
-                await viewModel.selectProfile(profile, router: router)
-                selectingProfileID = nil
-            }
+            guard viewModel.beginSelection(profile) else { return }
+            Task { await viewModel.completeSelection(profile, router: router) }
         }
     }
 
-    private func handleAddProfileTap() {
+    private func beginManagement(editing id: String? = nil) {
+        guard !isPreparingManagement, !isVerifyingPIN, !isPINEntryPresented, !showsEditor,
+              viewModel.selectingProfileID == nil, viewModel.rememberOffer == nil else { return }
+        editingID = id
         guard let primaryProfile = viewModel.primaryProfile else {
-            viewModel.error = ErrorState(
-                statusCode: nil,
-                message: AppLanguage.string(.profilesErrorNoPrimaryCreate)
-            )
+            managementError = AppLanguage.string(.profilesErrorNoPrimaryManage)
             return
         }
 
@@ -593,19 +723,32 @@ struct ProfileSelectionView: View {
             return
         }
 
-        #if os(tvOS)
         isPreparingManagement = true
-        #endif
         Task {
-            #if os(tvOS)
             defer { isPreparingManagement = false }
-            #endif
             do {
-                try await viewModel.prepareForProfileManagement()
-                showCreateProfile = true
+                try await prepareEditor()
             } catch {
-                viewModel.error = ErrorState(error)
+                managementError = ErrorState(error).message
             }
+        }
+    }
+
+    private func prepareEditor(pin: String? = nil) async throws {
+        try await viewModel.prepareForProfileManagement(pin: pin)
+        do {
+            if let editingID {
+                guard let manager = await SiloAPI.shared.captureOrdinaryRequestAuth(),
+                      manager.profileId == viewModel.primaryProfile?.id else { throw HTTPError.requestIdentityChanged }
+                edit = try await SiloAPI.shared.apiV2Client.householdEdit(id: editingID, manager: manager)
+            } else {
+                edit = nil
+            }
+            showsEditor = true
+        } catch {
+            await viewModel.clearTemporaryManagementContextIfNeeded()
+            await viewModel.loadProfiles()
+            throw error
         }
     }
 
@@ -621,16 +764,40 @@ struct ProfileSelectionView: View {
     /// Ignored while the picker is opening a profile or lending the primary
     /// one to Add Profile: the switch has an owner until that finishes.
     private func cancelSwitch() {
-        guard selectingProfileID == nil, !isVerifyingPIN, !isPreparingManagement,
+        guard viewModel.selectingProfileID == nil, !isVerifyingPIN, !isPreparingManagement,
               viewModel.rememberOffer == nil,
               !viewModel.isUsingTemporaryManagementContext,
               !viewModel.isClearingTemporaryManagementContext else { return }
-        router.cancelProfileSwitch()
+        if managing { managing = false }
+        else { router.cancelProfileSwitch() }
     }
     #endif
 
-    private func handleCreateProfileDismissed() {
-        Task { await viewModel.clearTemporaryManagementContextIfNeeded() }
+    private var editor: some View {
+        ProfileEditorView(edit: edit) { result in
+            // An older fetch must not overwrite the confirmed profile list.
+            StartupContentPrefetcher.invalidateProfiles()
+            if let edit { viewModel.apply(result, edit: edit) }
+            refreshAfterDismissal = true
+            showsEditor = false
+        }
+    }
+
+    private func editorDismissed() {
+        let refresh = refreshAfterDismissal
+        refreshAfterDismissal = false
+        #if os(tvOS)
+        // Back must not reopen a removed profile or reuse its old PIN.
+        if refresh, router.profileSwitchReturn?.closed.profileID == editingID {
+            router.forgetProfileSwitchReturn()
+        }
+        #endif
+        edit = nil
+        editingID = nil
+        Task {
+            await viewModel.clearTemporaryManagementContextIfNeeded()
+            if refresh { await viewModel.loadProfiles() }
+        }
     }
 
     @ViewBuilder
@@ -656,6 +823,13 @@ struct ProfileSelectionView: View {
             errorMessage: pinError,
             errorCount: wrongPINCount,
             isVerifying: isVerifyingPIN,
+            usesNativeToolbarBack: {
+                #if os(iOS)
+                true
+                #else
+                false
+                #endif
+            }(),
             onCancel: closePINEntry
         ) { pin in
             handlePINEntry(context: context, pin: pin)
@@ -687,10 +861,9 @@ struct ProfileSelectionView: View {
                         closePINEntry()
                     }
                 case .profileManagement:
-                    try await viewModel.prepareForProfileManagement(pin: pin)
+                    try await prepareEditor(pin: pin)
                     MarqueeHaptics.success()
                     closePINEntry()
-                    showCreateProfile = true
                 }
                 isVerifyingPIN = false
             } catch {
@@ -704,7 +877,7 @@ struct ProfileSelectionView: View {
                     pinError = error.localizedDescription
                 } else {
                     closePINEntry()
-                    viewModel.error = ErrorState(error)
+                    managementError = ErrorState(error).message
                 }
             }
         }
@@ -720,7 +893,7 @@ struct ProfileSelectionView: View {
     private var gridColumns: [GridItem] {
         // Top-aligned so a name that wraps doesn't lift its avatar above
         // the rest of the row.
-        Array(repeating: GridItem(.fixed(240), spacing: tileSpacing, alignment: .top), count: min(max(viewModel.profiles.count + 1, 1), 6))
+        Array(repeating: GridItem(.fixed(240), spacing: tileSpacing, alignment: .top), count: min(max(viewModel.profiles.count + (canAddProfile ? 1 : 0), 1), 6))
         // 6 × 240 + 5 × 44 = 1660, inside the 1740 pt safe width.
     }
     #else

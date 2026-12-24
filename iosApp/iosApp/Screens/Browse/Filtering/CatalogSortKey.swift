@@ -135,6 +135,18 @@ enum CatalogSortKey: String, CaseIterable, Codable, Hashable {
         }
     }
 
+    /// Sort keys offered for a saved list, as on the web and Android: it can
+    /// hold any media type, and the server rejects the per-profile sorts.
+    static func availableForSavedList(
+        shownRatingSources: Set<String>, current: CatalogSortKey?
+    ) -> [CatalogSortKey] {
+        let perProfile: Set<CatalogSortKey> = [.progress, .dateViewed, .plays]
+        return allCases.filter { key in
+            key == current ||
+                (!perProfile.contains(key) && (key.ratingSource.map(shownRatingSources.contains) ?? true))
+        }
+    }
+
     /// Whether the key orders a library of `mediaType`, as the web client
     /// decides. A mixed library lists only keys that order movies and series
     /// alike, so the episode sorts appear once it is narrowed to Series.

@@ -50,9 +50,8 @@ final class DownloadManager {
 
     private static let logger = Logger.downloads
 
-    /// Records fetching their manifest at once. Running transfers are capped
-    /// separately, by the Simultaneous Downloads setting.
-    nonisolated private static let maxConcurrentPipelines = 3
+    /// A preparing record reserves the same slot as its upcoming transfer.
+    nonisolated private static let transferLimit = 1
     nonisolated private static let maxRetries = 4
     /// Bounds one flush at 10,000 queued items (100 per batch).
     private static let maxProgressBatchesPerFlush = 100
@@ -63,10 +62,7 @@ final class DownloadManager {
         didSet {
             rebuildDownloadedIndex()
             let access = file.capability?.access
-            let enabled = access == .usable
-            if enabled != downloadsEnabled { downloadsEnabled = enabled }
-            let restricted = access == .restricted
-            if restricted != downloadsRestricted { downloadsRestricted = restricted }
+            if access != storedAccess { storedAccess = access }
             syncLiveActivity()
         }
     }
@@ -282,15 +278,87 @@ final class DownloadManager {
     // MARK: - Observable surface
 
     var capability: DownloadCapability? { file.capability }
-    /// Stored mirror of `capability?.isUsable`, maintained by `file`'s
-    /// `didSet`, so hot per-card checks (`isDownloaded`) never register the
-    /// whole `file` blob — reassigned on every transfer progress tick — as
-    /// their observed state.
-    private(set) var downloadsEnabled: Bool = false
-    /// Stored mirror of `capability?.access == .restricted`, kept the same
-    /// way: the server offers downloads and this account's policy denies
-    /// them, so title pages show Download as unavailable.
-    private(set) var downloadsRestricted: Bool = false
+
+    /// A warm hint can reserve a destination. Opening it still requires
+    /// the selected account's own store to finish loading.
+    var selectedAccess: DownloadCapability.Access? {
+        guard isLoaded(AccountScope.current) else { return nil }
+        return storedAccess
+    }
+
+    var showsDownloads: Bool {
+        if let access = selectedAccess { return access == .usable }
+        let config = SessionConfiguration.shared
+        guard config.owner != nil, config.owner == HTTPRequestIdentity.activeProfile() else { return false }
+        return config.layout.downloads == .usable
+    }
+
+    private func rememberAccess(_ access: DownloadCapability.Access) {
+        guard isLoaded(AccountScope.current), let scope = loadedScope,
+              let owner = SessionConfiguration.shared.owner, owner.serverId == scope.serverId,
+              owner.localAccountId == scope.localAccountId, owner.profileId == scope.profileId else { return }
+        SessionConfiguration.shared.record { $0.downloads = access }
+    }
+
+    /// An intent can proceed only after this profile received a decision.
+    private(set) var capabilityDecision: AccountScope?
+    @ObservationIgnored private var capabilitySequence: UInt64 = 0
+    @ObservationIgnored private var lastAppliedCapability: UInt64 = 0
+    @ObservationIgnored private var confirmedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var needsCapabilityRead = false
+    @ObservationIgnored private var pendingRead: (scope: ScopeKey, id: UUID, task: Task<Void, Never>)?
+    /// A foreground pass and a background wake may overlap. Each keeps its
+    /// own deadline for the capability read, but only one runs reconciliation.
+    struct SyncCycle {
+        private var checking: Set<UUID> = []
+        private var syncing: UUID?
+        private var deferred = false
+
+        mutating func begin() -> UUID {
+            let id = UUID()
+            checking.insert(id)
+            return id
+        }
+
+        mutating func checked(_ id: UUID, usable: Bool) -> Bool {
+            guard checking.remove(id) != nil, syncing == nil else { return false }
+            guard usable else {
+                deferred = true
+                return false
+            }
+            deferred = false
+            syncing = id
+            return true
+        }
+
+        mutating func finish(_ id: UUID, completed: Bool) {
+            guard syncing == id else { return }
+            syncing = nil
+            deferred = !completed
+            if completed { checking.removeAll() }
+        }
+
+        mutating func recover() -> UUID? {
+            guard checking.isEmpty, syncing == nil, deferred else { return nil }
+            let id = UUID()
+            syncing = id
+            deferred = false
+            return id
+        }
+    }
+    @ObservationIgnored private var syncCycle = SyncCycle()
+    @ObservationIgnored private var recoveryTask: Task<Void, Never>?
+
+    nonisolated static func capabilityDue(fetchedAt: Date?, now: Date,
+                                           elapsed: Duration? = nil) -> Bool {
+        guard let fetchedAt, fetchedAt <= now else { return true }
+        if let elapsed { return elapsed >= .seconds(300) }
+        return now.timeIntervalSince(fetchedAt) >= 300
+    }
+
+    /// Keep per-card observers independent of transfer progress updates.
+    private var storedAccess: DownloadCapability.Access?
+    var downloadsEnabled: Bool { storedAccess == .usable }
     /// Leaf ids currently waiting for POST /downloads to return. This belongs
     /// to the manager (rather than one button) so a detail rebuild cannot make
     /// the preparing indicator disappear during registration. Each pending id
@@ -848,10 +916,16 @@ final class DownloadManager {
         if scopeLoadToken == loadToken {
             // Exactly one waiter installs this snapshot. Later waiters observe
             // the already-hydrated `file` instead of assigning it a second time.
-            file = loaded.file
+            // A read or reconciliation can complete while a second activation
+            // is reloading an initially empty store. Its memory image is newer.
+            if fileServerId != serverId || fileAccountId != accountId || fileProfileId != profileId
+                || (file.records.isEmpty && file.capability == nil) {
+                file = loaded.file
+            }
             fileServerId = serverId
             fileAccountId = accountId
             fileProfileId = profileId
+            if let access = file.capability?.access { rememberAccess(access) }
             adoptLegacySessionTasksIfNeeded()
             requeueOrphanedRecords()
             startParkedSettle(reclaimingUntracked: loaded.tracksScopeStorage)
@@ -1123,6 +1197,7 @@ final class DownloadManager {
         let freed = await deleteSetAsideStorage(root: root)
         Self.logger.notice("Removed \(freed, privacy: .public) bytes of download data outside the active scope")
         await refreshOtherDownloadStorage()
+        processQueue()
     }
 
     private func deleteSetAsideStorage(root: URL) async -> Int64 {
@@ -1162,26 +1237,87 @@ final class DownloadManager {
     /// transition. Refreshes capability, reconciles with the server, and
     /// runs subscription + progress sync.
     ///
-    /// `onCapabilityRefreshed` fires as soon as `downloadsEnabled` is
-    /// authoritative for the active scope, before the (potentially slow)
-    /// server reconciliation and sync work. Callers that only need to know
-    /// whether the Downloads tab exists should not wait for the rest.
-    func onAppActive(onCapabilityRefreshed: (() -> Void)? = nil) async {
-        guard await activateScopeIfNeeded() else { return }
+    func onAppActive(canStartSync: () -> Bool = { true }) async {
+        let generation = SessionConfiguration.shared.generation
+        guard await activateScopeIfNeeded(), generation == SessionConfiguration.shared.generation,
+              let scope = loadedScope, isLoaded(AccountScope.current), !Task.isCancelled else { return }
+        let id = syncCycle.begin()
         sessionDelegate.refreshProgressDelivery()
+        // Background refresh and push own their deadlines. Never wait on a
+        // page's task, which may outlive a background execution budget.
         await refreshCapability()
-        onCapabilityRefreshed?()
-        guard downloadsEnabled else { return }
-        await reconcileWithServer(triggerPipeline: true)
-        await runMonitoringAndProgressSync()
-        await refreshSavedSubtitles()
+        guard generation == SessionConfiguration.shared.generation, loadedScope == scope,
+              syncCycle.checked(id, usable: downloadsEnabled && !Task.isCancelled && canStartSync()) else { return }
+        await syncDownloads(scope, id: id)
     }
 
-    /// Sign-out: stop active transfers and drop in-memory state. On-disk
-    /// files are intentionally preserved (the user may sign back in).
-    func clearForSignOut() {
-        cancelActiveTasks()
-        deactivate()
+    private func syncDownloads(_ scope: ScopeKey, id: UUID) async {
+        let generation = SessionConfiguration.shared.generation
+        func canContinue() -> Bool {
+            generation == SessionConfiguration.shared.generation && loadedScope == scope
+                && isLoaded(AccountScope.current) && downloadsEnabled && !Task.isCancelled
+        }
+        var completed = false
+        defer { syncCycle.finish(id, completed: completed) }
+        guard canContinue() else { return }
+        await reconcileWithServer(triggerPipeline: true)
+        guard canContinue() else { return }
+        await runMonitoringAndProgressSync()
+        guard canContinue() else { return }
+        await refreshSavedSubtitles()
+        completed = canContinue()
+    }
+
+    func resumeSyncAfterReveal() {
+        if let scope = loadedScope { resumeDeferredSync(scope) }
+    }
+
+    func invalidateCapabilityRead() {
+        needsCapabilityRead = true
+        lastAppliedCapability = capabilitySequence
+        capabilityDecision = nil
+        confirmedAt = nil
+        pendingRead?.task.cancel()
+        pendingRead = nil
+    }
+
+    func resetCapabilitySession() {
+        invalidateCapabilityRead()
+        syncCycle = SyncCycle()
+        recoveryTask?.cancel()
+        recoveryTask = nil
+    }
+
+    /// Routine title entry shares one read. A forced operation always goes
+    /// through refreshCapability(), including version and credential recovery.
+    func ensureCapability(force: Bool = false) async {
+        let generation = SessionConfiguration.shared.generation
+        guard await activateScopeIfNeeded(), generation == SessionConfiguration.shared.generation,
+              !Task.isCancelled, let scope = loadedScope, isLoaded(AccountScope.current) else { return }
+        let due = Self.capabilityDue(fetchedAt: file.capabilityFetchedAt, now: Date(),
+                                     elapsed: confirmedAt.map { ContinuousClock.now - $0 })
+        if force { invalidateCapabilityRead() }
+        if needsCapabilityRead || file.capability == nil || due {
+            if let pendingRead, pendingRead.scope == scope {
+                await pendingRead.task.value
+            } else {
+                let id = UUID()
+                let task = Task { @MainActor in
+                    guard self.loadedScope == scope, !Task.isCancelled else { return }
+                    await self.refreshCapability()
+                    if self.pendingRead?.id == id { self.pendingRead = nil }
+                }
+                pendingRead = (scope, id, task)
+                await task.value
+            }
+        }
+        if loadedScope == scope { resumeDeferredSync(scope) }
+    }
+
+    private func resumeDeferredSync(_ scope: ScopeKey) {
+        guard loadedScope == scope, isLoaded(AccountScope.current), downloadsEnabled,
+              let id = syncCycle.recover() else { return }
+        recoveryTask = Task { await self.syncDownloads(scope, id: id) }
     }
 
     // MARK: - Whole accounts
@@ -1267,16 +1403,6 @@ final class DownloadManager {
         appliedProgressItemIds.removeAll()
     }
 
-    private func cancelActiveTasks() {
-        let servers = attributionServers
-        for record in file.records.values where record.localStatus == .downloading {
-            if let taskId = record.taskIdentifier, let owner = ownedTag(recordId: record.id) {
-                intentionalCancels.insert(IntentionalCancel(taskId: taskId, owner: owner))
-                sessionDelegate.cancel(taskId: taskId, expecting: owner, servers: servers)
-            }
-        }
-    }
-
     // MARK: - Background relaunch
 
     /// Store the system completion handler delivered when iOS relaunches
@@ -1290,14 +1416,32 @@ final class DownloadManager {
     /// On failure the cached capability stays, so an unreachable or
     /// update-required server keeps completed downloads visible and playable.
     func refreshCapability() async {
-        guard let owner = await captureScopeOwner() else { return }
+        let generation = SessionConfiguration.shared.generation
+        guard let owner = await captureScopeOwner(), !Task.isCancelled,
+              generation == SessionConfiguration.shared.generation, isLoaded(AccountScope.current) else { return }
+        capabilitySequence &+= 1
+        let read = capabilitySequence
         do {
             let capability = try await SiloAPI.shared.apiV2Client.downloadCapability(auth: owner.auth)
-            guard isCurrent(owner) else { return }
+            guard isCurrent(owner), read > lastAppliedCapability, !Task.isCancelled,
+                  generation == SessionConfiguration.shared.generation, isLoaded(AccountScope.current) else { return }
+            lastAppliedCapability = read
+            if read == capabilitySequence { needsCapabilityRead = false }
             file.capability = capability
             file.capabilityFetchedAt = Date()
+            confirmedAt = .now
+            rememberAccess(capability.access)
+            capabilityDecision = AccountScope.current
             persist()
+            resumeDeferredSync(owner.scope)
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError), isCurrent(owner),
+                  generation == SessionConfiguration.shared.generation, read == capabilitySequence,
+                  read > lastAppliedCapability, isLoaded(AccountScope.current) else { return }
+            needsCapabilityRead = true
+            // An unsuccessful server check must not strand a notification
+            // for media already available in this exact local store.
+            if selectedAccess == .usable { capabilityDecision = AccountScope.current }
             Self.logger.warning("capability refresh failed: \(String(describing: error), privacy: .public)")
         }
     }
@@ -1645,6 +1789,7 @@ final class DownloadManager {
     }
 
     private func invalidatePendingRegistrations() {
+        resetCapabilitySession()
         registrationScopeGeneration &+= 1
         pendingRegistrationTokens.removeAll()
     }
@@ -1800,47 +1945,101 @@ final class DownloadManager {
 
     // MARK: - Pipeline
 
+    private var deviceBytesUsed: Int64 = 0
+    @ObservationIgnored private var storageCheck: Task<Void, Never>?
+    @ObservationIgnored private var storageChangedDuringCheck = false
+
+    func storageLimitChanged() {
+        storageCheck?.cancel()
+        storageCheck = nil
+        updateHandoffBackgroundTask()
+        processQueue()
+    }
+
     private func processQueue() {
+        guard let scope = loadedScope else { return }
+        let capped = DownloadSettings.shared.deviceLimitBytes > 0
+        guard capped || file.records.values.contains(where: { $0.localStatus == .queued }) else { return }
+        if storageCheck != nil {
+            storageChangedDuringCheck = true
+            return
+        }
+        storageChangedDuringCheck = false
+        // Scan the whole download directory off the main thread. A queue pass after
+        // completion or deletion must see the bytes that just landed or disappeared.
+        storageCheck = Task {
+            var bytes: Int64 = 0
+            if capped {
+                await waitForQueuedSaves()
+                bytes = await Task.detached(priority: .utility) {
+                    let root = DownloadFilePaths.rootDirectory()
+                    let active = DownloadFilePaths.scopePath(
+                        serverId: scope.serverId, localAccountId: scope.localAccountId,
+                        profileId: scope.profileId, root: root
+                    )
+                    return DownloadFilePaths.bytes(under: root, countingPartialsOutside: active)
+                }.value
+            }
+            // The shared background session outlives a profile switch and a
+            // process restart. A task from any owner still occupies the slot.
+            let transferring = await sessionDelegate.hasActiveTransfer()
+            guard !Task.isCancelled else { return }
+            storageCheck = nil
+            defer { updateHandoffBackgroundTask() }
+            if storageChangedDuringCheck || loadedScope != scope {
+                processQueue()
+                return
+            }
+            deviceBytesUsed = bytes
+            for record in file.records.values where record.localStatus == .downloading && record.taskIdentifier != nil {
+                if exceedsDeviceLimit(record) {
+                    pendingResumeIds.insert(record.id)
+                    pauseDownload(id: record.id)
+                }
+            }
+            if !transferring { startNextDownload() }
+        }
+        updateHandoffBackgroundTask()
+    }
+
+    private func exceedsDeviceLimit(_ record: DownloadRecord) -> Bool {
+        let limit = DownloadSettings.shared.deviceLimitBytes
+        guard limit > 0 else { return false }
+        let partials = file.records.values.lazy.filter { $0.id != record.id }
+            .reduce(Int64(0)) { $0 + $1.retainedPartialBytes }
+        let expected = record.expectedBytes ?? 0
+        return !DownloadSettings.fits(limit: limit, used: deviceBytesUsed + partials,
+            expected: expected > 0 ? expected : record.fileSize,
+            received: record.bytesDownloaded)
+    }
+
+    private func startNextDownload() {
         guard ConnectionMonitor.shared.isDeviceOnline else { return }
         let transferring = file.records.values.filter {
             $0.localStatus == .downloading && $0.taskIdentifier != nil
         }.count
-        var slots = Self.queueSlots(
+        guard Self.canStartDownload(
             runningPipelines: restartOwners.pipelineCount,
-            transferring: transferring,
-            limit: DownloadSettings.shared.simultaneousDownloads
-        )
-        guard slots.pipelines > 0, slots.transfers > 0 else { return }
+            transferring: transferring
+        ) else { return }
 
         let queued = file.records.values
             .filter { $0.localStatus == .queued }
             .sorted { $0.registeredAt < $1.registeredAt }
-
-        for record in queued where slots.pipelines > 0 && slots.transfers > 0 {
-            guard !exceedsStorageCap(for: record) else { continue }
-            if startQueuedRecord(record) { slots.pipelines -= 1 }
-            slots.transfers -= 1
+        if let record = queued.first(where: { !exceedsDeviceLimit($0) && !exceedsStorageCap(for: $0) }) {
+            startQueuedRecord(record)
         }
     }
 
-    /// How many more queued records may start now: a pipeline slot for the
-    /// manifest fetch, and room among the `limit` transfers the session runs
-    /// at once (counting pipelines about to start one). More transfers would
-    /// split the bandwidth so thinly that every file crawls, and their
-    /// progress callbacks alone keep the app busy. A retry waiting out its
-    /// back-off holds neither slot.
-    nonisolated static func queueSlots(
-        runningPipelines: Int, transferring: Int, limit: Int
-    ) -> (pipelines: Int, transfers: Int) {
-        (max(0, maxConcurrentPipelines - runningPipelines),
-         max(0, limit - transferring - runningPipelines))
+    /// A retry waiting out its backoff holds no slot.
+    nonisolated static func canStartDownload(runningPipelines: Int, transferring: Int) -> Bool {
+        runningPipelines + transferring < transferLimit
     }
 
-    /// Puts transfers beyond the simultaneous-downloads limit back in the
-    /// queue, newest first, keeping their resume data; they continue as the
-    /// others finish. Then starts whatever the limit allows.
-    func applyTransferLimit() {
-        let limit = DownloadSettings.shared.simultaneousDownloads
+    /// A previous build may have handed several transfers to the background
+    /// session. Keep the oldest and requeue the others with their resume data.
+    private func applyTransferLimit() {
+        let limit = Self.transferLimit
         let transferring = file.records.values
             .filter { $0.localStatus == .downloading && $0.taskIdentifier != nil }
             .sorted { $0.registeredAt < $1.registeredAt }
@@ -1851,7 +2050,7 @@ final class DownloadManager {
             pauseDownload(id: record.id)
         }
         // A running pipeline starts a transfer when it finishes, so it
-        // counts against the limit too (`queueSlots`).
+        // counts against the limit too.
         let preparing = file.records.values
             .filter { $0.localStatus == .fetchingAssets && restartOwners.hasPipeline($0.id) }
             .sorted { $0.registeredAt < $1.registeredAt }
@@ -1866,9 +2065,7 @@ final class DownloadManager {
     /// paused transfer) so completed byte ranges aren't refetched; missing
     /// or unreadable data, or data for a retired file URL, falls back to the
     /// full pipeline restart.
-    /// Returns whether the record took a pipeline slot; a resume from
-    /// captured data goes straight to the session.
-    private func startQueuedRecord(_ record: DownloadRecord) -> Bool {
+    private func startQueuedRecord(_ record: DownloadRecord) {
         var record = record
         // Whatever was working on this record before is superseded.
         abandonPipeline(recordId: record.id)
@@ -1893,7 +2090,7 @@ final class DownloadManager {
                 record.localStatus = .downloading
                 file.records[record.id] = record
                 persist()
-                return false
+                return
             }
             record.bytesDownloaded = 0
             file.records[record.id] = record
@@ -1901,7 +2098,6 @@ final class DownloadManager {
         setLocalStatus(.fetchingAssets, id: record.id)
         let token = claimPipeline(recordId: record.id)
         Task { await self.startMediaPipeline(recordId: record.id, token: token) }
-        return true
     }
 
     /// Fetches the manifest and starts the file transfer, under the scope
@@ -1977,6 +2173,11 @@ final class DownloadManager {
         // waits for it: a reconcile may have revoked or failed it meanwhile.
         guard pipelineIsCurrent(recordId, token, owner), var record = file.records[recordId],
               record.localStatus == .fetchingAssets, record.taskIdentifier == nil else { return .stopped }
+        // The manifest can be the first response that supplies the size.
+        if exceedsDeviceLimit(record) || exceedsStorageCap(for: record) {
+            setLocalStatus(.queued, id: recordId)
+            return .stopped
+        }
         guard let auth else {
             return handlePipelineError(HTTPError.requestIdentityChanged, recordId: recordId) ? .parked : .stopped
         }
@@ -2370,7 +2571,7 @@ final class DownloadManager {
     /// timed out, or was never made) rather than being answered or cancelled.
     nonisolated static func isTransientPipelineFailure(_ error: Error) -> Bool {
         var transport = error
-        if case HTTPError.network(let underlying) = error { transport = underlying }
+        if case HTTPError.network(let underlying, _) = error { transport = underlying }
         guard let urlError = transport as? URLError else { return false }
         return urlError.code != .cancelled
     }
@@ -2451,12 +2652,14 @@ final class DownloadManager {
         case wifi
         /// The series' storage limit holds this download back.
         case storageLimit
+        case deviceStorageLimit
 
         var label: String {
             switch self {
             case .connection: return AppLanguage.string(.downloadsWaitConnection)
             case .wifi: return AppLanguage.string(.downloadsWaitWifi)
             case .storageLimit: return AppLanguage.string(.downloadsWaitStorageLimit)
+            case .deviceStorageLimit: return AppLanguage.string(.downloadsDeviceStorageFull)
             }
         }
     }
@@ -2464,6 +2667,7 @@ final class DownloadManager {
     func wait(for record: DownloadRecord) -> Wait? {
         switch record.localStatus {
         case .queued:
+            if exceedsDeviceLimit(record) { return .deviceStorageLimit }
             if exceedsStorageCap(for: record) { return .storageLimit }
             return networkWait()
         case .downloading, .fetchingAssets:
@@ -2536,6 +2740,11 @@ final class DownloadManager {
             record.bytesDownloaded = written
             if total > 0 { record.fileSize = total }
             file.records[record.id] = record
+            if exceedsDeviceLimit(record) {
+                pendingResumeIds.insert(record.id)
+                pauseDownload(id: record.id)
+                return
+            }
             persistProgressThrottled()
 
         case let .finished(ref, fileURL):
@@ -2543,6 +2752,10 @@ final class DownloadManager {
 
         case let .failed(ref, statusCode, resumeData, message, cause):
             handleMediaFailure(ref, statusCode: statusCode, resumeData: resumeData, message: message, cause: cause)
+
+        case .transferEnded:
+            // An inactive owner's file stays parked. Wake the visible queue too.
+            if file.records.values.contains(where: { $0.localStatus == .queued }) { processQueue() }
 
         case .allEventsDelivered:
             // iOS can suspend the process as soon as the completion handler
@@ -2961,7 +3174,7 @@ final class DownloadManager {
     /// toward its transfer and no asset fetch is still running.
     private func waitForTransferHandoff(timeout: TimeInterval) async {
         let deadline = Date().addingTimeInterval(timeout)
-        while restartOwners.handoffPending(by: deadline), Date() < deadline, hasBackgroundTimeLeft() {
+        while storageCheck != nil || restartOwners.handoffPending(by: deadline), Date() < deadline, hasBackgroundTimeLeft() {
             try? await Task.sleep(for: .milliseconds(250))
         }
     }
@@ -2981,7 +3194,7 @@ final class DownloadManager {
     private func updateHandoffBackgroundTask() {
         #if canImport(UIKit)
         let deadline = Date().addingTimeInterval(Self.backgroundHandoffTimeout)
-        if !restartOwners.handoffPending(by: deadline) {
+        if storageCheck == nil && !restartOwners.handoffPending(by: deadline) {
             endHandoffBackgroundTask()
         } else if handoffBackgroundTask == .invalid {
             handoffBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "SiloDownloadHandoff") {
@@ -4058,10 +4271,6 @@ final class DownloadManager {
                 profileId: scope.profileId
             )
         }
-    }
-
-    func progressOwner() -> ProgressOwner? {
-        loadedScope.map(ProgressOwner.init)
     }
 
     /// The loaded scope's owner when it belongs to `scope`, and nil for any

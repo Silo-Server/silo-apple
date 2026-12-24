@@ -21,6 +21,9 @@ import Nuke
 /// choose the bytes (a plugin's `?variant=card`), so it stays in the identity.
 enum ArtworkCacheKey {
     private static let artworkRoute = "/api/v2/artwork/"
+    /// Built-in profile pictures, signed the same way and always revisioned.
+    /// Unlike artwork, they keep the path of a server that sits under one.
+    private static let presetAvatarRoute = "/api/v2/profile-avatars/"
     /// The Silo route's signature and the Cloudflare token's default name.
     /// S3 presigning adds `X-Amz-*` items, matched by prefix.
     private static let authorizationItems: Set<String> = ["exp", "sig", "verify"]
@@ -33,8 +36,9 @@ enum ArtworkCacheKey {
     /// any other query items sorted. Nil for every other URL.
     static func stableImageID(for url: URL) -> String? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        let isRevisionedArtwork = components.percentEncodedPath.hasPrefix(artworkRoute)
-            ? isRevisioned(key: String(components.path.dropFirst(artworkRoute.count)))
+        let path = components.percentEncodedPath
+        let isRevisionedArtwork = path.hasPrefix(artworkRoute) || path.contains(presetAvatarRoute)
+            ? isRevisioned(key: components.path)
             : isRevisionedLadderVariant(path: components.path)
         guard isRevisionedArtwork else { return nil }
         return unsignedIdentity(for: url)

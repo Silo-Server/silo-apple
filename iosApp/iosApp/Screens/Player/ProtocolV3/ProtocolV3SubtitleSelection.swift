@@ -83,12 +83,21 @@ enum ProtocolV3SubtitleSelection: Equatable {
     func canApplyLocally(
         to plan: PlaybackV3Plan,
         isMounted: Bool,
+        isAppleTVHD: Bool = AppleDecodeCapabilities.isAppleTVHD,
         serverCarriesSubtitleRenditions: Bool = false,
         serverCarriesRemuxSubtitleRenditions: Bool = false
     ) -> Bool {
         guard plan.subtitle.mode != PlaybackProtocolV3.SubtitleMode.burnIn else { return false }
         if self == .off { return true }
         guard let item = inventoryItem(in: plan) else { return false }
+        // On Apple TV HD selecting an extracted PGS track on packaged video
+        // can leave a checked row with no cues. Let the server burn it in,
+        // as it does at startup. Original files carry the packets directly.
+        if isAppleTVHD, plan.delivery != PlaybackProtocolV3.PlanDelivery.originalHTTP,
+           item.source == "embedded",
+           SubtitleCodecClassifier.isBitmap(item.codec) {
+            return false
+        }
         if isMounted { return true }
         // Server HLS carries an embedded text track inside its own stream.
         // Mounting the inventory sidecar instead would demux the whole source

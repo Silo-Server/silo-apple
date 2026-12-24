@@ -71,16 +71,20 @@ packages:
   # reviewed revision; Package.resolved also freezes its binary dependencies.
   AetherEngine:
     url: https://github.com/Silo-Server/AetherEngine
-    revision: db3125af433a443f85f9914b211dd9b3dbc1e4c3
-  SwiftAssRenderer:
-    url: https://github.com/mihai8804858/swift-ass-renderer
-    exactVersion: 1.3.1
+    revision: cede20d201ece364d2b554abae005cf69a594ada
   SwiftLibass:
     url: https://github.com/mihai8804858/swift-libass
-    exactVersion: 1.4.0
+    exactVersion: 1.5.0
   Nuke:
     url: https://github.com/kean/Nuke
-    from: "13.2.0"
+    from: "13.2.3"
+  # The Silo Direct bundle (https://github.com/Silo-Server/silo-direct): one
+  # Go library behind the `SiloDirectClient` Swift actor. The release tag's
+  # Package.swift names its XCFramework by URL and checksum. The bundle
+  # carries the app's only Go runtime: an app can link one Go library.
+  SiloDirect:
+    url: https://github.com/Silo-Server/silo-direct
+    exactVersion: 0.1.0
 
 targets:
   Silo:
@@ -133,14 +137,14 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
         product: Nuke
       - package: Nuke
         product: NukeUI
+      - package: SiloDirect
+        product: SiloDirect
       - target: SiloNotificationService
         embed: true
       - target: SiloDownloadsActivity
@@ -192,14 +196,14 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
         product: Nuke
       - package: Nuke
         product: NukeUI
+      - package: SiloDirect
+        product: SiloDirect
       - target: SiloTVTopShelf
         embed: true
 
@@ -219,7 +223,6 @@ targets:
           - "Screens/Player/iOS/**"
           - "Screens/Player/tvOS/**"
           - "Screens/Player/PlayerView.swift"
-          - "Screens/WatchParty/**"
       - path: Resources
         buildPhase: resources
       # This app's permission prompt text (docs/i18n.md).
@@ -246,14 +249,14 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
         product: Nuke
       - package: Nuke
         product: NukeUI
+      - package: SiloDirect
+        product: SiloDirect
 
   # Top Shelf extension: populates the Apple TV Home Screen with
   # Continue Watching / Next Up rows when the Silo app icon is
@@ -398,6 +401,31 @@ targets:
         BUNDLE_LOADER: "$(TEST_HOST)"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Silo.app/Silo"
 
+  # The Mac room and player use the same synchronization suite as iOS and tvOS.
+  SiloMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+        includes:
+          - "WatchParty*Tests.swift"
+          # The Silo Direct bundle's key store needs a signed, provisioned
+          # process on macOS, which this bundle's host app is.
+          - "DirectConnections*Tests.swift"
+          - "Support/APIv2TestStub.swift"
+          - "Support/Polling.swift"
+          - "Support/StubURLProtocol.swift"
+    dependencies:
+      - target: SiloMac
+    settings:
+      base:
+        PRODUCT_NAME: SiloMacTests
+        GENERATE_INFOPLIST_FILE: "YES"
+        SDKROOT: macosx
+        SUPPORTED_PLATFORMS: "macosx"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Silo.app/Contents/MacOS/Silo"
+
   # Unit-test bundle for the tvOS SiloTV app. Same Tests/ tree as SiloTests
   # minus the files that reference iOS-only declarations (each exclusion says
   # which). Everything else compiles against the tvOS module, so the
@@ -414,8 +442,8 @@ targets:
           # tvOS opens from its route seed and focus-time warm-up).
           - "DetailPrewarmerTests.swift"
           - "DetailSeedTests.swift"
-          # DetailFrameCommit (PhoneDetailPageLayout, #if os(iOS)).
-          - "DetailFrameCommitTests.swift"
+          # DetailScrollAnchor (PhoneDetailPageLayout, #if !os(tvOS)).
+          - "DetailScrollAnchorTests.swift"
           # PlayerOrientationCoordinator, AppRouter, DetailDismissalPolicy (iOS player/detail).
           - "DetailDismissalNavigationTests.swift"
           # Unguarded `import UIKit`, UIApplication.shared, phone home-feed rails.
@@ -533,10 +561,13 @@ schemes:
     build:
       targets:
         SiloMac: all
+        SiloMacTests: [test]
     run:
       config: Debug
     test:
       config: Debug
+      targets:
+        - SiloMacTests
     archive:
       config: Release
     analyze:

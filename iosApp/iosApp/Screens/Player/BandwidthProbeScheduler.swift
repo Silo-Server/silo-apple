@@ -96,6 +96,8 @@ struct BandwidthMeasurement: Equatable, Sendable {
 struct BandwidthStoredReadings: Equatable, Sendable {
     var probe: BandwidthReading?
     var playbackSample: BandwidthReading?
+    var learnedLimitPresent: Bool = false
+    var retestAfter: Date? = nil
 
     static let none = BandwidthStoredReadings()
 }
@@ -126,8 +128,35 @@ protocol BandwidthProbeServer: Sendable {
     /// connection in use now.
     func storedReadings() async throws -> BandwidthStoredReadings
     func measure(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult
-    /// POSTs `measurement`.
-    func report(_ measurement: BandwidthMeasurement, to target: BandwidthProbeTarget) async -> BandwidthReportResult
+    /// POSTs `measurement` with the `receipt` its download came with.
+    func report(_ measurement: BandwidthMeasurement, receipt: String?,
+                to target: BandwidthProbeTarget) async -> BandwidthReportResult
+    /// Whether **Test speed** on `target` measures the direct path after the
+    /// regular one: the account has a Direct connections client the server
+    /// offers Direct to.
+    func measuresDirect(_ target: BandwidthProbeTarget) async -> Bool
+    /// Whether an automatic test on `target` measures both paths: a direct
+    /// path is up, and nothing compared the two on `network` lately. With
+    /// `waitsForPath`, a path still coming up is waited for.
+    func needsRouteComparison(_ target: BandwidthProbeTarget, network: String, waitsForPath: Bool) async -> Bool
+    /// Keeps what a test measured on both paths over `network`.
+    func record(_ comparison: DirectRouteComparison, network: String, for target: BandwidthProbeTarget) async
+    /// Downloads the test over the direct path. `.unavailable` when no
+    /// direct path is ready; nothing is downloaded another way instead.
+    func measureDirect(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult
+    /// Tells the account's Direct connections client of a finished test.
+    func record(_ reading: DirectSpeedTestReading, for target: BandwidthProbeTarget) async
+}
+
+/// A server without Direct connections measures one path and tells nobody.
+extension BandwidthProbeServer {
+    func measuresDirect(_ target: BandwidthProbeTarget) async -> Bool { false }
+    func needsRouteComparison(_ target: BandwidthProbeTarget, network: String, waitsForPath: Bool) async -> Bool { false }
+    func record(_ comparison: DirectRouteComparison, network: String, for target: BandwidthProbeTarget) async {}
+    func measureDirect(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult {
+        .unavailable(status: 0)
+    }
+    func record(_ reading: DirectSpeedTestReading, for target: BandwidthProbeTarget) async {}
 }
 
 /// What became of a reported measurement.
@@ -146,6 +175,17 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
     /// Before the redesign a server sent no schedule settings: a reading
     /// lasted 7 days and automatic tests ran.
     static let fallbackMaxAge: TimeInterval = 7 * 24 * 60 * 60
+
+    /// Opens the Direct gateway's URL for one test download of `bytes`. A
+    /// test gives its own.
+    var openDirectProbe: @Sendable (_ bytes: Int, CapturedOrdinaryRequestAuth) async throws -> URL = {
+        try await DirectConnections.shared.openSpeedProbe(bytes: $0, for: $1)
+    }
+    /// The session configuration the direct path's download starts from,
+    /// with the device's own proxy settings. A test gives its own.
+    var directDownloadConfiguration: @Sendable () -> URLSessionConfiguration = {
+        BandwidthProbeDownload.defaultConfiguration()
+    }
 
     func target() async throws -> BandwidthProbeTarget? {
         guard let auth = await profileAuth() else { return nil }
@@ -186,7 +226,9 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
             },
             playbackSample: connection.playbackSample.map {
                 BandwidthReading(kbps: $0.kbps, lowerBound: true, measuredAt: $0.measuredAt, source: .playbackSample)
-            }
+            },
+            learnedLimitPresent: connection.learnedLimit != nil,
+            retestAfter: connection.retestAfter
         )
     }
 
@@ -208,7 +250,8 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
         return try await download.measure(request)
     }
 
-    func report(_ measurement: BandwidthMeasurement, to target: BandwidthProbeTarget) async -> BandwidthReportResult {
+    func report(_ measurement: BandwidthMeasurement, receipt: String?,
+                to target: BandwidthProbeTarget) async -> BandwidthReportResult {
         do {
             try await SiloAPI.shared.apiV2Client.reportPlaybackBandwidthProbe(
                 APIv2PlaybackBandwidthProbeResult(
@@ -217,7 +260,8 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
                     durationMs: measurement.durationMs,
                     transport: measurement.transport,
                     lowerBound: measurement.lowerBound,
-                    manual: measurement.manual
+                    manual: measurement.manual,
+                    connectionReceipt: receipt
                 ),
                 auth: target.auth
             )
@@ -225,6 +269,37 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
         } catch {
             return Self.reportResult(for: error)
         }
+    }
+
+    func measuresDirect(_ target: BandwidthProbeTarget) async -> Bool {
+        await DirectConnections.shared.measuresDirectSpeed(for: target.auth)
+    }
+
+    func needsRouteComparison(_ target: BandwidthProbeTarget, network: String, waitsForPath: Bool) async -> Bool {
+        await DirectConnections.shared.needsRouteComparison(
+            for: target.auth, network: network, waitsForPath: waitsForPath)
+    }
+
+    func record(_ comparison: DirectRouteComparison, network: String, for target: BandwidthProbeTarget) async {
+        await DirectConnections.shared.record(comparison, network: network, for: target.auth)
+    }
+
+    func measureDirect(_ target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode) async throws -> BandwidthProbeResult {
+        let download = BandwidthProbeDownload.overGateway(mode: mode, base: directDownloadConfiguration())
+        let url: URL
+        do {
+            url = try await openDirectProbe(download.requestedBytes, target.auth)
+        } catch is DirectSpeedTestUnavailable {
+            return .unavailable(status: 0)
+        }
+        // The gateway sends the account's token and the device ID itself.
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        return try await download.measure(request)
+    }
+
+    func record(_ reading: DirectSpeedTestReading, for target: BandwidthProbeTarget) async {
+        await DirectConnections.shared.record(reading, for: target.auth)
     }
 
     /// A report the server answered without storing it is refused, so the
@@ -277,6 +352,13 @@ struct BandwidthProbeSession: Equatable, Sendable {
 ///   test. Only the test waits: ``startDelay`` later, if automatic tests are
 ///   on and no current reading proves the link, a look reads again and runs
 ///   a quick test.
+/// - **Both paths**: where the account has a direct path and nothing compared
+///   the two on this network lately, the test is due even with a current
+///   reading, and measures the regular path and then the direct one with no
+///   target, so neither stops early. The server's `retest_after` holds it
+///   too. One that ran to its end is not repeated within
+///   ``comparisonRetryInterval``; one that playback held off or cut short
+///   is run once the media stops.
 /// - **Current**: a reading younger than the server's
 ///   `bandwidth_probe_max_age_seconds`; none is current until that is known.
 ///   A settled rate proves the link; a lower bound proves it only while it
@@ -304,6 +386,10 @@ final class BandwidthProbeScheduler {
     /// How long after a playback start automatic tests hold off: media is
     /// still loading for a while after the start itself.
     nonisolated static let playbackQuietPeriod: TimeInterval = 60
+
+    /// How soon a test of both paths that measured no direct speed may run
+    /// again on the same connection. It spends up to 200 MB.
+    nonisolated static let comparisonRetryInterval: TimeInterval = 60 * 60
 
     /// What a test came to.
     enum Outcome: Equatable {
@@ -348,6 +434,22 @@ final class BandwidthProbeScheduler {
     /// connection again on each.
     private(set) var connectionRevision: UInt64 = 0
     private(set) var isProbing = false
+    /// The direct path's speed from the latest test on this connection that
+    /// measured it. The server keeps its copy under the
+    /// direct connection, which the connection read does not return, so this
+    /// lasts only as long as the app runs on this connection.
+    private(set) var directReading: BandwidthReading?
+    /// The last test on this connection found no direct path to measure.
+    /// Settings says so in place of a direct speed.
+    private(set) var directSpeedUnavailable = false
+    /// The connection read after the probe can use up some or all of the
+    /// wait. Settings needs only what remains when the test returns.
+    @ObservationIgnored private var directRetryDeadline: Date?
+    var directRetryAfterSeconds: TimeInterval? {
+        guard let directRetryDeadline else { return nil }
+        let remaining = directRetryDeadline.timeIntervalSince(clock.now)
+        return remaining > 0 ? remaining : nil
+    }
 
     /// Whether other media plays, such as audio. The app sets it; video
     /// players report themselves (``playbackStarting(by:)``,
@@ -355,16 +457,24 @@ final class BandwidthProbeScheduler {
     @ObservationIgnored var isMediaActive: @MainActor () -> Bool = { false }
     /// The server whose local route requests take now, if any.
     @ObservationIgnored var localRouteServerId: @MainActor () -> String? = { LocalRoute.active?.serverID }
+    /// Waits for the plan summaries on their way before each connection read:
+    /// one that carries playback headroom changes what the server answers.
+    @ObservationIgnored var planSummariesSent: @MainActor () async -> Void = {
+        await PlanSummaryJournal.shared.waitForSends()
+    }
 
     /// One test, and the outcome it ends with when something cancels it.
     private final class Run {
         /// **Test speed**'s accurate test, rather than an automatic one.
         let isTestSpeed: Bool
+        /// An automatic test that measures both paths.
+        let comparesRoutes: Bool
         var task: Task<Outcome, Never>?
         var cancelledFor: Outcome?
 
-        init(isTestSpeed: Bool) {
+        init(isTestSpeed: Bool, comparesRoutes: Bool) {
             self.isTestSpeed = isTestSpeed
+            self.comparesRoutes = comparesRoutes
         }
     }
 
@@ -391,6 +501,12 @@ final class BandwidthProbeScheduler {
     /// then, on any network.
     @ObservationIgnored private var rateLimits: [String: Date] = [:]
     @ObservationIgnored private var timer: PlayerPromptTimer?
+    @ObservationIgnored private var retestTimer: PlayerPromptTimer?
+    @ObservationIgnored private var retestAfter: Date?
+    @ObservationIgnored private var constrained = false
+    /// When the last automatic test of both paths ran to its end on this
+    /// connection, whatever it measured. One cut short leaves it.
+    @ObservationIgnored private var lastComparison: Date?
     @ObservationIgnored private var inFlight: Run?
     @ObservationIgnored private var isLooking = false
     /// A look came while an earlier look or test was finishing.
@@ -458,6 +574,83 @@ final class BandwidthProbeScheduler {
     /// The video `player` stopped for good.
     func playbackEnded(by player: AnyObject) {
         videoPlayers.remove(player)
+        guard videoPlayers.allObjects.isEmpty, !isMediaActive() else { return }
+        if constrained {
+            check()
+        } else {
+            Task { await scheduleComparisonIfDue(checksNow: true) }
+        }
+    }
+
+    /// Media held a test of both paths off, or cut it short, and has
+    /// stopped: a check runs once the quiet period ends, which a look would
+    /// otherwise wait for only where the ordinary test is due. With
+    /// `checksNow` it runs at once where that period is over.
+    private func scheduleComparisonIfDue(checksNow: Bool) async {
+        guard let session, let target = lastTarget, comparisonIsAllowed, !routeIsLocal, isActive, target.automatic,
+              await server.needsRouteComparison(target, network: network.key, waitsForPath: false),
+              self.session == session, videoPlayers.allObjects.isEmpty, !isMediaActive() else { return }
+        let quietEnds = lastPlaybackStart.map { $0.addingTimeInterval(Self.playbackQuietPeriod) } ?? clock.now
+        let remaining = quietEnds.timeIntervalSince(clock.now)
+        if remaining > 0 {
+            armRetestTimer(after: remaining)
+        } else if checksNow {
+            check()
+        }
+    }
+
+    /// Snapshot of the active session and connection when a plan was adopted, so
+    /// outgoing playback headroom only replaces a reading of that same session,
+    /// network, and route.
+    struct RecoveryScope: Equatable, Sendable {
+        fileprivate let session: BandwidthProbeSession
+        fileprivate let connection: String
+        fileprivate let connectionRevision: UInt64
+    }
+
+    /// Captures the active session and connection (pass `overLocalRoute: false`
+    /// when a plan plays over the saved remote address, such as an Automatic
+    /// device's Watch Party).
+    func recoveryScope(overLocalRoute: Bool? = nil) -> RecoveryScope? {
+        guard let session else { return nil }
+        return RecoveryScope(
+            session: session,
+            connection: connection(local: overLocalRoute ?? routeIsLocal),
+            connectionRevision: connectionRevision
+        )
+    }
+
+    /// Marks the active connection constrained (e.g. a plan carrying `bandwidth_limit`).
+    func noteConstrainedPlayback() {
+        constrained = true
+    }
+
+    /// A plan's summary reported `headroomKbps` after `cleanPlayedMs` of
+    /// clean playback. A settled probe it outgrew is replaced with the
+    /// headroom as a lower bound measured now, as the server replaces its
+    /// copy when the summary reaches it, so the next start sends no stale
+    /// slow estimate. Outgrown means measured before the clean window began,
+    /// below the speed test's target where one is known, and with the
+    /// headroom at least 1.25 times it, rounded up.
+    func notePlaybackRecovery(
+        headroomKbps: Int,
+        cleanPlayedMs: Int,
+        scope: RecoveryScope? = nil
+    ) {
+        if let scope {
+            guard scope.session == session,
+                  scope.connectionRevision == connectionRevision,
+                  scope.connection == currentConnection else { return }
+        }
+        guard cleanPlayedMs >= UpstreamReadMeter.minHeadroomCleanPlayedMs,
+              (BufferingQualityController.minEstimateKbps...1_000_000).contains(headroomKbps),
+              let probe = probeReading,
+              !probe.lowerBound else { return }
+        let now = clock.now
+        guard probe.measuredAt <= now.addingTimeInterval(-TimeInterval(cleanPlayedMs) / 1000) else { return }
+        if let target = lastTarget?.targetKbps, probe.kbps >= target { return }
+        guard headroomKbps >= (probe.kbps * 5 + 3) / 4 else { return }
+        probeReading = BandwidthReading(kbps: headroomKbps, lowerBound: true, measuredAt: now, source: probe.source)
     }
 
     // MARK: - Settings
@@ -521,6 +714,8 @@ final class BandwidthProbeScheduler {
         } else {
             timer?.cancel()
             timer = nil
+            retestTimer?.cancel()
+            retestTimer = nil
         }
     }
 
@@ -576,15 +771,25 @@ final class BandwidthProbeScheduler {
         } else {
             timer?.cancel()
             timer = nil
+            retestTimer?.cancel()
+            retestTimer = nil
             cancelInFlight(.interrupted)
         }
     }
 
     private func forget() {
         readingsKey = nil
+        directReading = nil
+        directSpeedUnavailable = false
+        directRetryDeadline = nil
         probeReading = nil
         playbackSample = nil
         lastTarget = nil
+        retestAfter = nil
+        constrained = false
+        lastComparison = nil
+        retestTimer?.cancel()
+        retestTimer = nil
         checkRead?.cancel()
         checkRead = nil
     }
@@ -602,11 +807,61 @@ final class BandwidthProbeScheduler {
 
     /// A current settled reading proves the link; a current lower bound only
     /// while it reaches the target. With no target there is nothing to prove.
+    /// When the server supplies `retest_after`, it governs both ways: do not
+    /// probe early before the deadline, and treat the link as due once reached.
     private var linkIsProven: Bool {
-        currentReadings.contains { reading in
+        if let retestAfter {
+            return clock.now < retestAfter
+        }
+        return currentReadings.contains { reading in
             guard reading.lowerBound, let target = lastTarget?.targetKbps else { return true }
             return reading.kbps >= target
         }
+    }
+
+    private func armRetestTimer(after delay: TimeInterval) {
+        retestTimer?.cancel()
+        retestTimer = nil
+        guard delay > 0 else { return }
+        retestTimer = clock.schedule(after: delay) { [weak self] in
+            guard let self else { return }
+            self.retestTimer = nil
+            if self.videoPlayers.allObjects.isEmpty && !self.isMediaActive() {
+                self.check()
+            }
+        }
+    }
+
+    private func scheduleRetestWakeup() {
+        retestTimer?.cancel()
+        retestTimer = nil
+        guard isActive, lastTarget?.automatic == true, let deadline = retestAfter else { return }
+        let now = clock.now
+        guard deadline > now else { return }
+        var wakeAt = deadline
+        if videoPlayers.allObjects.isEmpty, !isMediaActive(), let lastPlaybackStart {
+            let quietEnds = lastPlaybackStart.addingTimeInterval(Self.playbackQuietPeriod)
+            if quietEnds > wakeAt {
+                wakeAt = quietEnds
+            }
+        }
+        armRetestTimer(after: wakeAt.timeIntervalSince(now))
+    }
+
+    /// When a recovery probe is otherwise due and blocked solely by
+    /// `playbackQuietPeriod` while no media is active, schedules `retestTimer`
+    /// for the remaining quiet period so recovery runs once the quiet window ends.
+    private func scheduleQuietPeriodWakeupIfDue(for session: BandwidthProbeSession) {
+        guard isActive,
+              let target = lastTarget, target.automatic,
+              !linkIsProven,
+              network.isConnected, !network.isMetered,
+              videoPlayers.allObjects.isEmpty, !isMediaActive() else { return }
+        if let until = rateLimits[session.serverId], clock.now < until { return }
+        guard let lastPlaybackStart else { return }
+        let remaining = lastPlaybackStart.addingTimeInterval(Self.playbackQuietPeriod).timeIntervalSince(clock.now)
+        guard remaining > 0 else { return }
+        armRetestTimer(after: max(remaining, 0.001))
     }
 
     /// Keeps the newer probe, the server's or this device's own, and the
@@ -618,6 +873,9 @@ final class BandwidthProbeScheduler {
             probeReading = probe
         }
         playbackSample = stored.playbackSample
+        retestAfter = stored.retestAfter
+        constrained = stored.learnedLimitPresent || stored.retestAfter != nil
+        scheduleRetestWakeup()
     }
 
     private func cancelInFlight(_ reason: Outcome) {
@@ -665,6 +923,7 @@ final class BandwidthProbeScheduler {
                 return false
             }
             target = advertised
+            await planSummariesSent()
             stored = try await server.storedReadings()
         } catch {
             Self.logger.notice("connection read failed: \(String(describing: type(of: error)), privacy: .public)")
@@ -694,15 +953,66 @@ final class BandwidthProbeScheduler {
             lookAgainIfAsked()
         }
         guard await checkRead?.value == true, self.session == session else { return }
-        guard testIsDue(for: session) else { return }
-        // The stored readings may have changed since the check.
-        guard await read(for: session), self.session == session, testIsDue(for: session) else { return }
-        _ = await probeOnce(testSpeed: false)
+        let comparesNow = await comparisonIsDue(for: session, waitsForPath: false)
+        await runTestIfDue(for: session, comparesRoutes: comparesNow)
+        // Only once the ordinary test had its turn is a direct path that is
+        // still coming up waited for.
+        guard !comparesNow else { return }
+        if await comparisonIsDue(for: session, waitsForPath: true) {
+            await runTestIfDue(for: session, comparesRoutes: true)
+        } else {
+            await scheduleComparisonIfDue(checksNow: false)
+        }
     }
 
-    private func testIsDue(for session: BandwidthProbeSession) -> Bool {
+    private func runTestIfDue(for session: BandwidthProbeSession, comparesRoutes: Bool) async {
+        guard self.session == session else { return }
+        guard testIsDue(for: session, comparesRoutes: comparesRoutes) else {
+            scheduleQuietPeriodWakeupIfDue(for: session)
+            return
+        }
+        // The stored readings may have changed since the check.
+        guard await read(for: session), self.session == session else { return }
+        guard testIsDue(for: session, comparesRoutes: comparesRoutes) else {
+            scheduleQuietPeriodWakeupIfDue(for: session)
+            return
+        }
+        let probedRevision = connectionRevision
+        let outcome = await probeOnce(testSpeed: false, comparesRoutes: comparesRoutes)
+        if case .measured(let measurement) = outcome,
+           self.session == session,
+           connectionRevision == probedRevision {
+            let subTarget = lastTarget?.targetKbps.map { measurement.kbps < $0 } ?? false
+            // The server dates its next retest from this probe. A read that
+            // fails leaves the next check to fetch it; the limit expires anyway.
+            if constrained || retestAfter != nil || subTarget {
+                await read(for: session)
+            }
+        }
+    }
+
+    /// Whether a test should measure both paths. With `waitsForPath` it can
+    /// take some seconds, so whatever else holds a test off is asked first.
+    private func comparisonIsDue(for session: BandwidthProbeSession, waitsForPath: Bool) async -> Bool {
+        guard self.session == session, !routeIsLocal, testIsDue(for: session, comparesRoutes: true),
+              let target = lastTarget else { return false }
+        let connection = currentConnection
+        let isNeeded = await server.needsRouteComparison(target, network: network.key, waitsForPath: waitsForPath)
+        return isNeeded && connection == currentConnection
+    }
+
+    /// The server's hold on tests applies to one of both paths too: its
+    /// result could lift a limit the server has just learned.
+    private var comparisonIsAllowed: Bool {
+        if let retestAfter, clock.now < retestAfter { return false }
+        guard let lastComparison else { return true }
+        return clock.now.timeIntervalSince(lastComparison) >= Self.comparisonRetryInterval
+    }
+
+    private func testIsDue(for session: BandwidthProbeSession, comparesRoutes: Bool) -> Bool {
         // Checked after every read too: the app can hide while one waits.
-        guard isActive, let target = lastTarget, target.automatic, !linkIsProven else { return false }
+        guard isActive, let target = lastTarget, target.automatic,
+              comparesRoutes ? comparisonIsAllowed : !linkIsProven else { return false }
         if let until = rateLimits[session.serverId], clock.now < until { return false }
         return gate(automatic: true) == nil
     }
@@ -732,7 +1042,7 @@ final class BandwidthProbeScheduler {
     /// Runs **Test speed**'s accurate test (`testSpeed`) or an automatic quick
     /// one, or joins the test already running. **Test speed** replaces a
     /// running automatic test, so it always measures accurately.
-    private func probeOnce(testSpeed: Bool) async -> Outcome {
+    private func probeOnce(testSpeed: Bool, comparesRoutes: Bool = false) async -> Outcome {
         while let running = inFlight, let task = running.task {
             guard testSpeed, !running.isTestSpeed else { return await task.value }
             cancelInFlight(.interrupted)
@@ -742,7 +1052,8 @@ final class BandwidthProbeScheduler {
             _ = await task.value
             if interruption.count != waitedFrom { return interruption.reason }
         }
-        let run = Run(isTestSpeed: testSpeed)
+        let run = Run(isTestSpeed: testSpeed, comparesRoutes: comparesRoutes)
+        if testSpeed { directRetryDeadline = nil }
         inFlight = run
         isProbing = true
         let task = Task { [weak self] () -> Outcome in
@@ -771,11 +1082,30 @@ final class BandwidthProbeScheduler {
         if let refused = gate(automatic: !run.isTestSpeed) { return refused }
         guard target.serverId == session?.serverId else { return .interrupted }
         lastTarget = target
-        // A quick test proves the target the server sends now.
-        let mode: BandwidthProbeMeter.Mode = run.isTestSpeed ? .accurate : .quick(targetKbps: target.targetKbps)
+        // The admin can have turned automatic tests off since the look.
+        guard run.isTestSpeed || target.automatic else { return .interrupted }
+        // **Test speed** measures the direct path too where the account has
+        // one, each path on half the bytes; an automatic test does when it
+        // was started to compare them. Not over the Local route: the direct
+        // path carries nothing there, and its probe is refused.
+        let comparesDirect = if routeIsLocal {
+            false
+        } else if run.isTestSpeed {
+            await server.measuresDirect(target)
+        } else {
+            run.comparesRoutes
+        }
+        if let reason = run.cancelledFor { return reason }
+        let mode: BandwidthProbeMeter.Mode = if run.isTestSpeed {
+            comparesDirect ? .compare : .accurate
+        } else {
+            // A quick test proves the target the server sends now.
+            comparesDirect ? .quickCompare : .quick(targetKbps: target.targetKbps)
+        }
         let measuredOn = network
         let measuredOver = currentConnection
         let measuredFor = session
+        let startedAt = clock.now
         let result: BandwidthProbeResult
         do {
             result = try await server.measure(target, mode: mode)
@@ -784,8 +1114,15 @@ final class BandwidthProbeScheduler {
         }
         if let reason = run.cancelledFor { return reason }
         let rate: BandwidthProbeMeter.Measurement
+        // Travels beside the measurement, never in it: a receipt is the
+        // server's token and has no place in a reading or a log.
+        let receipt: String?
+        let networkProtocol: String?
         switch result {
-        case .measured(let measured): rate = measured
+        case .measured(let measured, let received, let negotiated):
+            rate = measured
+            receipt = received
+            networkProtocol = negotiated
         case .rateLimited(let seconds):
             Self.logger.notice("speed test rate limited: retry after \(seconds, privacy: .public) s")
             // Any test's 429 holds automatic tests against that server.
@@ -821,7 +1158,7 @@ final class BandwidthProbeScheduler {
         // A playback start must not cut the report short: the result is
         // already measured.
         let server = server
-        let report = await Task { await server.report(measurement, to: target) }.value
+        let report = await Task { await server.report(measurement, receipt: receipt, to: target) }.value
         Self.logger.notice(
             "speed test: \(measurement.kbps, privacy: .public) kbps\(measurement.lowerBound ? " or faster" : "", privacy: .public) over \(measurement.durationMs, privacy: .public) ms on \(measurement.transport, privacy: .public), \(String(describing: report), privacy: .public)"
         )
@@ -836,6 +1173,109 @@ final class BandwidthProbeScheduler {
             readingsKey = key
             probeReading = measurement.reading
         }
+        await server.record(
+            DirectSpeedTestReading(
+                path: .regular, rate: rate, startedAt: startedAt, manual: run.isTestSpeed,
+                networkProtocol: networkProtocol),
+            for: target)
+        if comparesDirect, run.cancelledFor == nil, network.key == measuredOn.key, session == measuredFor,
+           currentConnection == measuredOver {
+            await measureDirect(
+                run, target: target, mode: mode, transport: measuredOn.transport,
+                regularKbps: report == .refused ? nil : rate.kbps)
+            if run.comparesRoutes, run.cancelledFor == nil { lastComparison = clock.now }
+        }
         return report == .stored ? .measured(measurement) : .notSaved(measurement)
+    }
+
+    /// The second leg of a test of both paths: the same download over the
+    /// direct path (silo-direct contract v1, step 10). Its result goes to the
+    /// server with its receipt, which files it under the direct connection,
+    /// and to the Direct connections client. With the first leg's
+    /// `regularKbps` it makes the comparison that later starts go by, unless
+    /// the server refused either result (nil for the first). It never
+    /// changes the test's outcome, which is the regular path's.
+    ///
+    /// Settings shows what the last leg that ran found. A leg the server's
+    /// rate limit refused did not run, and neither did one that was
+    /// cancelled or could not be asked for: they leave ``directReading``
+    /// and ``directSpeedUnavailable`` as they were.
+    private func measureDirect(_ run: Run, target: BandwidthProbeTarget, mode: BandwidthProbeMeter.Mode,
+                               transport: String, regularKbps: Int?) async {
+        let measuredOn = network
+        let measuredOver = currentConnection
+        let measuredFor = session
+        let startedAt = clock.now
+        let result: BandwidthProbeResult
+        do {
+            result = try await server.measureDirect(target, mode: mode)
+        } catch is DirectSpeedTestNotStarted {
+            Self.logger.notice("direct speed test not started")
+            return
+        } catch {
+            if !(error is CancellationError) {
+                Self.logger.notice("direct speed test failed: \(BandwidthProbeDownload.describe(error), privacy: .public)")
+                // The leg ran and failed, which is no missing path.
+                if run.cancelledFor == nil { directSpeedUnavailable = false }
+            }
+            return
+        }
+        guard run.cancelledFor == nil else { return }
+        // Whatever a leg that ran found, it replaces an earlier "Direct
+        // unavailable"; only one that found no path sets it again below.
+        let ran = if case .rateLimited = result { false } else { true }
+        if ran { directSpeedUnavailable = false }
+        switch result {
+        case .measured(let rate, let receipt, let networkProtocol):
+            guard (BandwidthProbe.minKbps...BandwidthProbe.maxKbps).contains(rate.kbps),
+                  network.key == measuredOn.key, session == measuredFor, currentConnection == measuredOver else { return }
+            let measurement = BandwidthMeasurement(
+                kbps: rate.kbps, lowerBound: rate.lowerBound, bytes: rate.bytes, durationMs: rate.durationMs,
+                transport: transport, measuredAt: clock.now, manual: run.isTestSpeed)
+            // The receipt is what names the direct connection. Without one
+            // the server would file the result under the regular path.
+            var report: BandwidthReportResult?
+            if let receipt {
+                let server = server
+                report = await Task { await server.report(measurement, receipt: receipt, to: target) }.value
+            }
+            Self.logger.notice(
+                "direct speed test: \(measurement.kbps, privacy: .public) kbps\(measurement.lowerBound ? " or faster" : "", privacy: .public) over \(measurement.durationMs, privacy: .public) ms, \(report.map { String(describing: $0) } ?? "not reported: no receipt", privacy: .public)"
+            )
+            await server.record(
+                DirectSpeedTestReading(
+                    path: .direct, rate: rate, startedAt: startedAt, manual: run.isTestSpeed,
+                    networkProtocol: networkProtocol),
+                for: target)
+            if let regularKbps, report != .refused {
+                await server.record(
+                    DirectRouteComparison(
+                        regularKbps: regularKbps, directKbps: rate.kbps, directIsLowerBound: rate.lowerBound,
+                        measuredAt: measurement.measuredAt),
+                    network: measuredOn.key, for: target)
+            }
+            // A result the server refused is not kept, as for the regular path.
+            if report != .refused, session == measuredFor, currentConnection == measuredOver {
+                directReading = measurement.reading
+            }
+        case .unavailable(status: 0):
+            Self.logger.notice("direct speed test: no direct path")
+            directSpeedUnavailable = true
+            // What an earlier test measured was a path that is gone. A later
+            // test that fails some other way must not bring it back.
+            directReading = nil
+        case .unavailable(let status):
+            // The download was refused over a path that is there.
+            Self.logger.notice("direct speed test refused: HTTP \(status, privacy: .public)")
+        case .rateLimited(let seconds):
+            Self.logger.notice("direct speed test rate limited: retry after \(seconds, privacy: .public) s")
+            let deadline = clock.now.addingTimeInterval(TimeInterval(seconds))
+            rateLimits[target.serverId] = deadline
+            directRetryDeadline = deadline
+        case .tooLittleData:
+            Self.logger.notice("direct speed test measured nothing")
+        case .networkError(let reason):
+            Self.logger.notice("direct speed test failed: \(reason, privacy: .public)")
+        }
     }
 }

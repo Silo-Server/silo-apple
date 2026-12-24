@@ -50,19 +50,158 @@ struct MediaStateMenuItems: View {
         .disabled(isUpdating)
     }
 
+    #if os(tvOS)
+    /// The same actions, in the same order, for the Apple TV card menu. They
+    /// stay while a change is being saved; `MediaActionFeedback` ignores a
+    /// second one until then.
+    func actions(locale: Locale) -> [TVCardMenuAction] {
+        func row(
+            _ title: LocalizedStringResource, _ image: String, _ action: (() -> Void)?
+        ) -> TVCardMenuAction? {
+            action.map { TVCardMenuAction(title: AppLanguage.string(title, locale: locale), systemImage: image, action: $0) }
+        }
+        return [
+            row(isWatched ? .detailMoreMarkUnwatched : .detailMoreMarkWatched,
+                isWatched ? "circle" : "checkmark.circle", onToggleWatched),
+            row(isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
+                isFavorite ? "heart.slash" : "heart", onToggleFavorite),
+            row(inWatchlist ? .detailWatchlistRemove : .detailWatchlistAdd,
+                inWatchlist ? "bookmark.slash" : "bookmark", onToggleWatchlist),
+            row(isNotInterested ? .cardMenuShowInRecommendations : .cardMenuNotInterested,
+                isNotInterested ? "hand.thumbsup" : "hand.thumbsdown", onToggleNotInterested),
+        ].compactMap { $0 }
+    }
+    #endif
+
     private var watchedTitle: String {
         let subject = watchedSubject ?? "as"
         return isWatched ? "Mark \(subject) Unwatched" : "Mark \(subject) Watched"
     }
 }
 
+extension MediaCardPersonalState {
+    /// Menus share the same optimistic state and mutations. A host may offer
+    /// its own watched action even when no catalog state is available.
+    func menuItems(
+        contentId: String?,
+        userState: MediaItemUserState?,
+        mediaType: String?,
+        allowsWatched: Bool,
+        seriesId: String? = nil,
+        onSetWatched: ((Bool) async -> Bool)? = nil,
+        onAddToCollection: (() -> Void)? = nil,
+        onApplied: ((MediaItemUserState) -> Void)? = nil
+    ) -> MediaStateMenuItems? {
+        let catalogId = userState == nil ? nil : contentId
+        guard catalogId != nil || onSetWatched != nil else { return nil }
+
+        var menu = MediaStateMenuItems(
+            isWatched: isPlayed(userState),
+            isFavorite: isFavorite(userState),
+            inWatchlist: inWatchlist(userState),
+            isNotInterested: isNotInterested(userState),
+            isUpdating: feedback.isUpdating,
+            onAddToCollection: onAddToCollection
+        )
+        if let onSetWatched {
+            menu.onToggleWatched = {
+                self.toggleWatched(from: userState, via: .host(onSetWatched), onApplied: onApplied)
+            }
+        } else if let catalogId, allowsWatched {
+            menu.onToggleWatched = {
+                self.toggleWatched(from: userState, via: .catalog(contentId: catalogId, seriesId: seriesId), onApplied: onApplied)
+            }
+        }
+        if let catalogId {
+            menu.onToggleFavorite = {
+                self.toggleFavorite(contentId: catalogId, from: userState, onApplied: onApplied)
+            }
+            menu.onToggleWatchlist = {
+                self.toggleWatchlist(contentId: catalogId, from: userState, onApplied: onApplied)
+            }
+            if Self.offersNotInterested(type: mediaType, userState) {
+                menu.onToggleNotInterested = {
+                    self.toggleNotInterested(contentId: catalogId, from: userState, onApplied: onApplied)
+                }
+            }
+        }
+        return menu
+    }
+}
+
+#if os(tvOS)
 extension View {
+    /// The card's long-press menu, in the order the other platforms use. The
+    /// modifier stays attached when there is nothing to offer yet, so user
+    /// state arriving never remounts a focused card.
+    func mediaCardMenu(
+        isOpen: Binding<Bool>,
+        playTitle: String? = nil,
+        play: (() -> Void)? = nil,
+        detailTitle: String? = nil,
+        openDetail: (() -> Void)? = nil,
+        removalTitle: LocalizedStringResource = .cardMenuRemoveContinueWatching,
+        remove: (() -> Void)? = nil,
+        locale: Locale,
+        stateMenu: @escaping () -> MediaStateMenuItems?
+    ) -> some View {
+        tvCardMenu(isOpen: isOpen) {
+            var actions: [TVCardMenuAction] = []
+            if let playTitle, let play {
+                actions.append(TVCardMenuAction(title: playTitle, systemImage: "play.fill", action: play))
+            }
+            if let detailTitle, let openDetail {
+                actions.append(TVCardMenuAction(title: detailTitle, systemImage: "info.circle", action: openDetail))
+            }
+            actions += stateMenu()?.actions(locale: locale) ?? []
+            if let remove {
+                actions.append(TVCardMenuAction(
+                    title: AppLanguage.string(removalTitle, locale: locale),
+                    systemImage: "xmark.circle",
+                    isDestructive: true,
+                    action: remove
+                ))
+            }
+            return actions
+        }
+    }
+}
+#else
+extension View {
+    /// A card without actions should not respond to a long press. Build its
+    /// state buttons only when SwiftUI requests the menu.
     @ViewBuilder
-    func mediaStateContextMenu(_ items: MediaStateMenuItems?) -> some View {
-        if let items {
-            contextMenu { items }
+    func mediaCardMenu<Extra: View>(
+        hasStateActions: Bool,
+        hasExtraActions: Bool = false,
+        @ViewBuilder extra: @escaping () -> Extra = { EmptyView() },
+        playTitle: String? = nil,
+        play: (() -> Void)? = nil,
+        detailTitle: String? = nil,
+        openDetail: (() -> Void)? = nil,
+        removalTitle: LocalizedStringResource = .cardMenuRemoveContinueWatching,
+        remove: (() -> Void)? = nil,
+        stateMenu: @escaping () -> MediaStateMenuItems?
+    ) -> some View {
+        if hasExtraActions || hasStateActions || (playTitle != nil && play != nil) || openDetail != nil || remove != nil {
+            contextMenu {
+                if let playTitle, let play {
+                    Button(action: play) { Label(playTitle, systemImage: "play.fill") }
+                }
+                if let detailTitle, let openDetail {
+                    Button(action: openDetail) { Label(detailTitle, systemImage: "info.circle") }
+                }
+                if let items = stateMenu() { items }
+                if hasExtraActions { extra() }
+                if let remove {
+                    Button(role: .destructive, action: remove) {
+                        Label(removalTitle, systemImage: "xmark.circle")
+                    }
+                }
+            }
         } else {
             self
         }
     }
 }
+#endif

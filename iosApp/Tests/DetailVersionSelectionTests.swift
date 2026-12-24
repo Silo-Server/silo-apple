@@ -3,6 +3,14 @@ import Foundation
 @testable import Silo
 
 final class DetailVersionSelectionTests: XCTestCase {
+    func testPlaybackSpeedsRespectTheTransportAndKeepIntermediateRates() {
+        let video = PlaybackSpeedOptions.choices(current: 1.1, maximum: 2)
+        XCTAssertEqual(video.filter { $0 >= 1 && $0 <= 1.25 }, [1, 1.1, 1.25])
+        XCTAssertEqual(video.last, 2)
+        XCTAssertEqual(PlaybackSpeedOptions.choices(current: 3, maximum: 2).last, 2)
+        XCTAssertEqual(PlaybackSpeedOptions.choices(current: 1, maximum: 3).last, 3)
+    }
+
 
     func testDeviceSettingsDoNotForwardServerSubtitleSeedAsManualChoice() {
         XCTAssertNil(DetailPlaybackFormatting.launchPreferredSubtitleIndex(

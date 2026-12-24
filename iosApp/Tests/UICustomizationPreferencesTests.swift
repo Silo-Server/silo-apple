@@ -183,8 +183,8 @@ final class UICustomizationPreferencesTests: XCTestCase {
         // The Mac sidebar lists each library instead of one Libraries row.
         let macDestinations: [MainTabDestination] = [
             .app(.home),
-            .library(id: 8, label: "Films"),
-            .library(id: 9, label: "Shows"),
+            .library(Library(id: 8, name: "Films", type: "movies", sortOrder: 0, posterUrl: nil)),
+            .library(Library(id: 9, name: "Shows", type: "series", sortOrder: 1, posterUrl: nil)),
             .app(.downloads),
         ]
         XCTAssertEqual(
@@ -374,7 +374,7 @@ final class UICustomizationPreferencesTests: XCTestCase {
     func testHiddenRequestedTabFallsBackToHomeAfterMenuReordering() {
         let visible = [
             MainTabDestination.app(.calendar),
-            MainTabDestination.library(id: 7, label: "Movies"),
+            MainTabDestination.library(Library(id: 7, name: "Movies", type: "movies", sortOrder: 0, posterUrl: nil)),
             MainTabDestination.app(.home),
         ]
 

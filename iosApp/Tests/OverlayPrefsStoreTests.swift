@@ -8,9 +8,9 @@ import XCTest
 @MainActor
 final class OverlayPrefsStoreTests: XCTestCase {
     private static let configPath = "/api/v2/settings/overlay-config"
-    private static let effectivePath = "/settings/values/effective"
+    nonisolated private static let effectivePath = "/settings/values/effective"
     /// A saved document that differs from the registry defaults.
-    private static let savedDocument = #"{"version":2,"preset":"minimal","order":[],"items":{}}"#
+    nonisolated private static let savedDocument = #"{"version":2,"preset":"minimal","order":[],"items":{}}"#
 
     func testServerWithoutCanonicalSettingsReportsUpdateRequired() async throws {
         let stub = StubURLProtocol.Handler()
@@ -264,6 +264,39 @@ final class OverlayPrefsStoreTests: XCTestCase {
         XCTAssertEqual(configRequests.count, 2)
         XCTAssertEqual(configRequests.map(\.method), ["GET", "GET"])
         XCTAssertTrue(stub.unmatched.isEmpty)
+    }
+
+    func testConcurrentContractReadsJoinAndCancellationDoesNotStopOtherReaders() async throws {
+        let stub = StubURLProtocol.Handler()
+        let gate = StubURLProtocol.Gate()
+        let path = "/settings/contract/capabilities"
+        stub.route(StubURLProtocol.pathSuffix(path)) { _ in
+            await gate.wait()
+            return .json(#"{"revision":"r1","state":"available","allowed":true,"manifest_revision":35,"client_families":["ios"],"supports_batched_effective":true}"#)
+        }
+        let (api, _) = try await makeAPI(stub: stub, profileId: "profile-a")
+        let identity = HTTPRequestIdentity(serverId: "server-a", serverURL: "https://overlay.example",
+                                           profileId: "profile-a", clientFamily: AppleDeviceIdentity.current.clientFamily)
+        let callers = (0..<8).map { _ in
+            Task { await SiloSettingTransport(api: api).contractCapabilities(requestIdentity: identity) }
+        }
+        try await stub.waitForRequest { $0.path.hasSuffix(path) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await api.contractFlights.first?.callers.count != 8, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        let joined = await api.contractFlights.first?.callers.count
+        XCTAssertEqual(joined, 8)
+        callers[0].cancel()
+        let cancelled = await callers[0].value
+        XCTAssertEqual(cancelled, .unavailable)
+        await gate.open()
+        for caller in callers.dropFirst() {
+            guard case .available = await caller.value else { return XCTFail("Joined reader lost its result") }
+        }
+        XCTAssertEqual(stub.requests.filter { $0.path.hasSuffix(path) }.count, 1)
+        _ = await api.getContractCapabilities(requestIdentity: identity)
+        XCTAssertEqual(stub.requests.filter { $0.path.hasSuffix(path) }.count, 2)
     }
 
     // MARK: - Harness

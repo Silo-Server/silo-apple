@@ -4,6 +4,7 @@ from concurrent.futures import Future
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -19,9 +20,21 @@ spec.loader.exec_module(release_source)
 
 
 class ReleaseSourceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Exercise git archive on a small committed tree for the download and
+        # ordering cases. The exact source test still archives this checkout.
+        scratch = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(scratch.cleanup)
+        cls.repo = Path(scratch.name)
+        (cls.repo / "iosApp").mkdir()
+        (cls.repo / "iosApp/project.yml").write_text("name: Silo\n")
+        for args in (["init", "--quiet"], ["add", "iosApp/project.yml"],
+                     ["-c", "user.name=CI fixture", "-c", "user.email=ci-fixture@invalid",
+                      "commit", "--quiet", "--no-gpg-sign", "-m", "Source fixture"]):
+            subprocess.run(["git", *args], cwd=cls.repo, check=True)
+
     def setUp(self):
-        # Use a small package graph fixture. git archive still reads the real
-        # committed app tree, proving that untracked files are excluded.
         self.original_git = release_source.git
         self.pins = json.loads((release_source.ROOT / "scripts/ci/swift-libass-sources.json").read_text())
         self.resolved = {"pins": [{
@@ -97,7 +110,7 @@ class ReleaseSourceTests(unittest.TestCase):
         self.resolved["pins"][0]["state"]["revision"] = "0" * 40
         with tempfile.TemporaryDirectory() as scratch, patch.object(release_source, "urlopen") as fetch:
             with self.assertRaisesRegex(ValueError, "Update swift-libass-sources.json"):
-                release_source.package_sources(release_source.ROOT, Path(scratch))
+                release_source.package_sources(self.repo, Path(scratch))
             fetch.assert_not_called()
 
     def test_builder_tag_drift_blocks_source_archive(self):
@@ -105,7 +118,7 @@ class ReleaseSourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch, patch.object(
                 release_source, "urlopen", side_effect=self.source_response):
             with self.assertRaisesRegex(ValueError, "Subtitle builder no longer matches"):
-                release_source.package_sources(release_source.ROOT, Path(scratch))
+                release_source.package_sources(self.repo, Path(scratch))
             self.assertEqual(list(Path(scratch).iterdir()), [])
 
     def sources(self, root):
@@ -237,7 +250,7 @@ class ReleaseSourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch, patch.object(
                 release_source, "urlopen", side_effect=fail):
             with self.assertRaisesRegex(OSError, "fixture network failure"):
-                release_source.package_sources(release_source.ROOT, Path(scratch))
+                release_source.package_sources(self.repo, Path(scratch))
             self.assertEqual(list(Path(scratch).iterdir()), [])
         self.assertEqual(len(failed_urls), 1)
         self.assertIn(self.pins["swift_libass_revision"], failed_urls[0])
@@ -254,7 +267,7 @@ class ReleaseSourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch, patch.object(
                 release_source, "urlopen", side_effect=response):
             with self.assertRaisesRegex(ValueError, "Subtitle builder no longer matches"):
-                release_source.package_sources(release_source.ROOT, Path(scratch))
+                release_source.package_sources(self.repo, Path(scratch))
             self.assertEqual(list(Path(scratch).iterdir()), [])
         self.assertEqual(len(urls), 2, "Only the package and validated builder may download")
 
@@ -292,7 +305,7 @@ class ReleaseSourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch, patch.object(
                 release_source, "urlopen", side_effect=self.source_response), patch.object(
                 release_source, "download_source", side_effect=download):
-            release_source.package_sources(release_source.ROOT, Path(scratch))
+            release_source.package_sources(self.repo, Path(scratch))
         self.assertEqual(finished_packages, expected_packages)
         self.assertTrue(builder_finished)
         self.assertEqual(finished_libraries, {library["name"] for library in self.pins["libraries"]})
@@ -312,7 +325,7 @@ class ReleaseSourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch, patch.object(
                 release_source, "urlopen", side_effect=response):
             with self.assertRaisesRegex(OSError, "fixture native download failed"):
-                release_source.package_sources(release_source.ROOT, Path(scratch))
+                release_source.package_sources(self.repo, Path(scratch))
             self.assertEqual(list(Path(scratch).iterdir()), [])
         self.assertTrue(any(url.endswith("/" + failed_revision) for url in urls))
 
@@ -348,8 +361,8 @@ class ReleaseSourceTests(unittest.TestCase):
                 release_source, "urlopen", side_effect=frozen_response):
             root = Path(scratch)
             with patch.object(release_source, "download_sources", side_effect=sequential):
-                baseline = release_source.package_sources(release_source.ROOT, root / "sequential")
-            candidate = release_source.package_sources(release_source.ROOT, root / "concurrent")
+                baseline = release_source.package_sources(self.repo, root / "sequential")
+            candidate = release_source.package_sources(self.repo, root / "concurrent")
             self.assertEqual(members(baseline), members(candidate))
             with tarfile.open(candidate) as archive:
                 prefix = candidate.name.removesuffix(".tar.gz") + "/"

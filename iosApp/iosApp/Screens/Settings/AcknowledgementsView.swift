@@ -78,7 +78,7 @@ struct AcknowledgementsView: View {
             }
         }
         .settingsListChrome()
-        .navigationTitle(Text(.settingsAboutAcknowledgements))
+        .settingsPage(title: .settingsAboutAcknowledgements)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
     }

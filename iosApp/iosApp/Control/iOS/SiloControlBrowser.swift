@@ -19,9 +19,37 @@ struct SiloControlTarget: Identifiable, Equatable {
     var transport: SiloControlTransport = .tls
     /// With `.sealed`, the ID of the Roku's current pairing key (TXT `kid`).
     var keyId: String? = nil
+    /// The remote went there by itself, along with playback that moved. The
+    /// viewer never chose this TV, so the phone does not sign it in. A real one
+    /// is signed in already, or playback could not have moved there. Only
+    /// picking it ends this.
+    var isFollowed = false
+
+    /// Keep the room name local to the picker, out of saved connection records.
+    var pickerTitle: String {
+        guard !transport.isRoku, name == "Apple TV",
+              case let .service(instance, _, _, _) = endpoint else { return name }
+        let room = instance.trimmingCharacters(in: .whitespacesAndNewlines)
+        return room.isEmpty || room.hasPrefix("SiloCast-") ? name : room
+    }
+
+    var deviceLabel: String? { pickerTitle.hasPrefix(name) ? nil : name }
+
+    /// Keep a short, stable distinction even if several TVs have the
+    /// same room name. Extend the suffix only when the last four match.
+    func distinguishingSuffix(in targets: [Self]) -> String? {
+        let others = targets.filter { $0.pickerTitle == pickerTitle && $0.id != id }
+        guard !others.isEmpty else { return nil }
+        var length = 4
+        while length < id.count && others.contains(where: { $0.id.suffix(length) == id.suffix(length) }) {
+            length += 1
+        }
+        return String(id.suffix(length))
+    }
 
     static func == (lhs: SiloControlTarget, rhs: SiloControlTarget) -> Bool {
-        lhs.id == rhs.id && lhs.isPlaying == rhs.isPlaying
+        lhs.id == rhs.id && lhs.name == rhs.name && lhs.pickerTitle == rhs.pickerTitle
+            && lhs.serverName == rhs.serverName && lhs.isPlaying == rhs.isPlaying
             && lhs.serverId == rhs.serverId && lhs.protocolVersion == rhs.protocolVersion
             && lhs.serverIdentity == rhs.serverIdentity
             && lhs.transport == rhs.transport && lhs.keyId == rhs.keyId
@@ -49,7 +77,33 @@ struct SiloControlTarget: Identifiable, Equatable {
 @MainActor
 @Observable
 final class SiloControlBrowser {
-    private(set) var found: [SiloControlTarget] = []
+    private let changes = SiloControlChangeSignal()
+    /// Set from outside only by tests.
+    var found: [SiloControlTarget] = [] {
+        didSet { changes.notify() }
+    }
+
+    /// The picker and resume probe share this browser until the app backgrounds.
+    func playingTarget(id: String, transport: SiloControlTransport?, within timeout: Duration) async -> SiloControlTarget? {
+        await target(within: timeout) { found in
+            found.first {
+                $0.id == id && $0.isPlaying && $0.targetsActiveServer &&
+                $0.transport == (transport ?? .tls)
+            }
+        }
+    }
+
+    /// The first target `match` picks out of what is found within `timeout`.
+    func target(within timeout: Duration, match: ([SiloControlTarget]) -> SiloControlTarget?) async -> SiloControlTarget? {
+        start()
+        let deadline = ContinuousClock.now + timeout
+        while !Task.isCancelled && selfHeal.isActive {
+            if let target = match(found) { return target }
+            guard ContinuousClock.now < deadline else { break }
+            await changes.nextChange(before: deadline)
+        }
+        return nil
+    }
     private var browsers: [NWBrowser] = []
     private var foundByType: [String: [SiloControlTarget]] = [:]
     private nonisolated static let serviceTypes = [SiloControlProtocol.serviceType, SiloControlProtocol.rokuServiceType]
@@ -121,13 +175,25 @@ final class SiloControlBrowser {
         found = []
     }
 
+    /// The one TV that can be `device`, which just began to play. The server
+    /// and Bonjour share only a name and platform, and TVs may share a name
+    /// too, so a second candidate means no answer.
+    nonisolated static func match(_ device: SiloRemoteDevice, in targets: [SiloControlTarget],
+                                  leaving source: String? = nil) -> SiloControlTarget? {
+        let candidates = targets.filter {
+            $0.id != source && $0.isPlaying && ($0.name == device.name || $0.pickerTitle == device.name) &&
+                $0.transport.isRoku == (device.platform == "roku")
+        }
+        return candidates.count == 1 ? candidates[0] : nil
+    }
+
     /// Every type's TVs in one list by name, each device once.
     nonisolated static func merged(_ byType: [String: [SiloControlTarget]]) -> [SiloControlTarget] {
         var seen = Set<String>()
         return serviceTypes
             .flatMap { byType[$0] ?? [] }
             .filter { seen.insert($0.id).inserted }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted { $0.pickerTitle.localizedStandardCompare($1.pickerTitle) == .orderedAscending }
     }
 
     /// The target a TXT record describes. A Roku's transport comes from

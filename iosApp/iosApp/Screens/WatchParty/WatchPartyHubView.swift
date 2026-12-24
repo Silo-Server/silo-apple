@@ -1,5 +1,11 @@
-#if os(iOS) || os(tvOS)
 import SwiftUI
+
+private extension WatchPartyRoom {
+    var controlLabel: LocalizedStringResource {
+        if guestsCanSeek { return .watchPartyNextEveryone }
+        return guestControlPolicy == .guestPlayPause ? .watchPartyOptionsGuestsPlayPause : .watchPartyOptionsHostOnly
+    }
+}
 
 /// The Watch Party route. Shows the create/join entry when nobody is engaged
 /// and the room lobby while a party is active. The film is the room: its
@@ -42,6 +48,11 @@ struct WatchPartyHubView: View {
             }
         }
         .modifier(WatchPartyRoomSheets(session: session, sheet: $roomSheet, confirmsEnd: $confirmsEnd))
+        #if os(macOS)
+        .frame(maxWidth: 920)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle(.watchPartyTitle)
+        #endif
         #if os(iOS)
         .navigationTitle(.watchPartyTitle)
         .navigationBarTitleDisplayMode(.inline)
@@ -149,6 +160,9 @@ private struct WatchPartyRoomSheets: ViewModifier {
             }
         }
         .environment(\.allowsDirectPlayback, false)
+        #if os(macOS)
+        .frame(minWidth: 640, idealWidth: 860, minHeight: 490, idealHeight: 640)
+        #endif
     }
 
     func body(content: Content) -> some View {
@@ -175,7 +189,7 @@ private struct WatchPartyRoomSheets: ViewModifier {
                     confirmsEnd = false
                 }
             }
-            #if os(iOS)
+            #if !os(tvOS)
             .confirmationDialog(.watchPartyEndConfirmTitle, isPresented: $confirmsEnd, titleVisibility: .visible) {
                 Button(.watchPartyEndConfirm, role: .destructive) { Task { await session.endParty() } }
             }
@@ -438,6 +452,8 @@ struct WatchPartyLobbyView: View {
     @FocusState private var focused: LobbyFocus?
     private enum LobbyFocus: Hashable { case code, primary, secondary, more }
     @State private var showsHostControls = false
+    /// End was chosen in the options; its confirmation opens once they close.
+    @State private var opensEndConfirmation = false
     #endif
 
     var body: some View {
@@ -449,22 +465,52 @@ struct WatchPartyLobbyView: View {
                     isPoster: displayedItem?.backdropUrl == nil,
                     hidesStill: backdropHidesStill)
                 #if os(tvOS)
-                // The options overlay is the only focus owner while it is up;
-                // closing it returns focus to the Options button that opened it.
                 tvLobby(room)
-                    .disabled(showsHostControls)
-                if showsHostControls {
-                    WatchPartyHostControlsOverlay(session: session, room: room, onEnd: { openSheet(.end) },
-                        dismiss: { showsHostControls = false; focused = .more })
-                        .transition(.opacity)
-                        .zIndex(1)
-                }
+                    .tvFocusCover(isPresented: showsHostControls, onDismiss: {
+                        guard opensEndConfirmation else { return }
+                        opensEndConfirmation = false
+                        openSheet(.end)
+                    }) {
+                        WatchPartyHostControlsOverlay(session: session, room: room, onEnd: { opensEndConfirmation = true },
+                            dismiss: { showsHostControls = false })
+                    }
                 #else
                 phoneLobby(room)
                 #endif
             }
             .animation(.easeOut(duration: SiloTheme.normalDuration), value: room.selectedContentId)
+            .task(id: LobbyEntry(revision: lobbyEntryRevision, chooseTitle: session.wantsTitlePicker)) {
+                // The full-screen player has its own room panel. Only the
+                // lobby underneath it can present the next picker.
+                guard lobbyEntryRevision != nil else { return }
+                await Task.yield()
+                guard !Task.isCancelled, lobbyEntryRevision != nil else { return }
+                if session.takeTitlePickerRequest() {
+                    openSheet(.select)
+                    return
+                }
+                #if os(tvOS)
+                // Default focus alone lets the first seat take focus when
+                // the player cover is dismissed after a countdown.
+                if case .start = primaryAction, !showsHostControls {
+                    focused = .primary
+                }
+                #endif
+            }
         }
+    }
+
+    // A cancellation receipt can arrive after the lobby is already visible.
+    private struct LobbyEntry: Equatable {
+        let revision: Int64?
+        let chooseTitle: Bool
+    }
+
+    private var lobbyEntryRevision: Int64? {
+        guard onReturnToPlayback == nil, router.presentedPlayer == nil, sheet == nil, !router.watchPartySheetPresented,
+              session.room?.phase == .lobby, session.room?.selfCanManageRoom == true,
+              session.room?.selectionMode == .hostPick, !session.locksControls, isConnected else { return nil }
+        return session.room?.selectionRevision
     }
 
     /// The room as laid out. A host pick still in flight counts as chosen, so
@@ -649,7 +695,7 @@ struct WatchPartyLobbyView: View {
             Button {
                 Task { await session.startPlayback() }
             } label: {
-                Label(title.map { LocalizedStringResource.watchPartyButtonStartWinner($0) } ?? .watchPartyButtonStartForEveryone, systemImage: "play.fill")
+                Label(startButtonTitle(room, winner: title), systemImage: "play.fill")
                     .lineLimit(1)
             }
             .buttonStyle(WatchPartyButtonStyle(kind: .primary))
@@ -692,6 +738,24 @@ struct WatchPartyLobbyView: View {
             .accessibilityIdentifier("watchParty.returnToLobby")
         case .none:
             EmptyView()
+        }
+    }
+
+    private func startButtonTitle(_ room: WatchPartyRoom, winner: String?) -> LocalizedStringResource {
+        if let winner { return .watchPartyButtonStartWinner(winner) }
+        if let bookmark = room.bookmark, session.hasUpgrades {
+            return .watchPartyNextResume(PlayerTimeFormatter.formatHMS(bookmark, locale: locale))
+        }
+        return .watchPartyButtonStartForEveryone
+    }
+
+    @ViewBuilder
+    private func restartButton(_ room: WatchPartyRoom) -> some View {
+        if room.selfCanManageRoom, session.hasUpgrades, room.bookmark != nil {
+            Button(.watchPartyNextRestart) { Task { await session.startPlayback(fromBeginning: true) } }
+                .buttonStyle(WatchPartyButtonStyle(kind: .secondary))
+                .disabled(!session.canStartPlayback || session.locksControls || !isConnected)
+                .accessibilityIdentifier("watchParty.restart")
         }
     }
 
@@ -756,7 +820,7 @@ struct WatchPartyLobbyView: View {
 
     // MARK: Phone
 
-    #if os(iOS)
+    #if !os(tvOS)
     private func phoneLobby(_ room: WatchPartyRoom) -> some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -783,6 +847,7 @@ struct WatchPartyLobbyView: View {
             }
             VStack(spacing: 10) {
                 primaryButton(room)
+                restartButton(room)
                 secondaryButton(room)
                 hint(room)
             }
@@ -827,16 +892,31 @@ struct WatchPartyLobbyView: View {
                     }
                     .pickerStyle(.menu)
                 }
-                Picker(selection: Binding(get: { room.guestControlPolicy }, set: { policy in
-                    Task { await session.setPolicy(policy) }
-                })) {
-                    Label(.watchPartyOptionsHostOnly, systemImage: "person.fill").tag(WatchPartyGuestControlPolicy.hostOnly)
-                    Label(.watchPartyOptionsHostAndGuests, systemImage: "person.2.fill").tag(WatchPartyGuestControlPolicy.guestPlayPause)
-                } label: {
-                    Label(.watchPartyOptionsPlayPause, systemImage: "playpause")
-                    Text(room.guestControlPolicy == .guestPlayPause ? LocalizedStringResource.watchPartyOptionsHostAndGuests : .watchPartyOptionsHostOnly)
+                if session.hasUpgrades {
+                    Menu {
+                        Button(.watchPartyNextHostOnly) { session.allowGuestControls(false) }
+                        Button(.watchPartyNextSharedControls) { session.allowGuestControls(true) }
+                    } label: {
+                        Label(.watchPartyNextControls, systemImage: "playpause")
+                        Text(room.controlLabel)
+                    }
+                    if room.selectionMode == .hostPick {
+                        Toggle(isOn: Binding(get: { room.autoAdvance }, set: session.setAutoAdvance)) {
+                            Label(.watchPartyNextAuto, systemImage: "forward.end")
+                        }
+                    }
+                } else {
+                    Picker(selection: Binding(get: { room.guestControlPolicy }, set: { policy in
+                        Task { await session.setPolicy(policy) }
+                    })) {
+                        Label(.watchPartyOptionsHostOnly, systemImage: "person.fill").tag(WatchPartyGuestControlPolicy.hostOnly)
+                        Label(.watchPartyOptionsHostAndGuests, systemImage: "person.2.fill").tag(WatchPartyGuestControlPolicy.guestPlayPause)
+                    } label: {
+                        Label(.watchPartyOptionsPlayPause, systemImage: "playpause")
+                        Text(room.guestControlPolicy == .guestPlayPause ? LocalizedStringResource.watchPartyOptionsHostAndGuests : .watchPartyOptionsHostOnly)
+                    }
+                    .pickerStyle(.menu)
                 }
-                .pickerStyle(.menu)
                 if room.phase == .playing, session.capabilities?.stopPlayback == true {
                     Button { Task { await session.stopPlayback() } } label: {
                         Label(.watchPartyOptionsReturnToLobby, systemImage: "arrow.uturn.backward")
@@ -937,6 +1017,7 @@ struct WatchPartyLobbyView: View {
                                    seatSize: room.phase == .lobby && room.selectionMode == .vote ? 80 : WatchPartyMetrics.seat)
                 Spacer(minLength: 40)
                 VStack(alignment: .trailing, spacing: 16) {
+                    restartButton(room)
                     HStack(spacing: 18) {
                         secondaryButton(room).focused($focused, equals: .secondary)
                         primaryButton(room).focused($focused, equals: .primary)
@@ -1025,7 +1106,7 @@ struct WatchPartyLobbySuggestions: View {
     }
 }
 
-#if os(iOS)
+#if !os(tvOS)
 private struct WatchPartySuggestionRow: View {
     let session: WatchPartySession
     let suggestion: WatchPartySuggestion
@@ -1096,8 +1177,13 @@ private struct WatchPartySuggestionCard: View {
     let queuesSelection: Bool
     let onQueue: (WatchPartySuggestion) -> Void
     @FocusState private var isFocused: Bool
+    @State private var isMenuOpen = false
+    @Environment(\.locale) private var locale
 
     private static let poster = CGSize(width: 120, height: 180)
+
+    /// Focus is in the card's long-press menu while that is open.
+    private var showsFocus: Bool { isFocused || isMenuOpen }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1110,20 +1196,18 @@ private struct WatchPartySuggestionCard: View {
                 WatchPartyPoster(url: suggestion.posterUrl, width: Self.poster.width, cornerRadius: 10,
                              hidesStill: suggestion.hidesPoster(with: EpisodeSpoilerPreferences.shared.settings))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(isFocused ? Color.siloOnSurface : Color.siloChromeRestingBorder, lineWidth: isFocused ? 5 : 1)
-                        .padding(isFocused ? -8 : 0))
-                    .scaleEffect(isFocused ? 1.05 : 1)
-                    .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
+                        .stroke(showsFocus ? Color.siloOnSurface : Color.siloChromeRestingBorder, lineWidth: showsFocus ? 5 : 1)
+                        .padding(showsFocus ? -8 : 0))
+                    .scaleEffect(showsFocus ? 1.05 : 1)
+                    .animation(.easeOut(duration: SiloTheme.fastDuration), value: showsFocus)
             }
             .buttonStyle(.siloFlat)
             .focused($isFocused)
             .disabled(!canQueue && !session.canRemoveSuggestion(suggestion))
             .accessibilityLabel(canQueue ? Text(suggestion.queueAccessibilityLabel(queuesSelection: queuesSelection))
                                 : Text(suggestion.title))
-            .contextMenu {
-                if session.canRemoveSuggestion(suggestion) {
-                    Button(role: .destructive) { Task { await session.deleteSuggestion(id: suggestion.id) } } label: { Text(.watchPartyBallotRemove) }
-                }
+            .tvCardMenu(isOpen: $isMenuOpen) {
+                session.canRemoveSuggestion(suggestion) ? [session.removeMenuAction(for: suggestion, locale: locale)] : []
             }
             Text(suggestion.title).font(.system(size: 20, weight: .semibold)).lineLimit(1)
                 .foregroundStyle(Color.siloOnSurface)
@@ -1207,7 +1291,7 @@ private struct WatchPartyVoteBadge: View {
     }
 }
 
-#if os(iOS)
+#if !os(tvOS)
 private struct WatchPartyCandidateRow: View {
     let session: WatchPartySession
     let room: WatchPartyRoom
@@ -1279,16 +1363,31 @@ private struct WatchPartyCandidateRow: View {
 #endif
 
 #if os(tvOS)
+private extension WatchPartySession {
+    func removeMenuAction(for suggestion: WatchPartySuggestion, locale: Locale) -> TVCardMenuAction {
+        TVCardMenuAction(
+            title: AppLanguage.string(.watchPartyBallotRemove, locale: locale),
+            systemImage: "trash", isDestructive: true
+        ) {
+            Task { await self.deleteSuggestion(id: suggestion.id) }
+        }
+    }
+}
+
 private struct WatchPartyCandidateCard: View {
     let session: WatchPartySession
     let room: WatchPartyRoom
     let suggestion: WatchPartySuggestion
     let isLeader: Bool
     @FocusState private var isFocused: Bool
+    @State private var isMenuOpen = false
     /// The app language, so a switch re-renders the resolved note line.
     @Environment(\.locale) private var locale
 
     private var personalVote: Bool? { session.votes.personal[suggestion.id] }
+
+    /// Focus is in the card's long-press menu while that is open.
+    private var showsFocus: Bool { isFocused || isMenuOpen }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -1309,24 +1408,30 @@ private struct WatchPartyCandidateCard: View {
                     }
                 }
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(isFocused ? Color.siloOnSurface : (isLeader ? Color.siloOnSurface.opacity(0.35) : Color.siloChromeRestingBorder),
-                            lineWidth: isFocused ? 6 : 1)
-                    .padding(isFocused ? -10 : 0))
-                .scaleEffect(isFocused ? 1.05 : 1)
-                .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
+                    .stroke(showsFocus ? Color.siloOnSurface : (isLeader ? Color.siloOnSurface.opacity(0.35) : Color.siloChromeRestingBorder),
+                            lineWidth: showsFocus ? 6 : 1)
+                    .padding(showsFocus ? -10 : 0))
+                .scaleEffect(showsFocus ? 1.05 : 1)
+                .animation(.easeOut(duration: SiloTheme.fastDuration), value: showsFocus)
             }
             .buttonStyle(.siloFlat)
             .focused($isFocused)
             .disabled(personalVote == nil || session.locksControls || session.connection != .connected)
             .accessibilityLabel(personalVote == nil ? LocalizedStringResource.watchPartyBallotLoadingVote
                                 : personalVote == true ? .watchPartyBallotRemoveVote(suggestion.title) : .watchPartyBallotVote(suggestion.title))
-            .contextMenu {
+            .tvCardMenu(isOpen: $isMenuOpen) {
+                var actions: [TVCardMenuAction] = []
                 if room.selfCanManageRoom, session.capabilities?.voteHostOverride == true || room.selectionMode == .hostPick {
-                    Button { Task { await session.promoteSuggestion(id: suggestion.id) } } label: { Text(.watchPartyBallotStartThis) }
+                    actions.append(TVCardMenuAction(
+                        title: AppLanguage.string(.watchPartyBallotStartThis, locale: locale), systemImage: "play.fill"
+                    ) {
+                        Task { await session.promoteSuggestion(id: suggestion.id) }
+                    })
                 }
                 if session.canRemoveSuggestion(suggestion) {
-                    Button(role: .destructive) { Task { await session.deleteSuggestion(id: suggestion.id) } } label: { Text(.watchPartyBallotRemove) }
+                    actions.append(session.removeMenuAction(for: suggestion, locale: locale))
                 }
+                return actions
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(suggestion.title).font(.system(size: 26, weight: .semibold)).lineLimit(1)
@@ -1369,7 +1474,7 @@ private struct WatchPartyHostControlsOverlay: View {
     let onEnd: () -> Void
     let dismiss: () -> Void
     @FocusState private var focused: Row?
-    private enum Row: Hashable { case mode, policy, stop, end, leave, close }
+    private enum Row: Hashable { case mode, policy, advance, stop, end, leave, close }
 
     var body: some View {
         ZStack {
@@ -1383,9 +1488,18 @@ private struct WatchPartyHostControlsOverlay: View {
                             Task { await session.setMode(room.selectionMode == .vote ? .hostPick : .vote) }
                         }
                     }
-                    row(.watchPartyOptionsPlaybackControls,
-                        value: room.guestControlPolicy == .guestPlayPause ? .watchPartyOptionsGuestsPlayPause : .watchPartyOptionsHostOnly, id: .policy) {
-                        Task { await session.setPolicy(room.guestControlPolicy == .guestPlayPause ? .hostOnly : .guestPlayPause) }
+                    row(.watchPartyOptionsPlaybackControls, value: room.controlLabel, id: .policy) {
+                        let policy = WatchPartyLobbyPolicy.toggledGuestPolicy(for: room)
+                        if session.hasUpgrades {
+                            session.allowGuestControls(policy == .guestPlayPause)
+                        } else {
+                            Task { await session.setPolicy(policy) }
+                        }
+                    }
+                    if session.hasUpgrades, room.selectionMode == .hostPick {
+                        row(.watchPartyNextAfter, value: room.autoAdvance ? .watchPartyNextAuto : .watchPartyNextWait, id: .advance) {
+                            session.setAutoAdvance(!room.autoAdvance)
+                        }
                     }
                     if room.phase == .playing, session.capabilities?.stopPlayback == true {
                         row(.watchPartyOptionsReturnToLobby, value: nil, id: .stop) { Task { await session.stopPlayback() }; dismiss() }
@@ -1424,5 +1538,4 @@ private struct WatchPartyHostControlsOverlay: View {
         .focused($focused, equals: id)
     }
 }
-#endif
 #endif

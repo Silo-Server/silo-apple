@@ -54,6 +54,24 @@ final class PlayerNextUpFinishedTests: XCTestCase {
         XCTAssertNil(try titleAfterEndOfFile(at: 1_200))
     }
 
+    func testOffClosesAtNaturalEndEvenWithNextUpOpenedByHand() async throws {
+        let harness = try PlayerSettingsHarness()
+        await harness.settings.refreshFromServer()
+        harness.settings.setNextUpEnabled(false)
+        let player = PlayerViewModel(settings: harness.settings)
+        defer { player.cleanup() }
+        player.duration = 1_200
+        player.currentTime = 1_195
+        player.isLoadingNextUpEpisode = true
+        player.showNextUpNow()
+        XCTAssertTrue(player.showNextUpScreen)
+        XCTAssertFalse(player.needsReplacementForPresentation)
+
+        player.currentTime = player.duration
+        player.handleEndOfFile()
+        XCTAssertTrue(player.needsReplacementForPresentation)
+    }
+
     // MARK: - Fixtures
 
     private func titleAfterEndOfFile(at position: Double) throws -> String? {

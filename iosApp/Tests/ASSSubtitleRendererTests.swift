@@ -616,6 +616,78 @@ final class ASSSubtitleRendererTests: XCTestCase {
         XCTAssertNil(off)
     }
 
+    /// The load skips the container's own fonts when the server publishes
+    /// bundles, so a row the player binds after the load needs its bundle too.
+    @MainActor
+    func testEmbeddedASSPickedAfterTheLoadDrawsInItsBundledFont() async throws {
+        let bundle = Bundle(for: Self.self)
+        let movie = try XCTUnwrap(bundle.url(forResource: "authored", withExtension: "mkv"))
+        let font = try Data(contentsOf: XCTUnwrap(bundle.url(forResource: "SiloASSFixture", withExtension: "ttf")))
+        let fontBundle = FileManager.default.temporaryDirectory.appendingPathComponent("fonts-\(UUID().uuidString).json")
+        try JSONSerialization.data(withJSONObject: ["items": [["name": "fixture.ttf", "data": font.base64EncodedString()]]])
+            .write(to: fontBundle)
+        defer { try? FileManager.default.removeItem(at: fontBundle) }
+
+        // A plan that starts with subtitles off and lists one embedded ASS row.
+        let decision = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
+        var object = try XCTUnwrap(decision["playback_plan"] as? [String: Any])
+        var stream = try XCTUnwrap(object["stream"] as? [String: Any])
+        stream["container"] = "mkv"
+        object["stream"] = stream
+        var timeline = try XCTUnwrap(object["timeline"] as? [String: Any])
+        timeline["source_start_seconds"] = 0
+        timeline["player_start_seconds"] = 0
+        object["timeline"] = timeline
+        object["subtitle"] = ["mode": "off", "inventory": [[
+            "track_id": "file:42:subtitle:0", "combined_index": 0, "source": "embedded", "codec": "ass",
+            "language": "eng", "forced": false, "default": false, "hearing_impaired": false, "delivery": "sidecar",
+            "url": "/api/v2/stream/session/subtitles/0.ass?embedded_stream_index=2",
+            "font_bundle_url": fontBundle.absoluteString,
+        ] as [String: Any]]] as [String: Any]
+        let plan = try PlaybackV3FixtureTestSupport.v2Plan(object)
+        let spec = try AetherLoadSpec(validating: plan, sessionID: "session", matchContentEnabled: false,
+                                      sourceURLOverride: movie, panelIsInHDRMode: false)
+        XCTAssertTrue(spec.options.skipsContainerAttachments, "The load leaves the fonts to the server's bundle")
+
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        let controller = model.aetherPlaybackController
+        model.installPlayingProtocolV3(
+            watchDetail: WatchDetail(
+                contentId: "movie-1", type: "movie", title: "Movie", year: nil, overview: nil,
+                versions: [], subtitles: nil, intro: nil, credits: nil, userData: nil,
+                seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
+                effectiveSubtitleLanguage: nil, effectiveSubtitleMode: nil,
+                effectiveShowForcedSubtitles: nil, effectiveSubtitleTrackSignature: nil),
+            prepared: PreparedPlaybackV3(
+                playbackAttemptId: "apple:attempt", planAttemptId: "apple-plan:attempt",
+                planAttemptKey: plan.planAttemptKey, outputContextId: nil, serverFeatures: [], plan: plan))
+        let epoch = controller.beginLoad(spec, shouldPlayWhenReady: false)
+        try await controller.finishLoad(epoch)
+
+        // Any pick binds the row to its stream. The secondary slot does it
+        // without the view model's own load, which this test does not run.
+        model.subtitleTracks = ApplePlaybackV3PlanAdapter.subtitlePickerTracks(plan: plan)
+        let row = try XCTUnwrap(model.subtitleTracks.first)
+        model.selectSecondarySubtitle(row)
+        XCTAssertEqual(controller.aetherSubtitleID(forAppID: row.trackId), 2)
+        model.disableSecondarySubtitles()
+        controller.setMuted(true)
+        controller.play()
+        controller.selectSubtitleTrack(id: row.trackId)
+        try await waitForASS(controller, timeout: .seconds(20))
+        controller.pause()
+
+        let session = controller.assSubtitles
+        await session.step(size: size, scale: 1, delaySeconds: 0)
+        for _ in 0..<100 where session.isLoadingFonts { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(session.failureMessage)
+        let drawn = try await session.snapshot(cueTime: 1, size: size, scale: 1)
+        // The fixture's X is a solid rectangle, unlike the system fallback X.
+        XCTAssertGreaterThan(pixel(drawn, x: 25, y: 45).a, 200)
+        XCTAssertGreaterThan(pixel(drawn, x: 50, y: 45).a, 200)
+    }
+
     @MainActor
     func testEmbeddedSecondaryASSKeepsNormalizedTextWhilePrimaryKeepsRawEvents() async throws {
         let movie = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "authored", withExtension: "mkv"))
@@ -749,9 +821,39 @@ final class ASSSubtitleRendererTests: XCTestCase {
         for _ in 0..<100 where session.isLoadingFonts { await Task.yield() }
         XCTAssertFalse(session.isLoadingFonts)
         XCTAssertNil(session.failureMessage)
+        // Binding the showing row again, with a renewed URL, keeps its fonts.
+        session.registerFontRequest(URLRequest(url: URL(string: "https://example.test/b?renewed")!), trackID: second.id)
+        await session.step(size: size, scale: 1, delaySeconds: 0)
+        XCTAssertFalse(session.isLoadingFonts)
         engine.clearSubtitle()
         XCTAssertFalse(session.handlesCurrentTrack)
         XCTAssertFalse(session.isLoadingFonts)
+    }
+
+    func testBrightnessScaleDimsRGBChannelsWhilePreservingAlpha() throws {
+        let renderer = ASSSubtitleRenderer()
+        let cues = [cue(1, [drawing(x: 20, y: 30, color: "FFFFFF")], start: 0, end: 4)]
+        _ = try renderer.update(header: header, fonts: [], cues: cues, window: everything)
+
+        let full = frame(renderer.render(time: 1, canvas: canvas, force: true, brightnessScale: 255))
+        let half = frame(
+            renderer.render(
+                time: 1,
+                canvas: canvas,
+                force: true,
+                brightnessScale: SubtitleBrightness.byteScale(forPercent: 50)
+            )
+        )
+
+        let fullPixel = pixel(full, x: 25, y: 35)
+        let halfPixel = pixel(half, x: 25, y: 35)
+
+        XCTAssertEqual(fullPixel.r, 255)
+        XCTAssertEqual(fullPixel.g, 255)
+        XCTAssertEqual(fullPixel.a, 255)
+        XCTAssertEqual(halfPixel.r, 128)
+        XCTAssertEqual(halfPixel.g, 128)
+        XCTAssertEqual(halfPixel.a, 255, "brightness must scale RGB luminance without making subtitles transparent")
     }
 
     // MARK: - Pixels

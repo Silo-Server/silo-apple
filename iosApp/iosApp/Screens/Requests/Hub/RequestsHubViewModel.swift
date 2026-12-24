@@ -77,6 +77,7 @@ final class RequestsHubViewModel {
         error = nil
         defer { if generation == listGeneration { isLoading = false } }
         async let discover = api.requestsDiscover()
+        let mineStartedAt = ContinuousClock.now
         async let mine = api.myRequests()
         var succeeded = false
         do {
@@ -86,7 +87,7 @@ final class RequestsHubViewModel {
             let requests = answer.filter { !removedRequestIds.contains($0.id) }
             carousels = RequestCarouselMerge.carousels(from: layout)
             myRequests = MyRequestsBucket.bucket(requests).flatMap(\.requests)
-            RequestDetailCache.shared.storeOwnRecords(requests)
+            RequestDetailCache.shared.storeOwnRecords(requests, startedAt: mineStartedAt)
             RequestDetailCache.shared.prefetch(myRequests, api: api)
             succeeded = true
         } catch {
@@ -118,37 +119,35 @@ final class RequestsHubViewModel {
 
     private func performSearch(_ trimmed: String) async {
         isSearching = true
+        defer { isSearching = false }
         // Cancellation paths must still clear the spinner: a replacement
         // search re-raises `isSearching` after its own 300ms debounce, so a
         // cancelled task's `false` can never stomp a successor's `true`.
         do {
             let page = try await api.requestsSearch(query: trimmed)
-            guard !Task.isCancelled else {
-                isSearching = false
-                return
-            }
+            guard !Task.isCancelled else { return }
             searchResults = page.results.filter { $0.mediaType != .unknown }
             searchTotal = max(page.totalResults, searchResults.count)
             hasSearched = true
         } catch {
-            guard !Task.isCancelled else {
-                isSearching = false
-                return
-            }
+            guard !Task.isCancelled else { return }
             searchResults = []
             hasSearched = true
         }
-        isSearching = false
+    }
+
+    private func updateCards(_ patch: (inout [RequestMediaResult]) -> Void) {
+        patch(&searchResults)
+        var rows = carousels
+        for index in rows.indices {
+            patch(&rows[index].results)
+        }
+        carousels = rows
     }
 
     /// Bus consumer: a follow toggle patches the title's cards in place.
     func applyTitleState(_ update: RequestTitleStateUpdate) {
-        searchResults.applyTitleState(update)
-        carousels = carousels.map { carousel in
-            var results = carousel.results
-            results.applyTitleState(update)
-            return RequestCarousel(id: carousel.id, title: carousel.title, results: results, seeAll: carousel.seeAll)
-        }
+        updateCards { $0.applyTitleState(update) }
     }
 
     /// Bus consumer: the user removed one of their requests. A read already
@@ -163,12 +162,7 @@ final class RequestsHubViewModel {
     func applyRequestUpdate(_ record: MediaRequest) {
         // A late answer for a request removed since must not bring it back.
         guard !removedRequestIds.contains(record.id) else { return }
-        searchResults.applyRequestUpdate(record)
-        carousels = carousels.map { carousel in
-            var results = carousel.results
-            results.applyRequestUpdate(record)
-            return RequestCarousel(id: carousel.id, title: carousel.title, results: results, seeAll: carousel.seeAll)
-        }
+        updateCards { $0.applyRequestUpdate(record) }
         if let index = myRequests.firstIndex(where: { $0.id == record.id }) {
             if record.outcome == .cancelled {
                 myRequests.remove(at: index)

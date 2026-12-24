@@ -2,7 +2,7 @@
 
 This archive contains the tracked Silo app at `revisions.json`'s `app_revision`,
 its resolved Swift package sources, and the six native library source trees
-listed by SwiftLibass 1.4.0. The manifest records immutable source revisions
+listed by SwiftLibass 1.5.0. The manifest records immutable source revisions
 and SHA-256 digests of downloaded archives. The app snapshot excludes untracked
 files, signing overrides, and credentials.
 
@@ -11,7 +11,7 @@ This archive pins that builder and the tags matching its documented prebuilt
 library versions. This makes the included rebuild inputs stable; upstream
 does not provide a manifest proving a byte-for-byte match to its prebuilt binaries.
 
-Use a Mac with Xcode and its command-line tools, XcodeGen 2.43.0, and the
+Use a Mac with Xcode and its command-line tools, XcodeGen 2.49.1, and the
 prerequisites documented in `packages/swift-libass/.source/ffmpeg-kit/README.md`.
 The SDK and your own signing identity are provided separately. Building needs
 network access for the builder's additional tools/FFmpeg sources and unchanged
@@ -25,10 +25,7 @@ Swift packages. The subtitle library sources listed below are already included.
    builder and your source edits. Do not run the upstream checkout/clean paths
    or request source re-downloads over your modifications.
 3. In `app/iosApp/project.yml`, replace SwiftLibass's `url` and `exactVersion`
-   entries with `path: ../../packages/swift-libass`. Also make SwiftAssRenderer
-   local with `path: ../../packages/swift-ass-renderer`, and change its
-   SwiftLibass dependency in the applicable `Package*.swift` manifest to
-   `.package(path: "../swift-libass")`. This ensures both use your rebuilt library.
+   entries with `path: ../../packages/swift-libass`.
 4. From `app/iosApp/`, run:
 
    ```sh

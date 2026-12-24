@@ -6,6 +6,10 @@ enum MediaCardAspect {
     case poster
     /// 1:1 tile for audiobook covers.
     case square
+
+    func artworkSize(width: CGFloat) -> CGSize {
+        CGSize(width: width, height: self == .square ? width : width * 1.5)
+    }
 }
 
 /// `subtitle` is the card's second caption line, spoken in place of the year.
@@ -35,6 +39,21 @@ func mediaCardAccessibilityLabel(
     return components.joined(separator: ", ")
 }
 
+/// The caption and VoiceOver use the same episode count, date and runtime.
+struct EpisodeRailMetadata {
+    let rangeCount: String?
+    let dateAndRuntime: String?
+
+    init(_ episode: EpisodeListItem, locale: Locale) {
+        rangeCount = episode.rangeCountText(locale: locale)
+        dateAndRuntime = EpisodeCardCaption.railMetadata(for: episode)
+    }
+
+    var spoken: String {
+        [rangeCount, dateAndRuntime].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
 /// What a screen reader reads for an episode card in a season rail: a
 /// multi-episode video reads its range, its first episode's title and its
 /// episode count ("Season 1, Episodes 4 to 5, Aliens of London (1), 2 episodes, …").
@@ -43,6 +62,7 @@ func episodeRailAccessibilityLabel(
     isCurrent: Bool,
     isPlayed: Bool,
     episodeLabels: String? = nil,
+    metadata: EpisodeRailMetadata? = nil,
     locale: Locale = AppLanguage.formattingLocale
 ) -> String {
     episodeRailAccessibilityLabel(
@@ -50,8 +70,7 @@ func episodeRailAccessibilityLabel(
         episodeNumber: episode.episodeNumber,
         episodeNumberEnd: episode.episodeNumberEnd,
         title: episode.title,
-        metadata: [episode.rangeCountText(locale: locale), EpisodeCardCaption.railMetadata(for: episode)]
-            .compactMap { $0 }.joined(separator: ", "),
+        metadata: (metadata ?? EpisodeRailMetadata(episode, locale: locale)).spoken,
         isCurrent: isCurrent,
         isPlayed: isPlayed,
         episodeLabels: episodeLabels,
@@ -97,6 +116,11 @@ func episodeRailAccessibilityLabel(
         components.append(AppLanguage.string(.shellCardWatched, locale: locale))
     }
     return components.joined(separator: ", ")
+}
+
+extension EnvironmentValues {
+    /// The party picker supplies a private dismissal only for its own history cards.
+    @Entry var watchPartyCardRemoval: ((String, Bool) -> (() -> Void)?)? = nil
 }
 
 /// A poster-style media card with title, year, and optional progress.
@@ -161,11 +185,6 @@ struct MediaCard: View {
     /// menu commits server-side, with the item's new state. Favorites /
     /// Watchlist grids use it to drop the card from the list in place.
     var onUserStateChanged: ((MediaItemUserState) -> Void)? = nil
-    /// Titles of every card in this card's grid row, this one included.
-    /// The title takes the height of the tallest of them, so a row lines up
-    /// when one title wraps and has no empty second line when none does.
-    /// Nil reserves two lines, for rows that can't be grouped.
-    var rowTitles: [String]? = nil
     /// Draws the card as this movie box set: its label and film count over
     /// the poster. Pass `progress` for its watched share and no `contentId`,
     /// so a tap runs `action` and the card has no title menu.
@@ -173,6 +192,10 @@ struct MediaCard: View {
     /// Outlines the poster and labels it THIS FILM: the movie whose page
     /// shows this card in its box set row.
     var marksCurrentFilm = false
+
+    /// A picker can use the same card and state menu with its own tap route.
+    var usesProvidedTapAction = false
+    var opensContinueWatching = false
 
     @State private var personalState = MediaCardPersonalState()
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
@@ -182,6 +205,13 @@ struct MediaCard: View {
     @Environment(\.browseLibraryId) private var browseLibraryId
     #endif
     @Environment(\.locale) private var locale
+
+    @Environment(\.watchPartyCardRemoval) private var watchPartyCardRemoval
+
+    private var partyRemoval: (() -> Void)? {
+        guard let contentId else { return nil }
+        return watchPartyCardRemoval?(contentId, false)
+    }
 
     private var cardWidth: CGFloat { artworkSize.width }
     private var cardHeight: CGFloat { artworkSize.height }
@@ -193,12 +223,7 @@ struct MediaCard: View {
     static func artworkSize(cardWidthOverride: CGFloat?, aspect: MediaCardAspect) -> CGSize {
         let width = (cardWidthOverride ?? SiloTheme.posterCardWidth)
             * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
-        switch aspect {
-        case .poster:
-            return CGSize(width: width, height: width * (SiloTheme.posterCardHeight / SiloTheme.posterCardWidth))
-        case .square:
-            return CGSize(width: width, height: width)
-        }
+        return aspect.artworkSize(width: width)
     }
 
     /// This card's own artwork, so the detail zooms from the card that was
@@ -208,6 +233,24 @@ struct MediaCard: View {
     var body: some View {
         cardBody.mediaActionFeedback(personalState.feedback)
     }
+
+    private var hasManagementActions: Bool {
+        #if os(iOS)
+        managementTarget != nil
+        #else
+        false
+        #endif
+    }
+
+    #if os(iOS)
+    private var managementTarget: MetadataCurationTarget? {
+        guard boxSet == nil, seriesContext == nil, let contentId, let access = SessionConfiguration.shared.metadataAccess,
+              let target = MetadataCurationTarget.fromCard(contentId: contentId, mediaType: mediaType,
+                  title: title, year: year, libraryId: browseLibraryId, posterUrl: posterUrl),
+              MetadataManageMenu.available(target, card: true, access: access) else { return nil }
+        return target
+    }
+    #endif
 
     private var cardBody: some View {
         #if os(tvOS)
@@ -228,8 +271,9 @@ struct MediaCard: View {
             contextPlayTitle: contextPlayTitle,
             contextDetailTitle: contextDetailTitle,
             onOpenContextDetail: onOpenContextDetail,
-            onRemoveFromContinueWatching: onRemoveFromContinueWatching,
-            stateMenu: hasStateActions ? stateMenu : nil
+            onRemoveFromContinueWatching: partyRemoval ?? onRemoveFromContinueWatching,
+            removalTitle: partyRemoval == nil ? .cardMenuRemoveContinueWatching : .watchPartyNextHide,
+            stateMenu: stateMenu
         ) {
             posterImage
         }
@@ -237,15 +281,17 @@ struct MediaCard: View {
             personalState.reset()
         }
         #else
-        Group {
-            if hasIOSContextActions {
-                iosCardButton.contextMenu {
-                    iosContextActions
-                }
-            } else {
-                iosCardButton
-            }
-        }
+        iosCardButton.mediaCardMenu(
+            hasStateActions: hasStateActions,
+            hasExtraActions: hasManagementActions,
+            extra: {
+                #if os(iOS)
+                if let managementTarget { MetadataManageMenu(target: managementTarget, card: true) }
+                #endif
+            },
+            removalTitle: partyRemoval == nil ? removalTitle : .watchPartyNextHide,
+            remove: partyRemoval ?? onRemoveFromContinueWatching
+        ) { stateMenu }
         .onChange(of: userState) { _, _ in
             personalState.reset()
         }
@@ -253,7 +299,7 @@ struct MediaCard: View {
             if let targetId = addToCollectionTargetId {
                 IOSAddToCollectionSheet(
                     contentId: targetId,
-                    itemTitle: seriesContext != nil ? collectionTargetTitle : title
+                    itemTitle: collectionTargetTitle ?? title
                 )
             }
         }
@@ -263,148 +309,90 @@ struct MediaCard: View {
 
     #if !os(tvOS)
     private var iosCardButton: some View {
-        Group {
-            if let contentId {
-                Button {
-                    DetailSeedStore.offer(
-                        detailSeedSource,
-                        opening: seriesContext?.seriesContentId ?? contentId
-                    )
-                    if let seriesContext {
-                        router.presentItemDetail(
-                            contentId: seriesContext.seriesContentId,
-                            libraryId: browseLibraryId,
-                            resumeContext: seriesContext,
-                            zoomSourceID: zoomSourceID
-                        )
-                    } else {
-                        router.presentItemDetail(
-                            contentId: contentId,
-                            libraryId: browseLibraryId,
-                            zoomSourceID: zoomSourceID
-                        )
-                    }
-                } label: {
-                    cardContent
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button(action: action) {
-                    cardContent
-                }
-                .buttonStyle(.plain)
+        Button {
+            guard let contentId, !usesProvidedTapAction else {
+                action()
+                return
             }
+            if opensContinueWatching, case .section(let item)? = detailSeedSource {
+                router.presentContinueWatchingDetail(for: item, libraryId: browseLibraryId, zoomSourceID: zoomSourceID)
+                return
+            }
+            let destinationId = seriesContext?.seriesContentId ?? contentId
+            DetailSeedStore.offer(detailSeedSource, opening: destinationId)
+            router.presentItemDetail(
+                contentId: destinationId,
+                libraryId: browseLibraryId,
+                resumeContext: seriesContext,
+                zoomSourceID: zoomSourceID
+            )
+        } label: {
+            cardContent
         }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
     }
 
-    private var hasIOSContextActions: Bool {
-        hasStateActions || onRemoveFromContinueWatching != nil
-    }
-
-    /// Same action set (and ordering) as the tvOS `FocusableMediaCard` menu:
-    /// watched toggle, favorite/watchlist, then the destructive remove.
-    @ViewBuilder
-    private var iosContextActions: some View {
-        stateMenu
-
-        if let onRemoveFromContinueWatching {
-            Button(role: .destructive) {
-                onRemoveFromContinueWatching()
-            } label: {
-                Label(.cardMenuRemoveContinueWatching, systemImage: "xmark.circle")
-            }
-        }
+    private var removalTitle: LocalizedStringResource {
+        if case .section(let item)? = detailSeedSource { return HomeDismissal.menuTitle(for: item) }
+        return .cardMenuRemoveContinueWatching
     }
     #endif
 
-    // MARK: - Favorite / watchlist context actions
-
-    /// Only cards backed by a catalog item (a `contentId` plus server
-    /// user state) get the favorite/watchlist menu — thumbnails without
-    /// user state (people, collections, discover results) don't.
-    private var hasPersonalActions: Bool {
-        contentId != nil && userState != nil
+    private var hasStateActions: Bool {
+        onSetWatched != nil || (contentId != nil && userState != nil)
     }
 
-    private var isFavorite: Bool { personalState.isFavorite(userState) }
-
-    private var isInWatchlist: Bool { personalState.inWatchlist(userState) }
-
-    private var offersNotInterested: Bool {
-        hasPersonalActions && MediaCardPersonalState.offersNotInterested(type: mediaType, userState)
-    }
-
-    private var canSetWatched: Bool {
-        onSetWatched != nil || (hasPersonalActions && aspect != .square)
-    }
-
-    private var hasStateActions: Bool { hasPersonalActions || canSetWatched }
-
+    #if !os(tvOS)
     private var addToCollectionTargetId: String? {
-        guard hasPersonalActions else { return nil }
+        guard contentId != nil, userState != nil else { return nil }
         if let mediaType, SiloMediaType.isEpisode(mediaType) {
+            if case .section(let item)? = detailSeedSource { return item.seriesId }
             return seriesContext?.seriesContentId
         }
         return seriesContext?.seriesContentId ?? contentId
     }
+    #endif
 
-    private var stateMenu: MediaStateMenuItems {
+    private var stateMenu: MediaStateMenuItems? {
         #if !os(tvOS)
-        let addToCollectionAction: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
+        let add: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
         #else
-        let addToCollectionAction: (() -> Void)? = nil
+        let add: (() -> Void)? = nil
         #endif
-        return MediaStateMenuItems(
-            isWatched: isPlayed,
-            isFavorite: isFavorite,
-            inWatchlist: isInWatchlist,
-            isNotInterested: personalState.isNotInterested(userState),
-            isUpdating: personalState.feedback.isUpdating,
-            onToggleWatched: canSetWatched ? toggleWatched : nil,
-            onToggleFavorite: hasPersonalActions ? togglePersonalFavorite : nil,
-            onToggleWatchlist: hasPersonalActions ? togglePersonalWatchlist : nil,
-            onToggleNotInterested: offersNotInterested ? toggleNotInterested : nil,
-            onAddToCollection: addToCollectionAction
+        let seriesId: String?
+        if case .section(let item)? = detailSeedSource, item.isEpisodeItem {
+            seriesId = item.seriesId
+        } else {
+            seriesId = seriesContext?.seriesContentId
+        }
+        return personalState.menuItems(
+            contentId: contentId,
+            userState: userState,
+            mediaType: mediaType,
+            allowsWatched: aspect != .square,
+            seriesId: seriesId,
+            onSetWatched: onSetWatched,
+            onAddToCollection: add,
+            onApplied: onUserStateChanged
         )
     }
 
-    private func toggleWatched() {
-        let write: MediaCardPersonalState.WatchedWrite
-        if let onSetWatched {
-            // Home's injected handler owns its page-level failure alert.
-            write = .host(onSetWatched)
-        } else if let contentId {
-            write = .catalog(contentId: contentId)
-        } else {
-            return
-        }
-        personalState.toggleWatched(from: userState, via: write, onApplied: onUserStateChanged)
-    }
-
-    private func togglePersonalFavorite() {
-        guard let contentId else { return }
-        personalState.toggleFavorite(contentId: contentId, from: userState, onApplied: onUserStateChanged)
-    }
-
-    private func togglePersonalWatchlist() {
-        guard let contentId else { return }
-        personalState.toggleWatchlist(contentId: contentId, from: userState, onApplied: onUserStateChanged)
-    }
-
-    private func toggleNotInterested() {
-        guard let contentId else { return }
-        personalState.toggleNotInterested(contentId: contentId, from: userState, onApplied: onUserStateChanged)
-    }
-
+    #if !os(tvOS)
     private var cardContent: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        PosterCardLayout(title: title, width: cardWidth) {
             posterImage.detailZoomSource(zoomSourceID)
-            titleText
-            yearText
+        } metadata: {
+            if let secondLine = subtitle ?? year.map({ LocaleFormat.integer($0, locale: locale) }) {
+                Text(secondLine)
+                    .font(.siloCardMetadata)
+                    .foregroundStyle(Color.siloSecondaryText)
+                    .lineLimit(1)
+            }
         }
     }
+    #endif
 
     // MARK: - Subviews
 
@@ -427,19 +415,15 @@ struct MediaCard: View {
                 .episodeSpoilerBlur(hidesEpisodeStill)
                 .frame(width: cardWidth, height: cardHeight)
 
-            // Server / user-customized overlays (resolution, HDR, ratings, …)
-            // sit under the progress bar, and leave the top-right corner to
-            // the watch status below.
-            if let overlayData, overlayStore.enabled {
-                CardOverlays(
-                    data: overlayData,
-                    prefs: overlayStore.prefs,
-                    variant: .poster,
-                    images: overlayStore.images,
-                    hasProgressBar: (progress ?? 0) > 0
-                )
-                .frame(width: cardWidth, height: cardHeight)
-            }
+            CardOverlays(
+                data: overlayStore.enabled ? overlayData : nil,
+                played: isPlayed,
+                episodesLeft: personalState.episodesLeft(userState),
+                prefs: overlayStore.prefs,
+                images: overlayStore.images,
+                hasProgressBar: (progress ?? 0) > 0
+            )
+            .frame(width: cardWidth, height: cardHeight)
 
             if let boxSet {
                 BoxSetCardBadges(boxSet: boxSet)
@@ -450,13 +434,6 @@ struct MediaCard: View {
                 ProgressBar(value: progress, belowCornerLabel: boxSet != nil)
             }
 
-            // Shown whether or not badges are on.
-            CardWatchStatus(
-                played: isPlayed,
-                episodesLeft: personalState.episodesLeft(userState),
-                cardWidth: cardWidth
-            )
-
             #if !os(tvOS)
             DownloadedBadgeOverlay(contentId: contentId, padding: 6, clearsProgressBar: (progress ?? 0) > 0)
             #endif
@@ -464,7 +441,13 @@ struct MediaCard: View {
         .frame(width: cardWidth, height: cardHeight)
         // One mask for every layer, so overlays and the progress bar stay
         // inside the rounded corners.
-        .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
+        .clipShape(RoundedRectangle(cornerRadius: SiloTheme.posterCornerRadius, style: .continuous))
+        #if !os(tvOS)
+        .overlay(
+            RoundedRectangle(cornerRadius: SiloTheme.posterCornerRadius, style: .continuous)
+                .stroke(SiloTheme.cardBorderColor, lineWidth: SiloTheme.cardBorderWidth)
+        )
+        #endif
         .overlay {
             if marksCurrentFilm {
                 BoxSetCurrentFilmMarker()
@@ -492,58 +475,33 @@ struct MediaCard: View {
         return marksCurrentFilm ? label + ", " + AppLanguage.string(.shellCardThisFilm, locale: locale) : label
     }
 
-    @ViewBuilder
-    private var titleText: some View {
-        #if os(macOS)
-        // One truncated line, like Home's feed cards. Reserving a second
-        // line left a gap between most titles and their year, and made
-        // these rows taller than Home's.
-        titleLabel(title)
-            .lineLimit(1)
-            .truncationMode(.tail)
-        #else
-        if let rowTitles {
-            // Hidden copies of the row's titles, wrapped at this card's
-            // width, size the title to the row's tallest.
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(rowTitles.enumerated()), id: \.offset) { _, rowTitle in
-                    titleLabel(rowTitle)
-                        .lineLimit(2)
-                        .hidden()
-                }
-                titleLabel(title)
-                    .lineLimit(2)
-            }
-        } else {
-            // Reserve 2 lines of space so single- and multi-line titles
-            // produce the same overall card height — keeps posters in a
-            // row top-aligned when titles wrap.
-            titleLabel(title)
-                .lineLimit(2, reservesSpace: true)
-        }
-        #endif
-    }
+}
 
-    private func titleLabel(_ text: String) -> some View {
-        Text(text)
-            .font(.siloCardTitle)
-            .foregroundColor(.siloOnSurface)
-    }
+#if !os(tvOS)
+/// The shared poster and one-line caption layout. Collections and Requests
+/// supply their own artwork badges and metadata without acquiring a media menu.
+struct PosterCardLayout<Artwork: View, Metadata: View>: View {
+    let title: String
+    let width: CGFloat
+    @ViewBuilder let artwork: () -> Artwork
+    @ViewBuilder let metadata: () -> Metadata
 
-    @ViewBuilder
-    private var yearText: some View {
-        if let secondLine = subtitle ?? year.map({ LocaleFormat.integer($0, locale: locale) }) {
-            Text(secondLine)
-                .font(.siloCardMetadata)
-                .foregroundColor(.siloSecondaryText)
-                // One line, tail-truncated: an episode title must never wrap
-                // and push the row below it.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            artwork()
+            Text(title)
+                .font(.siloCardTitle)
+                .foregroundStyle(Color.siloOnSurface)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(width: cardWidth, alignment: .leading)
+            metadata()
         }
+        .frame(width: width, alignment: .leading)
+        // Placeholder artwork ignores hits. Keep the whole card tappable.
+        .contentShape(Rectangle())
     }
 }
+#endif
 
 // MARK: - tvOS Focusable wrapper
 
@@ -571,8 +529,10 @@ private struct FocusableMediaCard<Content: View>: View {
     let contextDetailTitle: String?
     let onOpenContextDetail: (() -> Void)?
     let onRemoveFromContinueWatching: (() -> Void)?
+    let removalTitle: LocalizedStringResource
     let stateMenu: MediaStateMenuItems?
     @ViewBuilder var content: () -> Content
+    @State private var isMenuOpen = false
     @Environment(\.locale) private var locale
 
     @ViewBuilder
@@ -605,7 +565,9 @@ private struct FocusableMediaCard<Content: View>: View {
                 cardHeight: cardHeight,
                 focusedItemId: focusedItemId,
                 itemId: itemId,
-                standaloneFocused: standaloneFocused
+                standaloneFocused: standaloneFocused,
+                isMenuOpen: isMenuOpen,
+                spacing: tvMediaCardCaptionSpacing
             )
         }
         .frame(width: cardWidth)
@@ -630,25 +592,16 @@ private struct FocusableMediaCard<Content: View>: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
 
-        mediaButtonWithContext(button)
-    }
-
-    @ViewBuilder
-    private func mediaButtonWithContext<ButtonContent: View>(_ button: ButtonContent) -> some View {
-        if hasContextActions {
-            button.contextMenu {
-                contextActions
-            }
-        } else {
-            button
-        }
-    }
-
-    private var hasContextActions: Bool {
-        (contextPlayTitle != nil && playAction != nil)
-            || onOpenContextDetail != nil
-            || onRemoveFromContinueWatching != nil
-            || stateMenu != nil
+        button.mediaCardMenu(
+            isOpen: $isMenuOpen,
+            playTitle: contextPlayTitle,
+            play: playAction,
+            detailTitle: contextDetailTitle,
+            openDetail: onOpenContextDetail,
+            removalTitle: removalTitle,
+            remove: onRemoveFromContinueWatching,
+            locale: locale
+        ) { stateMenu }
     }
 
     private var accessibilityDescription: String {
@@ -662,30 +615,6 @@ private struct FocusableMediaCard<Content: View>: View {
         )
     }
 
-    @ViewBuilder
-    private var contextActions: some View {
-        if let contextPlayTitle, let playAction {
-            Button(action: playAction) {
-                Label(contextPlayTitle, systemImage: "play.fill")
-            }
-        }
-
-        if let contextDetailTitle, let onOpenContextDetail {
-            Button(action: onOpenContextDetail) {
-                Label(contextDetailTitle, systemImage: "info.circle")
-            }
-        }
-
-        if let stateMenu { stateMenu }
-
-        if let onRemoveFromContinueWatching {
-            Button(role: .destructive) {
-                onRemoveFromContinueWatching()
-            } label: {
-                Label(.cardMenuRemoveContinueWatching, systemImage: "xmark.circle")
-            }
-        }
-    }
 }
 
 private let tvMediaCardCaptionSpacing: CGFloat = 22
@@ -704,7 +633,7 @@ private struct TVStandaloneCardFocus<Content: View>: View {
 
 /// Only the caption reads focus. The card button owns its lift and
 /// outline without rebuilding its artwork and menu when a caption highlights.
-private struct TVMediaCardCaption: View {
+struct TVMediaCardCaption: View {
     let title: String
     let secondLine: String?
     let cardWidth: CGFloat
@@ -712,8 +641,12 @@ private struct TVMediaCardCaption: View {
     let focusedItemId: FocusState<String?>.Binding?
     let itemId: String?
     let standaloneFocused: FocusState<Bool>.Binding?
+    /// The card's long-press menu is open and has the focus.
+    let isMenuOpen: Bool
+    let spacing: CGFloat
 
     private var isFocused: Bool {
+        if isMenuOpen { return true }
         guard let focusedItemId, let itemId else { return standaloneFocused?.wrappedValue ?? false }
         return focusedItemId.wrappedValue == itemId
     }
@@ -741,12 +674,12 @@ private struct TVMediaCardCaption: View {
         .tvCardCaptionFocus(
             isFocused: isFocused,
             posterOverhang: TVCardOutlineButtonStyle.focusedOverhang(forHeight: cardHeight),
-            spacing: tvMediaCardCaptionSpacing
+            spacing: spacing
         )
     }
 }
 
-private extension View {
+extension View {
     @ViewBuilder
     func applyPlayPauseAction(_ action: (() -> Void)?) -> some View {
         if let action {

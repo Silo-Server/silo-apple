@@ -50,12 +50,27 @@ struct TVEpisodeRail: View {
     var isSelectingSeason = false
     var onRequestPrevious: (() -> Void)? = nil
     var onRequestNext: (() -> Void)? = nil
+    /// Upcoming and missing episodes merged into `episodes`, by id.
+    var gapEntries: [String: EpisodeGapEntry] = [:]
+    var gaps: EpisodeGapsStore? = nil
+    /// Markers for missing seasons the rail skips, merged into `episodes`,
+    /// by id, and what selecting one does.
+    var seasonMarkers: [String: SeasonGapMarker] = [:]
+    var onSelectSeasonMarker: ((SeasonGapMarker) -> Void)? = nil
 
     private struct SeasonScrollUpdate: Equatable {
         let request: Int
         let episodeIds: [String]
     }
     @State private var appliedScrollRequest = 0
+    /// Moves focus back to a folded run's stack (see `pendingFoldTarget`).
+    /// Ends once the stack holds focus, the viewer moves focus elsewhere,
+    /// or the rail goes away.
+    @State private var foldFocusTask: Task<Void, Never>?
+    @State private var foldFocusTarget: String?
+    /// The checks in a row of the fold focus retry that found focus on its
+    /// target since the last write there (see `EpisodeGapFoldFocus`).
+    @State private var foldFocusChecks = 0
     @State private var scrollViewport = ScrollViewport()
     @State private var focusTrace = TVEpisodeRailFocusTrace()
 
@@ -196,8 +211,9 @@ struct TVEpisodeRail: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: cardSpacing) {
+                    let spoilers = EpisodeSpoilerPreferences.shared.settings
                     ForEach(episodes) { episode in
-                        episodeCard(episode)
+                        episodeCard(episode, spoilers: spoilers)
                             .id(episode.contentId)
                             .focused($focusedCardId, equals: episode.contentId)
                     }
@@ -253,14 +269,54 @@ struct TVEpisodeRail: View {
         }
     }
 
-    private func episodeCard(_ episode: EpisodeListItem) -> TVEpisodeCard {
+    @ViewBuilder
+    private func episodeCard(_ episode: EpisodeListItem, spoilers: EpisodeSpoilerSettings) -> some View {
+        if let marker = seasonMarkers[episode.contentId] {
+            TVSeasonGapMarkerCard(
+                marker: marker,
+                onSelect: { onSelectSeasonMarker?(marker) },
+                baseCardWidth: baseCardWidth,
+                posterSize: uiCustomization.cardPresentation.posterSize,
+                cardHeightRatio: cardHeightRatio
+            )
+        } else if let gaps, let entry = gapEntries[episode.contentId] {
+            switch entry {
+            case .gap(let gap):
+                TVEpisodeGapCard(
+                    gap: gap,
+                    store: gaps,
+                    episodeLabels: episodeLabels,
+                    baseCardWidth: baseCardWidth,
+                    posterSize: uiCustomization.cardPresentation.posterSize,
+                    cardHeightRatio: cardHeightRatio
+                )
+            // One branch for both, so the stack and the Fold card that
+            // replaces it are the same view and keep focus.
+            case .stack(let stack), .fold(let stack):
+                TVEpisodeGapRunCard(
+                    stack: stack,
+                    cardId: episode.contentId,
+                    isUnfolded: entry.isFold,
+                    store: gaps,
+                    baseCardWidth: baseCardWidth,
+                    posterSize: uiCustomization.cardPresentation.posterSize,
+                    cardHeightRatio: cardHeightRatio
+                )
+            }
+        } else {
+            regularEpisodeCard(episode, spoilers: spoilers)
+        }
+    }
+
+    private func regularEpisodeCard(_ episode: EpisodeListItem, spoilers: EpisodeSpoilerSettings) -> TVEpisodeCard {
         TVEpisodeCard(
             episode: episode,
+            spoilers: spoilers,
             isCurrent: currentContentId == episode.contentId,
             episodeLabels: episodeLabels,
             baseCardWidth: baseCardWidth,
             posterSize: uiCustomization.cardPresentation.posterSize,
-            onSelect: { onSelect(episode.contentId) },
+            onSelect: onSelect,
             onPlay: onPlay,
             onSetWatched: onSetWatched,
             initialIsFavorite: favoriteStates[episode.contentId] ?? false,
@@ -334,7 +390,46 @@ struct TVEpisodeRail: View {
                         )
                     }
                 }
+                .onChange(of: gaps?.pendingFoldTarget) { _, target in
+                    // A run folded from its end card loses that card; focus
+                    // moves back to the run's stack.
+                    guard let target, let gaps else { return }
+                    gaps.clearPendingFoldTarget()
+                    guard let index = episodes.firstIndex(where: { $0.contentId == target }) else { return }
+                    anchoredContentId = target
+                    moveAnchoredScroll(to: index, viewportWidth: geometry.size.width, timing: nil)
+                    // The focus engine drops a write to a card lazy layout
+                    // has not mounted yet, sometimes after reporting it, so
+                    // re-assert for a moment, until focus holds on the stack
+                    // from one check to the next.
+                    foldFocusTask?.cancel()
+                    foldFocusTarget = target
+                    foldFocusChecks = 0
+                    foldFocusTask = Task { @MainActor in
+                        for _ in 0..<10 {
+                            await Task.yield()
+                            guard !Task.isCancelled else { return }
+                            if focusedCardId == target {
+                                foldFocusChecks += 1
+                                if EpisodeGapFoldFocus.isHeld(checksOnTarget: foldFocusChecks) { break }
+                            } else {
+                                foldFocusChecks = 0
+                                focusedCardId = target
+                            }
+                            try? await Task.sleep(for: .milliseconds(60))
+                        }
+                        guard !Task.isCancelled else { return }
+                        foldFocusTarget = nil
+                    }
+                }
                 .onChange(of: focusedCardId) { oldId, contentId in
+                    if let foldFocusTarget,
+                       EpisodeGapFoldFocus.ends(
+                           from: oldId, to: contentId, target: foldFocusTarget, checksOnTarget: foldFocusChecks,
+                           isInRail: { id in episodes.contains(where: { $0.contentId == id }) }
+                       ) {
+                        stopFoldFocus()
+                    }
                     focusTrace.railFocusChanged(contentId != nil)
                     if let contentId,
                        let index = episodes.firstIndex(where: { $0.contentId == contentId }) {
@@ -349,17 +444,35 @@ struct TVEpisodeRail: View {
                 }
         }
         .frame(height: anchoredRailHeight)
+        .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { notification in
+            guard foldFocusTarget != nil, let rail = scrollViewport.scrollView,
+                  let context = notification.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey]
+                    as? UIFocusUpdateContext else { return }
+            if EpisodeGapFoldFocus.viewerMoved(
+                hasHeading: !context.focusHeading.isEmpty,
+                fromRail: context.previouslyFocusedView?.isDescendant(of: rail) == true,
+                toRail: context.nextFocusedView?.isDescendant(of: rail) == true
+            ) {
+                stopFoldFocus()
+            }
+        }
         .onChange(of: isSelectingSeason) { _, ownsFocus in
             if !ownsFocus {
                 scrollViewport.finishScroll()
             }
         }
         .onDisappear {
+            stopFoldFocus()
             scrollViewport.stopScroll()
             scrollViewport.scrollView = nil
             focusTrace.stop()
             onFocusedEpisodeChange?(nil)
         }
+    }
+
+    private func stopFoldFocus() {
+        foldFocusTask?.cancel()
+        foldFocusTarget = nil
     }
 
     /// The pinned card sits at the leading slot, so its predecessor is off
@@ -373,8 +486,11 @@ struct TVEpisodeRail: View {
     private func anchoredCards(viewportWidth: CGFloat) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: cardSpacing) {
+                // Resolve the active profile once for the rail. The store is
+                // observable, so a new answer also updates mounted cards.
+                let spoilers = EpisodeSpoilerPreferences.shared.settings
                 ForEach(episodes) { episode in
-                    episodeCard(episode)
+                    episodeCard(episode, spoilers: spoilers)
                         .focused($focusedCardId, equals: episode.contentId)
                         .zIndex(focusedCardId == episode.contentId ? 1 : 0)
                 }
@@ -533,11 +649,12 @@ private extension View {
     func episodeHomeHoverEffect(
         enabled: Bool,
         isFocused: Bool,
+        cornerRadius: CGFloat,
         reduceMotion: Bool
     ) -> some View {
         if enabled {
             self
-                .tvCardLift(isFocused: isFocused)
+                .tvCardLift(isFocused: isFocused, cornerRadius: cornerRadius)
                 .animation(
                     reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0),
                     value: isFocused
@@ -551,12 +668,13 @@ private extension View {
 struct TVEpisodeCard: View {
     @Environment(\.locale) private var locale
     let episode: EpisodeListItem
+    let spoilers: EpisodeSpoilerSettings
     var isCurrent: Bool = false
     /// The series' episode labels; "air_date" names episodes by date.
     var episodeLabels: String? = nil
     var baseCardWidth: CGFloat = 480
     var posterSize: CardPosterSize = .standard
-    let onSelect: () -> Void
+    let onSelect: (String) -> Void
     var onPlay: ((String) -> Void)? = nil
     var onSetWatched: ((_ contentId: String, _ played: Bool) async -> PersonalStateOutcome)? = nil
     var initialIsFavorite = false
@@ -579,15 +697,19 @@ struct TVEpisodeCard: View {
     private let stillCornerRadius: CGFloat = 18
 
     var body: some View {
-        let button = Button(action: onSelect) {
+        let metadata = EpisodeRailMetadata(episode, locale: locale)
+        let button = Button {
+            onSelect(episode.contentId)
+        } label: {
             EpisodeCardLabel(
                 episode: episode,
                 isPlayed: isPlayed,
-                hidesStill: EpisodeSpoilerPreferences.shared.settings.hidesImage(
+                hidesStill: spoilers.hidesImage(
                     for: EpisodeWatchState(episode.userData, playedOverride: playedOverride), isEpisodeStill: episode.stillIsEpisodeStill
                 ),
                 isCurrent: isCurrent,
                 episodeLabels: episodeLabels,
+                metadata: metadata,
                 cardWidth: cardWidth,
                 stillHeight: stillHeight,
                 stillCornerRadius: stillCornerRadius,
@@ -596,16 +718,16 @@ struct TVEpisodeCard: View {
         }
         .applyEpisodeButtonStyle(anchored: usesAnchoredStyle)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityDescription)
+        .accessibilityLabel(episodeRailAccessibilityLabel(
+            for: episode,
+            isCurrent: isCurrent,
+            isPlayed: isPlayed,
+            episodeLabels: episodeLabels,
+            metadata: metadata,
+            locale: locale
+        ))
 
-        let hasContextMenu = onSetWatched != nil || onSetFavorite != nil || onSetWatchlist != nil
-        Group {
-            if hasContextMenu {
-                button.contextMenu { contextActions }
-            } else {
-                button
-            }
-        }
+        button.tvCardMenu(menuActions)
         .onPlayPauseCommand {
             onPlay?(episode.contentId)
         }
@@ -636,88 +758,57 @@ struct TVEpisodeCard: View {
         favoriteOverride ?? initialIsFavorite
     }
 
-    private var accessibilityDescription: String {
-        episodeRailAccessibilityLabel(
-            for: episode,
-            isCurrent: isCurrent,
-            isPlayed: isPlayed,
-            episodeLabels: episodeLabels,
-            locale: locale
-        )
+    /// Watched first, then the personal lists, as in the detail More menu.
+    /// `actionFeedback` ignores a change while another is being saved.
+    private func menuActions() -> [TVCardMenuAction] {
+        var actions: [TVCardMenuAction] = []
+        if EpisodeSpoilerPreferences.shared.awaitingAnswer {
+            actions.append(TVCardMenuAction(
+                title: AppLanguage.string(.commonRetry, locale: locale), systemImage: "arrow.clockwise"
+            ) {
+                Task { await EpisodeSpoilerPreferences.shared.refresh() }
+            })
+        }
+        if let onSetWatched {
+            actions.append(toggle(
+                isPlayed ? .detailMoreMarkEpisodeUnwatched : .detailMoreMarkEpisodeWatched,
+                systemImage: isPlayed ? "checkmark.circle.fill" : "checkmark.circle",
+                $playedOverride, to: !isPlayed, write: onSetWatched
+            ))
+        }
+        if let onSetFavorite {
+            actions.append(toggle(
+                isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
+                systemImage: isFavorite ? "heart.fill" : "heart",
+                $favoriteOverride, to: !isFavorite, write: onSetFavorite
+            ))
+        }
+        if let onSetWatchlist {
+            actions.append(toggle(
+                inWatchlist ? .detailWatchlistRemove : .detailWatchlistAdd,
+                systemImage: inWatchlist ? "bookmark.fill" : "bookmark",
+                $watchlistOverride, to: !inWatchlist, write: onSetWatchlist
+            ))
+        }
+        return actions
     }
 
-    @ViewBuilder
-    private var contextActions: some View {
-        // Section 1: Watch state (consistent with the detail More menu).
-        if let onSetWatched {
-            Section {
-                Button {
-                    let value = !isPlayed
-                    let previous = playedOverride
-                    actionFeedback.perform {
-                        playedOverride = value
-                        let outcome = await onSetWatched(episode.contentId, value)
-                        if outcome != .applied { playedOverride = previous }
-                        return outcome
-                    }
-                } label: {
-                    Label(
-                        AppLanguage.string(
-                            isPlayed ? .detailMoreMarkEpisodeUnwatched : .detailMoreMarkEpisodeWatched,
-                            locale: locale
-                        ),
-                        systemImage: isPlayed ? "checkmark.circle.fill" : "checkmark.circle"
-                    )
-                }
-                .disabled(actionFeedback.isUpdating)
-            }
-        }
-
-        // Section 2: Personal lists.
-        if onSetFavorite != nil || onSetWatchlist != nil {
-            Section {
-                if let onSetFavorite {
-                    Button {
-                        let value = !isFavorite
-                        let previous = favoriteOverride
-                        actionFeedback.perform {
-                            favoriteOverride = value
-                            let outcome = await onSetFavorite(episode.contentId, value)
-                            if outcome != .applied { favoriteOverride = previous }
-                            return outcome
-                        }
-                    } label: {
-                        Label(
-                            AppLanguage.string(
-                                isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
-                                locale: locale
-                            ),
-                            systemImage: isFavorite ? "heart.fill" : "heart"
-                        )
-                    }
-                    .disabled(actionFeedback.isUpdating)
-                }
-                if let onSetWatchlist {
-                    Button {
-                        let value = !inWatchlist
-                        let previous = watchlistOverride
-                        actionFeedback.perform {
-                            watchlistOverride = value
-                            let outcome = await onSetWatchlist(episode.contentId, value)
-                            if outcome != .applied { watchlistOverride = previous }
-                            return outcome
-                        }
-                    } label: {
-                        Label(
-                            AppLanguage.string(
-                                inWatchlist ? .detailWatchlistRemove : .detailWatchlistAdd,
-                                locale: locale
-                            ),
-                            systemImage: inWatchlist ? "bookmark.fill" : "bookmark"
-                        )
-                    }
-                    .disabled(actionFeedback.isUpdating)
-                }
+    /// Shows `value` at once and restores what the card showed before when
+    /// the server doesn't take it.
+    private func toggle(
+        _ title: LocalizedStringResource,
+        systemImage: String,
+        _ shown: Binding<Bool?>,
+        to value: Bool,
+        write: @escaping (_ contentId: String, _ value: Bool) async -> PersonalStateOutcome
+    ) -> TVCardMenuAction {
+        TVCardMenuAction(title: AppLanguage.string(title, locale: locale), systemImage: systemImage) {
+            let previous = shown.wrappedValue
+            actionFeedback.perform {
+                shown.wrappedValue = value
+                let outcome = await write(episode.contentId, value)
+                if outcome != .applied { shown.wrappedValue = previous }
+                return outcome
             }
         }
     }
@@ -732,6 +823,7 @@ private struct EpisodeCardLabel: View {
     var hidesStill = false
     let isCurrent: Bool
     let episodeLabels: String?
+    let metadata: EpisodeRailMetadata
     let cardWidth: CGFloat
     let stillHeight: CGFloat
     let stillCornerRadius: CGFloat
@@ -739,8 +831,10 @@ private struct EpisodeCardLabel: View {
     /// lift.
     let usesAnchoredStyle: Bool
 
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isFocused) private var hasFocus
+    @Environment(\.isTVMenuOpen) private var isMenuOpen
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: TVEpisodeCardCaptionMetrics.gap) {
@@ -757,11 +851,11 @@ private struct EpisodeCardLabel: View {
                 )
                 .tvCardTitleFocus(isFocused: isHighlighted)
                 let metadataFont = Font.system(size: usesAnchoredStyle ? 17 : 18, weight: .medium)
-                if let rangeCount = episode.rangeCountText(locale: locale) {
+                if let rangeCount = metadata.rangeCount {
                     // A multi-episode video: "2 episodes" leads the line.
                     HStack(spacing: 10) {
                         EpisodeRangeTag(text: rangeCount, font: metadataFont, color: nil)
-                        if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
+                        if let metadata = metadata.dateAndRuntime {
                             Text(metadata)
                                 .font(metadataFont)
                                 .lineLimit(1)
@@ -777,7 +871,7 @@ private struct EpisodeCardLabel: View {
                         transaction.disablesAnimations = true
                     }
                     .tvCardSubtitleFocus(isFocused: isHighlighted)
-                } else if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
+                } else if let metadata = metadata.dateAndRuntime {
                     captionLine(
                         metadata,
                         font: metadataFont,
@@ -813,6 +907,7 @@ private struct EpisodeCardLabel: View {
 
     /// The focused card, or the episode Play acts on while focus is
     /// elsewhere, gets the outline and the bright caption.
+    private var isFocused: Bool { hasFocus || isMenuOpen }
     private var isHighlighted: Bool { isFocused || isCurrent }
 
     /// How far the lifted still extends below its frame. Only the anchored
@@ -840,15 +935,18 @@ private struct EpisodeCardLabel: View {
             if isPlayed {
                 Color.black.opacity(0.35)
                     .frame(width: cardWidth, height: stillHeight)
-
-                VStack {
-                    HStack {
-                        Spacer()
-                        watchedBadge.padding(12)
+                    .overlay(alignment: .topTrailing) {
+                        CardWatchStatus(
+                            played: true,
+                            episodesLeft: nil,
+                            metrics: WatchStatusMetrics(
+                                artwork: CGSize(width: cardWidth, height: stillHeight),
+                                variant: .wide,
+                                dynamicTypeSize: dynamicTypeSize
+                            )
+                        )
                     }
-                    Spacer()
-                }
-                .frame(width: cardWidth, height: stillHeight)
+                    .environment(\.layoutDirection, .leftToRight)
             }
 
             if let progress = progressFraction {
@@ -870,20 +968,9 @@ private struct EpisodeCardLabel: View {
         .episodeHomeHoverEffect(
             enabled: usesAnchoredStyle,
             isFocused: isFocused,
+            cornerRadius: stillCornerRadius,
             reduceMotion: reduceMotion
         )
-    }
-
-    private var watchedBadge: some View {
-        ZStack {
-            Circle()
-                .fill(Color.white)
-                .frame(width: 40, height: 40)
-                .shadow(color: .black.opacity(0.3), radius: 3)
-            Image(systemName: "checkmark")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundColor(.black)
-        }
     }
 
     private var progressFraction: Double? {

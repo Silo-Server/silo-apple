@@ -129,19 +129,15 @@ struct RestoredServerRecoveryView: View {
             } card: {
                 EmptyView()
             }
-            .disabled(showForgetConfirmation)
-
-            if showForgetConfirmation {
-                TVSettingsConfirmationOverlay(
-                    title: .setupRecoveryForgetTitle,
-                    message: .verbatim(forgetMessage),
-                    confirmTitle: .setupRecoveryForgetConfirm,
-                    cancel: cancelForget,
-                    confirm: confirmForget
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                .zIndex(1)
-            }
+        }
+        .tvFocusCover(isPresented: showForgetConfirmation) {
+            TVSettingsConfirmationOverlay(
+                title: .setupRecoveryForgetTitle,
+                message: .verbatim(forgetMessage),
+                confirmTitle: .setupRecoveryForgetConfirm,
+                cancel: { showForgetConfirmation = false },
+                confirm: confirmForget
+            )
         }
         .onAppear { MarqueeScene.shared.showActiveServer() }
         .ignoresSafeArea()
@@ -149,41 +145,41 @@ struct RestoredServerRecoveryView: View {
         .defaultFocus($focusedAction, .retry, priority: .userInitiated)
         .marqueeTVSeedFocus($focusedAction, .retry)
         .animation(.easeInOut(duration: 0.2), value: error)
-        .animation(.easeOut(duration: SiloTheme.fastDuration), value: showForgetConfirmation)
         .onDisappear(perform: cancelWork)
     }
     #endif
 
     #if !os(tvOS)
     private var standardBody: some View {
+        #if os(iOS)
+        MarqueeStage(scrim: .bottom, frostStart: 0.45) {
+            recoveryContent
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                SiloWordmarkView(width: 92)
+            }
+            .siloHorizontalOnlyAxis()
+            .siloHiddenToolbarBackground()
+        }
+        .navigationBarBackButtonHidden()
+        .marqueeTransparentNavigation(showsNavigationBar: true)
+        .animation(.easeInOut(duration: 0.2), value: error)
+        .onAppear { MarqueeScene.shared.showActiveServer() }
+        .alert(.setupRecoveryForgetTitle, isPresented: $showForgetConfirmation) {
+            Button(.setupRecoveryForgetConfirm, role: .destructive, action: confirmForget)
+            Button(.commonCancel, role: .cancel) {}
+        } message: {
+            Text(forgetMessage)
+        }
+        .onDisappear(perform: cancelWork)
+        #else
         MarqueeStage(scrim: .bottom, frostStart: 0.45) {
             MarqueeTopBar {
                 SiloWordmarkView(width: 92)
             } trailing: { EmptyView() }
         } content: {
-            serverCard
-            MarqueeHeadline(title: title, lead: message)
-                .padding(.top, 26)
-
-            if let visibleError {
-                MarqueeErrorText(visibleError)
-                    .padding(.top, 14)
-            }
-
-            VStack(spacing: 10) {
-                Button(action: retry) {
-                    Text(isChecking ? LocalizedStringResource.notReadyChecking : .commonTryAgain)
-                }
-                .buttonStyle(.marquee(.primary, isLoading: isChecking))
-
-                Button(.setupRecoveryManageServers, action: manageServers)
-                    .buttonStyle(.marqueeGlass)
-
-                Button(.setupRecoveryForget, role: .destructive, action: requestForget)
-                    .buttonStyle(.marqueePlain)
-            }
-            .disabled(isChecking || coordinator.isForgetting)
-            .padding(.top, 26)
+            recoveryContent
         }
         .animation(.easeInOut(duration: 0.2), value: error)
         .onAppear { MarqueeScene.shared.showActiveServer() }
@@ -196,6 +192,34 @@ struct RestoredServerRecoveryView: View {
             Text(forgetMessage)
         }
         .onDisappear(perform: cancelWork)
+        #endif
+    }
+
+    @ViewBuilder
+    private var recoveryContent: some View {
+        serverCard
+        MarqueeHeadline(title: title, lead: message)
+            .padding(.top, 26)
+
+        if let visibleError {
+            MarqueeErrorText(visibleError)
+                .padding(.top, 14)
+        }
+
+        VStack(spacing: 10) {
+            Button(action: retry) {
+                Text(isChecking ? LocalizedStringResource.notReadyChecking : .commonTryAgain)
+            }
+            .buttonStyle(.marquee(.primary, isLoading: isChecking))
+
+            Button(.setupRecoveryManageServers, action: manageServers)
+                .buttonStyle(.marqueeGlass)
+
+            Button(.setupRecoveryForget, role: .destructive, action: requestForget)
+                .buttonStyle(.marqueePlain)
+        }
+        .disabled(isChecking || coordinator.isForgetting)
+        .padding(.top, 26)
     }
     #endif
 
@@ -322,16 +346,6 @@ struct RestoredServerRecoveryView: View {
         error = nil
         coordinator.forget(serverID: serverID, router: router)
     }
-
-    #if os(tvOS)
-    private func cancelForget() {
-        showForgetConfirmation = false
-        Task {
-            await Task.yield()
-            focusedAction = .forget
-        }
-    }
-    #endif
 
     private func cancelWork() {
         retryTask?.cancel()

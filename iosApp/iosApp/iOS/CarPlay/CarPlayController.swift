@@ -3,15 +3,18 @@ import CarPlay
 import Nuke
 import UIKit
 
+extension Notification.Name {
+    static let carPlayProfileSelected = Notification.Name("carPlayProfileSelected")
+}
+
 /// Drives one CarPlay connection. Tabs, as audiobook apps lay them out:
 /// Home (the library's rows as cover strips), Library (Search, A–Z, Authors,
 /// Series, Collections), Downloads, and Libraries when there is more than one
 /// audiobook library to choose from. Now Playing adds chapters, speed and book
 /// actions (`CarPlayNowPlaying`).
 ///
-/// Every list stays within CarPlay's limit of five screens: a book row plays
-/// at once rather than opening a page of its own, letters open in place, and
-/// "More" pages within the same list.
+/// Deep lists share their screen with paging so a book and its playback
+/// controls fit within CarPlay’s five screens.
 @MainActor
 final class CarPlayController: NSObject {
     let interfaceController: CPInterfaceController
@@ -30,6 +33,7 @@ final class CarPlayController: NSObject {
         }
     )
 
+    private let loading = CarPlayBookLoading()
     private var isConnected = false
     /// The account and profile the current screens were built for.
     private var builtIdentity: AccountScope?
@@ -97,6 +101,7 @@ final class CarPlayController: NSObject {
         playerObservation = nil
         notificationObservers.forEach(NotificationCenter.default.removeObserver)
         notificationObservers = []
+        loading.clear()
         nowPlaying.disconnect()
         let phoneInUse = UIApplication.shared.connectedScenes.contains {
             $0 is UIWindowScene && $0.activationState == .foregroundActive
@@ -153,7 +158,6 @@ final class CarPlayController: NSObject {
         var state = local.state
         // The phone's away timeout ran out and nothing is playing: the
         // profile must be chosen again, as the phone will ask when it opens.
-        // CarPlay leaves the choice (and the timeout) to the phone.
         if state == .authenticated,
            ProfileLaunchPreferences.shared.awayTimeoutExpired(
                hasProfile: AuthService.shared.profileId != nil,
@@ -179,7 +183,16 @@ final class CarPlayController: NSObject {
             // it and bypass the profile lock.
             if store.hasActiveOrPendingPlayback { await store.close() }
             guard isConnected, !Task.isCancelled else { return }
-            showMessage(AppLanguage.string(.settingsProfilePrefsChooseProfile), for: state)
+            guard let scope = currentScope, let owner = local.restoredAccount,
+                  owner.localAccountId == scope.localAccountId, owner.serverId == scope.serverId else {
+                showMessage(AppLanguage.string(.errorAuthenticationRequired), for: state)
+                return
+            }
+            clearTabs(for: state)
+            let list = CPListTemplate(title: AppLanguage.string(.settingsProfilePrefsChooseProfile), sections: [])
+            installAccountButton(on: list)
+            CarPlayTemplates.setRoot(list, on: interfaceController)
+            loadProfiles(in: list, scope: scope, generation: scopeGeneration)
         default:
             // Signed out, or the server or account is gone: the book that was
             // playing belonged to it.
@@ -189,20 +202,20 @@ final class CarPlayController: NSObject {
         }
     }
 
-    /// A root with nothing to list: signed out or no profile chosen. It
-    /// states the condition and never asks the driver to use the phone.
-    private func showMessage(_ message: String, for state: AppRouter.AuthState) {
+    private func clearTabs(for state: AppRouter.AuthState) {
         SessionBootstrap.shared.isCarPlayAuthenticated = false
         librariesTask?.cancel()
         librariesTask = nil
-        // The same message stays as it is rather than being drawn again.
-        guard shownState != state || tabBar != nil else { return }
         shownState = state
         tabBar = nil
         home = nil
         libraryTab = nil
         downloadsTemplate = nil
         librariesTemplate = nil
+    }
+
+    private func showMessage(_ message: String, for state: AppRouter.AuthState) {
+        clearTabs(for: state)
         let template = CPListTemplate(title: "Silo", sections: []) // i18n-ignore: product name
         template.emptyViewTitleVariants = [message]
         CarPlayTemplates.setRoot(template, on: interfaceController)
@@ -213,6 +226,9 @@ final class CarPlayController: NSObject {
         let libraryTab = CarPlayLibraryTab(controller: self)
         let downloads = Self.tabTemplate(title: AppLanguage.string(.tabDownloads), systemImage: "arrow.down.circle.fill")
         let tabs = CPTabBarTemplate(templates: [home.template, libraryTab.template, downloads])
+        for template in [home.template, libraryTab.template, downloads] {
+            installAccountButton(on: template)
+        }
         tabs.delegate = self
         self.home = home
         self.libraryTab = libraryTab
@@ -222,11 +238,9 @@ final class CarPlayController: NSObject {
         shownState = .authenticated
         SessionBootstrap.shared.isCarPlayAuthenticated = true
         // Browsing authenticated CarPlay tabs is active use of the profile, so
-        // stop any non-expired away interval that started when the phone went
-        // to background (never clearing one that already expired).
-        if !ProfileLaunchPreferences.shared.requiresSelectionAfterBackground() {
-            ProfileLaunchPreferences.shared.clearBackgroundedAt()
-        }
+        // hold any non-expired away interval that started when the phone went
+        // to background.
+        ProfileLaunchPreferences.shared.holdAwayInterval()
         librariesLoaded = false
         downloadsOffset = 0
         CarPlayTemplates.showLoading(home.template)
@@ -234,6 +248,208 @@ final class CarPlayController: NSObject {
         CarPlayTemplates.setRoot(tabs, on: interfaceController)
         reloadDownloads()
         loadLibraries()
+    }
+
+    private var switchingAccount = false
+
+    private func installAccountButton(on template: CPListTemplate) {
+        let scope = builtIdentity
+        let generation = scopeGeneration
+        guard let icon = UIImage(systemName: "person.crop.circle") else { return }
+        template.trailingNavigationBarButtons = [CPBarButton(image: icon) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let scope, self.ownsPicker(scope, generation: generation) else { return }
+                self.showAccounts(scope: scope, generation: generation)
+            }
+        }]
+    }
+
+    func showAccounts(scope: AccountScope, generation: Int) {
+        guard ownsPicker(scope, generation: generation) else { return }
+        let directory = AccountDirectory.shared
+        directory.reload()
+        let servers = ChangeAccountList.servers(
+            ServerRegistry.shared.sortedEntries, accounts: directory.accounts, openAccountId: scope.localAccountId
+        )
+        let rows = CarPlayAccountRow.rows(servers: servers, profileId: shownState == .authenticated ? scope.profileId : nil)
+        let list = CPListTemplate(title: AppLanguage.string(.accountsChangeAccountNavigationTitle), sections: [])
+        showAccountsPage(rows, offset: 0, in: list, scope: scope, generation: generation)
+        CarPlayTemplates.push(list, on: interfaceController)
+    }
+
+    private func showAccountsPage(
+        _ rows: [CarPlayAccountRow], offset: Int, in list: CPListTemplate, scope: AccountScope, generation: Int
+    ) {
+        let window = CarPlayLibraryModel.window(count: rows.count, offset: offset, maximumItemCount: CPListTemplate.maximumItemCount)
+        var items = rows[window.range].map { entry in
+            let row = entry.account
+            let detail = row.isCurrent
+                ? [AppLanguage.string(.menuSwitchProfile), entry.serverName].joined(separator: " · ")
+                : entry.serverName
+            let item = CPListItem(
+                text: entry.title, detailText: detail,
+                image: UIImage(systemName: row.isCurrent ? "checkmark.circle.fill" : "person.crop.circle")
+            )
+            if row.isCurrent { item.accessoryType = .disclosureIndicator }
+            item.handler = { [weak self, weak list] _, completion in
+                MainActor.assumeIsolated {
+                    guard let self, let list, self.ownsPicker(scope, generation: generation) else { return }
+                    if row.isCurrent, self.shownState == .needsProfile {
+                        CarPlayTemplates.pop(on: self.interfaceController)
+                    } else if row.isCurrent {
+                        self.loadProfiles(in: list, scope: scope, generation: generation)
+                    } else {
+                        self.switchAccount(to: row, scope: scope, generation: generation)
+                    }
+                }
+                completion()
+            }
+            return item
+        }
+        if let next = window.nextOffset {
+            items.append(CarPlayTemplates.moreItem { [weak self, weak list] completion in
+                defer { completion() }
+                guard let self, let list, self.ownsPicker(scope, generation: generation) else { return }
+                self.showAccountsPage(rows, offset: next, in: list, scope: scope, generation: generation)
+            })
+        }
+        CarPlayTemplates.show([CPListSection(items: items)], in: list, emptyTitle: AppLanguage.string(.errorAuthenticationRequired))
+    }
+
+    private func switchAccount(to row: ChangeAccountRow, scope: AccountScope, generation: Int) {
+        guard !switchingAccount else { return }
+        switchingAccount = true
+        Task { @MainActor in
+            defer { switchingAccount = false }
+            guard ownsPicker(scope, generation: generation) else { return }
+            do {
+                // A saved account can have expired since the list was drawn.
+                guard try AccountStore.shared.account(row.id, onServer: row.serverId)?.isSignedIn == true else {
+                    throw AccountSwitchError.accountUnavailable
+                }
+                if store.hasActiveOrPendingPlayback { await store.close() }
+                guard ownsPicker(scope, generation: generation) else { return }
+                try await AccountSessions.switchTo(account: row.id, onServer: row.serverId)
+                guard AuthService.shared.openAccount?.localAccountId == row.id else {
+                    throw AccountSwitchError.accountUnavailable
+                }
+                // Keep the phone on its picker while CarPlay offers the same profiles.
+                NotificationCenter.default.post(name: .siloProfileSelectionRequired, object: nil)
+            } catch {
+                // The server can have changed before the destination account
+                // failed to open. Leave both scenes on the destination picker.
+                let changedServer = scope.serverId != row.serverId && ServerRegistry.shared.activeServerId == row.serverId
+                if changedServer, AuthService.shared.profileId == nil {
+                    NotificationCenter.default.post(name: .siloProfileSelectionRequired, object: row.serverId)
+                    if isConnected { rebuild(after: .zero) }
+                }
+                if isConnected, !(error is CancellationError) || changedServer {
+                    let message = changedServer ? AccountSwitchError.accountUnavailable.localizedDescription : error.localizedDescription
+                    CarPlayTemplates.showAlert(message, on: interfaceController)
+                }
+            }
+            identityMayHaveChanged()
+        }
+    }
+
+    private func ownsPicker(_ scope: AccountScope, generation: Int) -> Bool {
+        isConnected && (shownState == .authenticated || shownState == .needsProfile)
+            && scopeGeneration == generation && builtIdentity == scope && AccountScope.current == scope
+    }
+
+    private func loadProfiles(in list: CPListTemplate, scope: AccountScope, generation: Int) {
+        CarPlayTemplates.showLoading(list)
+        Task { [weak self, weak list] in
+            guard let owner = await TokenStore.shared.refreshAccountIdentity(),
+                  owner.serverId == scope.serverId, owner.localAccountId == scope.localAccountId,
+                  self?.ownsPicker(scope, generation: generation) == true else { return }
+            do {
+                let profiles = try await AuthService.shared.getProfiles()
+                guard await TokenStore.shared.refreshAccountIdentity() == owner,
+                      let self, let list, self.ownsPicker(scope, generation: generation) else { return }
+                self.showProfiles(profiles, offset: 0, in: list, scope: scope, generation: generation, owner: owner)
+            } catch {
+                guard let self, let list, self.ownsPicker(scope, generation: generation) else { return }
+                CarPlayTemplates.showFailure(list) { [weak self, weak list] in
+                    guard let self, let list, self.ownsPicker(scope, generation: generation) else { return }
+                    self.loadProfiles(in: list, scope: scope, generation: generation)
+                }
+            }
+        }
+    }
+
+    private func showProfiles(
+        _ profiles: [UserProfile], offset: Int, in list: CPListTemplate,
+        scope: AccountScope, generation: Int, owner: RefreshAccountIdentity
+    ) {
+        let window = CarPlayLibraryModel.window(count: profiles.count, offset: offset,
+                                                maximumItemCount: CPListTemplate.maximumItemCount)
+        var items = profiles[window.range].map { profile in
+            let current = shownState == .authenticated && profile.id == scope.profileId
+            return CarPlayTemplates.profileItem(profile, current: current) { [weak self, weak list] in
+                guard let self, let list, self.ownsPicker(scope, generation: generation) else { return }
+                if current {
+                    CarPlayTemplates.pop(on: self.interfaceController)
+                } else {
+                    self.selectProfile(profile, in: list, scope: scope, generation: generation, owner: owner)
+                }
+            }
+        }
+        if let next = window.nextOffset {
+            items.append(CarPlayTemplates.moreItem { [weak self, weak list] completion in
+                defer { completion() }
+                guard let self, let list, self.ownsPicker(scope, generation: generation) else { return }
+                self.showProfiles(profiles, offset: next, in: list, scope: scope, generation: generation, owner: owner)
+            })
+        }
+        let header = shownState == .authenticated ? AppLanguage.string(.menuSwitchProfile) : nil
+        CarPlayTemplates.show([CPListSection(items: items, header: header, sectionIndexTitle: nil)],
+                              in: list, emptyTitle: AppLanguage.string(.rowPageEmpty))
+    }
+
+    private func selectProfile(
+        _ profile: UserProfile, in list: CPListTemplate, scope: AccountScope, generation: Int, owner: RefreshAccountIdentity
+    ) {
+        guard !switchingAccount, !profile.hasPin else { return }
+        switchingAccount = true
+        Task { @MainActor in
+            defer { switchingAccount = false }
+            var closedPrevious = false
+            do {
+                // A PIN may have been added while this list was on screen.
+                let fresh = try await AuthService.shared.getProfiles()
+                guard await TokenStore.shared.refreshAccountIdentity() == owner,
+                      ownsPicker(scope, generation: generation), interfaceController.topTemplate === list else { return }
+                guard let target = fresh.first(where: { $0.id == profile.id }), !target.hasPin else {
+                    showProfiles(fresh, offset: 0, in: list, scope: scope, generation: generation, owner: owner)
+                    return
+                }
+                if store.hasActiveOrPendingPlayback { await store.close() }
+                guard ownsPicker(scope, generation: generation) else { return }
+                if let previous = scope.profileId {
+                    guard await AuthService.shared.beginExplicitProfileSelection(
+                        expectedProfileID: previous, pickerAccount: owner
+                    ) else {
+                        throw ProfileTransitionError.identityChanged
+                    }
+                    closedPrevious = true
+                    NotificationCenter.default.post(name: .siloProfileSelectionRequired, object: nil)
+                }
+                try await AuthService.shared.selectProfile(profileId: target.id, requiresPIN: target.hasPin,
+                                                           pickerAccount: owner)
+                guard let selected = AccountScope.current, selected.serverId == scope.serverId,
+                      selected.localAccountId == scope.localAccountId, selected.profileId == target.id else { return }
+                NotificationCenter.default.post(name: .carPlayProfileSelected, object: selected)
+                if isConnected { rebuild(after: .zero) }
+                Task { await PlayerSettings.shared.refreshFromServer() }
+            } catch {
+                guard await TokenStore.shared.refreshAccountIdentity() == owner, isConnected,
+                      let current = AccountScope.current,
+                      current.serverId == scope.serverId, current.localAccountId == scope.localAccountId,
+                      current.profileId == (closedPrevious ? nil : scope.profileId) else { return }
+                CarPlayTemplates.showAlert(error.localizedDescription, on: interfaceController)
+            }
+        }
     }
 
     static func tabTemplate(title: String, systemImage: String) -> CPListTemplate {
@@ -291,6 +507,7 @@ final class CarPlayController: NSObject {
                 title: AppLanguage.string(.libraryLibraries),
                 systemImage: "square.stack.fill"
             )
+            installAccountButton(on: template)
             librariesTemplate = template
             let checkmark = UIImage(systemName: "checkmark")
             let expectedScope = builtIdentity
@@ -368,7 +585,7 @@ final class CarPlayController: NSObject {
 
     // MARK: - Rows
 
-    /// A book row that plays its book, with cover, progress and the playing
+    /// A book row that opens its details, with cover, progress and the playing
     /// mark. Captures the owning scope at creation time so rows left on screen
     /// during a profile or account switch cannot start playback under the new
     /// identity.
@@ -384,7 +601,7 @@ final class CarPlayController: NSObject {
         item.handler = { [weak self] _, completion in
             MainActor.assumeIsolated {
                 guard let self else { return completion() }
-                self.play(
+                self.showBook(
                     row,
                     expectedScope: expectedScope,
                     expectedGeneration: expectedGeneration,
@@ -410,21 +627,41 @@ final class CarPlayController: NSObject {
         }
     }
 
+    func showBook(
+        _ row: CarPlayBookRow,
+        expectedScope: AccountScope?,
+        expectedGeneration: Int,
+        completion: @escaping () -> Void
+    ) {
+        defer { completion() }
+        guard isActiveScope(expectedScope, generation: expectedGeneration) else { return }
+        let template = CarPlayTemplates.bookDetail(row) { [weak self] action, finish in
+            guard let self else { return finish() }
+            self.play(row, selection: .list(action), expectedScope: expectedScope,
+                      expectedGeneration: expectedGeneration, completion: finish)
+        }
+        installAccountButton(on: template)
+        if let cover = template.sections.first?.items.first as? CPListItem {
+            loadArtwork(row.artworkURL, into: cover)
+        }
+        CarPlayTemplates.push(template, on: interfaceController)
+    }
+
     // MARK: - Playback
 
     /// Plays `row` and calls `completion` once: when the book plays or
     /// fails, or after the spinner limit, whichever comes first.
-    func play(
+    private func play(
         _ row: CarPlayBookRow,
-        expectedScope: AccountScope? = nil,
-        expectedGeneration: Int? = nil,
+        selection: CarPlayBookLoading.Selection,
+        expectedScope scope: AccountScope?,
+        expectedGeneration generation: Int,
         completion: @escaping () -> Void
     ) {
-        let scope = expectedScope ?? builtIdentity
-        let generation = expectedGeneration ?? scopeGeneration
         guard isActiveScope(scope, generation: generation) else {
             return completion()
         }
+        let restore = loading.begin(selection)
         let finish = CompletionOnce(completion)
         Task { @MainActor in
             try? await Task.sleep(for: Self.rowSpinnerLimit)
@@ -432,6 +669,7 @@ final class CarPlayController: NSObject {
         }
         Task { @MainActor [weak self] in
             await self?.play(row, expectedScope: scope, expectedGeneration: generation)
+            restore()
             finish()
         }
     }
@@ -441,14 +679,24 @@ final class CarPlayController: NSObject {
         expectedScope: AccountScope?,
         expectedGeneration: Int
     ) async {
-        guard let expectedScope, isActiveScope(expectedScope, generation: expectedGeneration) else { return }
+        guard !switchingAccount, let detail = interfaceController.topTemplate,
+              let expectedScope, isActiveScope(expectedScope, generation: expectedGeneration) else { return }
         guard let auth = await TokenStore.shared.captureOrdinaryRequestAuth(),
               auth.account.serverId == expectedScope.serverId,
               auth.account.localAccountId == expectedScope.localAccountId,
               auth.profileId == expectedScope.profileId else {
             return
         }
-        guard isActiveScope(expectedScope, generation: expectedGeneration) else { return }
+        guard !switchingAccount, isActiveScope(expectedScope, generation: expectedGeneration) else { return }
+        // Overlap the first stream's capability request with the book lookup.
+        // The player joins the same request or uses its cached result. Leave
+        // downloads free to open offline and let playback handle any failure.
+        if DownloadManager.shared.record(forContentId: row.contentId, in: expectedScope) == nil {
+            Task {
+                guard AccountScope.current == expectedScope else { return }
+                _ = try? await PlaybackV3CapabilityGate.shared.requireNeutralProtocolV3()
+            }
+        }
         let outcome = await store.start(
             contentId: row.contentId,
             libraryId: row.libraryId,
@@ -470,7 +718,9 @@ final class CarPlayController: NSObject {
             }
             return
         }
-        guard isActiveScope(expectedScope, generation: expectedGeneration) else { return }
+        // A slow start must not replace a screen opened while it was loading.
+        guard interfaceController.topTemplate === detail,
+              isActiveScope(expectedScope, generation: expectedGeneration) else { return }
         switch outcome {
         case .playing:
             nowPlaying.show()
@@ -506,9 +756,8 @@ final class CarPlayController: NSObject {
         // already expired.
         if snapshot.isPlaying,
            shownState == .authenticated,
-           AuthService.shared.profileId != nil,
-           !ProfileLaunchPreferences.shared.requiresSelectionAfterBackground() {
-            ProfileLaunchPreferences.shared.clearBackgroundedAt()
+           AuthService.shared.profileId != nil {
+            ProfileLaunchPreferences.shared.holdAwayInterval()
         }
     }
 
@@ -556,6 +805,7 @@ final class CarPlayController: NSObject {
             librariesTask?.cancel()
             librariesTask = nil
         }
+        if !scopeChanged, shownState == .needsProfile, builtIdentity != nil { return }
         guard scopeChanged || shownState != .authenticated else { return }
         rebuild(after: .milliseconds(400))
     }
@@ -588,11 +838,7 @@ final class CarPlayController: NSObject {
     private func startAwayIntervalIfUnused() {
         guard AuthService.shared.profileId != nil,
               !player.isPlaying,
-              !ProfileLaunchPreferences.shared.requiresSelectionAfterBackground() else { return }
-        let phoneInUse = UIApplication.shared.connectedScenes.contains {
-            $0 is UIWindowScene && $0.activationState == .foregroundActive
-        }
-        guard !phoneInUse else { return }
+              !ProfileLaunchPreferences.isAppOnScreen else { return }
         ProfileLaunchPreferences.shared.markBackgrounded(at: .now)
     }
 }
@@ -616,8 +862,53 @@ extension CarPlayController: CPTabBarTemplateDelegate {
     }
 }
 
-/// Calls a CarPlay row's completion handler once, whichever of the start
-/// or its time limit finishes first.
+/// CarPlay can release the row spinner before playback finishes. Keep the
+/// selected book marked until its start ends or another selection replaces it.
+@MainActor
+final class CarPlayBookLoading {
+    enum Selection {
+        case list(CPListItem)
+        case cover(CPListImageRowItem, Int)
+    }
+
+    private var restore: CompletionOnce?
+
+    func clear() {
+        restore?()
+        restore = nil
+    }
+
+    func begin(_ selection: Selection) -> () -> Void {
+        clear()
+        let message = AppLanguage.string(.commonLoading)
+        let reset: CompletionOnce
+        switch selection {
+        case .list(let item):
+            let detail = item.detailText
+            item.setDetailText(message)
+            reset = CompletionOnce { [weak item] in item?.setDetailText(detail) }
+        case .cover(let item, let index):
+            guard #available(iOS 26.0, *),
+                  item.elements.indices.contains(index) else { return {} }
+            let elements = item.elements
+            guard let element = elements[index] as? CPListImageRowItemRowElement else { return {} }
+            let subtitle = element.subtitle
+            element.subtitle = message
+            item.elements = elements
+            reset = CompletionOnce { [weak item] in
+                guard let item else { return }
+                element.subtitle = subtitle
+                let elements = item.elements
+                item.elements = elements
+            }
+        }
+        // Once cleared, an older start cannot undo a second tap on the same book.
+        restore = reset
+        return { reset() }
+    }
+}
+
+/// Runs a row callback once even when multiple tasks can finish it.
 @MainActor
 private final class CompletionOnce {
     private var completion: (() -> Void)?

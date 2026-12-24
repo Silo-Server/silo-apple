@@ -6,7 +6,7 @@ import Synchronization
 /// mutable active server/profile. Settings outbox work captures this before it
 /// enters a queue; ``TokenStore`` then verifies and snapshots matching auth in
 /// one actor turn before any bytes are sent.
-struct HTTPRequestIdentity: Equatable, Sendable {
+struct HTTPRequestIdentity: Hashable, Sendable {
     let serverId: String
     let serverURL: String
     let profileId: String
@@ -166,8 +166,8 @@ actor HTTPClient {
         let task: Task<RefreshFlightFailure?, Never>
     }
 
-    /// A refresh answer that reaches the waiting requests as their error.
-    /// Neither costs the user the session.
+    /// A refresh failure that reaches the waiting requests as their error.
+    /// None of these costs the user the session.
     private enum RefreshFlightFailure: Sendable {
         /// A version mismatch (see `noteRefreshUpdateRequirement`).
         case updateRequired(UpdateRequirement)
@@ -177,11 +177,16 @@ actor HTTPClient {
         /// reads as a transient outage, instead of the 401 that sent them
         /// to refresh (which would read as an ended session).
         case unavailable(body: String)
+        /// A transport failure reaching the refresh endpoint (offline,
+        /// timeout, connection refused). Waiting requests with an expired
+        /// bearer fail with the network error instead of a synthetic 401.
+        case network(Error)
 
         var error: Error {
             switch self {
             case .updateRequired(let requirement): return requirement
             case .unavailable(let body): return HTTPError.http(statusCode: 503, body: body)
+            case .network(let error): return HTTPError.network(underlying: error, duringRefresh: true)
             }
         }
     }
@@ -332,9 +337,9 @@ actor HTTPClient {
 
     /// Read a public endpoint of the active server with no bearer or profile
     /// headers. A 401 never starts a refresh, so an expired or revoked session
-    /// cannot fail the read. Unlike ``getUnauthenticated(serverURL:path:quietStatuses:timeout:)``,
-    /// the outcome feeds `ConnectionMonitor`: the response comes from the
-    /// server every other request goes to.
+    /// cannot fail the read. It takes the same route as every other request to
+    /// that server. `ConnectionMonitor` probes with it and draws its own
+    /// conclusion, so the outcome is not reported there.
     func getUnauthenticatedFromActiveServer<T: Decodable>(_ path: String) async throws -> T {
         // Capture the dispatch revision before the URL, as ordinary requests
         // do, so a server switch in between rejects this read instead of
@@ -351,7 +356,6 @@ actor HTTPClient {
             quietStatuses: [],
             timeout: nil,
             dispatchRevision: dispatchRevision,
-            reportReachability: true,
             routesLocally: true
         )
     }
@@ -382,7 +386,6 @@ actor HTTPClient {
         quietStatuses: Set<Int>,
         timeout: TimeInterval?,
         dispatchRevision capturedRevision: UInt64? = nil,
-        reportReachability: Bool = false,
         routesLocally: Bool = false
     ) async throws -> T {
         let dispatchRevision = try capturedRevision ?? captureRequestDispatchRevision()
@@ -401,7 +404,7 @@ actor HTTPClient {
         let (data, response) = try await perform(
             request: request,
             dispatchRevision: dispatchRevision,
-            reportReachability: reportReachability,
+            reportReachability: false,
             routesLocally: routesLocally
         )
         try ensureSuccess(data, response, method: "GET", quietStatuses: quietStatuses)
@@ -658,9 +661,11 @@ actor HTTPClient {
         let renewed: Bool
         do {
             renewed = try await refreshScopedTokens(auth: auth, expected: requestIdentity, dispatchRevision: dispatchRevision)
-        } catch let error where Self.isOutageRefresh(error) && !Self.hasExpired(auth.accessToken) {
-            // The bearer still works; the next renewal asks again.
-            renewed = false
+        } catch let error where Self.isOutageRefresh(error) {
+            // Keep sending a bearer that still works; once it has expired,
+            // surface the outage itself instead of synthesizing a 401.
+            guard !Self.hasExpired(auth.accessToken) else { throw error }
+            return auth
         }
         if renewed {
             guard let refreshed = try? await tokenStore.captureRequestAuth(expected: requestIdentity),
@@ -1042,22 +1047,21 @@ actor HTTPClient {
         // to before anything is sent (see `scopedAuthRefreshedBeforeDispatch`).
         if let current = capturedAuth, !Self.isPublicAuthPath(path), let accessToken = current.accessToken,
            MediaAccessTokenExpiry.shouldRefresh(accessToken, now: Date()) {
-            let renewed: CapturedOrdinaryRequestAuth?
             do {
-                renewed = try await refreshTokens(expected: current, dispatchRevision: dispatchRevision)
-            } catch let error where Self.isOutageRefresh(error) && !Self.hasExpired(accessToken) {
-                // The bearer still works; the next renewal asks again.
-                renewed = nil
-            }
-            if let refreshed = renewed {
-                guard expectedAuth.map({ refreshed.sameCredentialIdentity(as: $0) }) ?? true,
-                      refreshed.accessToken != nil,
-                      await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: refreshed) == refreshed else {
-                    throw HTTPError.requestIdentityChanged
+                if let refreshed = try await refreshTokens(expected: current, dispatchRevision: dispatchRevision) {
+                    guard expectedAuth.map({ refreshed.sameCredentialIdentity(as: $0) }) ?? true,
+                          refreshed.accessToken != nil,
+                          await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: refreshed) == refreshed else {
+                        throw HTTPError.requestIdentityChanged
+                    }
+                    capturedAuth = refreshed
+                } else {
+                    capturedAuth = try Self.keepingUnexpiredBearer(current, token: accessToken, method: method)
                 }
-                capturedAuth = refreshed
-            } else {
-                capturedAuth = try Self.keepingUnexpiredBearer(current, token: accessToken, method: method)
+            } catch let error where Self.isOutageRefresh(error) {
+                // Keep sending a bearer that still works; once it has expired,
+                // surface the outage itself instead of synthesizing a 401.
+                guard !Self.hasExpired(accessToken) else { throw error }
             }
         }
         let serverUrl = if let capturedAuth {
@@ -1238,9 +1242,12 @@ actor HTTPClient {
     // MARK: - Request building
 
     /// Whether `path` is a Silo server route this client may request: a
-    /// `/api/v2` operation, or the retained unauthenticated health probe
-    /// (``ConnectionMonitor/healthPath``). `path` is the route relative to the
-    /// server URL, so a server mounted under a base path still passes.
+    /// `/api/v2` operation, the retained unauthenticated health probe
+    /// (``ConnectionMonitor/healthPath``), or the unauthenticated Jellyfin
+    /// branding check (``APIv2Probe/brandingConfigurationPath``) used after a
+    /// 404 to tell Silo's Jellyfin compatibility listener from a v1-only
+    /// server. `path` is the route relative to the server URL, so a server
+    /// mounted under a base path still passes.
     ///
     /// The DEBUG assertion in ``buildRequest(serverUrl:method:path:query:)``
     /// covers only requests built here. Code that joins routes onto the server
@@ -1249,6 +1256,7 @@ actor HTTPClient {
         let normalizedPath = path.hasPrefix("/") ? path : "/" + path
         return normalizedPath == "/api/v2" || normalizedPath.hasPrefix("/api/v2/")
             || normalizedPath == ConnectionMonitor.healthPath
+            || normalizedPath == APIv2Probe.brandingConfigurationPath
     }
 
     /// Builds every request this client sends to the active or a candidate
@@ -1294,10 +1302,19 @@ actor HTTPClient {
         var body = Data()
         for part in parts {
             body.append(Data("--\(boundary)\r\n".utf8))
-            body.append(Data(
-                "Content-Disposition: form-data; name=\"\(part.name)\"; filename=\"\(part.filename)\"\r\n".utf8
-            ))
-            body.append(Data("Content-Type: \(part.contentType)\r\n\r\n".utf8))
+            if let filename = part.filename {
+                body.append(Data(
+                    "Content-Disposition: form-data; name=\"\(part.name)\"; filename=\"\(filename)\"\r\n".utf8
+                ))
+            } else {
+                body.append(Data(
+                    "Content-Disposition: form-data; name=\"\(part.name)\"\r\n".utf8
+                ))
+            }
+            if let contentType = part.contentType {
+                body.append(Data("Content-Type: \(contentType)\r\n".utf8))
+            }
+            body.append(Data("\r\n".utf8))
             body.append(part.data)
             body.append(Data("\r\n".utf8))
         }
@@ -1498,7 +1515,7 @@ actor HTTPClient {
             // learns "server down" passively. Cancellation says nothing about
             // reachability, so it is excluded.
             if reportReachability, localRouteFailure == nil {
-                await Self.noteServerUnreachable(for: transportError)
+                await Self.noteRequestFailed(transportError)
             }
             #if os(iOS) || os(tvOS)
             // Split on the same axis reachability does. A cancellation is
@@ -1506,6 +1523,10 @@ actor HTTPClient {
             // it is verbose; a real transport failure is the "it won't connect"
             // evidence this instrumentation exists for, so it is essential.
             let isCancellation = (transportError as? URLError)?.code == .cancelled
+            let errorCode = HTTPDiagnosticsErrorCode.classify(transport: transportError)
+            if !isCancellation {
+                Self.logger.error("No response (\(errorCode, privacy: .public)): \(diagnosticsMethod, privacy: .public) \(diagnosticsPath, privacy: .public)")
+            }
             DiagTrace.log(
                 isCancellation ? .verbose : .essential,
                 level: isCancellation ? .debug : .error,
@@ -1521,7 +1542,7 @@ actor HTTPClient {
                             ? HTTPDiagnosticsOutcome.cancelled
                             : HTTPDiagnosticsOutcome.transportError
                     ),
-                    "error_code": .string(HTTPDiagnosticsErrorCode.classify(transport: transportError)),
+                    "error_code": .string(errorCode),
                 ]
             )
             #endif
@@ -1781,7 +1802,7 @@ actor HTTPClient {
     #endif
 
     /// Runs after every response. Always hops to the main actor, like
-    /// `noteServerUnreachable`, so a failure queued there before this
+    /// `noteRequestFailed`, so a failure queued there before this
     /// success cannot be applied after it and mark a live server unreachable.
     private static func noteServerResponded() async {
         await MainActor.run {
@@ -1791,13 +1812,14 @@ actor HTTPClient {
 
     /// Only the absence of an HTTP response is a reachability signal. Decode,
     /// validation, and other response-processing errors still prove that the
-    /// server answered and must not start the offline reprobe loop.
-    private static func noteServerUnreachable(for error: Error) async {
+    /// server answered and must not start the offline reprobe loop. Returns
+    /// true when `error` is a non-cancelled transport error.
+    @discardableResult
+    private static func noteRequestFailed(_ error: Error) async -> Bool {
         guard let urlError = error as? URLError,
-              urlError.code != .cancelled else { return }
-        await MainActor.run {
-            ConnectionMonitor.shared.noteServerUnreachable()
-        }
+              urlError.code != .cancelled else { return false }
+        await ConnectionMonitor.shared.noteRequestFailed()
+        return true
     }
 
     private func ensureSuccess(_ data: Data, _ response: HTTPURLResponse, method: String, quietStatuses: Set<Int> = []) throws {
@@ -1967,9 +1989,9 @@ actor HTTPClient {
         }
     }
 
-    /// Throws the flight's failure when the refresh endpoint answered
-    /// update-required or 503 `provider_unavailable`; the credentials are
-    /// kept in both cases.
+    /// Throws the flight's failure when the refresh endpoint could not be
+    /// reached, answered update-required, or answered 503 `provider_unavailable`
+    /// or `dependency_unavailable`; the credentials are kept in every case.
     private func refreshScopedTokens(
         auth: CapturedHTTPRequestAuth,
         expected: HTTPRequestIdentity,
@@ -1999,7 +2021,9 @@ actor HTTPClient {
         let key = auth.account
         if let existing = inFlightRefreshes[key] {
             refreshFlightJoinObserver?(.scoped)
-            if let failure = await existing.task.value { throw failure.error }
+            if let failure = await existing.task.value {
+                try throwRefreshFailure(failure, dispatchRevision: dispatchRevision)
+            }
             return await scopedCredentialsChanged(since: auth, expected: expected)
         }
 
@@ -2018,8 +2042,16 @@ actor HTTPClient {
         if inFlightRefreshes[key]?.id == flightId {
             inFlightRefreshes.removeValue(forKey: key)
         }
-        if let failure { throw failure.error }
+        if let failure {
+            try throwRefreshFailure(failure, dispatchRevision: dispatchRevision)
+        }
         return await scopedCredentialsChanged(since: auth, expected: expected)
+    }
+
+    private func throwRefreshFailure(_ failure: RefreshFlightFailure, dispatchRevision: UInt64) throws -> Never {
+        try ensureRequestDispatchAllowed(expectedRevision: dispatchRevision)
+        try Task.checkCancellation()
+        throw failure.error
     }
 
     private func scopedCredentialsChanged(
@@ -2111,9 +2143,9 @@ actor HTTPClient {
             }
             return nil
         } catch {
-            await noteServerUnreachable(for: error)
             Self.logger.error("Scoped refresh threw: \(String(describing: error), privacy: .public)")
-            return nil
+            guard !Task.isCancelled, await noteRequestFailed(error) else { return nil }
+            return .network(error)
         }
     }
 
@@ -2209,9 +2241,9 @@ actor HTTPClient {
     /// use a token rotated by another flight only when the rest of that exact
     /// request identity is still current.
     ///
-    /// Throws the flight's failure when the refresh endpoint answered
-    /// update-required or 503 `provider_unavailable`; the credentials are
-    /// kept in both cases.
+    /// Throws the flight's failure when the refresh endpoint could not be
+    /// reached, answered update-required, or answered 503 `provider_unavailable`
+    /// or `dependency_unavailable`; the credentials are kept in every case.
     private func refreshTokens(
         expected: CapturedOrdinaryRequestAuth,
         dispatchRevision: UInt64
@@ -2233,7 +2265,9 @@ actor HTTPClient {
         let key = expected.account
         if let existing = inFlightRefreshes[key] {
             refreshFlightJoinObserver?(.ordinary)
-            if let failure = await existing.task.value { throw failure.error }
+            if let failure = await existing.task.value {
+                try throwRefreshFailure(failure, dispatchRevision: dispatchRevision)
+            }
             return await rotatedAuth(since: expected)
         }
 
@@ -2252,7 +2286,9 @@ actor HTTPClient {
         if inFlightRefreshes[key]?.id == flightId {
             inFlightRefreshes.removeValue(forKey: key)
         }
-        if let failure { throw failure.error }
+        if let failure {
+            try throwRefreshFailure(failure, dispatchRevision: dispatchRevision)
+        }
         return await rotatedAuth(since: expected)
     }
 
@@ -2267,9 +2303,10 @@ actor HTTPClient {
     /// Replaces the active account's access token now, through the shared
     /// refresh flight, however long it has left. A changed temporary password
     /// needs this: the token that changed it keeps the server's restriction
-    /// until it is replaced. Returns false when no persistent session is
-    /// active, or the token did not rotate: the server was unreachable, or it
-    /// rejected the session, which signs it out as any rejected refresh does.
+    /// until it is replaced. Throws when the server is unreachable or answers
+    /// an outage or update-required failure; returns false when no persistent
+    /// session is active or the server rejected the session (which signs it
+    /// out as any rejected refresh does).
     func refreshActiveSession() async throws -> Bool {
         let revision = try captureRequestDispatchRevision()
         guard let current = await tokenStore.captureOrdinaryRequestAuth(),
@@ -2361,9 +2398,9 @@ actor HTTPClient {
                 return nil
             }
         } catch {
-            await noteServerUnreachable(for: error)
             Self.logger.error("Refresh threw: \(String(describing: error), privacy: .public)")
-            return nil
+            guard !Task.isCancelled, await noteRequestFailed(error) else { return nil }
+            return .network(error)
         }
     }
 
@@ -2571,10 +2608,17 @@ actor HTTPClient {
         return isProviderUnavailable(statusCode: statusCode, body: body ?? "")
     }
 
-    /// Whether `error` is a refresh flight's outage failure (`isRefreshOutage`).
+    /// Whether `error` is a refresh flight's outage failure (`isRefreshOutage`
+    /// or a transport failure reaching the refresh endpoint).
     private static func isOutageRefresh(_ error: Error) -> Bool {
-        guard case HTTPError.http(let statusCode, let body) = error else { return false }
-        return isRefreshOutage(statusCode: statusCode, body: body ?? "")
+        switch error {
+        case HTTPError.network(_, true):
+            return true
+        case HTTPError.http(let statusCode, let body):
+            return isRefreshOutage(statusCode: statusCode, body: body ?? "")
+        default:
+            return false
+        }
     }
 
     /// Match Android's refresh-failure classifier (AuthInterceptorImpl.kt).
@@ -2617,9 +2661,16 @@ enum HTTPTimeout {
 
 struct HTTPMultipartPart {
     let name: String
-    let filename: String
-    let contentType: String
+    let filename: String?
+    let contentType: String?
     let data: Data
+
+    init(name: String, filename: String? = nil, contentType: String? = nil, data: Data) {
+        self.name = name
+        self.filename = filename
+        self.contentType = contentType
+        self.data = data
+    }
 }
 
 // MARK: - Dispatch record
@@ -2685,7 +2736,11 @@ enum HTTPError: LocalizedError, CustomStringConvertible {
     case authorityChanged
     case invalidURL(String)
     case invalidResponse
-    case network(underlying: Error)
+    /// A transport-layer failure. `duringRefresh` is true when the failure
+    /// happened reaching `/api/v2/auth/refresh` rather than sending the
+    /// caller's request, so mutation delivery classifiers know the caller's
+    /// operation did not apply.
+    case network(underlying: Error, duringRefresh: Bool = false)
     case decodingFailed(type: String, underlying: Error)
     case http(statusCode: Int, body: String?)
 
@@ -2701,7 +2756,7 @@ enum HTTPError: LocalizedError, CustomStringConvertible {
             return AppLanguage.string(.errorsAppleHttpInvalidUrl(url))
         case .invalidResponse:
             return AppLanguage.string(.errorsAppleHttpInvalidResponse)
-        case .network(let error):
+        case .network(let error, _):
             return AppLanguage.string(.errorsAppleHttpNetwork(error.localizedDescription))
         case .decodingFailed(let type, let error):
             return AppLanguage.string(.errorsAppleHttpDecodingFailed(type, error.localizedDescription))
@@ -2854,7 +2909,7 @@ enum HTTPDiagnosticsOutcome {
     static let transportError = "transport_error"
     /// URLSession cancellation. Says nothing about the server, and is
     /// deliberately not a `transport_error`, matching the reachability rule in
-    /// ``HTTPClient/noteServerUnreachable(for:)``.
+    /// ``HTTPClient/noteRequestFailed(_:)``.
     static let cancelled = "cancelled"
     /// Rejected because the active server/profile changed around the request.
     static let identityChanged = "identity_changed"

@@ -10,6 +10,8 @@ struct TVActionPopoverItem: Identifiable, Equatable {
     var systemImage: String? = nil
     var isSelected = false
     var isEnabled = true
+    /// Tints the row red until it is highlighted.
+    var isDestructive = false
     /// Draws a subtle divider above this row when it is not the first row.
     var startsSection = false
     /// Non-empty children turn this row into an in-place submenu trigger.
@@ -30,12 +32,14 @@ struct TVActionPopoverItem: Identifiable, Equatable {
 /// after confirming a Version/Audio/Subtitle choice.
 ///
 /// Options are native focus targets so touchpad swipes and directional presses
-/// use the same focus graph. Selection and dismissal return directly to the
-/// trigger without presenting a system context menu.
+/// use the same focus graph. `TVActionMenuPresenter` shows it and gets focus
+/// back to the trigger.
 struct TVActionPopoverMenu: View {
-    let title: String
     let items: [TVActionPopoverItem]
     var maxHeight: CGFloat? = nil
+    /// False while the menu is drawn but can't take focus yet. The row focus
+    /// will land on is highlighted meanwhile.
+    var hasFocus = true
     let onSelect: (TVActionPopoverItem) -> Void
     let onClose: () -> Void
 
@@ -139,7 +143,8 @@ struct TVActionPopoverMenu: View {
             TVWindowMenuPressCatcher(onExit: handleExit)
                 .frame(width: 0, height: 0)
         )
-        .task {
+        .task(id: hasFocus) {
+            guard hasFocus else { return }
             await Task.yield()
             guard !Task.isCancelled, highlightedId == nil else { return }
             highlightedId = initialOptionId
@@ -221,7 +226,7 @@ struct TVActionPopoverMenu: View {
                 Button { handleRowAction(item) } label: {
                     TVActionPopoverRow(
                         item: item,
-                        isHighlighted: item.id == highlightedId
+                        isHighlighted: item.id == (highlightedId ?? initialOptionId)
                     )
                 }
                 .buttonStyle(TVActionPopoverButtonStyle())
@@ -343,162 +348,8 @@ private struct TVActionPopoverRow: View {
     }
 
     private var foreground: Color {
-        isHighlighted ? .siloBackground : .white.opacity(0.9)
-    }
-}
-
-// MARK: - Page-level hosting
-
-/// A request to show a popover, published by `TVCircleMenuButton` through
-/// `TVActionPopoverPreferenceKey` and rendered by `tvActionPopoverHost()`.
-///
-/// The trigger sits inside the hero's clipped editorial column and the page
-/// scroll view, so drawing the popover as the trigger's own overlay clips it
-/// and lets later siblings (season chips, episode rail) paint over it. The
-/// host draws it above the whole page instead, anchored to the trigger's
-/// bounds.
-struct TVActionPopoverRequest: Equatable {
-    let id: UUID
-    let anchor: Anchor<CGRect>
-    let title: String
-    let items: [TVActionPopoverItem]
-    let onSelect: (TVActionPopoverItem) -> Void
-    let onClose: () -> Void
-
-    /// Identity only: closures are not comparable, and a request is the same
-    /// request while its id holds. Items are read live from the trigger.
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
-}
-
-struct TVActionPopoverPreferenceKey: PreferenceKey {
-    static let defaultValue: [TVActionPopoverRequest] = []
-
-    static func reduce(value: inout [TVActionPopoverRequest], nextValue: () -> [TVActionPopoverRequest]) {
-        value.append(contentsOf: nextValue())
-    }
-}
-
-extension View {
-    /// Render any open `TVCircleMenuButton` popover above this view. Apply
-    /// once per detail page, outside the page scroll view.
-    func tvActionPopoverHost() -> some View {
-        modifier(TVActionPopoverHostModifier())
-    }
-}
-
-private struct TVActionPopoverHostModifier: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Mirrors "a popover is open" out of the preference so the page can be
-    /// disabled. While disabled, nothing under the page can take focus, so
-    /// the popover is the engine's only candidate: that is the focus lock.
-    @State private var isOpen = false
-    /// Measured height of the open panel. Zero until the first layout; the
-    /// panel is then placed below the anchor, which is right for every
-    /// short list and re-evaluates once the real height is known.
-    @State private var panelHeight: CGFloat = 0
-
-    private static let anchorGap: CGFloat = 16
-    private static let screenInset: CGFloat = 48
-
-    private struct Placement {
-        let x: CGFloat
-        let y: CGFloat
-        let maxHeight: CGFloat
-        let opensLeft: Bool
-    }
-
-    /// Beside the trigger on its trailing side when there is room (falling
-    /// back to the leading side near the right edge). Vertically top-aligned
-    /// with the trigger and nudged upward only as much as needed so the bottom
-    /// clears the screen inset — keeping the top actions right beside the
-    /// button and the menu extending toward the bottom without scrolling.
-    private static func placement(
-        anchor: CGRect,
-        panelHeight: CGFloat,
-        in size: CGSize
-    ) -> Placement {
-        let rightX = anchor.maxX + anchorGap
-        let fitsRight = rightX + TVActionPopoverMenu.width <= size.width - screenInset
-        let x: CGFloat
-        let opensLeft: Bool
-        if fitsRight {
-            x = rightX
-            opensLeft = false
-        } else {
-            let leftX = anchor.minX - anchorGap - TVActionPopoverMenu.width
-            if leftX >= screenInset {
-                x = leftX
-                opensLeft = true
-            } else {
-                x = max(screenInset, size.width - screenInset - TVActionPopoverMenu.width)
-                opensLeft = false
-            }
-        }
-
-        let maxHeight = max(0, size.height - screenInset * 2)
-        let effectiveHeight = panelHeight > 0 ? min(panelHeight, maxHeight) : 0
-        let maxY = size.height - screenInset - effectiveHeight
-        let y = max(screenInset, min(anchor.minY, maxY))
-        return Placement(x: x, y: y, maxHeight: maxHeight, opensLeft: opensLeft)
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .disabled(isOpen)
-            .onPreferenceChange(TVActionPopoverPreferenceKey.self) { requests in
-                let open = !requests.isEmpty
-                if open != isOpen { isOpen = open }
-                if !open { panelHeight = 0 }
-            }
-            .overlayPreferenceValue(TVActionPopoverPreferenceKey.self) { requests in
-                GeometryReader { geo in
-                    if let request = requests.last {
-                        let anchor = geo[request.anchor]
-                        let placement = Self.placement(
-                            anchor: anchor,
-                            panelHeight: panelHeight,
-                            in: geo.size
-                        )
-                        // Layout padding, never `.offset`: tvOS resolves
-                        // focus from layout frames, and an offset panel
-                        // would keep its focus frame at the origin.
-                        ZStack(alignment: .topLeading) {
-                            TVActionPopoverMenu(
-                                title: request.title,
-                                items: request.items,
-                                maxHeight: placement.maxHeight,
-                                onSelect: request.onSelect,
-                                onClose: request.onClose
-                            )
-                            .id(request.id)
-                            .fixedSize()
-                            .onGeometryChange(for: CGFloat.self) { proxy in
-                                proxy.size.height
-                            } action: { height in
-                                panelHeight = height
-                            }
-                            .padding(.leading, placement.x)
-                            .padding(.top, placement.y)
-                            .transition(
-                                reduceMotion
-                                    ? .opacity
-                                    : .opacity.combined(
-                                        with: .scale(
-                                            scale: 0.96,
-                                            anchor: placement.opensLeft ? .topTrailing : .topLeading
-                                        )
-                                    )
-                            )
-                        }
-                        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-                    }
-                }
-                .ignoresSafeArea()
-                .animation(
-                    reduceMotion ? nil : .easeOut(duration: SiloTheme.Skyline.cascadeOpenDuration),
-                    value: requests.last?.id
-                )
-            }
+        if isHighlighted { return .siloBackground }
+        return item.isDestructive ? .red : .white.opacity(0.9)
     }
 }
 #endif

@@ -15,7 +15,9 @@ enum ASSImageCompositor {
     /// The canvas is 32-bit premultiplied BGRA (little-endian ARGB words).
     @discardableResult
     static func composite(_ images: UnsafeMutablePointer<ASS_Image>?, into canvas: UnsafeMutableRawPointer,
-                          width: Int, height: Int, bytesPerRow: Int) -> CGRect? {
+                          width: Int, height: Int, bytesPerRow: Int,
+                          brightnessScale: Int = 255) -> CGRect? {
+        let clampedScale = max(0, min(255, brightnessScale))
         var dirty: CGRect?
         var next = images
         while let image = next {
@@ -29,6 +31,7 @@ enum ASSImageCompositor {
             guard minX < maxX, minY < maxY else { continue }
             blend(bitmap: bitmap, stride: Int(image.pointee.stride),
                   color: image.pointee.color, opacity: opacity,
+                  brightnessScale: clampedScale,
                   sourceX: minX &- originX, sourceY: minY &- originY,
                   into: canvas, bytesPerRow: bytesPerRow,
                   minX: minX, minY: minY, maxX: maxX, maxY: maxY)
@@ -41,11 +44,15 @@ enum ASSImageCompositor {
     /// One mask, already clipped to the canvas. Wrapping arithmetic keeps the
     /// inner loop free of overflow traps; every product stays below 255 × 255.
     private static func blend(bitmap: UnsafeMutablePointer<UInt8>, stride: Int, color: UInt32, opacity: Int,
+                              brightnessScale: Int,
                               sourceX: Int, sourceY: Int, into canvas: UnsafeMutableRawPointer, bytesPerRow: Int,
                               minX: Int, minY: Int, maxX: Int, maxY: Int) {
-        let red = Int((color >> 24) & 0xFF)
-        let green = Int((color >> 16) & 0xFF)
-        let blue = Int((color >> 8) & 0xFF)
+        let rawRed = Int((color >> 24) & 0xFF)
+        let rawGreen = Int((color >> 16) & 0xFF)
+        let rawBlue = Int((color >> 8) & 0xFF)
+        let red = brightnessScale == 255 ? rawRed : div255(rawRed &* brightnessScale)
+        let green = brightnessScale == 255 ? rawGreen : div255(rawGreen &* brightnessScale)
+        let blue = brightnessScale == 255 ? rawBlue : div255(rawBlue &* brightnessScale)
         let solid = UInt32(0xFF00_0000) | UInt32(red << 16) | UInt32(green << 8) | UInt32(blue)
         let count = maxX &- minX
         var mask = bitmap + (sourceY &* stride &+ sourceX)

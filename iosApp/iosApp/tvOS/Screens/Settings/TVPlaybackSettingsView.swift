@@ -1,31 +1,22 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Playback pane of tvOS Settings, rendered inline in the right pane of
-/// the two-pane `TVSettingsView`. The root view owns modal picker
-/// presentation so only one focus graph is active at a time.
+/// Unified tvOS Playback pane: Video quality, Audio & episodes (with combined
+/// Next episode + Skip recaps), Skip intervals, Advanced overlay, and scoped
+/// Reset playback for this device.
 struct TVPlaybackSettingsPane: View {
     @Bindable var viewModel: SettingsViewModel
     let detailFocus: FocusState<TVSettingsDetailFocus?>.Binding
     let presentPicker: (TVSettingsPickerRequest) -> Void
-    /// The app language, so a switch re-renders the labels.
+    let presentAdvanced: () -> Void
+    let presentResetConfirmation: () -> Void
+
     @Environment(\.locale) private var locale
     @State private var seekIntervals = SeekIntervalPreferences.shared
-    @State private var spoilers = EpisodeSpoilerPreferences.shared
-    @State private var showUseProfileSettingsConfirmation = false
+    @State private var navPrefs = AppNavPreferences.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            qualitySection
-            if viewModel.showsConnectionGroup {
-                connectionSection
-            }
-            streamingSection
-            episodesSection
-            // Hidden entirely on servers that do not serve the two keys.
-            if spoilers.showsSettings {
-                spoilersSection
-            }
             if viewModel.hasHeldPlaybackChanges {
                 TVHeldSettingChangesRows(
                     retry: { await viewModel.retryHeldPlaybackChanges() },
@@ -33,56 +24,55 @@ struct TVPlaybackSettingsPane: View {
                     message: viewModel.heldPlaybackChangesMessage
                 )
             }
+
             if viewModel.playbackChangeWasRejected {
                 rejectedChangeRows
             }
-            skipIntervalSection(media: .video)
-            skipIntervalSection(media: .audiobook)
-            resetSection
+
+            videoQualitySection
+            audioAndEpisodesSection
+            skipIntervalsSection
+            advancedAndResetSection
         }
-        .task { await seekIntervals.refresh() }
-        .task { await spoilers.refresh() }
+        .task {
+            navPrefs.refresh()
+            await seekIntervals.refresh()
+        }
         // Reloads on another network, whose speed and limit differ.
-        .task(id: BandwidthProbeScheduler.shared.connectionRevision) { await viewModel.loadPlaybackConnection() }
-        .alert(
-            Text(SettingsViewModel.useProfileSettingsTitle),
-            isPresented: $showUseProfileSettingsConfirmation
-        ) {
-            Button(.settingsProfileSettingsUseAll, role: .destructive) {
-                Task { await viewModel.resetPlaybackDeviceSettings() }
-            }
-            Button(.commonCancel, role: .cancel) {}
-        } message: {
-            Text(verbatim: viewModel.useProfileSettingsMessage)
+        .task(id: BandwidthProbeScheduler.shared.connectionRevision) {
+            await viewModel.loadPlaybackConnection()
         }
     }
 
-    // MARK: - Sections
+    // MARK: - Video quality
 
-    /// Resolution and bitrate are two pickers: someone may want only 1080p on
-    /// a fast connection, and a 1080p file can carry a higher bitrate than a
-    /// 4K one. Each writes and clears only its own setting, as on the web.
     @ViewBuilder
-    private var qualitySection: some View {
-        TVSettingsSectionHeader(.settingsPlaybackTvHeaderQuality)
+    private var videoQualitySection: some View {
+        TVSettingsSectionHeader(.settingsPlaybackVideoQualitySection)
 
         TVSettingsPickerRow(
             title: .settingsControlResolution,
-            value: .verbatim(viewModel.qualityResolutionLabel)
+            value: .verbatim(viewModel.qualityResolutionLabel),
+            isCustom: !viewModel.usesProfileSetting(.resolution)
         ) { showPicker(.resolution) }
         .focused(detailFocus, equals: .top)
 
         TVSettingsPickerRow(
             title: .settingsControlBitrate,
-            value: viewModel.maxBitrateLabel
+            value: viewModel.maxBitrateLabel,
+            isCustom: !viewModel.usesProfileSetting(.maxBitrate)
         ) { showPicker(.maxBitrate) }
         .focused(detailFocus, equals: .playbackMaxBitrate)
 
         if viewModel.showsBufferingQualityMode {
-            TVSettingsPickerRow(
+            TVSettingsSegmentedCycleRow(
                 title: SettingsViewModel.bufferingQualityTitle,
-                value: .verbatim(viewModel.bufferingQualityMode.label)
-            ) { showPicker(.bufferingQualityMode) }
+                isCustom: !viewModel.usesProfileSetting(.bufferingQualityMode),
+                options: bufferingModeOptions,
+                selection: viewModel.bufferingQualityMode
+            ) { mode in
+                viewModel.bufferingQualityMode = mode
+            }
             .focused(detailFocus, equals: .playbackBufferingQualityMode)
         }
 
@@ -92,30 +82,78 @@ struct TVPlaybackSettingsPane: View {
             } label: {
                 HStack(spacing: 16) {
                     Text(verbatim: limit)
-                        .font(.system(size: 26))
+                        .font(.system(size: 24, weight: .medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Spacer(minLength: 16)
                     Text(.settingsLearnedLimitReset)
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.system(size: 23, weight: .semibold))
                 }
             }
             .buttonStyle(TVSettingsPaneRowStyle())
             .focused(detailFocus, equals: .playbackLearnedLimitReset)
         }
 
-        TVSettingsFooter(.verbatim(
-            viewModel.showsBufferingQualityMode
-                ? "\(viewModel.qualityFooterText) \(AppLanguage.string(SettingsViewModel.bufferingQualityDescription, locale: locale))"
-                : viewModel.qualityFooterText
-        ))
         if let error = viewModel.learnedLimitResetError {
             TVSettingsWarningFooter(error)
         }
+
+        if viewModel.directDeviceLimitReached {
+            TVSettingsWarningFooter(SettingsViewModel.directDeviceLimitMessage)
+        }
+
+        if viewModel.showsConnectionGroup {
+            Button {
+                Task { await viewModel.testConnectionSpeed() }
+            } label: {
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(SettingsViewModel.connectionSpeedTitle)
+                            .font(.system(size: 25, weight: .medium))
+                        TimelineView(.everyMinute) { context in
+                            Text(verbatim: viewModel.connectionSpeedLine(at: context.date))
+                                .font(.system(size: 20))
+                                .opacity(0.68)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        // After a Test speed that measured the direct path too.
+                        // Inside the row, so the pane gains no stop.
+                        if viewModel.directSpeedLine(at: Date()) != nil {
+                            Text(SettingsViewModel.directSpeedTitle)
+                                .font(.system(size: 25, weight: .medium))
+                                .padding(.top, 8)
+                            TimelineView(.everyMinute) { context in
+                                Text(verbatim: viewModel.directSpeedLine(at: context.date) ?? "")
+                                    .font(.system(size: 20))
+                                    .opacity(0.68)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 16)
+                    if viewModel.connectionSpeedSkippedText == nil {
+                        Text(viewModel.isTestingConnectionSpeed
+                            ? SettingsViewModel.testingSpeedLabel
+                            : SettingsViewModel.testSpeedAction)
+                        .font(.system(size: 23, weight: .semibold))
+                    }
+                }
+            }
+            .buttonStyle(TVSettingsPaneRowStyle())
+            .disabled(viewModel.connectionSpeedSkippedText != nil)
+            .disabledWhileBusy(viewModel.isTestingConnectionSpeed)
+            .focused(detailFocus, equals: .playbackConnectionSpeedTest)
+
+            if let message = viewModel.connectionSpeedMessage {
+                TVSettingsWarningFooter(message)
+            }
+        }
     }
 
-    /// Resets the limit. The row then disappears, so focus moves up to the
-    /// row above instead of being left on nothing.
+    /// Resets the limit. The row then disappears, so focus moves cleanly to
+    /// the row above instead of being left on nothing.
     private func resetLearnedLimit() async {
         await viewModel.resetLearnedConnectionLimit()
         if viewModel.learnedConnectionLimit == nil,
@@ -126,252 +164,189 @@ struct TVPlaybackSettingsPane: View {
         }
     }
 
-    /// The speed the bandwidth probe measured on this connection, a test on
-    /// demand, and what Auto plays as-is at that speed. Apple TV is never on
-    /// cellular, so the row always offers the test unless the network is
-    /// metered.
-    @ViewBuilder
-    private var connectionSection: some View {
-        TVSettingsSectionHeader(.settingsPlaybackTvHeaderConnection)
-
-        Button {
-            Task { await viewModel.testConnectionSpeed() }
-        } label: {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(SettingsViewModel.connectionSpeedTitle)
-                        .font(.system(size: 26))
-                    // "measured 3 minutes ago" moves on while the page is open.
-                    TimelineView(.everyMinute) { context in
-                        Text(verbatim: viewModel.connectionSpeedLine(at: context.date))
-                            .font(.system(size: 22))
-                            .opacity(0.7)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                }
-                Spacer(minLength: 16)
-                if viewModel.connectionSpeedSkippedText == nil {
-                    Text(viewModel.isTestingConnectionSpeed
-                         ? SettingsViewModel.testingSpeedLabel
-                         : SettingsViewModel.testSpeedAction)
-                        .font(.system(size: 24, weight: .semibold))
-                }
-            }
-        }
-        .buttonStyle(TVSettingsPaneRowStyle())
-        .disabled(viewModel.connectionSpeedSkippedText != nil)
-        .focused(detailFocus, equals: .playbackConnectionSpeedTest)
-
-        if let budget = viewModel.autoBudgetText {
-            TVSettingsFooter(.verbatim(budget))
-        }
-        if let message = viewModel.connectionSpeedMessage {
-            TVSettingsWarningFooter(message)
-        }
-    }
+    // MARK: - Audio & episodes
 
     @ViewBuilder
-    private var streamingSection: some View {
-        TVSettingsSectionHeader(.settingsPlaybackTvHeaderStreaming)
+    private var audioAndEpisodesSection: some View {
+        TVSettingsSectionHeader(.settingsPlaybackAudioEpisodesSection)
 
         TVSettingsPickerRow(
             title: .settingsControlAudioLanguage,
             value: TVSettingsOptions.label(
-                for: viewModel.preferredAudioLanguage,
+                for: viewModel.audioLanguageChoiceID,
                 in: TVSettingsOptions.audioLanguage(viewModel.audioLanguageOptions, language: AppLanguage.language(of: locale))
-            )
+            ),
+            isCustom: !viewModel.usesProfileSetting(.audioLanguage)
         ) { showPicker(.audioLanguage) }
         .focused(detailFocus, equals: .playbackAudioLanguage)
 
-        TVSettingsToggleRow(
-            title: .settingsManifestPlayerHdrEnabledLabel,
-            isOn: viewModel.hdrEnabled
-        ) {
-            let value = !viewModel.hdrEnabled
-            viewModel.hdrEnabled = value
+        TVSettingsSegmentedCycleRow(
+            title: .settingsPlaybackNextEpisode,
+            isCustom: viewModel.hasNextEpisodeDeviceOverride,
+            options: viewModel.availableNextEpisodeModes.map {
+                TVSegmentedOption(id: $0, label: $0.label)
+            },
+            selection: viewModel.nextEpisodeMode
+        ) { mode in
+            viewModel.nextEpisodeMode = mode
         }
+        .focused(detailFocus, equals: .playbackNextEpisode)
 
-        TVSettingsToggleRow(
-            title: .settingsManifestPlayerDolbyVisionEnabledLabel,
-            isOn: viewModel.dolbyVisionEnabled
-        ) {
-            let value = !viewModel.dolbyVisionEnabled
-            viewModel.dolbyVisionEnabled = value
+        TVSettingsSegmentedCycleRow(
+            title: .settingsControlIntros,
+            isCustom: !viewModel.usesProfileSetting(.introSkipMode),
+            options: introSkipOptions,
+            selection: viewModel.introSkipMode
+        ) { mode in
+            viewModel.introSkipMode = mode
         }
-        // Skipped by focus while HDR is off, like the skip-interval rows
-        // below when the server cannot store them.
-        .disabled(!viewModel.hdrEnabled)
-
-        TVSettingsToggleRow(
-            title: .settingsPlaybackSeekCache,
-            isOn: viewModel.seekCacheEnabled
-        ) {
-            let value = !viewModel.seekCacheEnabled
-            viewModel.seekCacheEnabled = value
-        }
-
-        TVSettingsPickerRow(
-            title: .settingsPlaybackBufferAhead,
-            value: .verbatim(viewModel.bufferAhead.label)
-        ) { showPicker(.bufferAhead) }
-        .focused(detailFocus, equals: .playbackBufferAhead)
+        .focused(detailFocus, equals: .playbackIntroSkipMode)
 
         TVSettingsToggleRow(
-            title: .settingsPlaybackLosslessAudio,
-            isOn: viewModel.losslessAudioEnabled
+            title: .settingsManifestPlaybackAutoSkipRecapLabel,
+            isOn: viewModel.skipRecaps,
+            isCustom: !viewModel.usesProfileSetting(.autoSkipRecap)
         ) {
-            let value = !viewModel.losslessAudioEnabled
-            viewModel.losslessAudioEnabled = value
+            viewModel.skipRecaps.toggle()
         }
+        .focused(detailFocus, equals: .playbackSkipRecaps)
 
-        if AetherObjectAudioPolicy.isAvailable {
-            TVSettingsToggleRow(
-                title: .settingsPlaybackTrueHdAtmos,
-                isOn: viewModel.trueHDAtmosEnabled
-            ) {
-                let value = !viewModel.trueHDAtmosEnabled
-                viewModel.trueHDAtmosEnabled = value
-            }
+        TVSettingsToggleRow(
+            title: .settingsControlCredits,
+            isOn: viewModel.skipCredits,
+            isCustom: !viewModel.usesProfileSetting(.autoSkipCredits)
+        ) {
+            viewModel.skipCredits.toggle()
         }
-
-        TVSettingsPickerRow(
-            title: .settingsPlaybackDeinterlacing,
-            value: .verbatim(viewModel.deinterlaceMode.label)
-        ) { showPicker(.deinterlaceMode) }
-        .focused(detailFocus, equals: .playbackDeinterlaceMode)
-
-        TVSettingsPickerRow(
-            title: .settingsPlaybackDeinterlacingFieldRate,
-            value: .verbatim(viewModel.deinterlaceFieldRate.label)
-        ) { showPicker(.deinterlaceFieldRate) }
-        .focused(detailFocus, equals: .playbackDeinterlaceFieldRate)
-
-        TVSettingsFooter(.verbatim(streamingFooterText))
-    }
-
-    private var streamingFooterText: String {
-        var text = SettingsViewModel.hdrFooterText
-        text += " " + AppLanguage.string(.settingsPlaybackSurroundFooter, locale: locale)
-        if AetherObjectAudioPolicy.isAvailable {
-            text += " " + AppLanguage.string(.settingsPlaybackAtmosFooter, locale: locale)
-            text += " " + AppLanguage.string(.settingsPlaybackAtmosReceiverFooter, locale: locale)
-        }
-        return text
-    }
-
-    @ViewBuilder
-    private var episodesSection: some View {
-        TVSettingsSectionHeader(.settingsPlaybackTvHeaderEpisodes)
-
-        // A picker rather than a one-press toggle: a toggle has no third
-        // position for going back to the profile's choice.
-        TVSettingsPickerRow(
-            title: .settingsControlAutoplay,
-            value: viewModel.autoPlayNext ? .settingsOn : .settingsOff
-        ) { showPicker(.autoPlayNext) }
-        .focused(detailFocus, equals: .playbackAutoPlayNext)
+        .focused(detailFocus, equals: .playbackSkipCredits)
 
         TVSettingsPickerRow(
             title: .settingsManifestPlayerPassoutThresholdLabel,
             value: SettingsViewModel.stillWatchingLabel(viewModel.stillWatchingThreshold)
         ) { showPicker(.stillWatching) }
         .focused(detailFocus, equals: .playbackStillWatching)
-
-        TVSettingsPickerRow(
-            title: .settingsNextUpTitle,
-            value: TVSettingsOptions.label(for: String(viewModel.nextUpPromptSeconds), in: TVSettingsOptions.nextUpPrompt)
-        ) { showPicker(.nextUpPrompt) }
-        .focused(detailFocus, equals: .playbackNextUpPrompt)
-
-        TVSettingsPickerRow(
-            title: .settingsControlIntros,
-            value: .verbatim(viewModel.introSkipMode.label)
-        ) { showPicker(.introSkipMode) }
-        .focused(detailFocus, equals: .playbackIntroSkipMode)
-
-        TVSettingsPickerRow(
-            title: .settingsControlCredits,
-            value: viewModel.skipCredits ? .settingsOn : .settingsOff
-        ) { showPicker(.skipCredits) }
-        .focused(detailFocus, equals: .playbackSkipCredits)
     }
 
-    /// Profile-wide spoiler switches. The row has no description slot, so the
-    /// footer carries both descriptions and the scope note.
+    // MARK: - Skip intervals
+
     @ViewBuilder
-    private var spoilersSection: some View {
-        TVSettingsSectionHeader(.settingsPlaybackTvHeaderSpoilers)
-
-        ForEach(EpisodeSpoilerSetting.allCases, id: \.self) { setting in
-            TVSettingsToggleRow(
-                title: setting == .images
-                    ? .settingsManifestCatalogHideUnwatchedEpisodeImagesLabel
-                    : .settingsManifestCatalogHideUnwatchedEpisodeOverviewsLabel,
-                isOn: spoilers.settings[setting]
-            ) {
-                spoilers.set(setting, to: !spoilers.settings[setting])
-            }
-            .disabled(!spoilers.allowsEditing)
-        }
-
-        TVSettingsFooter(.verbatim(spoilersFooter))
-    }
-
-    private var spoilersFooter: String {
-        var lines = [
-            LocalizedStringResource.settingsManifestCatalogHideUnwatchedEpisodeImagesDescription,
-            .settingsManifestCatalogHideUnwatchedEpisodeOverviewsDescription,
-            .settingsSpoilersFooter,
-        ].map { AppLanguage.string($0, locale: locale) }
-        if let status = spoilers.statusMessage {
-            lines.append(status)
-        }
-        for setting in EpisodeSpoilerSetting.allCases {
-            if let error = spoilers.writeErrors[setting.key] {
-                lines.append(error)
-            }
-        }
-        return lines.joined(separator: " ")
-    }
-
-    /// "Video" and "Audiobooks" groups. The values belong to the profile on
-    /// the server; the rows stay visible but unfocusable when this server
-    /// cannot store them, and show the interval playback uses instead.
-    @ViewBuilder
-    private func skipIntervalSection(media: SeekMedia) -> some View {
-        TVSettingsSectionHeader(media == .video ? .settingsPlaybackTvHeaderVideo : .settingsPlaybackTvHeaderAudiobooks)
+    private var skipIntervalsSection: some View {
+        TVSettingsSectionHeader(.settingsSectionVideo)
 
         ForEach(SeekDirection.allCases, id: \.self) { direction in
             TVSettingsPickerRow(
                 title: direction == .backward ? .settingsControlSkipBack : .settingsControlSkipForward,
                 value: .verbatim(SeekIntervalLabel.choiceLabel(
-                    seekIntervals.seconds(direction, for: Self.surface(media))
+                    seekIntervals.seconds(direction, for: .videoPlayer)
                 ))
-            ) { showPicker(.skipInterval(media, direction)) }
-            .focused(detailFocus, equals: Self.focus(media, direction))
+            ) { showPicker(.skipInterval(.video, direction)) }
+            .focused(detailFocus, equals: Self.focus(.video, direction))
             .disabled(!seekIntervals.allowsEditing)
         }
 
-        TVSettingsFooter(.verbatim(skipIntervalFooter(media: media)))
-    }
-
-    private func skipIntervalFooter(media: SeekMedia) -> String {
-        var lines = [
-            AppLanguage.string(
-                media == .video ? .settingsSkipIntervalsFooterVideoAppleTv : .settingsSkipIntervalsFooterAudiobook,
-                locale: locale
-            ),
-        ]
-        if let status = seekIntervals.statusMessage {
-            lines.append(status)
-        }
-        for direction in SeekDirection.allCases {
-            if let error = seekIntervals.writeErrors[SeekIntervalContract.key(media, direction)] {
-                lines.append(error)
+        if navPrefs.showAudiobooks {
+            ForEach(SeekDirection.allCases, id: \.self) { direction in
+                TVSettingsPickerRow(
+                    title: direction == .backward
+                        ? .settingsSkipIntervalsPickerAudiobookBackApple
+                        : .settingsSkipIntervalsPickerAudiobookForwardApple,
+                    value: .verbatim(SeekIntervalLabel.choiceLabel(
+                        seekIntervals.seconds(direction, for: .audiobook)
+                    ))
+                ) { showPicker(.skipInterval(.audiobook, direction)) }
+                .focused(detailFocus, equals: Self.focus(.audiobook, direction))
+                .disabled(!seekIntervals.allowsEditing)
             }
         }
-        return lines.joined(separator: " ")
+
+        if let status = seekIntervals.statusMessage {
+            TVSettingsFooter(.verbatim(status))
+        }
+        let mediaList: [SeekMedia] = navPrefs.showAudiobooks ? [.video, .audiobook] : [.video]
+        ForEach(mediaList, id: \.self) { media in
+            ForEach(SeekDirection.allCases, id: \.self) { direction in
+                if let error = seekIntervals.writeErrors[SeekIntervalContract.key(media, direction)] {
+                    TVSettingsWarningFooter(.verbatim(error))
+                }
+            }
+        }
+    }
+
+    // MARK: - Advanced & Reset
+
+    @ViewBuilder
+    private var advancedAndResetSection: some View {
+        TVSettingsSectionHeader(.settingsPlaybackAdvanced)
+
+        Button(action: presentAdvanced) {
+            HStack(spacing: 16) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 21, weight: .medium))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(.settingsPlaybackAdvanced)
+                        .font(.system(size: 25, weight: .medium))
+                    Text(.settingsPlaybackAdvancedSubtitle)
+                        .font(.system(size: 18))
+                        .opacity(0.62)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: 17, weight: .semibold))
+                    .opacity(0.55)
+            }
+        }
+        .buttonStyle(TVSettingsPaneRowStyle())
+        .focused(detailFocus, equals: .playbackAdvanced)
+
+        if viewModel.hasPlaybackDeviceOverrides {
+            Button(action: presentResetConfirmation) {
+                HStack(spacing: 16) {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 21, weight: .medium))
+                    Text(.settingsPlaybackResetForDevice)
+                        .font(.system(size: 25, weight: .medium))
+                    Spacer(minLength: 0)
+                }
+            }
+            .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
+            .focused(detailFocus, equals: .playbackResetForDevice)
+        }
+    }
+
+    @ViewBuilder
+    private var rejectedChangeRows: some View {
+        TVSettingsSectionHeader(.settingsHeldChangeHeaderTv)
+
+        Button {
+            Task { await viewModel.acknowledgeRejectedPlaybackChange() }
+        } label: {
+            HStack(spacing: 16) {
+                Text(.settingsPlaybackRejectedOk)
+                    .font(.system(size: 25, weight: .medium))
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(TVSettingsPaneRowStyle())
+
+        TVSettingsWarningFooter(SettingsViewModel.rejectedPlaybackChangeMessage)
+    }
+
+    // MARK: - Options & Pickers
+
+    private var bufferingModeOptions: [TVSegmentedOption<BufferingQualityMode>] {
+        [
+            .init(id: .always, label: .optionsAuto, accessibilityLabel: .settingsBufferingQualityAlways),
+            .init(id: .ask, label: .settingsPlaybackNextEpisodeAsk, accessibilityLabel: .settingsBufferingQualityAsk),
+            .init(id: .never, label: .settingsBufferingQualityNever, accessibilityLabel: .settingsBufferingQualityNever),
+        ]
+    }
+
+    private var introSkipOptions: [TVSegmentedOption<IntroSkipMode>] {
+        [
+            .init(id: .never, label: .settingsIntroSkipNever, accessibilityLabel: .settingsIntroSkipNever),
+            .init(id: .ask, label: .settingsPlaybackNextEpisodeAsk, accessibilityLabel: .settingsIntroSkipAsk),
+            .init(id: .always, label: .optionsAuto, accessibilityLabel: .settingsIntroSkipAlways),
+        ]
     }
 
     private static func surface(_ media: SeekMedia) -> SeekIntervalSurface {
@@ -396,46 +371,6 @@ struct TVPlaybackSettingsPane: View {
         }
     }
 
-    @ViewBuilder
-    private var rejectedChangeRows: some View {
-        TVSettingsSectionHeader(.settingsHeldChangeHeaderTv)
-
-        Button {
-            Task { await viewModel.acknowledgeRejectedPlaybackChange() }
-        } label: {
-            HStack(spacing: 16) {
-                Text(.settingsPlaybackRejectedOk)
-                    .font(.system(size: 26))
-                Spacer(minLength: 0)
-            }
-        }
-        .buttonStyle(TVSettingsPaneRowStyle())
-
-        TVSettingsWarningFooter(SettingsViewModel.rejectedPlaybackChangeMessage)
-    }
-
-    @ViewBuilder
-    private var resetSection: some View {
-        TVSettingsSectionHeader(.settingsPlaybackTvHeaderReset)
-
-        Button {
-            showUseProfileSettingsConfirmation = true
-        } label: {
-            HStack(spacing: 16) {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 22, weight: .medium))
-                Text(.settingsProfileSettingsUseAll)
-                    .font(.system(size: 26))
-                Spacer(minLength: 0)
-            }
-        }
-        .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
-
-        TVSettingsFooter(.settingsProfileSettingsResetFooterAppleTv)
-    }
-
-    // MARK: - Pickers
-
     private func showPicker(_ kind: PickerKind) {
         presentPicker(pickerRequest(for: kind))
     }
@@ -446,112 +381,30 @@ struct TVPlaybackSettingsPane: View {
             TVSettingsPickerRequest(
                 title: .settingsControlResolution,
                 options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.resolution,
-                selection: selection(.resolution),
-                returnFocus: .top
+                selection: selection(.resolution)
             )
         case .maxBitrate:
             TVSettingsPickerRequest(
                 title: .settingsControlBitrate,
-                // A stored cap no choice covers is listed in its place, so
-                // the sheet highlights what is actually stored.
                 options: [TVSettingsOptions.useProfileSetting]
                     + TVSettingsOptions.maxBitrate(viewModel.maxBitrateChoicesKbps),
-                selection: selection(.maxBitrate),
-                returnFocus: .playbackMaxBitrate
-            )
-        case .bufferingQualityMode:
-            TVSettingsPickerRequest(
-                title: SettingsViewModel.bufferingQualityTitle,
-                options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.bufferingQualityMode,
-                selection: selection(.bufferingQualityMode),
-                returnFocus: .playbackBufferingQualityMode
+                selection: selection(.maxBitrate)
             )
         case .audioLanguage:
             TVSettingsPickerRequest(
                 title: .settingsControlAudioLanguage,
                 options: TVSettingsOptions.deviceAudioLanguage(
                     viewModel.audioLanguageOptions,
-                    includingNoPreference: viewModel.hasStoredNoAudioLanguagePreference,
                     language: AppLanguage.language(of: locale)
                 ),
-                selection: selection(.audioLanguage),
-                returnFocus: .playbackAudioLanguage
-            )
-        case .bufferAhead:
-            TVSettingsPickerRequest(
-                title: .settingsPlaybackBufferAhead,
-                options: TVSettingsOptions.bufferAhead,
-                selection: Binding(
-                    get: { viewModel.bufferAhead.rawValue },
-                    set: { value in
-                        guard let mode = BufferAheadMode(rawValue: value) else { return }
-                        viewModel.bufferAhead = mode
-                    }
-                ),
-                returnFocus: .playbackBufferAhead
-            )
-        case .deinterlaceMode:
-            TVSettingsPickerRequest(
-                title: .settingsPlaybackDeinterlacing,
-                options: TVSettingsOptions.deinterlaceMode,
-                selection: Binding(
-                    get: { viewModel.deinterlaceMode.rawValue },
-                    set: { value in
-                        guard let mode = DeinterlacePreference(rawValue: value) else { return }
-                        viewModel.deinterlaceMode = mode
-                    }
-                ),
-                returnFocus: .playbackDeinterlaceMode
-            )
-        case .deinterlaceFieldRate:
-            TVSettingsPickerRequest(
-                title: .settingsPlaybackDeinterlacingFieldRate,
-                options: TVSettingsOptions.deinterlaceFieldRate,
-                selection: Binding(
-                    get: { viewModel.deinterlaceFieldRate.rawValue },
-                    set: { value in
-                        guard let rate = DeinterlaceFieldRatePreference(rawValue: value) else {
-                            return
-                        }
-                        viewModel.deinterlaceFieldRate = rate
-                    }
-                ),
-                returnFocus: .playbackDeinterlaceFieldRate
+                selection: selection(.audioLanguage)
             )
         case .stillWatching:
             TVSettingsPickerRequest(
                 title: .settingsManifestPlayerPassoutThresholdLabel,
-                options: SettingsViewModel.stillWatchingChoices.map { TVSettingsOption(id: $0.id, label: $0.label) },
-                selection: $viewModel.stillWatchingSelection,
-                returnFocus: .playbackStillWatching
-            )
-        case .nextUpPrompt:
-            TVSettingsPickerRequest(
-                title: .settingsNextUpTitle,
-                options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.nextUpPrompt,
-                selection: selection(.nextUpPrompt),
-                returnFocus: .playbackNextUpPrompt
-            )
-        case .introSkipMode:
-            TVSettingsPickerRequest(
-                title: .settingsControlIntros,
-                options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.introSkipMode,
-                selection: selection(.introSkipMode),
-                returnFocus: .playbackIntroSkipMode
-            )
-        case .autoPlayNext:
-            TVSettingsPickerRequest(
-                title: .settingsControlAutoplay,
-                options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.onOff,
-                selection: selection(.autoPlayNext),
-                returnFocus: .playbackAutoPlayNext
-            )
-        case .skipCredits:
-            TVSettingsPickerRequest(
-                title: .settingsControlCredits,
-                options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.onOff,
-                selection: selection(.autoSkipCredits),
-                returnFocus: .playbackSkipCredits
+                options: SettingsViewModel.stillWatchingChoices(including: viewModel.stillWatchingThreshold)
+                    .map { TVSettingsOption(id: $0.id, label: $0.label) },
+                selection: $viewModel.stillWatchingSelection
             )
         case .skipInterval(let media, let direction):
             TVSettingsPickerRequest(
@@ -565,8 +418,7 @@ struct TVPlaybackSettingsPane: View {
                         guard let seconds = Int(value) else { return }
                         seekIntervals.setInterval(seconds, media: media, direction: direction)
                     }
-                ),
-                returnFocus: Self.focus(media, direction)
+                )
             )
         }
     }
@@ -581,17 +433,214 @@ struct TVPlaybackSettingsPane: View {
     enum PickerKind {
         case resolution
         case maxBitrate
-        case bufferingQualityMode
         case audioLanguage
-        case autoPlayNext
-        case skipCredits
-        case bufferAhead
-        case deinterlaceMode
-        case deinterlaceFieldRate
         case stillWatching
-        case nextUpPrompt
-        case introSkipMode
         case skipInterval(SeekMedia, SeekDirection)
+    }
+}
+
+// MARK: - Focus-Isolated Playback Advanced Overlay
+
+/// Focus-isolated root modal for local hardware, HDR, audio passthrough,
+/// buffer ahead (including `Minimal (4 segments)`), and deinterlacing controls.
+struct TVPlaybackAdvancedOverlay: View {
+    @Bindable var viewModel: SettingsViewModel
+    let dismiss: () -> Void
+
+    @Environment(\.locale) private var locale
+    @Environment(\.resetFocus) private var resetFocus
+    @Namespace private var overlayFocusScope
+    @FocusState private var focusedRow: Row?
+
+    private enum Row: Hashable {
+        case hdr
+        case dolbyVision
+        case losslessAudio
+        case trueHDAtmos
+        case bufferAhead
+        case deinterlacing
+        case fieldRate
+        case done
+    }
+
+    var body: some View {
+        ZStack {
+            Color.siloSettingsCanvas.opacity(0.88)
+                .ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .top, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(.settingsPlaybackAdvanced)
+                            .font(.system(size: 40, weight: .bold))
+                            .foregroundStyle(Color.siloSettingsTextPrimary)
+                        Text(.settingsPlaybackAdvancedSubtitle)
+                            .font(.system(size: 19))
+                            .foregroundStyle(Color.siloSettingsTextSecondary)
+                    }
+
+                    Spacer(minLength: 12)
+
+                    Label(.settingsPickerMenuToClose, systemImage: "arrow.uturn.backward")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Color.siloSettingsTextSecondary)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.055), in: Capsule())
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(Color.siloSettingsGlassBorder, lineWidth: 1)
+                        }
+                }
+
+                Rectangle()
+                    .fill(Color.siloSettingsDivider)
+                    .frame(height: 1)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        TVSettingsToggleRow(
+                            title: .settingsManifestPlayerHdrEnabledLabel,
+                            isOn: viewModel.hdrEnabled
+                        ) {
+                            viewModel.hdrEnabled.toggle()
+                        }
+                        .focused($focusedRow, equals: .hdr)
+
+                        TVSettingsToggleRow(
+                            title: .settingsManifestPlayerDolbyVisionEnabledLabel,
+                            isOn: viewModel.dolbyVisionEnabled
+                        ) {
+                            viewModel.dolbyVisionEnabled.toggle()
+                        }
+                        .disabled(!viewModel.hdrEnabled)
+                        .opacity(viewModel.hdrEnabled ? 1 : 0.45)
+                        .focused($focusedRow, equals: .dolbyVision)
+
+                        TVSettingsToggleRow(
+                            title: .settingsPlaybackLosslessAudio,
+                            isOn: viewModel.losslessAudioEnabled
+                        ) {
+                            viewModel.losslessAudioEnabled.toggle()
+                        }
+                        .focused($focusedRow, equals: .losslessAudio)
+
+                        if AetherObjectAudioPolicy.isAvailable {
+                            TVSettingsToggleRow(
+                                title: .settingsPlaybackTrueHdAtmos,
+                                isOn: viewModel.trueHDAtmosEnabled
+                            ) {
+                                viewModel.trueHDAtmosEnabled.toggle()
+                            }
+                            .focused($focusedRow, equals: .trueHDAtmos)
+                        }
+
+                        Button(action: cycleBufferAhead) {
+                            HStack(spacing: 16) {
+                                Text(.settingsPlaybackBufferAhead)
+                                    .font(.system(size: 25, weight: .medium))
+                                Spacer(minLength: 16)
+                                Text(verbatim: viewModel.bufferAhead.label)
+                                    .font(.system(size: 23, weight: .semibold))
+                                    .opacity(0.82)
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .opacity(0.55)
+                            }
+                        }
+                        .buttonStyle(TVSettingsPaneRowStyle())
+                        .focused($focusedRow, equals: .bufferAhead)
+
+                        TVSettingsSegmentedCycleRow(
+                            title: .settingsPlaybackDeinterlacing,
+                            options: DeinterlacePreference.allCases.map {
+                                TVSegmentedOption(id: $0, label: .verbatim($0.label))
+                            },
+                            selection: viewModel.deinterlaceMode
+                        ) { mode in
+                            viewModel.deinterlaceMode = mode
+                        }
+                        .focused($focusedRow, equals: .deinterlacing)
+
+                        TVSettingsSegmentedCycleRow(
+                            title: .settingsPlaybackDeinterlacingFieldRate,
+                            options: DeinterlaceFieldRatePreference.allCases.map {
+                                TVSegmentedOption(id: $0, label: .verbatim($0.label))
+                            },
+                            selection: viewModel.deinterlaceFieldRate
+                        ) { rate in
+                            viewModel.deinterlaceFieldRate = rate
+                        }
+                        .focused($focusedRow, equals: .fieldRate)
+                        .disabled(viewModel.deinterlaceMode == .software)
+
+                        Button(action: dismiss) {
+                            Text(.commonDone)
+                                .font(.system(size: 24, weight: .semibold))
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                        .buttonStyle(TVSettingsPaneRowStyle())
+                        .focused($focusedRow, equals: .done)
+                        .padding(.top, 8)
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                }
+                .clipped()
+
+                Text(verbatim: footerText)
+                    .font(.system(size: 18))
+                    .foregroundStyle(Color.siloSettingsTextSecondary)
+                    .lineLimit(2)
+            }
+            .padding(34)
+            .frame(width: 960, height: 780, alignment: .top)
+            .background(
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(Color.siloSurfaceElevated.opacity(0.98))
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.58), radius: 48, y: 22)
+        }
+        .preferredColorScheme(.dark)
+        .focusScope(overlayFocusScope)
+        .focusSection()
+        .defaultFocus($focusedRow, .hdr, priority: .userInitiated)
+        .onAppear {
+            focusedRow = .hdr
+            Task { @MainActor in
+                await Task.yield()
+                resetFocus(in: overlayFocusScope)
+                focusedRow = .hdr
+            }
+        }
+        .onExitCommand(perform: dismiss)
+    }
+
+    private func cycleBufferAhead() {
+        let all = BufferAheadMode.allCases
+        if let index = all.firstIndex(of: viewModel.bufferAhead) {
+            viewModel.bufferAhead = all[(index + 1) % all.count]
+        } else {
+            viewModel.bufferAhead = .automatic
+        }
+    }
+
+    private var footerText: String {
+        switch focusedRow {
+        case .hdr, .dolbyVision:
+            return SettingsViewModel.hdrFooterText
+        case .losslessAudio:
+            return AppLanguage.string(.settingsPlaybackSurroundFooter, locale: locale)
+        case .trueHDAtmos:
+            return AppLanguage.string(.settingsPlaybackAtmosFooter, locale: locale)
+                + " " + AppLanguage.string(.settingsPlaybackAtmosReceiverFooter, locale: locale)
+        default:
+            return SettingsViewModel.hdrFooterText
+        }
     }
 }
 #endif

@@ -17,11 +17,19 @@ struct PhoneEpisodeRail: View {
     var watchlistStates: [String: Bool] = [:]
     var onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)? = nil
     var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
+    /// Upcoming and missing episodes merged into `episodes`, by id.
+    var gapEntries: [String: EpisodeGapEntry] = [:]
+    var gaps: EpisodeGapsStore? = nil
 
     private var uiCustomization: UICustomizationPreferences { .shared }
     @State private var visibleEpisodeId: String?
     @State private var railWidth: CGFloat = 0
+    /// Set while a fold from a run's end card returns the rail to the run's
+    /// stack (see `fold`).
+    @State private var foldReturn: (id: String, task: Task<Void, Never>)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.detailIsPadVideo) private var isPadVideo
 
     private var cardWidth: CGFloat {
         240 * uiCustomization.cardPresentation.posterSize.scale
@@ -37,30 +45,22 @@ struct PhoneEpisodeRail: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: cardSpacing) {
                 ForEach(episodes) { episode in
-                    PhoneEpisodeCard(
-                        episode: episode,
-                        reservesPartTabs: reservesPartTabs,
-                        isCurrent: currentContentId == episode.contentId,
-                        episodeLabels: episodeLabels,
-                        cardWidth: cardWidth,
-                        stillHeight: stillHeight,
-                        stillCornerRadius: stillCornerRadius,
-                        onSelect: { onSelect(episode.contentId) },
-                        onPlay: onPlay.map { play in
-                            { play(episode.contentId) }
-                        },
-                        onSetWatched: onSetWatched,
-                        isUpdatingWatched: isUpdatingWatched,
-                        isFavorite: favoriteStates[episode.contentId] ?? false,
-                        inWatchlist: watchlistStates[episode.contentId] ?? false,
-                        onSetFavorite: onSetFavorite,
-                        onSetWatchlist: onSetWatchlist
-                    )
-                    .id(episode.contentId)
+                    if let gaps, let entry = gapEntries[episode.contentId] {
+                        VStack(spacing: 4) {
+                            gapCard(entry, id: episode.contentId, store: gaps)
+                            if reservesPartTabs, !dynamicTypeSize.isAccessibilitySize, !entry.isFold {
+                                PhoneEpisodeCard.partTabsPlaceholder(isCurrent: false)
+                                    .frame(width: cardWidth)
+                            }
+                        }
+                        .id(episode.contentId)
+                    } else {
+                        episodeCard(episode, reservesPartTabs: reservesPartTabs)
+                    }
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, HorizontalMediaRailLayout.isPhone ? 0 : SiloTheme.safePadding)
+            .padding(.horizontal, alignsLeading ? 0 : SiloTheme.safePadding)
             .padding(.vertical, 4)
             .phoneMediaRailBounds()
             .mouseDragScrolling()
@@ -73,22 +73,19 @@ struct PhoneEpisodeRail: View {
             guard abs(width - railWidth) >= 0.5 else { return }
             railWidth = width
         }
-        .mediaRailScrolling()
-        .scrollPosition(id: $visibleEpisodeId, anchor: HorizontalMediaRailLayout.scrollAnchor)
+        .scrollTargetBehavior(targetBehavior)
+        .scrollPosition(id: $visibleEpisodeId, anchor: alignsLeading ? .leading : .center)
         .onAppear {
             visibleEpisodeId = currentContentId ?? episodes.first?.contentId
         }
         .onChange(of: episodes.map(\.contentId)) { _, newIds in
-            guard !newIds.isEmpty, !newIds.contains(visibleEpisodeId ?? "") else { return }
-            // A season replacement invalidates the previous rail id. Seed the
-            // new rail synchronously instead of animating a scroll from an id
-            // that no longer exists.
-            if let currentContentId, newIds.contains(currentContentId) {
-                visibleEpisodeId = currentContentId
-            } else {
-                visibleEpisodeId = newIds.first
-            }
+            guard case .replace(let target) = PhoneEpisodeRailLayout.replacement(
+                in: newIds, visible: visibleEpisodeId, current: currentContentId, foldingTo: foldReturn?.id
+            ) else { return }
+            cancelFoldReturn()
+            visibleEpisodeId = target
         }
+        .onDisappear(perform: cancelFoldReturn)
         .onChange(of: currentContentId) { _, newId in
             guard let newId, visibleEpisodeId != newId else { return }
             if reduceMotion {
@@ -100,25 +97,135 @@ struct PhoneEpisodeRail: View {
             }
         }
         .onScrollPhaseChange { _, newPhase in
-            guard selectsCenteredEpisode,
+            // A new drag takes over from the return animation. Let its
+            // eventual idle phase select the episode the viewer chose.
+            if newPhase == .interacting { cancelFoldReturn() }
+            guard selectsCenteredEpisode, foldReturn == nil,
                   newPhase == .idle,
                   let visibleEpisodeId,
-                  visibleEpisodeId != currentContentId else { return }
+                  visibleEpisodeId != currentContentId,
+                  // A gap card has nothing to select.
+                  gapEntries[visibleEpisodeId] == nil else { return }
             // Native scroll settling has already animated the card into place.
             // A second enclosing animation makes every dependent view animate
             // its layout and is the source of the apparent vertical judder.
             onSelect(visibleEpisodeId)
         }
     }
+
+    private func episodeCard(_ episode: EpisodeListItem, reservesPartTabs: Bool) -> some View {
+        PhoneEpisodeCard(
+            episode: episode,
+            reservesPartTabs: reservesPartTabs,
+            isCurrent: currentContentId == episode.contentId,
+            episodeLabels: episodeLabels,
+            cardWidth: cardWidth,
+            stillHeight: stillHeight,
+            stillCornerRadius: stillCornerRadius,
+            onSelect: { onSelect(episode.contentId) },
+            onPlay: onPlay.map { play in
+                { play(episode.contentId) }
+            },
+            onSetWatched: onSetWatched,
+            isUpdatingWatched: isUpdatingWatched,
+            isFavorite: favoriteStates[episode.contentId] ?? false,
+            inWatchlist: watchlistStates[episode.contentId] ?? false,
+            onSetFavorite: onSetFavorite,
+            onSetWatchlist: onSetWatchlist
+        )
+        .id(episode.contentId)
+    }
 }
 
 extension PhoneEpisodeRail {
+    @ViewBuilder
+    private func gapCard(_ entry: EpisodeGapEntry, id: String, store: EpisodeGapsStore) -> some View {
+        switch entry {
+        case .gap(let gap):
+            PhoneEpisodeGapCard(
+                gap: gap,
+                store: store,
+                episodeLabels: episodeLabels,
+                cardWidth: cardWidth,
+                stillHeight: stillHeight,
+                stillCornerRadius: stillCornerRadius
+            )
+        case .stack(let stack):
+            PhoneEpisodeGapStackCard(
+                stack: stack,
+                store: store,
+                cardWidth: cardWidth,
+                stillHeight: stillHeight,
+                stillCornerRadius: stillCornerRadius
+            )
+        case .fold(let stack):
+            PhoneEpisodeGapFoldCard(
+                stack: stack,
+                stillHeight: stillHeight,
+                stillCornerRadius: stillCornerRadius,
+                onFold: { fold(stack, from: id, store: store) }
+            )
+        }
+    }
+
+    private func cancelFoldReturn() {
+        foldReturn?.task.cancel()
+        foldReturn = nil
+    }
+
+    /// Folds an unfolded run. From the run's end card, whose slot goes
+    /// away, the rail first returns to the run's own slot (its first Fold
+    /// card, which becomes the stack), then folds. Folding first and
+    /// scrolling after raced the collapse: the rail could settle with the
+    /// stack partly off screen, or select the next episode.
+    private func fold(_ stack: EpisodeGapStack, from cardId: String, store: EpisodeGapsStore) {
+        let animation: Animation? = reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0)
+        guard cardId != stack.id else {
+            // A delayed fold must not close this run if the viewer reopens it.
+            if foldReturn?.id == stack.id { cancelFoldReturn() }
+            withAnimation(animation) { store.toggleRun(stack.id, from: stack.id) }
+            return
+        }
+        // A second tap while the rail moves back to the run is ignored.
+        guard foldReturn == nil else { return }
+        withAnimation(animation) {
+            visibleEpisodeId = stack.id
+        }
+        // A `scrollPosition` change never reports an animation completion,
+        // so wait out the 0.28 s return scroll instead of waiting for one.
+        let task = Task { @MainActor in
+            if animation != nil {
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(animation) { store.foldRun(stack.id) }
+            // Past the collapse, so its settling selects nothing.
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            foldReturn = nil
+        }
+        foldReturn = (stack.id, task)
+    }
+
+    /// Match the Duo's selection anchor and end padding so a swipe can
+    /// select the last episode even on a full-width iPad rail.
+    private var alignsLeading: Bool { isPadVideo || HorizontalMediaRailLayout.isPhone }
+
+    private var targetBehavior: ViewAlignedScrollTargetBehavior {
+        #if os(iOS)
+        if #available(iOS 26, *), isPadVideo {
+            return .viewAligned(limitBehavior: .never, anchor: .leading)
+        }
+        #endif
+        return HorizontalMediaRailLayout.targetBehavior
+    }
+
     private var leadingContentMargin: CGFloat {
-        HorizontalMediaRailLayout.isPhone ? SiloTheme.safePadding : 0
+        alignsLeading ? SiloTheme.safePadding : 0
     }
 
     private var trailingContentMargin: CGFloat {
-        guard HorizontalMediaRailLayout.isPhone else { return 0 }
+        guard alignsLeading else { return 0 }
         guard selectsCenteredEpisode else { return leadingContentMargin }
         return PhoneEpisodeRailLayout.selectingTrailingMargin(
             railWidth: railWidth,
@@ -128,8 +235,237 @@ extension PhoneEpisodeRail {
     }
 }
 
+extension EnvironmentValues {
+    /// Only the page owns the vertical scroll view containing an episode grid or list.
+    @Entry var scrollToEpisodeStack: (String) -> Void = { _ in }
+}
+
+/// A grid under a centred detail column, or a list on the folded Duo.
+/// Uses the same cards, actions and menus as the horizontal rail, upcoming
+/// and missing episodes included.
+struct PhoneEpisodeStack: View {
+    enum Style: Equatable {
+        case grid
+        case list
+    }
+
+    let style: Style
+    let episodes: [EpisodeListItem]
+    let onSelect: (String) -> Void
+    var onPlay: ((String) -> Void)? = nil
+    var currentContentId: String? = nil
+    var episodeLabels: String? = nil
+    var onSetWatched: ((EpisodeListItem, Bool) -> Void)? = nil
+    var isUpdatingWatched = false
+    var favoriteStates: [String: Bool] = [:]
+    var watchlistStates: [String: Bool] = [:]
+    var onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)? = nil
+    var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
+    /// Upcoming and missing episodes merged into `episodes`, by id.
+    var gapEntries: [String: EpisodeGapEntry] = [:]
+    var gaps: EpisodeGapsStore? = nil
+
+    @Environment(\.scrollToEpisodeStack) private var scrollToEpisodeStack
+    @Environment(\.detailPageWidthHint) private var pageWidthHint
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.detailIsPadVideo) private var isPadVideo
+    @State private var width: CGFloat = 0
+    /// Set while a fold from a run's end card returns the page to the run's
+    /// stack (see `fold`).
+    @State private var foldReturn: (id: String, task: Task<Void, Never>)?
+
+    var body: some View {
+        let layout = PhoneEpisodeStackLayout(
+            style: style,
+            width: width > 0 ? width : pageWidthHint,
+            isPadVideo: isPadVideo
+        )
+        Group {
+            switch style {
+            case .grid:
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.fixed(layout.cardWidth), spacing: layout.spacing, alignment: .top),
+                        count: layout.columns
+                    ),
+                    alignment: .leading,
+                    spacing: 20
+                ) {
+                    cards(layout: layout)
+                }
+            case .list:
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    cards(layout: layout)
+                }
+            }
+        }
+        .padding(.horizontal, SiloTheme.safePadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            guard abs(newWidth - width) >= 0.5 else { return }
+            width = newWidth
+        }
+        .onChange(of: episodes.map(\.contentId)) { _, ids in
+            guard let id = foldReturn?.id, !ids.contains(id) else { return }
+            cancelFoldReturn()
+        }
+        .onDisappear(perform: cancelFoldReturn)
+    }
+
+    private func cancelFoldReturn() {
+        foldReturn?.task.cancel()
+        foldReturn = nil
+    }
+
+    private func cards(layout: PhoneEpisodeStackLayout) -> some View {
+        ForEach(episodes) { episode in
+            if let gaps, let entry = gapEntries[episode.contentId] {
+                gapCard(entry, id: episode.contentId, layout: layout, store: gaps)
+                    .id(episode.contentId)
+            } else {
+                episodeCard(episode, layout: layout)
+            }
+        }
+    }
+
+    private func episodeCard(_ episode: EpisodeListItem, layout: PhoneEpisodeStackLayout) -> some View {
+        PhoneEpisodeCard(
+            episode: episode,
+            reservesPartTabs: false,
+            isCurrent: currentContentId == episode.contentId,
+            episodeLabels: episodeLabels,
+            cardWidth: layout.cardWidth,
+            stillHeight: layout.cardWidth * 9 / 16,
+            stillCornerRadius: 8,
+            onSelect: { onSelect(episode.contentId) },
+            onPlay: onPlay.map { play in
+                { play(episode.contentId) }
+            },
+            onSetWatched: onSetWatched,
+            isUpdatingWatched: isUpdatingWatched,
+            isFavorite: favoriteStates[episode.contentId] ?? false,
+            inWatchlist: watchlistStates[episode.contentId] ?? false,
+            onSetFavorite: onSetFavorite,
+            onSetWatchlist: onSetWatchlist,
+            isRow: style == .list
+        )
+        .id(episode.contentId)
+    }
+
+    @ViewBuilder
+    private func gapCard(
+        _ entry: EpisodeGapEntry, id: String, layout: PhoneEpisodeStackLayout, store: EpisodeGapsStore
+    ) -> some View {
+        let stillHeight = layout.cardWidth * 9 / 16
+        switch entry {
+        case .gap(let gap):
+            PhoneEpisodeGapCard(
+                gap: gap,
+                store: store,
+                episodeLabels: episodeLabels,
+                cardWidth: layout.cardWidth,
+                stillHeight: stillHeight,
+                stillCornerRadius: 8,
+                isRow: style == .list
+            )
+        case .stack(let stack):
+            PhoneEpisodeGapStackCard(
+                stack: stack,
+                store: store,
+                cardWidth: layout.cardWidth,
+                stillHeight: stillHeight,
+                stillCornerRadius: 8,
+                isRow: style == .list
+            )
+        case .fold(let stack):
+            PhoneEpisodeGapFoldCard(
+                stack: stack,
+                cardWidth: layout.cardWidth,
+                stillHeight: stillHeight,
+                stillCornerRadius: 8,
+                onFold: { fold(stack, from: id, store: store) }
+            )
+        }
+    }
+
+    /// Folds an unfolded run. From the run's end card, far down the page
+    /// in a long run, the page first scrolls back up to the run's first
+    /// Fold card (which becomes the stack), then folds, so the viewer stays
+    /// on the run rather than past it.
+    private func fold(
+        _ stack: EpisodeGapStack, from cardId: String, store: EpisodeGapsStore
+    ) {
+        let animation: Animation? = reduceMotion ? nil : .snappy(duration: 0.25)
+        guard cardId != stack.id else {
+            // A delayed fold must not close this run if the viewer reopens it.
+            if foldReturn?.id == stack.id { cancelFoldReturn() }
+            withAnimation(animation) { store.foldRun(stack.id) }
+            return
+        }
+        // A second tap while the page moves back to the run is ignored.
+        guard foldReturn == nil else { return }
+        withAnimation(animation) { scrollToEpisodeStack(stack.id) }
+        let task = Task { @MainActor in
+            if animation != nil {
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(animation) { store.foldRun(stack.id) }
+            foldReturn = nil
+        }
+        foldReturn = (stack.id, task)
+    }
+}
+
+/// Card sizes for `PhoneEpisodeStack` in a container `width` points wide,
+/// its side padding included.
+struct PhoneEpisodeStackLayout: Equatable {
+    let columns: Int
+    let cardWidth: CGFloat
+    let spacing: CGFloat
+
+    /// A list row's still: wide enough to recognise the scene, narrow
+    /// enough to leave the text beside it most of the row.
+    static let rowStillWidth: CGFloat = 128
+
+    init(style: PhoneEpisodeStack.Style, width: CGFloat, isPadVideo: Bool = false) {
+        switch style {
+        case .grid:
+            spacing = 16
+            let content = max(width - 2 * SiloTheme.safePadding, 0)
+            // Keep iPad cards close to the 240pt stills requested for episodes.
+            let fit = (content + spacing) / (240 + spacing)
+            columns = isPadVideo ? max(2, Int(fit.rounded())) : 2
+            let gaps = CGFloat(columns - 1) * spacing
+            cardWidth = max(((content - gaps) / CGFloat(columns)).rounded(.down), 120)
+        case .list:
+            columns = 1
+            spacing = 14
+            cardWidth = Self.rowStillWidth
+        }
+    }
+}
+
 /// Scroll geometry for the phone episode rail.
 enum PhoneEpisodeRailLayout {
+    enum Replacement: Equatable {
+        case keep
+        case replace(String?)
+    }
+
+    /// The stack keeps its ID through a fold even when the visible end
+    /// card disappears. An empty rail loses the stack and must cancel
+    /// the fold even though it has no new scroll target.
+    static func replacement(
+        in ids: [String], visible: String?, current: String?, foldingTo: String?
+    ) -> Replacement {
+        if let anchor = foldingTo ?? visible, ids.contains(anchor) { return .keep }
+        if let current, ids.contains(current) { return .replace(current) }
+        return .replace(ids.first)
+    }
+
     /// Trailing margin that lets the last card snap to the leading edge.
     ///
     /// The phone rail snaps cards to its leading edge, and a rail that
@@ -149,7 +485,11 @@ enum PhoneEpisodeRailLayout {
     }
 }
 
-private struct PhoneEpisodeCard: View {
+struct PhoneEpisodeCard: View {
+    #if os(iOS)
+    @Environment(\.metadataSeries) private var metadataSeries
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
     let episode: EpisodeListItem
     /// Another card in the row shows episode tabs; keep the same height.
@@ -167,6 +507,9 @@ private struct PhoneEpisodeCard: View {
     let inWatchlist: Bool
     let onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)?
     let onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)?
+    /// A list row: the still on the leading side, then the title, its
+    /// metadata and one line of description beside it.
+    var isRow = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var actionFeedback = MediaActionFeedback()
@@ -175,14 +518,28 @@ private struct PhoneEpisodeCard: View {
     @State private var selectedPartId: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            thumbnailControls
+        Group {
+            if isRow {
+                // The card's caption beside the still, episode tabs, range
+                // tag and translation marker included, with one line of
+                // description.
+                HStack(alignment: .top, spacing: 12) {
+                    thumbnailControls
+                    caption
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    thumbnailControls
 
-            caption
+                    caption
+                }
+                .frame(width: cardWidth, alignment: .leading)
+            }
         }
-        .frame(width: cardWidth, alignment: .leading)
         .mediaActionFeedback(actionFeedback)
     }
+
 
     private var thumbnailControls: some View {
         ZStack {
@@ -196,10 +553,13 @@ private struct PhoneEpisodeCard: View {
             if let onPlay {
                 Button(action: onPlay) {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: isRow ? 12 : 15, weight: .bold))
                         .foregroundStyle(.black)
-                        .frame(width: 44, height: 44)
+                        .frame(width: isRow ? 32 : 44, height: isRow ? 32 : 44)
                         .background(Circle().fill(Color.white.opacity(0.94)))
+                        // The row's smaller disc keeps a full-size target.
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(playButtonAccessibilityLabel)
@@ -209,10 +569,13 @@ private struct PhoneEpisodeCard: View {
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: stillCornerRadius))
         #endif
         .contextMenu {
-            #if os(iOS)
+            if EpisodeSpoilerPreferences.shared.awaitingAnswer {
+                Button(.commonRetry, systemImage: "arrow.clockwise") {
+                    Task { await EpisodeSpoilerPreferences.shared.refresh() }
+                }
+            }
             WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload (D44)
                 episode: episode)
-            #endif
             MediaStateMenuItems(
                 isWatched: episode.userData?.played == true,
                 isFavorite: isFavorite,
@@ -229,11 +592,17 @@ private struct PhoneEpisodeCard: View {
                     { actionFeedback.perform { await update(episode.contentId, !inWatchlist) } }
                 }
             )
+            #if os(iOS)
+            if let metadataSeries {
+                MetadataManageMenu(target: .from(episode: episode, part: episode.tabbedPart(selectedId: selectedPartId),
+                                                  seriesDetail: metadataSeries, libraryId: metadataLibrary, locale: locale))
+            }
+            #endif
         }
     }
 
     private var caption: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: isRow ? 3 : 4) {
             Button(action: onSelect) {
                 captionHeader
             }
@@ -256,17 +625,22 @@ private struct PhoneEpisodeCard: View {
                 .buttonStyle(.plain)
                 .accessibilityHidden(true)
                 if reservesPartTabs, !dynamicTypeSize.isAccessibilitySize {
-                    partTabsPlaceholder
+                    Self.partTabsPlaceholder(isCurrent: isCurrent)
                 }
             }
         }
-        .frame(width: cardWidth, alignment: .leading)
+        .captionWidth(captionWidth)
+    }
+
+    /// The caption's width: the card's, or the rest of a list row.
+    private var captionWidth: CGFloat? {
+        isRow ? nil : cardWidth
     }
 
     /// The tabs and title line a tabbed card adds, invisible, plus the Now
     /// Viewing tag the selected tabbed card may carry, so no card in the row
     /// is taller than the ones the row was measured from.
-    private var partTabsPlaceholder: some View {
+    static func partTabsPlaceholder(isCurrent: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if !isCurrent {
                 nowViewingTag
@@ -300,7 +674,7 @@ private struct PhoneEpisodeCard: View {
             }
             // Keep the full clamp: the row is sized by the cards built first.
             .fixedSize(horizontal: false, vertical: true)
-            .frame(width: cardWidth, alignment: .leading)
+            .captionWidth(captionWidth)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -308,9 +682,9 @@ private struct PhoneEpisodeCard: View {
     }
 
     private var captionHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: isRow ? 3 : 4) {
             if isCurrent {
-                nowViewingTag
+                Self.nowViewingTag
             }
 
             Text(EpisodeCardCaption.railTitle(for: episode, episodeLabels: episodeLabels, locale: locale))
@@ -339,7 +713,7 @@ private struct PhoneEpisodeCard: View {
                 }
             }
         }
-        .frame(width: cardWidth, alignment: .leading)
+        .captionWidth(captionWidth)
         .contentShape(Rectangle())
     }
 
@@ -351,10 +725,13 @@ private struct PhoneEpisodeCard: View {
             let description = Text(overview)
                 .font(.caption)
                 .foregroundStyle(Color.siloSecondaryText)
-                .lineSpacing(2)
+                .lineSpacing(isRow ? 0 : 2)
                 .multilineTextAlignment(.leading)
-                .frame(width: cardWidth, alignment: .leading)
-            if dynamicTypeSize.isAccessibilitySize {
+                .captionWidth(captionWidth)
+            if isRow {
+                // A list row is as tall as its still; one line keeps it so.
+                description.lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+            } else if dynamicTypeSize.isAccessibilitySize {
                 description
             } else {
                 description.lineLimit(3, reservesSpace: true)
@@ -376,7 +753,7 @@ private struct PhoneEpisodeCard: View {
         isCurrent ? .siloOnSurface : Color.siloOnSurface.opacity(0.92)
     }
 
-    private var nowViewingTag: some View {
+    private static var nowViewingTag: some View {
         Text(.detailNowViewing)
             .font(.caption2.weight(.heavy))
             .tracking(0.8)
@@ -439,8 +816,17 @@ private struct PhoneEpisodeCard: View {
                 Color.black.opacity(0.32)
                     .frame(width: cardWidth, height: stillHeight)
                     .overlay(alignment: .topTrailing) {
-                        watchedBadge.padding(8)
+                        CardWatchStatus(
+                            played: true,
+                            episodesLeft: nil,
+                            metrics: WatchStatusMetrics(
+                                artwork: CGSize(width: cardWidth, height: stillHeight),
+                                variant: .wide,
+                                dynamicTypeSize: dynamicTypeSize
+                            )
+                        )
                     }
+                    .environment(\.layoutDirection, .leftToRight)
             }
 
             if let progress = progressFraction {
@@ -464,20 +850,20 @@ private struct PhoneEpisodeCard: View {
         isCurrent ? 2 : 0
     }
 
-    private var watchedBadge: some View {
-        ZStack {
-            Circle()
-                .fill(Color.white)
-                .frame(width: 22, height: 22)
-                .shadow(color: .black.opacity(0.3), radius: 2)
-            Image(systemName: "checkmark")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundColor(.black)
-        }
-    }
-
     private var progressFraction: Double? {
         PhoneEpisodeFormatting.progressFraction(for: episode)
+    }
+}
+
+private extension View {
+    /// A fixed width, or all the width offered when `width` is nil.
+    @ViewBuilder
+    func captionWidth(_ width: CGFloat?) -> some View {
+        if let width {
+            frame(width: width, alignment: .leading)
+        } else {
+            frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

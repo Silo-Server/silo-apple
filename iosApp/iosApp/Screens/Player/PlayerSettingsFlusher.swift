@@ -600,6 +600,10 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// `inFlight` until then, yet still owed: the journal has to keep them, and
     /// an op queued meanwhile has to inherit what they still owe.
     private var failedInDrain: [SettingKey: PendingSettingWrite] = [:]
+    /// Keys ``forgetPendingWrite(for:)`` dropped while the running drain's current pass held their
+    /// op: that pass neither sends, re-queues nor reports them. Cleared as each pass takes its
+    /// snapshot, which holds only ops queued after the forget, so a newer write for the key is sent.
+    private var forgottenDuringDrain: Set<SettingKey> = []
     /// Keys whose owed profile value the running drain had refused, reported
     /// once when it finishes whatever happens to the rest of their write.
     private var refusedInDrain: Set<SettingKey> = []
@@ -623,6 +627,13 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     private var rejectionObserver: (@Sendable (SettingKey) -> Void)?
 
     private var lifecycleObservers: [NSObjectProtocol] = []
+
+    // Reads can outlive a write, including one restored from the journal.
+    // Retire the write and advance this counter under the same lock.
+    private var settingsWriteGeneration: UInt64 = 0
+    var settingsWriteRevision: UInt64 {
+        lock.withLock { settingsWriteGeneration }
+    }
 
     /// The connected server's manifest revision, from the last successful
     /// ``effectiveValues(keys:)`` since ``forgetManifestRevision()``.
@@ -911,46 +922,50 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         lock.withLock { rejectionObserver = observer }
     }
 
+    typealias ScopedValues = [SettingKey: (value: SettingJSONValue, scope: PlayerSettingWriteScope)]
+
     /// Values this device has not yet got onto the server — queued, in flight
     /// or held — for the active partition, with the scope each lands at. A
     /// refresh paints these over the server's answer, which does not have
     /// them yet, so a pending profile value reads as the profile's rather than
     /// as this device's own. Clears are not listed: the value a clear exposes
     /// is only known once it lands.
-    func unsettledScopedValues() -> [SettingKey: (value: SettingJSONValue, scope: PlayerSettingWriteScope)] {
-        lock.withLock {
-            var values: [SettingKey: (value: SettingJSONValue, scope: PlayerSettingWriteScope)] = [:]
-            // Whether a profile value for `key` reaches the profile, as far as
-            // the known revision says; send() makes the same call.
-            func reachesProfile(_ key: SettingKey) -> Bool {
-                manifestRevision.map { key.acceptsProfileScope(atRevision: $0) } ?? true
-            }
-            func paint(_ key: SettingKey, _ write: PendingSettingWrite) {
-                if case .set(let value) = write.operation {
-                    // A server that stores the key only per device gets the
-                    // profile write on this device's row.
-                    let scope = write.scope == .profile && !reachesProfile(key) ? .profileDevice : write.scope
-                    values[key] = (value, scope)
-                } else if let fallback = write.fallbackDeviceValue, let manifestRevision,
-                          !key.acceptsProfileScope(atRevision: manifestRevision) {
-                    // This server keeps the device edit rather than the clear.
-                    values[key] = (fallback, .profileDevice)
-                } else if let stored = write.storedProfileValue {
-                    // The clear exposes the profile value already stored.
-                    values[key] = (stored, .profile)
-                } else if let owed = write.owedProfileValue, reachesProfile(key) {
-                    // Clearing this device's value exposes the profile's,
-                    // which is the value still owed to it.
-                    values[key] = (owed, .profile)
-                } else {
-                    values.removeValue(forKey: key)
-                }
-            }
-            for (key, write) in unsettledLocked() {
-                paint(key, write)
-            }
-            return values
+    func unsettledScopedValues() -> ScopedValues {
+        lock.withLock { unsettledScopedValuesLocked() }
+    }
+
+    private func unsettledScopedValuesLocked() -> ScopedValues {
+        var values: ScopedValues = [:]
+        // Whether a profile value for `key` reaches the profile, as far as
+        // the known revision says; send() makes the same call.
+        func reachesProfile(_ key: SettingKey) -> Bool {
+            manifestRevision.map { key.acceptsProfileScope(atRevision: $0) } ?? true
         }
+        func paint(_ key: SettingKey, _ write: PendingSettingWrite) {
+            if case .set(let value) = write.operation {
+                // A server that stores the key only per device gets the
+                // profile write on this device's row.
+                let scope = write.scope == .profile && !reachesProfile(key) ? .profileDevice : write.scope
+                values[key] = (value, scope)
+            } else if let fallback = write.fallbackDeviceValue, let manifestRevision,
+                      !key.acceptsProfileScope(atRevision: manifestRevision) {
+                // This server keeps the device edit rather than the clear.
+                values[key] = (fallback, .profileDevice)
+            } else if let stored = write.storedProfileValue {
+                // The clear exposes the profile value already stored.
+                values[key] = (stored, .profile)
+            } else if let owed = write.owedProfileValue, reachesProfile(key) {
+                // Clearing this device's value exposes the profile's,
+                // which is the value still owed to it.
+                values[key] = (owed, .profile)
+            } else {
+                values.removeValue(forKey: key)
+            }
+        }
+        for (key, write) in unsettledLocked() {
+            paint(key, write)
+        }
+        return values
     }
 
     /// Keys whose latest owed change is a clear — queued, in flight or held —
@@ -999,15 +1014,42 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         return entries
     }
 
-    /// "Discard held change": forget every held change for the active
-    /// partition, here and in the journal. Nothing is sent; the caller
-    /// re-reads the server to repaint what it holds.
-    func discardHeldChanges() {
-        lock.withLock {
-            pending = pending.filter { !$0.value.isHeld }
+    /// Discard held changes only if the server read is still current. Snapshot
+    /// the other writes under the same lock so a write that finishes during
+    /// discard cannot disappear from both the server answer and the overlay.
+    @discardableResult
+    func discardHeldChanges(
+        excluding preservedKeys: Set<SettingKey> = [],
+        ifSettingsWriteRevision expected: UInt64? = nil
+    ) -> ScopedValues? {
+        let remaining = lock.withLock { () -> ScopedValues? in
+            if let expected, expected != settingsWriteGeneration { return nil }
+            pending = pending.filter { key, write in
+                !write.isHeld || preservedKeys.contains(key)
+            }
             persistLocked()
+            return unsettledScopedValuesLocked()
         }
-        publishHeldKeys()
+        if remaining != nil { publishHeldKeys() }
+        return remaining
+    }
+
+    /// Forget the owed write for `key` without sending it, here and in the journal. For a setting the app
+    /// stops offering because the server is known to predate it: kept, the write would wait unseen and
+    /// overwrite the profile once the server is upgraded.
+    func forgetPendingWrite(for key: SettingKey) {
+        let removed = lock.withLock { () -> Bool in
+            let queued = pending.removeValue(forKey: key) != nil
+            // A running drain holds the op in `inFlight` (or has failed it into `failedInDrain`) and
+            // would put it back in `pending` when it finishes.
+            let draining = inFlight.removeValue(forKey: key) != nil
+            let failed = failedInDrain.removeValue(forKey: key) != nil
+            if isDraining { forgottenDuringDrain.insert(key) }
+            guard queued || draining || failed else { return false }
+            persistLocked()
+            return true
+        }
+        if removed { publishHeldKeys() }
     }
 
     /// Send every held change again with a fresh retry budget, and wait for
@@ -1060,7 +1102,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 ($0?.scope == .profile && $0?.clearsDeviceValue == true)
                     || ($0?.operation == .delete && $0?.scope == .profileDevice)
             }
-            let next = PendingSettingWrite(
+            return PendingSettingWrite(
                 operation: .set(value),
                 scope: scope,
                 clearsDeviceValue: clearingDeviceValue || owedClear,
@@ -1068,13 +1110,6 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 scopeIdentifier: scopeIdentifier,
                 profileId: profileId
             )
-            // The identical value already queued is the same desired state, so
-            // the pending op (and its retry count) stands. A held one does
-            // not: setting it again is the user asking for another try.
-            if let existing, !existing.isHeld, existing.hasSameDesiredState(as: next) {
-                return existing
-            }
-            return next
         }
     }
 
@@ -1093,7 +1128,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             if replaced?.scope == .profileDevice, case .set(let value) = replaced?.operation {
                 fallback = value
             }
-            let next = PendingSettingWrite(
+            return PendingSettingWrite(
                 operation: .delete,
                 scope: .profileDevice,
                 onlyWhereProfileScoped: onlyWhereProfileScoped,
@@ -1102,10 +1137,6 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 scopeIdentifier: scopeIdentifier,
                 profileId: profileId
             )
-            if let existing, !existing.isHeld, existing.hasSameDesiredState(as: next) {
-                return existing
-            }
-            return next
         }
     }
 
@@ -1124,7 +1155,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// the partition and its profile.
     private func schedule(
         _ key: SettingKey,
-        _ next: (PendingSettingWrite?, PendingSettingWrite?, String?, String?) -> PendingSettingWrite?
+        _ next: (PendingSettingWrite?, PendingSettingWrite?, String?, String?) -> PendingSettingWrite
     ) {
         lock.lock()
         let scopeIdentifier = journal?.scopeIdentifier
@@ -1134,7 +1165,13 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         let draining = [inFlight[key], failedInDrain[key]].lazy
             .compactMap { $0 }
             .first { $0.scopeIdentifier == scopeIdentifier }
-        pending[key] = next(pending[key], draining, scopeIdentifier, journal?.profileId)
+        let existing = pending[key]
+        let write = next(existing, draining, scopeIdentifier, journal?.profileId)
+        // Identical writes keep their retry count. Repeating a held write
+        // explicitly asks for another try.
+        if existing?.isHeld != false || existing?.hasSameDesiredState(as: write) != true {
+            pending[key] = write
+        }
         persistLocked()
         // The debounced drain below sends every queued op, so a pending retry
         // timer would only duplicate it.
@@ -1266,7 +1303,11 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     private static func orderedKeys(
         in writes: [SettingKey: PendingSettingWrite]
     ) -> [SettingKey] {
-        let preferred = (SettingKey.playerDeviceSettings + SettingKey.playerCellularQualitySettings)
+        let preferred = (
+            SettingKey.playerDeviceSettings
+                + SettingKey.playerCellularQualitySettings
+                + SettingKey.playerSubtitleBrightnessSettings
+        )
             .filter { writes[$0] != nil }
         let preferredSet = Set(preferred)
         let remaining = writes.keys
@@ -1296,6 +1337,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 // is out of `pending` but not yet acknowledged, or a process death
                 // mid-request would lose it on both sides.
                 inFlight = snapshot
+                forgottenDuringDrain.removeAll()
                 persistLocked()
                 return snapshot
             }
@@ -1306,15 +1348,27 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             // reach the server in the same sequence.
             for key in Self.orderedKeys(in: snapshot) {
                 guard var write = snapshot[key] else { continue }
+                if lock.withLock({ forgottenDuringDrain.contains(key) }) { continue }
                 // `send` leaves `write` as what is still owed: less than the
                 // queued op once one of its two requests has landed.
                 let outcome = await send(key, &write)
-                lock.withLock {
+                let forgotten = lock.withLock { () -> Bool in
                     if inFlight[key] == write {
                         inFlight.removeValue(forKey: key)
                     }
+                    // A forget that landed while this op was being sent owns its outcome.
+                    if forgottenDuringDrain.contains(key) {
+                        failedInDrain.removeValue(forKey: key)
+                        persistLocked()
+                        return true
+                    }
                     switch outcome {
                     case .settled, .rejected:
+                        // Brightness has its own edit generation. Other settled writes
+                        // can disappear from the overlay during a multi-batch read.
+                        if key != .playbackSubtitleBrightness {
+                            settingsWriteGeneration &+= 1
+                        }
                         failedInDrain.removeValue(forKey: key)
                         journal?.retire(key, matching: write)
                     case .leftInOriginalJournal:
@@ -1334,8 +1388,9 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                     // end of the drain — so the journal is the union of everything
                     // still owed.
                     persistLocked()
+                    return false
                 }
-                if case .rejected = outcome {
+                if !forgotten, case .rejected = outcome {
                     rejected.append(key)
                 }
             }
@@ -1353,6 +1408,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             }
             inFlight.removeAll()
             failedInDrain.removeAll()
+            forgottenDuringDrain.removeAll()
             persistLocked()
             isDraining = false
             let resumed = waiters

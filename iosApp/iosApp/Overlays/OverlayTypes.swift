@@ -138,6 +138,11 @@ struct CardOverlayPrefs: Hashable {
     /// "use registry order".
     var order: [OverlayId]
     var items: [OverlayId: OverlayItemConfig]
+
+    /// Whether any badge may draw one of the server's uploaded `images`.
+    func drawsUploadedImages(from images: [String: OverlayImageAsset]) -> Bool {
+        !images.isEmpty && items.values.contains { $0.image != nil || !$0.valueImages.isEmpty }
+    }
 }
 
 /// Flat data bag passed to overlay renderers. Each field is optional —
@@ -269,7 +274,9 @@ enum OverlayIconId: String, Hashable {
 /// An image an administrator uploaded for badges, as the overlay-config
 /// endpoint lists it.
 struct OverlayImageAsset: Hashable {
-    let url: URL
+    /// The cache reserves space from dimensions alone. Only the live
+    /// server listing can supply the address of the image.
+    let url: URL?
     /// Width over height of the stored image.
     let aspectRatio: CGFloat
 }

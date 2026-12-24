@@ -54,7 +54,7 @@ struct SeriesDownloadSheet: View {
     @State private var oneTime: OneTime = .episode
     @State private var rule: Rule = .mode(.future)
     @State private var deleteWatched = DownloadSettings.shared.defaultDeleteWatched
-    @State private var maxStorageBytes = Int64(DownloadSettings.shared.defaultMaxStorageGB) * DownloadSettings.bytesPerGB
+    @State private var maxStorageBytes: Int64 = 0
     @State private var oneTimeQuality = DownloadFormat.original.rawValue
     @State private var monitorQuality = DownloadFormat.original.rawValue
     @State private var fileId: Int?
@@ -403,7 +403,7 @@ struct SeriesDownloadSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 4)
-        .background(.ultraThinMaterial)
+        .background(.bar)
     }
 
     // MARK: - Version & Edition

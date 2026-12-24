@@ -24,11 +24,16 @@ struct APIv2TranslateDescriptionBody: Encodable {
 }
 
 /// The 202 job. A recently failed job may come back without new work.
-struct APIv2MetadataTranslationJob: Decodable {
+struct APIv2MetadataTranslationJob: Decodable, Sendable, Identifiable {
     let id: String
     let targetKind: String
     let contentId: String
     let targetLanguage: String
     let status: String
+    var fieldsDone: Int? = nil
+    var fieldsTotal: Int? = nil
+    var progressMessage: String? = nil
+    var errorMessage: String? = nil
+    var isActive: Bool { status == "pending" || status == "running" }
     var failed: Bool { status == "failed" || status == "canceled" || status == "cancelled" }
 }

@@ -40,20 +40,10 @@ extension APIv2Client {
     private func mutateRating(method: String, id: String, body: Data?,
                               auth: CapturedOrdinaryRequestAuth) async throws {
         try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
+        let identity = try await checkedProfileIdentity(auth)
         let path = "/api/v2/ratings/\(try catalogPathSegment(id))"
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: method, path: path, body: body,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest(method, path: path, body: body,
+            identity: identity, auth: auth)
         guard raw.statusCode == 204 else { throw APIv2Error.httpStatus(raw.statusCode) }
     }
 }

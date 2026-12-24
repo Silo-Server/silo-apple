@@ -20,25 +20,23 @@ struct MacShellActions {
     let destinationGroups: [[Destination]]
     let goBack: () -> Void
     let select: (MainTabDestinationID) -> Void
-    let openSettings: () -> Void
 }
 
 extension FocusedValues {
     @Entry var macShellActions: MacShellActions?
 }
 
-/// The app's menu bar additions: Settings… (⌘,), the system's Show/Hide
-/// Sidebar (⌃⌘S), and in the View menu Back (⌘[), Search (⌘K), and the
-/// sidebar's rows on ⌘1 to ⌘9.
+/// The app's menu bar additions: the system's Show/Hide Sidebar (⌃⌘S), and
+/// in the View menu Back (⌘[), Search (⌘K), and the sidebar's rows on ⌘1–⌘9.
+/// Settings… (⌘,) opens the SwiftUI `Settings` scene. New Window is removed.
 struct MacAppCommands: Commands {
     @FocusedValue(\.macShellActions) private var shell
 
     var body: some Commands {
-        CommandGroup(replacing: .appSettings) {
-            Button(title(.menuMacSettings)) { shell?.openSettings() }
-                .keyboardShortcut(",", modifiers: .command)
-                .disabled(!canLeavePage)
-        }
+        // One main window: every window would share the app's one router
+        // (the Settings scene acts on it too), and `MacWindowPlacement`
+        // remembers a single frame. File › New Window (⌘N) is removed.
+        CommandGroup(replacing: .newItem) {}
 
         // The player keeps the sidebar hidden; its key monitor takes ⌃⌘S
         // for cycling subtitles before the menu sees the key.

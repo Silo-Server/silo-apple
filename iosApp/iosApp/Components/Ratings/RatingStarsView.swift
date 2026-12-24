@@ -1,40 +1,6 @@
 import SwiftUI
 
-/// Five stars showing a rating: an outline track with the accent fill
-/// clipped to full, half or none per star. Display only, with no gestures,
-/// and hidden from accessibility; the control around it carries the label
-/// and value. Right to left, the first star is on the right and each half
-/// star fills from its leading (right) side.
-struct RatingStarsView: View {
-    let score: RatingScore
-    let starSize: CGFloat
-    let spacing: CGFloat
-
-    /// `score` is on the server's 1...10 scale (nil and 0 show no stars).
-    /// `spacing` defaults to an eighth of `starSize`, the design's 32pt
-    /// stars in 36pt cells.
-    init(score: Int?, starSize: CGFloat, spacing: CGFloat? = nil) {
-        self.init(score: RatingScore(server: score), starSize: starSize, spacing: spacing)
-    }
-
-    init(score: RatingScore, starSize: CGFloat, spacing: CGFloat? = nil) {
-        self.score = score
-        self.starSize = starSize
-        self.spacing = spacing ?? starSize / 8
-    }
-
-    var body: some View {
-        HStack(spacing: spacing) {
-            ForEach(0..<RatingScore.starCount, id: \.self) { index in
-                RatingStarView(fill: score.fill(ofStar: index), size: starSize)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// One star of `RatingStarsView`, also usable alone (the chip's star, the
-/// tvOS star button).
+/// The shared star for rating chips and controls.
 struct RatingStarView: View {
     let fill: RatingStarFill
     let size: CGFloat

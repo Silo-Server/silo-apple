@@ -12,7 +12,6 @@ import SwiftUI
 struct TVPlayerScrubber: View {
     let viewModel: PlayerViewModel
     @FocusState.Binding var isFocused: Bool
-    let onMoveToTransport: () -> Void
     let onExitWhenIdle: () -> Void
 
     /// Explicit timeline-scrub mode (Select on the puck). Owned by the shell
@@ -21,10 +20,8 @@ struct TVPlayerScrubber: View {
     /// natively, before `onMoveCommand` ever fires.
     @Binding var isTimelineScrubbing: Bool
 
-    /// Whether this explicit timeline session paused active playback and
-    /// should therefore resume it when committed. Kept by the shell so an
-    /// externally-requested session can carry its pre-pause state in.
-    @Binding var resumePlaybackAfterTimelineSelection: Bool
+    /// Resume on commit only if the viewer was playing or resuming on entry.
+    @State private var resumePlaybackAfterTimelineSelection = false
 
     /// When true, blurring the scrubber cancels the in-progress scrub rather
     /// than committing it. The shell flips this on before opening a sheet so
@@ -70,8 +67,9 @@ struct TVPlayerScrubber: View {
     // re-evaluate them each pass. Chapter ticks rely on `trackHeight` so the
     // track and ticks stay visually aligned.
     private static let barHeight: CGFloat = 7
-    private static let activeBarHeight: CGFloat = 12
-    private static let puckSize: CGFloat = 30
+    private static let focusedBarHeight: CGFloat = 12
+    private static let activeBarHeight: CGFloat = 16
+    private static let puckSize: CGFloat = 36
     private static let activePuckSize: CGFloat = 42
     /// Reserved vertical footprint for the largest focused puck/ticks so
     /// focus state cannot resize the transport stack.
@@ -109,7 +107,7 @@ struct TVPlayerScrubber: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
-            .focusable(true)
+            .focusable(!viewModel.isHUDPresented)
             .focused($isFocused)
             .onTapGesture { commitScrub() }
             .background {
@@ -163,6 +161,7 @@ struct TVPlayerScrubber: View {
                     // resuming from outside the scrubber); a held Left/Right
                     // must not keep stepping a preview that is gone.
                     stopTimelineAutoSeek()
+                    resumePlaybackAfterTimelineSelection = false
                     holdPausedPendingResume = false
                 }
             }
@@ -190,16 +189,16 @@ struct TVPlayerScrubber: View {
             let width = geo.size.width
             ZStack(alignment: .leading) {
                 // Plain translucent track; glass adds nothing at this height.
-                // The played region is pure white on top; the unplayed region
-                // stays faint — enough contrast against video without pulling
-                // attention from the frame.
+                // The unplayed region stays faint — enough contrast against
+                // video without pulling attention from the frame.
                 Capsule(style: .continuous)
                     .fill(Color.white.opacity(isTimelineScrubbing ? 0.48 : isFocused ? 0.35 : 0.24))
                     .frame(height: trackHeight)
 
-                // Played / scrub-preview fill.
+                // Played / scrub-preview fill. Full white only with focus, so
+                // the bar reads as lit or not from across a room.
                 Capsule(style: .continuous)
-                    .fill(Color.white)
+                    .fill(Color.white.opacity(isFocused ? 1 : 0.7))
                     .frame(width: width * progressFraction, height: trackHeight)
 
                 // Buffered-ahead sliver: only the region *between* the
@@ -276,7 +275,8 @@ struct TVPlayerScrubber: View {
     }
 
     private var trackHeight: CGFloat {
-        isTimelineScrubbing ? Self.activeBarHeight : Self.barHeight
+        if isTimelineScrubbing { return Self.activeBarHeight }
+        return isFocused ? Self.focusedBarHeight : Self.barHeight
     }
 
     private var isTimelineAutoSeeking: Bool {
@@ -478,14 +478,9 @@ struct TVPlayerScrubber: View {
             } else if isTimelineScrubbing, !panOwnsTimeline {
                 stepTimeline(by: scrubForwardStep)
             }
-        case .up:
+        case .up, .down:
+            // Native focus moves between the timeline and the transport row.
             break
-        case .down:
-            // While a scrub is in flight, a downward swipe is almost always
-            // drag spillover, not an intent to leave — trapping it keeps the
-            // preview alive until the user commits (Select) or cancels (Menu).
-            guard !isTimelineScrubbing, !viewModel.isScrubbing else { return }
-            onMoveToTransport()
         @unknown default:
             break
         }

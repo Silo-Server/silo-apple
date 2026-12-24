@@ -2,6 +2,15 @@ import XCTest
 @testable import Silo
 
 final class LogRingTests: XCTestCase {
+    func testLineInFlightCannotCrossProfileBoundary() {
+        let ring = LogRing()
+        let kid = ring.currentGeneration
+        ring.clear()
+        ring.append("late child log", generation: kid)
+        ring.append("adult log", generation: ring.currentGeneration)
+        XCTAssertEqual(ring.snapshot().lines, ["adult log"])
+    }
+
     func testCapacityOrderingAndDroppedCount() {
         let ring = LogRing(capacity: 3)
 

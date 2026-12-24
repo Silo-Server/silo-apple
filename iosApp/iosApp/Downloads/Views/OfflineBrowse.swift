@@ -75,6 +75,9 @@ struct OfflineSeriesBrowseView: View {
 
     private func content(_ group: DownloadSeriesGroup) -> some View {
         let season = currentSeason(group)
+        let target = playTarget(season)
+        let progress = target.flatMap { manager.localProgress(forMediaItemId: $0.leafMediaItemId) }
+        let resumes = (progress?.position ?? 0) > 30
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 OfflineBrowseHero(
@@ -86,8 +89,9 @@ struct OfflineSeriesBrowseView: View {
                         group.episodeCount, LocaleFormat.integer(group.episodeCount, locale: locale), DownloadFormatting.bytes(group.totalBytes)
                     ), locale: locale),
                     isMonitored: group.isMonitored,
-                    playTitle: playTitle(season),
-                    onPlay: { if let record = playTarget(season) { router.playOffline(record) } }
+                    playTitle: playTitle(target, resumes: resumes),
+                    playProgress: resumes ? progress.flatMap { $0.duration > 0 ? $0.position / $0.duration : nil } : nil,
+                    onPlay: { if let target { router.playOffline(target) } }
                 )
 
                 if group.seasons.count > 1 {
@@ -186,9 +190,8 @@ struct OfflineSeriesBrowseView: View {
         return season.records.first(where: { !manager.isWatched($0) }) ?? season.records.first
     }
 
-    private func playTitle(_ season: DownloadSeasonGroup?) -> String {
-        guard let record = playTarget(season) else { return AppLanguage.string(.commonPlay, locale: locale) }
-        let resumes = manager.localProgress(forMediaItemId: record.leafMediaItemId)?.position ?? 0 > 30
+    private func playTitle(_ record: DownloadRecord?, resumes: Bool) -> String {
+        guard let record else { return AppLanguage.string(.commonPlay, locale: locale) }
         let resource: LocalizedStringResource
         if let tag = episodeTag(record) {
             resource = resumes ? .downloadsOfflinePlayResumeEpisode(tag) : .downloadsOfflinePlayPlayEpisode(tag)
@@ -390,8 +393,8 @@ struct OfflineDownloadDetailView: View {
 
     /// Episodes lead with their episode number, then the series, so the
     /// hero's two-line metadata never truncates what identifies them.
-    private func factsLine(_ record: DownloadRecord) -> [PhoneHeroFactToken] {
-        var tokens: [PhoneHeroFactToken] = []
+    private func factsLine(_ record: DownloadRecord) -> [DetailHeroFactToken] {
+        var tokens: [DetailHeroFactToken] = []
         if record.type == "episode" {
             if let tag = record.episodeTag(locale: locale, both: { .homeSeasonEpisode($0, $1) }) {
                 tokens.append(.text(tag))
@@ -524,6 +527,7 @@ private struct OfflineBrowseHero: View {
     let availability: String
     var isMonitored: Bool = false
     let playTitle: String
+    let playProgress: Double?
     let onPlay: () -> Void
 
     var body: some View {
@@ -571,7 +575,7 @@ private struct OfflineBrowseHero: View {
                 .font(.system(size: 15))
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
-                .background(Color.siloOnSurface)
+                .background { PlaybackButtonBackground(progress: playProgress, base: .siloOnSurface) }
                 .foregroundColor(.black)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }

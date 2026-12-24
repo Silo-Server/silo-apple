@@ -20,6 +20,7 @@ struct AutoDownloadActivity: Hashable, Sendable {
         case waitingForWiFi
         case waitingForConnection
         case storageLimit
+        case deviceStorageLimit
     }
 
     let seasonNumber: Int?
@@ -99,6 +100,9 @@ enum AutoDownloadRules {
         now: Date = Date()
     ) -> AutoDownloadStatus {
         guard subscription.active else { return .paused }
+        if activity.contains(where: { $0.phase == .deviceStorageLimit }) {
+            return .waiting(episodeNumber: nil, phase: .deviceStorageLimit)
+        }
         if activity.contains(where: { $0.phase == .storageLimit }) {
             return .storageLimit(maxBytes: subscription.maxStorageBytes)
         }
@@ -284,6 +288,7 @@ enum AutoDownloadRules {
     }
 
     private static func waitingLine(episode: Int?, phase: AutoDownloadActivity.Phase) -> String {
+        if phase == .deviceStorageLimit { return AppLanguage.string(.downloadsDeviceStorageFull) }
         guard let episode else {
             switch phase {
             case .waitingForWiFi: return AppLanguage.string(.downloadsMonitorWaitingUnnamedWifi)

@@ -13,7 +13,7 @@ class RecommendationsViewModel {
     /// server's order.
     private static let forYouTitle = "for you"
 
-    typealias FetchRecommendations = () async throws -> SectionsResponse
+    typealias FetchRecommendations = @MainActor () async throws -> SectionsResponse
     private let fetchRecommendations: FetchRecommendations
     /// Loads now running, and the titles marked Not interested while any of
     /// them ran. A response the server built before the mark can still hold
@@ -21,7 +21,9 @@ class RecommendationsViewModel {
     private var loadsInFlight = 0
     private var markedDuringLoad: Set<String> = []
 
-    init(fetchRecommendations: @escaping FetchRecommendations = StartupContentPrefetcher.fetchRecommendations) {
+    init(fetchRecommendations: @escaping FetchRecommendations = {
+        try await SiloAPI.shared.recommendationsDiscover()
+    }) {
         self.fetchRecommendations = fetchRecommendations
         if let cached: SectionsResponse = ResponseCache.shared.get(CacheKey.recommendations) {
             sections = sortedNonEmptySections(from: cached.sections)
@@ -90,11 +92,16 @@ class RecommendationsViewModel {
             loadsInFlight -= 1
             if loadsInFlight == 0 { markedDuringLoad.removeAll() }
         }
-        let response = try await fetchRecommendations()
-        let unmarked = markedDuringLoad.reduce(response.sections) { sections, contentId in
-            HomeSectionsMutation.removingNotInterestedFromRecommendations(contentId: contentId, from: sections)
+        do {
+            try await StartupContentPrefetcher.fetchRecommendations(using: fetchRecommendations, publish: { response in
+                let unmarked = markedDuringLoad.reduce(response.sections) { sections, contentId in
+                    HomeSectionsMutation.removingNotInterestedFromRecommendations(contentId: contentId, from: sections)
+                }
+                sections = sortedNonEmptySections(from: unmarked)
+            })
+        } catch where Task.isCancelled || error is CancellationError {
+            return
         }
-        sections = sortedNonEmptySections(from: unmarked)
     }
 
     private func sortedNonEmptySections(from raw: [ResolvedSection]) -> [ResolvedSection] {

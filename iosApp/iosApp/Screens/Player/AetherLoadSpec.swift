@@ -37,8 +37,10 @@ enum AetherInitialAudioPreference {
             return selectedLanguage.isEmpty ? [] : [selectedLanguage]
         }
 
+        // The original-language sentinel matches no track tag; only the
+        // server resolves it. Leave the choice to the file's default track.
         let fallback = fallbackLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
-        return fallback.isEmpty ? [] : [fallback]
+        return fallback.isEmpty || PlaybackPrefSentinel.isOriginalLanguage(fallback) ? [] : [fallback]
     }
 
     /// Whether an original-file load must resolve the plan's dense ordinal to
@@ -158,6 +160,10 @@ struct AetherLoadSpec {
     /// and font downloads without changing registered track identities.
     let subtitleRequestAuthorization: HTTPRequestAuthorization?
     private let subtitleAuthorizationOrigin: URL?
+    /// Where this load's subtitle files and font bundles are fetched from
+    /// (``subtitleResourceURL(_:)``). Nil for a load that was given none, as
+    /// a download is.
+    private let subtitleSource: StreamRequest.SubtitleSource?
     /// Current headers for a direct-play source with video, from the resolver
     /// behind `options.httpRequestAuthorization`. Aether asks that object only
     /// for HLS and reads direct media with the headers it holds, so the
@@ -297,6 +303,7 @@ struct AetherLoadSpec {
         subtitleRequestAuthorization = nil
         requestHeaderResolver = nil
         subtitleAuthorizationOrigin = nil
+        subtitleSource = nil
         sessionID = "offline"
         delivery = PlaybackProtocolV3.PlanDelivery.originalHTTP
         sourceURL = offlineURL
@@ -379,6 +386,7 @@ struct AetherLoadSpec {
         subtitleRequestAuthorization = nil
         requestHeaderResolver = nil
         subtitleAuthorizationOrigin = nil
+        subtitleSource = nil
         sessionID = "legacy-direct"
         delivery = PlaybackProtocolV3.PlanDelivery.originalHTTP
         sourceURL = directURL
@@ -435,6 +443,7 @@ struct AetherLoadSpec {
         subtitleRequestAuthorization: HTTPRequestAuthorization? = nil,
         resolveURL: ((String) -> URL?)? = nil,
         apiOriginURL: URL? = nil,
+        subtitleSource: StreamRequest.SubtitleSource? = nil,
         audioSourceStreamIndex: Int32? = nil,
         preferredAudioLanguages: [String] = [],
         forwardBufferSegments: Int? = nil,
@@ -447,6 +456,12 @@ struct AetherLoadSpec {
         panelIsInHDRMode: Bool? = nil
     ) throws {
         try ApplePlaybackV3PlanAdapter.validate(plan)
+        // A load that says where its subtitle files and font bundles are
+        // fetched from resolves them there, and their credentials go to that
+        // address and no other. `resolveURL` and `apiOriginURL` then stand
+        // for the stream alone.
+        let resolveSubtitleURL = subtitleSource.map { source in { source.resolve($0) } } ?? resolveURL
+        let subtitleOriginURL: URL? = subtitleSource.map { URL(string: $0.origin) } ?? apiOriginURL
         let resolvedPlanSourceURL: URL?
         if let resolveURL {
             resolvedPlanSourceURL = resolveURL(plan.stream.url)
@@ -455,7 +470,7 @@ struct AetherLoadSpec {
         }
         guard let sourceURL = sourceURLOverride ?? resolvedPlanSourceURL,
               ["http", "https", "file"].contains(sourceURL.scheme?.lowercased() ?? "") else {
-            throw ValidationError.invalidStreamURL(plan.stream.url)
+            throw ValidationError.invalidStreamURL(PlaybackGatewayURL.redacted(plan.stream.url))
         }
         let timeline = try PlaybackTimelineMapper(validating: plan.timeline)
         // `StreamRequest` adds the current Silo bearer to the plan-provided
@@ -491,14 +506,14 @@ struct AetherLoadSpec {
                 )
             }
             let resolvedArtifactURL: URL?
-            if let resolveURL {
-                resolvedArtifactURL = resolveURL(artifact.url)
+            if let resolveSubtitleURL {
+                resolvedArtifactURL = resolveSubtitleURL(artifact.url)
             } else {
                 resolvedArtifactURL = URL(string: artifact.url)
             }
             guard let artifactURL = resolvedArtifactURL,
                   ["http", "https", "file"].contains(artifactURL.scheme?.lowercased() ?? "") else {
-                throw ValidationError.invalidSubtitleArtifactURL(artifact.url)
+                throw ValidationError.invalidSubtitleArtifactURL(PlaybackGatewayURL.redacted(artifact.url))
             }
             // One shared resolution order for the selected row; see
             // `PlaybackV3Plan.selectedSubtitleInventoryItem`.
@@ -510,15 +525,16 @@ struct AetherLoadSpec {
                 isForced: inventoryItem?.forced ?? false,
                 isHearingImpaired: inventoryItem?.hearingImpaired ?? false,
                 isDefault: inventoryItem?.default ?? false,
-                // Subtitle artifacts are always API-origin routes, including
-                // when `authorized_media_origins_v1` puts the media itself on a
-                // proxy. Trusting the API origin alongside the source is what
-                // keeps the bearer attached to the sidecar in that case; the
-                // artifact URL itself is still plan-validated as API-relative.
+                // Subtitle artifacts are always API routes, including when
+                // `authorized_media_origins_v1` puts the media itself on a
+                // proxy. Trusting the address they are fetched from alongside
+                // the source is what keeps the bearer attached to the sidecar
+                // in that case; the artifact URL itself is still
+                // plan-validated as API-relative.
                 httpHeaders: Self.subtitleRequestHeaders(
                     effectiveHeaders,
                     resourceURL: artifactURL,
-                    trustedOriginURLs: [sourceURL, apiOriginURL].compactMap { $0 }
+                    trustedOriginURLs: [sourceURL, subtitleOriginURL].compactMap { $0 }
                 ),
                 httpRequestAuthorization: subtitleRequestAuthorization,
                 formatHint: artifact.format,
@@ -535,7 +551,8 @@ struct AetherLoadSpec {
 
         self.planID = plan.planId
         self.subtitleRequestAuthorization = subtitleRequestAuthorization
-        subtitleAuthorizationOrigin = apiOriginURL ?? sourceURL
+        subtitleAuthorizationOrigin = subtitleOriginURL ?? sourceURL
+        self.subtitleSource = subtitleSource
         self.sessionID = sessionID
         self.delivery = plan.delivery
         self.sourceURL = sourceURL
@@ -561,14 +578,14 @@ struct AetherLoadSpec {
         self.externalSubtitleAppTrackIDs = externalSubtitleAppTrackIDs
         self.declaresEmbeddedTrackExtract = declaresEmbeddedTrackExtract
         if let item = plan.selectedSubtitleInventoryItem, let value = item.fontBundleUrl {
-            let url = resolveURL.map { $0(value) } ?? URL(string: value)
+            let url = resolveSubtitleURL.map { $0(value) } ?? URL(string: value)
             guard let url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") else {
-                throw ValidationError.invalidSubtitleArtifactURL(value)
+                throw ValidationError.invalidSubtitleArtifactURL(PlaybackGatewayURL.redacted(value))
             }
             var request = URLRequest(url: url)
             request.allHTTPHeaderFields = Self.subtitleRequestHeaders(
                 effectiveHeaders, resourceURL: url,
-                trustedOriginURLs: [sourceURL, apiOriginURL].compactMap { $0 }
+                trustedOriginURLs: [sourceURL, subtitleOriginURL].compactMap { $0 }
             )
             subtitleFontRequests = [SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: item.combinedIndex): request]
         } else {
@@ -648,6 +665,15 @@ struct AetherLoadSpec {
                 .standardizedFileURL
         }
         return URL(string: value, relativeTo: mediaURL)?.absoluteURL
+    }
+
+    /// A subtitle file or font bundle the server names on the saved address,
+    /// on the address this load fetches it from. The player resolves a
+    /// subtitle picked after the load against the saved address, keeps that
+    /// URL, and moves it here each time it registers the track. A URL it
+    /// keeps across loads therefore does not go stale with the route.
+    func subtitleResourceURL(_ url: URL) -> URL {
+        subtitleSource?.routed(url) ?? url
     }
 
     /// Choose per resource: an unrelated sidecar or font server keeps its
