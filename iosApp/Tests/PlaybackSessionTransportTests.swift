@@ -2092,6 +2092,21 @@ final class PlaybackSessionTransportTests: XCTestCase {
         }
     }
 
+    /// A server stream has no film ahead of it, so getting in step loads a new
+    /// one. That waits on its first frame. Counted as a Pause, nobody would
+    /// start it when its leader gets there.
+    @MainActor func testANewStreamThatWaitsForItsLeaderIsNotPaused() async throws {
+        let model = PlayerViewModel()
+        addTeardownBlock { @MainActor in model.cleanup() }
+        try await loadPicture(in: model)
+        model.setRemoteGroupActive(true)
+        model.parkRemote(at: 2)
+        try await waitUntil("on its frame") { await MainActor.run { model.remoteScreen?.isReady == true } }
+        model.handleFileLoaded()
+        XCTAssertTrue(model.isHeldForOthers)
+        XCTAssertTrue(model.isPlaying)
+    }
+
     /// One group seek is landing when the next is asked for. Until that runs,
     /// a Stop hands over where the group is going, not where it came from.
     @MainActor func testASecondGroupSeekReportsWhereTheFirstOneGoes() {

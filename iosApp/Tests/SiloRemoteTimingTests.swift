@@ -248,6 +248,17 @@ final class SiloRemoteTimingTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(player.parks.first), 132)
     }
 
+    /// It led until now, so nobody ever told it when to start. Its viewer has
+    /// seen it play all the same, and it must not stay behind for good.
+    func testAScreenThatAlreadyPlaysCatchesUpWithALeaderFarAhead() {
+        for behind in [6.0, 40] {
+            var player = Player(position: 0, offset: 100 - start, edge: 101, arriving: 1.5), following = SiloRemoteFollowing()
+            let drift = follow(&player, &following, line: 100 + behind - start, seconds: 30)
+            XCTAssertLessThanOrEqual(player.parks.count, 1, "\(behind)")
+            XCTAssertEqual(drift, 0, accuracy: 0.001, "\(behind)")
+        }
+    }
+
     /// The film arrives no faster than it plays, so waiting gets it nowhere.
     func testOnALineThatIsTooSlowItSeeksOnceAndThenLetsTheScreenPlay() throws {
         var player = Player(position: 100, load: 6, edge: 101, arriving: 1), following = SiloRemoteFollowing()

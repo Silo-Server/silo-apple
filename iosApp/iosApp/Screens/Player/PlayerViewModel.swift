@@ -2999,13 +2999,15 @@ class PlayerViewModel {
         refreshPlaybackStats(force: true)
     }
 
-    private func handleFileLoaded() {
+    /// Internal for tests.
+    func handleFileLoaded() {
         hasReachedEndOfFile = false
         error = nil
         errorOffersAutomatic = false
         errorIsRetryable = true
         isLoading = false
-        isPlaying = !aetherPlaybackController.isPaused
+        // One that waits on its first frame for others is not paused.
+        isPlaying = aligning != nil || !aetherPlaybackController.isPaused
         applySettingsToPlayer()
         Self.logger.info(
             "[CMP-SUB] file loaded engine=AetherEngine route=\(self.activeRouteLabel, privacy: .public) pendingExternal=\(self.pendingExternalSubtitles.count, privacy: .public) tracks=\(self.subtitleTracks.count, privacy: .public)"
