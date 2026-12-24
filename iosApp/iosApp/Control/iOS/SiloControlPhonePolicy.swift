@@ -128,20 +128,6 @@ struct SiloControlArtworkSlot: Equatable, Sendable {
         guard isEpisode, let watchState else { return false }
         return settings.hidesImage(for: watchState, isEpisodeStill: isEpisodeStill)
     }
-
-    /// Foreground artwork for the full-screen TV remote: episodes prefer their
-    /// 16:9 backdrop (matching Continue Watching and Next Up) and fall back to
-    /// the episode still; movies and other items keep their poster and fall
-    /// back to the backdrop.
-    static func remoteForeground(
-        poster: SiloControlArtworkSlot?,
-        backdrop: SiloControlArtworkSlot?
-    ) -> SiloControlArtworkSlot? {
-        if backdrop?.isEpisode == true || poster?.isEpisode == true {
-            return backdrop ?? poster
-        }
-        return poster ?? backdrop
-    }
 }
 
 /// Resolved foreground/background artwork and natural display aspect ratio for
@@ -157,6 +143,10 @@ struct SiloControlRemoteArtworkSelection: Equatable, Sendable {
         case artwork
     }
 
+    /// Foreground artwork for the full-screen TV remote: episodes prefer their
+    /// 16:9 backdrop (matching Continue Watching and Next Up) and fall back to
+    /// the episode still; movies and other items keep their poster and fall
+    /// back to the backdrop.
     static func resolve(
         pending: SiloControlPendingLaunch?,
         resolvedPoster: SiloControlArtworkSlot?,
@@ -255,16 +245,13 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
         case starting
     }
 
-    let id: UUID
+    let id = UUID()
     var contentId: String?
     var title: String?
     var subtitle: String?
     var posterSlot: SiloControlArtworkSlot?
     var backdropSlot: SiloControlArtworkSlot?
     var tilePosterSlot: SiloControlArtworkSlot?
-    var posterURL: String? { posterSlot?.url }
-    var backdropURL: String? { backdropSlot?.url }
-    var tilePosterURL: String? { tilePosterSlot?.url }
     var posterAspectRatio: Double?
     /// True when the TV was already playing another title (or advancing via
     /// Next Episode), so the UI announces a switch rather than a fresh start.
@@ -277,34 +264,6 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
     /// True once the TV has emitted a loading state for the incoming title,
     /// distinguishing a same-title reload from stale pre-launch ticks.
     var hasSeenTargetLoading: Bool = false
-
-    init(
-        id: UUID = UUID(),
-        contentId: String?,
-        title: String? = nil,
-        subtitle: String? = nil,
-        posterSlot: SiloControlArtworkSlot? = nil,
-        backdropSlot: SiloControlArtworkSlot? = nil,
-        tilePosterSlot: SiloControlArtworkSlot? = nil,
-        posterAspectRatio: Double? = nil,
-        isSwitching: Bool,
-        replacingContentId: String?,
-        phase: Phase,
-        hasSeenTargetLoading: Bool = false
-    ) {
-        self.id = id
-        self.contentId = contentId
-        self.title = title
-        self.subtitle = subtitle
-        self.posterSlot = posterSlot
-        self.backdropSlot = backdropSlot
-        self.tilePosterSlot = tilePosterSlot
-        self.posterAspectRatio = posterAspectRatio
-        self.isSwitching = isSwitching
-        self.replacingContentId = replacingContentId
-        self.phase = phase
-        self.hasSeenTargetLoading = hasSeenTargetLoading
-    }
 
     /// Display metadata extracted from a cached or freshly fetched `ItemDetail`
     /// so the remote immediately shows the incoming item's real title and art.

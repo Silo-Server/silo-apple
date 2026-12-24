@@ -11,14 +11,6 @@ struct NowPlayingShelf: View {
     #endif
     @Environment(AudioPlaybackStore.self) private var audioStore
 
-    #if os(iOS)
-    /// Whether a now-playing bar is showing. A TV control session takes
-    /// priority over audio.
-    static func hasActiveAccessory(control: SiloControlClient, audio: AudioPlaybackStore) -> Bool {
-        control.remotePlaybackEngaged || audio.player.hasActiveSession
-    }
-    #endif
-
     var body: some View {
         #if os(iOS)
         // Stays mounted under the full remote sheet so dismissing the sheet
@@ -45,15 +37,11 @@ struct NowPlayingShelf: View {
 /// iOS 26 uses the native Liquid Glass accessory; iOS 18 uses the card-styled
 /// shelf in a safe-area inset. Nothing is attached while playback is idle.
 struct NowPlayingShelfAttachment: ViewModifier {
-    /// Shows the shelf as a card above the page instead of the tab bar
-    /// accessory, for layouts that hide the system tab bar.
-    var showsCard = false
-
     @Environment(SiloControlClient.self) private var siloControl
     @Environment(AudioPlaybackStore.self) private var audioStore
 
     private var isActive: Bool {
-        NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
+        siloControl.remotePlaybackEngaged || audioStore.player.hasActiveSession
     }
 
     func body(content: Content) -> some View {
@@ -61,14 +49,9 @@ struct NowPlayingShelfAttachment: ViewModifier {
             // Toggling `isEnabled` keeps the TabView's structural identity, so
             // tabs keep their state when playback starts or stops.
             content
-                .tabViewBottomAccessory(isEnabled: isActive && !showsCard) {
+                .tabViewBottomAccessory(isEnabled: isActive) {
                     NowPlayingShelf(style: .accessory)
                         .modifier(NowPlayingAccessoryPlacementReader())
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if isActive && showsCard {
-                        NowPlayingShelf(style: .card)
-                    }
                 }
         } else if #available(iOS 26.0, *) {
             if isActive {

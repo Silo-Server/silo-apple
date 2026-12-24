@@ -50,9 +50,8 @@ final class AetherAudioPlaybackController {
         if let engine { return engine }
         let engine = try AetherEngine()
         self.engine = engine
-        // Engine-probed claim: while this audiobook engine is idle the video
-        // teardown may release the shared audio session; a probe-less Claim()
-        // would read as permanently active and block that release forever.
+        // While this audiobook engine is idle, the video teardown may release
+        // the shared audio session.
         sessionClaim = AetherAudioSessionOwnership.Claim(engine: engine)
         // `deactivatesAudioSessionOnStop` stays at the engine default (false) here and is
         // decided per teardown in `stop()`; see the note there.

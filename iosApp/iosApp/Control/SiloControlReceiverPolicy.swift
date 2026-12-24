@@ -122,7 +122,6 @@ enum SiloControlReceiverPolicy {
         }
         guard activeGeneration == nil,
               let approval = ownIdentityApproval,
-              !approval.profileId.isEmpty,
               let currentOwnProfileId, !currentOwnProfileId.isEmpty,
               approval.profileId == currentOwnProfileId else { return false }
         return ServerRegistry.serversMatch(

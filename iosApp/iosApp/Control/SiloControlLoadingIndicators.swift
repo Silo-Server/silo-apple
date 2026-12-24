@@ -80,7 +80,6 @@ struct SiloControlShimmerProgressBar: View {
     }
 }
 
-/// Replaces the transport symbol only during a stall in an existing title.
 struct SiloControlLoadingRing: View {
     var diameter: CGFloat
     var lineWidth: CGFloat

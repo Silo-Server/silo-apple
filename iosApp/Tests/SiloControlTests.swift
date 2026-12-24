@@ -793,10 +793,13 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(episodeWithBackdropJSON.utf8))
         )
         let episodeSeed = SiloControlPendingLaunch.MetadataSeed.from(episodeDetail)
-        let episodeForeground = SiloControlArtworkSlot.remoteForeground(
-            poster: episodeSeed.posterSlot,
-            backdrop: episodeSeed.backdropSlot
-        )
+        func foreground(_ poster: SiloControlArtworkSlot?, _ backdrop: SiloControlArtworkSlot?) -> SiloControlArtworkSlot? {
+            SiloControlRemoteArtworkSelection.resolve(
+                pending: nil, resolvedPoster: poster, resolvedBackdrop: backdrop,
+                resolvedAspectRatio: 1, resolvedMatchesContent: true
+            ).foreground
+        }
+        let episodeForeground = foreground(episodeSeed.posterSlot, episodeSeed.backdropSlot)
         XCTAssertEqual(episodeForeground?.url, "https://img.example/scrubs-backdrop.jpg")
         XCTAssertEqual(episodeForeground?.hidesSpoiler(with: hideSpoilers), false)
         XCTAssertEqual(episodeSeed.posterAspectRatio, 16.0 / 9.0, accuracy: 0.001)
@@ -822,10 +825,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(stillOnlyJSON.utf8))
         )
         let stillOnlySeed = SiloControlPendingLaunch.MetadataSeed.from(stillOnlyDetail)
-        let stillOnlyForeground = SiloControlArtworkSlot.remoteForeground(
-            poster: stillOnlySeed.posterSlot,
-            backdrop: stillOnlySeed.backdropSlot
-        )
+        let stillOnlyForeground = foreground(stillOnlySeed.posterSlot, stillOnlySeed.backdropSlot)
         XCTAssertEqual(stillOnlyForeground?.url, "https://img.example/ep11-still.jpg")
         XCTAssertEqual(stillOnlyForeground?.hidesSpoiler(with: hideSpoilers), true)
 
@@ -881,10 +881,7 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         XCTAssertEqual(parentFallbackSeed.backdropSlot?.url, "https://img.example/parent-series-backdrop.jpg")
         XCTAssertEqual(parentFallbackSeed.posterAspectRatio, 16.0 / 9.0, accuracy: 0.001)
         XCTAssertEqual(
-            SiloControlArtworkSlot.remoteForeground(
-                poster: parentFallbackSeed.posterSlot,
-                backdrop: parentFallbackSeed.backdropSlot
-            )?.url,
+            foreground(parentFallbackSeed.posterSlot, parentFallbackSeed.backdropSlot)?.url,
             "https://img.example/parent-series-backdrop.jpg"
         )
 
@@ -910,15 +907,12 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         )
         let movieSeed = SiloControlPendingLaunch.MetadataSeed.from(movieDetail)
         XCTAssertEqual(
-            SiloControlArtworkSlot.remoteForeground(
-                poster: movieSeed.posterSlot,
-                backdrop: movieSeed.backdropSlot
-            )?.url,
+            foreground(movieSeed.posterSlot, movieSeed.backdropSlot)?.url,
             "https://img.example/movie-poster.jpg"
         )
         XCTAssertEqual(movieSeed.posterAspectRatio, 2.0 / 3.0, accuracy: 0.001)
         XCTAssertEqual(
-            SiloControlArtworkSlot.remoteForeground(poster: nil, backdrop: movieSeed.backdropSlot)?.url,
+            foreground(nil, movieSeed.backdropSlot)?.url,
             "https://img.example/movie-backdrop.jpg"
         )
     }

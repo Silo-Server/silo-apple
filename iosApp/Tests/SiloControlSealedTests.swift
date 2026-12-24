@@ -35,7 +35,6 @@ final class SiloControlSealedTests: XCTestCase {
         XCTAssertEqual(SiloControlSealed.keyId(key), "be45cb26")
         XCTAssertEqual(hexString(keys.encryption), "239a09219f1c09a91e710d3c90e16a4d")
         XCTAssertEqual(hexString(keys.authentication), "066768a42738a935b7ff4148306d0aaf4650844fbfa39191e41e9cdfea22fafe")
-        XCTAssertEqual(hexString(keys.iv), "3816333626975d56fe75bbe953ab0834")
     }
 
     func testReadsTheKeyFromThePairingLinksBase32() {

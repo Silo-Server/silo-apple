@@ -65,14 +65,10 @@ private struct SiloRemoteControlPresentationModifier: ViewModifier {
 
     @State private var latchedCoversWindow: Bool?
 
-    private var liveCoversWindow: Bool {
-        coversWindow && UIDevice.current.userInterfaceIdiom == .phone
-    }
-
     private var effectiveCoversWindow: Bool {
         SiloControlRemotePresentation.effectiveCoversWindow(
             isPresented: isPresented,
-            liveCoversWindow: liveCoversWindow,
+            liveCoversWindow: coversWindow,
             latchedCoversWindow: latchedCoversWindow
         )
     }
@@ -83,7 +79,7 @@ private struct SiloRemoteControlPresentationModifier: ViewModifier {
             .onChange(of: isPresented, initial: true) { _, presented in
                 if presented {
                     if latchedCoversWindow == nil {
-                        latchedCoversWindow = liveCoversWindow
+                        latchedCoversWindow = coversWindow
                     }
                 } else {
                     latchedCoversWindow = nil
@@ -111,7 +107,6 @@ struct SiloControlRemoteView: View {
     let controller: SiloControlClient
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var artwork = SiloControlArtworkResolver()
     @State private var spoilers = EpisodeSpoilerPreferences.shared
     @State private var isShowingPicker = false
@@ -281,7 +276,7 @@ struct SiloControlRemoteView: View {
                 onTogglePlayPause: { controller.togglePlayPauseOptimistic() },
                 skipIntervals: controller.skipIntervals,
                 onSeek: { controller.seekOptimistic(to: $0) },
-                onPlayNext: { controller.playNext() },
+                onPlayNext: { controller.send(.playNext) },
                 volumeIsMuteOnly: controller.volumeIsMuteOnly,
                 supportsPlaybackSpeed: controller.supportsPlaybackSpeed,
                 onSetVolume: { controller.setVolume($0) },
@@ -465,10 +460,6 @@ struct RemoteNowPlayingContent: View {
                 || (size.width >= 480 && size.height < 520))
     }
 
-    private var resolvedPosterAspectRatio: CGFloat {
-        posterAspectRatio > 0 ? posterAspectRatio : (2.0 / 3.0)
-    }
-
     private var stackedLayout: some View {
         VStack(spacing: 0) {
             artwork(maxWidth: nil, maxHeight: 300, cornerRadius: 16)
@@ -490,7 +481,7 @@ struct RemoteNowPlayingContent: View {
     private func splitLayout(in size: CGSize) -> some View {
         let isCompactHeight = size.height < 520
         let isNarrowLandscape = size.width < 660
-        let isWideArtwork = resolvedPosterAspectRatio >= 1.0
+        let isWideArtwork = posterAspectRatio >= 1.0
         let columnSpacing: CGFloat = isNarrowLandscape ? 22 : (isCompactHeight ? 28 : 44)
         let horizontalPadding: CGFloat = isNarrowLandscape ? 18 : (isCompactHeight ? 24 : 36)
         let verticalPadding: CGFloat = isCompactHeight ? 12 : 20
@@ -562,7 +553,7 @@ struct RemoteNowPlayingContent: View {
         maxHeight: CGFloat,
         cornerRadius: CGFloat
     ) -> some View {
-        let aspectRatio = resolvedPosterAspectRatio
+        let aspectRatio = posterAspectRatio
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return ZStack {
             Group {

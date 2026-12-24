@@ -1266,7 +1266,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         devices.yielded = ("next", false)
         say(1, paused: false, position: "LINE", commands: restore(session, position: 2))
         try await waitUntil("opens") { await MainActor.run { router.presentedPlayer != nil } }
-        try await waitUntil("found its leader") { await MainActor.run { devices.snapshot?.serverMs ?? 0 > 0 && devices.followsAnyone } }
+        try await waitUntil("found its leader") { await MainActor.run { devices.snapshot?.serverMs ?? 0 > 0 && devices.leader != nil } }
         say(2, paused: true, position: "2.5", commands: restore(session, position: 2))
         let commands = model.viewerTransportCommandCount
         devices.attach(model, start: router.presentedPlayer?.remoteStart)
@@ -1294,7 +1294,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
             try bindRemoteSession(to: model, plan: prepared)
             let devices = try await startRemote(h, groupRoster(0))
             devices.attach(model, start: nil)
-            try await waitUntil("follows") { await MainActor.run { devices.followsAnyone } }
+            try await waitUntil("follows") { await MainActor.run { devices.leader != nil } }
             var hasFailed = false
             model.replanWillAsk = {
                 while !hasFailed { try await Task.sleep(for: .milliseconds(10)) }
@@ -1427,7 +1427,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
             let start = restore(session, position: 2)
             devices.yielded = ("next", false)
             say([("phone", false, false)], commands: start)
-            try await waitUntil("opens") { await MainActor.run { router.presentedPlayer != nil && devices.followsAnyone } }
+            try await waitUntil("opens") { await MainActor.run { router.presentedPlayer != nil && devices.leader != nil } }
             say([("phone", true, false), ("den", true, true)], commands: start)
             try await waitUntil("the lead passes") { await MainActor.run { devices.snapshot?.revision == 2 } }
             var line = began
@@ -1737,7 +1737,7 @@ final class PlaybackSessionTransportTests: XCTestCase {
         let began = Date().addingTimeInterval(2 - (try XCTUnwrap(model.remoteReading?.position)))
         h.stub.reply(path: Self.remoteSync, live(groupRoster(1, position: "LINE"), since: began))
         devices.attach(model, start: nil)
-        try await waitUntil("follows") { await MainActor.run { devices.snapshot?.revision == 1 && devices.followsAnyone } }
+        try await waitUntil("follows") { await MainActor.run { devices.snapshot?.revision == 1 && devices.leader != nil } }
         try await Task.sleep(for: .milliseconds(500))
         // The phone stood still for two seconds before it went silent.
         h.stub.reply(path: Self.remoteSync, live(groupRoster(2, paused: paused, position: paused ? "2" : "LINE"),

@@ -538,17 +538,13 @@ final class SiloControlClient {
         return (persisted.id, persisted.name)
     }
 
-    func play(on target: SiloControlTarget, request: SiloControlPlaybackRequest) async {
-        await play(on: target, request: request, presentRemote: true)
-    }
-
     /// Starts connecting (if needed) and launching `request` on `target`,
     /// seeding `pendingLaunch` synchronously so the remote opens with the
     /// incoming item's artwork and animated feedback right away.
     func play(
         on target: SiloControlTarget,
         request: SiloControlPlaybackRequest,
-        presentRemote: Bool
+        presentRemote: Bool = true
     ) async {
         // Reject a concurrent play before mutating pendingLaunch so an unsent
         // request can never leave the remote showing a title that wasn't sent.
@@ -577,7 +573,6 @@ final class SiloControlClient {
         }
         await launch(
             request,
-            replaceConsent: nil,
             presentRemote: presentRemote,
             pendingLaunchId: launchId
         )
@@ -595,24 +590,11 @@ final class SiloControlClient {
         }
     }
 
-    func launch(
-        _ request: SiloControlPlaybackRequest,
-        replaceConsent: SiloControlReplaceConsent? = nil,
-        presentRemote: Bool = true
-    ) async {
-        await launch(
-            request,
-            replaceConsent: replaceConsent,
-            presentRemote: presentRemote,
-            pendingLaunchId: nil
-        )
-    }
-
     private func launch(
         _ request: SiloControlPlaybackRequest,
-        replaceConsent: SiloControlReplaceConsent?,
-        presentRemote: Bool,
-        pendingLaunchId: UUID?
+        replaceConsent: SiloControlReplaceConsent? = nil,
+        presentRemote: Bool = true,
+        pendingLaunchId: UUID? = nil
     ) async {
         // De-dup a double-tap before touching pendingLaunch: a second launch
         // while one is already in flight must neither send a duplicate `.launch`
@@ -1157,10 +1139,6 @@ final class SiloControlClient {
         send(.seek(seconds: seconds))
     }
 
-    func playNext() {
-        send(.playNext)
-    }
-
     private func prepareNextEpisode() -> UUID? {
         if hasActiveSession {
             let id = beginPendingLaunch(
@@ -1214,14 +1192,6 @@ final class SiloControlClient {
         guard !volumeIsMuteOnly, let s = state, !(s.isMuted && step < 0) else { return }
         if s.isMuted { setMuted(false) }
         setVolume(s.volume + Double(step) / 16)
-    }
-
-    private func reconcileOptimisticVolume(
-        _ next: SiloControlPlaybackState
-    ) -> SiloControlPlaybackState {
-        var reconciled = next
-        reconciled.volume = volumeReconciler.reconcile(inbound: next.volume)
-        return reconciled
     }
 
     func hideRemoteControl() {
@@ -1419,7 +1389,8 @@ final class SiloControlClient {
                 commands.resetPlayback()
             }
             inbound.contextActions = commands.reconcile(inbound.contextActions)
-            let state = reconcileOptimisticVolume(inbound)
+            inbound.volume = volumeReconciler.reconcile(inbound: inbound.volume)
+            let state = inbound
             self.state = state
             clock.ingest(state)
             updateNowPlaying(for: state)
@@ -1769,7 +1740,7 @@ final class SiloControlClient {
             currentTime: { [weak self] in self?.clock.displayTime() ?? 0 },
             seek: { [weak self] seconds in self?.seekOptimistic(to: seconds) },
             stop: { [weak self] in self?.send(.stop) },
-            next: { [weak self] in self?.playNext() },
+            next: { [weak self] in self?.send(.playNext) },
             isNextEnabled: { [weak self] in self?.state?.hasNextEpisode == true }
         ))
         if !isObservingSeekIntervals {

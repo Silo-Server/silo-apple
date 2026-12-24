@@ -400,7 +400,6 @@ struct SiloControlCommand: Codable, Equatable, Sendable {
 
     static let play = SiloControlCommand(name: .play)
     static let pause = SiloControlCommand(name: .pause)
-    static let playPause = SiloControlCommand(name: .playPause)
     static let stop = SiloControlCommand(name: .stop)
 
     static func seek(seconds: Double) -> SiloControlCommand {

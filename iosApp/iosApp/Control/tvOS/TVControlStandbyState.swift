@@ -11,28 +11,12 @@ struct TVRemotePlaybackTransition: Equatable {
         case switching
     }
 
-    let id: UUID
+    let id = UUID()
     let kind: Kind
     var title: String?
     let controllerId: UUID?
     let controllerName: String?
     var contentId: String?
-
-    init(
-        id: UUID = UUID(),
-        kind: Kind,
-        title: String? = nil,
-        controllerId: UUID? = nil,
-        controllerName: String? = nil,
-        contentId: String? = nil
-    ) {
-        self.id = id
-        self.kind = kind
-        self.title = title
-        self.controllerId = controllerId
-        self.controllerName = controllerName
-        self.contentId = contentId
-    }
 }
 
 struct TVControlStandbyState: Equatable {
@@ -61,16 +45,6 @@ struct TVControlStandbyState: Equatable {
         otherControllerCount > 0
             ? .castStandbyReadyForOthers(otherControllerCount, displayName)
             : .castStandbyReadyFor(displayName)
-    }
-
-    /// English label the standby tests check; the screen shows `heading`.
-    var controllerLabel: String {
-        let name = displayName
-        switch otherControllerCount {
-        case ...0: return name
-        case 1: return "\(name) and 1 other device"
-        default: return "\(name) and \(otherControllerCount) other devices"
-        }
     }
 }
 #endif
