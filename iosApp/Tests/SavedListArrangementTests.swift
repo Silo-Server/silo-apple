@@ -6,7 +6,10 @@ import XCTest
 final class SavedListArrangementTests: XCTestCase {
     private func items(_ ids: [String]) throws -> [BrowseItem] {
         try ids.map {
-            try HTTPClient.makeJSONDecoder().decode(BrowseItem.self, from: Data(#"{"content_id":"\#($0)","type":"movie","title":"\#($0)"}"#.utf8))
+            let type = $0 == "episode" ? "episode" : "movie"
+            return try HTTPClient.makeJSONDecoder().decode(
+                BrowseItem.self, from: Data(#"{"content_id":"\#($0)","type":"\#(type)","title":"\#($0)"}"#.utf8)
+            )
         }
     }
 

@@ -547,7 +547,12 @@ struct SavedListView: View {
             focusRequest: controlFocusRequest,
             onMoveUp: onTopMenuFocusRequest,
             onSort: { openPanel = .sort },
-            onFilter: { openPanel = .filter }
+            onFilter: {
+                openPanel = .filter
+                // Without them the panel lists only the fixed filters, so a
+                // failed first read is tried again here.
+                Task { await tvModel.loadFacetsIfMissing() }
+            }
         )
     }
 
@@ -572,7 +577,7 @@ struct SavedListView: View {
         case .filter:
             TVBrowseFilterPanel(
                 mediaType: .mixed,
-                facets: tvModel.facets,
+                facets: tvModel.facets ?? CatalogFacets(),
                 initial: arrangement.filters,
                 preserveEnabled: tvModel.preserveEnabled,
                 onApply: { tvModel.setFilters($0) },

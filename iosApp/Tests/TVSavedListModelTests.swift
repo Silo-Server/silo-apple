@@ -93,6 +93,21 @@ final class TVSavedListModelTests: XCTestCase {
         XCTAssertEqual(model.visibleItems(list)?.map(\.contentId), ["a", "b"])
     }
 
+    func testFilterChoicesAreReadAgainOnlyWhileMissing() async throws {
+        let model = try await model()
+        let choices = #"{"genres":["Drama"],"studios":[],"networks":[],"countries":[],"content_ratings":[],"original_languages":[],"authors":[],"narrators":[],"series":[]}"#
+        stub.sequence([.json(400, "{}"), .json(200, choices)])
+
+        await model.loadFacets()
+        XCTAssertNil(model.facets, "a failed read is not an empty set of choices")
+
+        await model.loadFacetsIfMissing()
+        await model.loadFacetsIfMissing()
+        XCTAssertEqual(model.facets?.genres, ["Drama"])
+        XCTAssertEqual(stub.requests.count, 2)
+        XCTAssertEqual(stub.requests.last?.query["source"], "watchlist")
+    }
+
     func testAReadOvertakenByALaterOneIsDropped() async throws {
         let model = try await model()
         let list = try items(["b", "a"])

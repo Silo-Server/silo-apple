@@ -7,8 +7,8 @@ import Observation
 @MainActor
 final class TVSavedListModel {
     private(set) var arrangement: SavedListArrangement
-    /// The filter choices the saved titles have.
-    private(set) var facets = CatalogFacets()
+    /// The filter choices the saved titles have. Nil until a read succeeds.
+    private(set) var facets: CatalogFacets?
     /// The current arrangement could not be read, so there is nothing to show.
     private(set) var error: ErrorState?
     /// The last answer, kept with the arrangement it was for so the grid
@@ -84,6 +84,11 @@ final class TVSavedListModel {
         guard let filters = try? await api.catalogFilters(libraryId: nil, source: kind.rawValue),
               !Task.isCancelled else { return }
         facets = CatalogFacets(filters)
+    }
+
+    /// Reads the choices again when no earlier read got through.
+    func loadFacetsIfMissing() async {
+        if facets == nil { await loadFacets() }
     }
 
     var preserveEnabled: Bool { prefs.preserveEnabled(for: kind) }
