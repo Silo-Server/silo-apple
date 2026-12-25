@@ -93,6 +93,16 @@ struct CatalogBoxSetDetail: Decodable {
     var isStarted: Bool {
         boxSet.playedCount > 0 && boxSet.playedCount < boxSet.movieCount
     }
+
+    /// Hero facts: film count, year range, and watched progress once started.
+    var factTokens: [String] {
+        var tokens = [boxSet.filmCountText]
+        if let years = boxSet.yearsText { tokens.append(years) }
+        if boxSet.playedCount > 0 {
+            tokens.append("\(LocaleFormat.integer(boxSet.playedCount)) of \(LocaleFormat.integer(boxSet.movieCount)) watched")
+        }
+        return tokens
+    }
 }
 
 /// `GET /api/v2/catalog/items/{id}/box-set`: `{"box_set": …}`, or `{}` when

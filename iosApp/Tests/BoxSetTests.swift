@@ -53,6 +53,7 @@ final class BoxSetTests: XCTestCase {
         XCTAssertEqual(detail.items.map(\.contentId), ["hp1", "hp2", "hp3"])
         XCTAssertEqual(detail.nextMovie?.contentId, "hp2")
         XCTAssertTrue(detail.isStarted)
+        XCTAssertEqual(detail.factTokens, ["8 films", "2001 – 2011", "3 of 8 watched"])
     }
 
     /// A movie page asks for the movie's box set: `{"box_set": …}` draws the
