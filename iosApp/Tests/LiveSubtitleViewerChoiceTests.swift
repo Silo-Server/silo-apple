@@ -68,15 +68,16 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         )
     }
 
-    /// A finished job turns its subtitle on unless the viewer has picked
-    /// another one since. Back on the live track, they have not.
+    /// A finished job turns its subtitle on unless the viewer's last choice
+    /// since is another one. An Off they went back on must not count again
+    /// when the live track is lost and the player puts English back.
     func testOnlyAPickAwayFromTheLiveTrackCountsAsTheViewersChoice() throws {
         let player = PlayerViewModel()
         defer { player.cleanup() }
         let english = subtitle(1, "en")
         player.subtitleTracks = [english]
         player.selectSubtitle(english)
-        let atSubmit = player.viewerSubtitlePickCount
+        let atSubmit = player.subtitlePickGeneration
         player.subtitleAI.beginSubmitWindowForTesting()
         accept(on: player)
         streamFirstCues(on: player)
@@ -86,11 +87,9 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         XCTAssertTrue(player.viewerPickedSubtitle(since: atSubmit))
         player.selectSubtitle(live)
         XCTAssertFalse(player.viewerPickedSubtitle(since: atSubmit))
-
-        let beforeTheDrop = player.viewerSubtitlePickCount
         player.subtitleAI.realtimeDidBecomeUnavailable()
         XCTAssertEqual(player.selectedSubtitleId, 1, "the player put English back")
-        XCTAssertFalse(player.viewerPickedSubtitle(since: beforeTheDrop))
+        XCTAssertFalse(player.viewerPickedSubtitle(since: atSubmit))
     }
 
     /// The first job's live row closes late while its stored subtitle is
@@ -100,7 +99,7 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         defer { player.cleanup() }
         player.deferredLiveSubtitleCloseWait = .milliseconds(20)
         let first = player.installLiveSubtitleTrackRow(ordinal: 0, label: "Spanish", language: "es")
-        player.armDeferredLiveSubtitleClose(trackId: first, restoring: nil)
+        player.armDeferredLiveSubtitleClose(trackId: first)
         let second = player.installLiveSubtitleTrackRow(ordinal: 1, label: "French", language: "fr")
         var cues = LiveSubtitleTrack()
         player.feedLiveSubtitleCue(cues.makeCue(start: 10, end: 12, text: "salut")!)

@@ -70,7 +70,7 @@ final class LiveSubtitleCoordinatorTests: XCTestCase {
         // M5 seamless swap: the success path defers the close to the persisted
         // selection. Recorded as the same `.close` so the state-machine tests
         // assert "the live track was closed" regardless of immediate-vs-deferred.
-        func closeLiveTrackAfterPersistedSelected(trackKey: String, restoring priorSelection: Int64?) {
+        func closeLiveTrackAfterPersistedSelected(trackKey: String) {
             calls.append(.close(trackKey: trackKey))
         }
         func restorePriorSelection(_ selection: Int64?) { calls.append(.restore(selection)) }

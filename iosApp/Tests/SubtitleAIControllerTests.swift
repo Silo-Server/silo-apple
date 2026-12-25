@@ -45,7 +45,7 @@ final class SubtitleAIControllerTests: XCTestCase {
         // The M5 seamless-swap variant: in production the VM performs the close
         // after the persisted selection lands; headless, we count it the same
         // (the coordinator has finished with the synthetic track either way).
-        func closeLiveTrackAfterPersistedSelected(trackKey: String, restoring priorSelection: Int64?) {
+        func closeLiveTrackAfterPersistedSelected(trackKey: String) {
             closeCount += 1; closedKeys.append(trackKey)
         }
         private(set) var restored: [Int64?] = []
@@ -553,6 +553,43 @@ final class SubtitleAIControllerTests: XCTestCase {
         await slow.openAll()
         await h.waitForRegisterSelectCount(1)
         XCTAssertEqual(h.sink.restored, [])
+        XCTAssertEqual(h.sink.failureNotices, [])
+    }
+
+    /// Both listings can be out at once. After one added the track, an empty
+    /// second one must not turn the finished job into a failed one.
+    func testAnEmptySecondListingDoesNotFailAFinishedJob() async throws {
+        let listing = [persisted(id: 555)]
+        let gate = FetchGate()
+        let calls = CallCounter()
+        let h = makeHarness(downloaded: [], fetch: { _ in
+            let isFirst = await calls.next() == 1
+            await gate.wait()
+            return isFirst ? listing : []
+        })
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
+        h.controller.handle(completedEvent("ai-42", subtitleId: 555))
+        h.controller.completeLivePersistedHandoff(subtitleId: 555)
+        await gate.waitUntilHeld(1)
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        await gate.waitUntilHeld(2)
+        await gate.releaseNext()
+        await h.waitForRegisterSelectCount(1)
+        await gate.openAll()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.controller.phase, .completed)
+        XCTAssertEqual(h.sink.failureNotices, [])
+    }
+
+    /// The job ran on file 1, and file 2 plays by the time it finishes.
+    func testAJobThatFinishesOnAnotherFileAddsNothingThere() async throws {
+        let h = makeHarness(mediaFileId: 2, downloaded: [persisted(id: 555)])
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.registerSelectCount(), 0)
         XCTAssertEqual(h.sink.failureNotices, [])
     }
 

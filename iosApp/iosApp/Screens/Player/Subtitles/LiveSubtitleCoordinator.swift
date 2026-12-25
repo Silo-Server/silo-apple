@@ -86,8 +86,8 @@ protocol LiveSubtitleSink: AnyObject {
     /// success path so there is never a frame with no subtitle selected
     /// between dropping the live row and the persisted track landing. If the
     /// persisted selection never lands (handoff failed), the row is closed
-    /// after a short wait and `priorSelection` is restored.
-    func closeLiveTrackAfterPersistedSelected(trackKey: String, restoring priorSelection: Int64?)
+    /// after a short wait and the earlier selection comes back.
+    func closeLiveTrackAfterPersistedSelected(trackKey: String)
     /// Restore whatever subtitle selection was active before the live job
     /// began (the snapshot the coordinator captured and passed back here).
     func restorePriorSelection(_ selection: Int64?)
@@ -427,7 +427,7 @@ final class LiveSubtitleCoordinator {
         // the synthetic live row until that selection lands so there is no
         // no-subtitle flicker; the live track keeps rendering its last cues in
         // the meantime.
-        sink.closeLiveTrackAfterPersistedSelected(trackKey: completed.trackKey, restoring: priorSelection)
+        sink.closeLiveTrackAfterPersistedSelected(trackKey: completed.trackKey)
         phase = .completed
         clearJob()
         Self.logger.info("[AI-LIVE] completed trackKey=\(completed.trackKey, privacy: .public) subtitleId=\(completed.subtitleId ?? -1, privacy: .public)")
@@ -534,7 +534,7 @@ final class LiveSubtitleCoordinator {
             // selected the persisted track (or is doing so on the main queue);
             // defer the live-row close until that selection lands so there is no
             // no-subtitle flicker.
-            sink.closeLiveTrackAfterPersistedSelected(trackKey: active, restoring: priorSelection)
+            sink.closeLiveTrackAfterPersistedSelected(trackKey: active)
         }
         phase = .completed
         clearJob()

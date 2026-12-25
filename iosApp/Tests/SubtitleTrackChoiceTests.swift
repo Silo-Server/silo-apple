@@ -32,6 +32,30 @@ final class SubtitleTrackChoiceTests: XCTestCase {
         XCTAssertEqual(seed, 2)
     }
 
+    /// Sidecars come first in the start request, so a tie would move a series
+    /// watched with the file's own track to one next to it. All clients match
+    /// the source and the language tag as saved before anything else.
+    func testASavedPickStaysOnItsOwnSourceAndLanguageTag() throws {
+        func seed(_ tracks: String, source: String, language: String) throws -> Int? {
+            DetailPlaybackFormatting.launchPreferredSubtitleIndex(
+                version: try version(tracks),
+                signature: SubtitleTrackSignature(source: source, language: language, codec: "ass"),
+                mode: "auto", showForced: true, usesDeviceSettings: false
+            )
+        }
+        let both = """
+        { "index": 2, "codec": "ass", "language": "eng" },
+        { "index": 7, "codec": "ass", "language": "eng", "external": true }
+        """
+        XCTAssertEqual(try seed(both, source: "embedded", language: "eng"), 2)
+        XCTAssertEqual(try seed(both, source: "external", language: "eng"), 7)
+        let variants = """
+        { "index": 2, "codec": "ass", "language": "pt-PT" },
+        { "index": 3, "codec": "ass", "language": "pt-BR" }
+        """
+        XCTAssertEqual(try seed(variants, source: "embedded", language: "pt-BR"), 3)
+    }
+
     /// Discs often flag a forced track as the default one too. Neither flag
     /// makes it useful to a viewer who reads another language.
     func testAStartIgnoresForcedSubtitlesOutsideTheAudioLanguage() throws {

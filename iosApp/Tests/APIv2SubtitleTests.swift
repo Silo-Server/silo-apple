@@ -619,7 +619,7 @@ final class APIv2SubtitleTests: XCTestCase {
         func feedCue(_ cue: PlaybackRealtimeSubtitleCue) {}
         func selectLive(trackKey: String) {}
         func closeLiveTrack(trackKey: String) { closedEarly.append(trackKey) }
-        func closeLiveTrackAfterPersistedSelected(trackKey: String, restoring priorSelection: Int64?) { closedAfterHandoff.append(trackKey) }
+        func closeLiveTrackAfterPersistedSelected(trackKey: String) { closedAfterHandoff.append(trackKey) }
         func restorePriorSelection(_ selection: Int64?) { restoreCount += 1 }
         func registerPersisted(subtitleId: Int) { controller?.completeLivePersistedHandoff(subtitleId: subtitleId) }
         func showPreparingNotice() {}
