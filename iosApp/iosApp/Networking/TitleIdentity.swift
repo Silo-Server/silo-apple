@@ -110,8 +110,9 @@ enum PlayLinkTarget: Equatable {
     /// The server didn't say what it is, and nothing is downloaded for it.
     case failure(ErrorState)
 
-    /// `download` is what this device has under `contentId`.
-    init(contentId: String, detail: Result<ItemDetail, Error>, download: DownloadRecord?) {
+    /// `download` is what this device can play for the link
+    /// (`DownloadManager.record(forPlayLink:)`).
+    init(detail: Result<ItemDetail, Error>, download: DownloadRecord?) {
         switch detail {
         case .success(let detail) where detail.isBookPage:
             self = detail.audiobookToPlay.map { .audiobook(editionId: $0) } ?? .page
@@ -122,7 +123,7 @@ enum PlayLinkTarget: Equatable {
                 self = .failure(ErrorState(error))
                 return
             }
-            self = download.isAudiobook ? .audiobook(editionId: contentId) : .video
+            self = download.isAudiobook ? .audiobook(editionId: download.contentId) : .video
         }
     }
 }

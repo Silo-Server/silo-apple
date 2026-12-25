@@ -19,7 +19,8 @@ struct DownloadTarget {
         )
         /// A single-file book, saved as it is: no quality or version choice.
         /// The server's resume point and book length seed offline resume.
-        case audiobook(fileId: Int, author: String?, resumePosition: Double?, duration: Double?)
+        /// `bookId` is the book it is an edition of.
+        case audiobook(bookId: String?, fileId: Int, author: String?, resumePosition: Double?, duration: Double?)
     }
 
     let contentId: String
@@ -75,6 +76,7 @@ struct DownloadTarget {
     init(audiobook detail: ItemDetail, part: FileVersion, title: String, author: String?) {
         contentId = detail.contentId
         kind = .audiobook(
+            bookId: detail.workId,
             fileId: part.fileId,
             author: author,
             resumePosition: detail.userData?.positionSeconds,
@@ -170,7 +172,7 @@ final class DownloadActions {
 
     /// `DownloadManager.downloadAudiobook`, in the order of its parameters.
     typealias SaveBook = (
-        _ contentId: String, _ fileId: Int, _ displayTitle: String?, _ author: String?,
+        _ contentId: String, _ bookId: String?, _ fileId: Int, _ displayTitle: String?, _ author: String?,
         _ posterThumbhash: String?, _ resumePosition: Double?, _ bookDuration: Double?
     ) async throws -> Void
 
@@ -184,8 +186,8 @@ final class DownloadActions {
         self.deleteRecord = deleteRecord ?? { DownloadManager.shared.deleteDownload(id: $0) }
         self.saveBook = saveBook ?? {
             try await DownloadManager.shared.downloadAudiobook(
-                contentId: $0, fileId: $1, displayTitle: $2, author: $3,
-                posterThumbhash: $4, resumePosition: $5, bookDuration: $6
+                contentId: $0, bookId: $1, fileId: $2, displayTitle: $3, author: $4,
+                posterThumbhash: $5, resumePosition: $6, bookDuration: $7
             )
         }
     }
@@ -235,9 +237,9 @@ final class DownloadActions {
         Task {
             do {
                 switch target.kind {
-                case let .audiobook(fileId, author, resumePosition, duration):
+                case let .audiobook(bookId, fileId, author, resumePosition, duration):
                     try await saveBook(
-                        target.contentId, fileId, target.displayTitle, author,
+                        target.contentId, bookId, fileId, target.displayTitle, author,
                         target.posterThumbhash, resumePosition, duration
                     )
                 case let .episode(seriesId, subtitle, seasonNumber, episodeNumber, episodeLabels, airDate):

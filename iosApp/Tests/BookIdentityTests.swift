@@ -144,10 +144,10 @@ final class BookIdentityTests: XCTestCase {
     }
 
     func testAPlayLinkToABookPlaysTheAudiobookItNames() throws {
-        XCTAssertEqual(PlayLinkTarget(contentId: bookId, detail: .success(try book()), download: nil),
+        XCTAssertEqual(PlayLinkTarget(detail: .success(try book()), download: nil),
                        .audiobook(editionId: firstRecording))
         let ebookOnly = try book { $0.removeAll { $0["format"] as? String == "audiobook" } }
-        XCTAssertEqual(PlayLinkTarget(contentId: bookId, detail: .success(ebookOnly), download: nil), .page)
+        XCTAssertEqual(PlayLinkTarget(detail: .success(ebookOnly), download: nil), .page)
     }
 
     /// The last line: an ID of the wrong kind that gets this far opens no

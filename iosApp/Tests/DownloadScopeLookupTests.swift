@@ -11,7 +11,7 @@ class DownloadScopeTestCase: XCTestCase {
     let profileOne = "profile-1"
     let profileTwo = "profile-2"
 
-    private func makeAudiobookRecord(contentId: String, revision: Int?) -> DownloadRecord {
+    private func makeAudiobookRecord(contentId: String, bookId: String?, revision: Int?) -> DownloadRecord {
         DownloadRecord(
             id: "dl-\(contentId)",
             contentId: contentId,
@@ -34,6 +34,7 @@ class DownloadScopeTestCase: XCTestCase {
             subtitle: "Author",
             type: "audiobook",
             seriesId: nil,
+            bookId: bookId,
             seriesTitle: nil,
             seasonNumber: nil,
             episodeNumber: nil,
@@ -70,6 +71,7 @@ class DownloadScopeTestCase: XCTestCase {
 
     func withLoadedScope(
         contentId: String,
+        bookId: String? = nil,
         includePlaybackData: Bool = true,
         revision: Int? = nil,
         serverId overrideServerId: String? = nil,
@@ -91,7 +93,7 @@ class DownloadScopeTestCase: XCTestCase {
 
         let serverId = overrideServerId ?? "scope-test-\(UUID().uuidString.lowercased())"
         let scopeAccountId = overrideAccountId ?? accountA
-        let record = makeAudiobookRecord(contentId: contentId, revision: revision)
+        let record = makeAudiobookRecord(contentId: contentId, bookId: bookId, revision: revision)
         var caughtError: Error?
         do {
             let server = ServerEntry(

@@ -1237,8 +1237,8 @@ struct ContentView: View {
         guard canCompletePlayDeepLink(revision: revision, identity: identity) else {
             return
         }
-        let download = DownloadManager.shared.record(forContentId: contentId)
-        switch PlayLinkTarget(contentId: contentId, detail: detail, download: download) {
+        let download = DownloadManager.shared.record(forPlayLink: contentId)
+        switch PlayLinkTarget(detail: detail, download: download) {
         case .audiobook(let editionId):
             audioStore.play(contentId: editionId)
         case .page:

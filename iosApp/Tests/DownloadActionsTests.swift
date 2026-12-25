@@ -76,8 +76,8 @@ final class DownloadActionsTests: XCTestCase {
         }
         struct Gone: Error {}
         var saved: [String] = []
-        let actions = DownloadActions(lookupRecord: { _ in nil }, saveBook: { contentId, fileId, _, _, _, _, _ in
-            saved.append("\(contentId) \(fileId)")
+        let actions = DownloadActions(lookupRecord: { _ in nil }, saveBook: { contentId, bookId, fileId, _, _, _, _, _ in
+            saved.append("\(contentId) \(fileId) of \(bookId ?? "no book")")
             if saved.count > 1 { throw Gone() }
         })
 
@@ -90,7 +90,7 @@ final class DownloadActionsTests: XCTestCase {
 
         actions.confirmLargeDownload(warning)
         try await waitUntil("the download") { actions.startFeedbackCount == 1 }
-        XCTAssertEqual(saved, ["edition-1 11"])
+        XCTAssertEqual(saved, ["edition-1 11 of book-1"])
 
         // It is gone from the server.
         actions.confirmLargeDownload(warning)
