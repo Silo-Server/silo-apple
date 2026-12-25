@@ -6411,8 +6411,8 @@ class PlayerViewModel {
     }
 
     /// Always restores the configured speed, even if playback paused during
-    /// the hold: Aether doesn't start a paused clock on `setSpeed`, and
-    /// leaving the hold rate behind would make the next play resume at 2×.
+    /// the hold: leaving the hold rate behind would make the next play resume
+    /// at 2×.
     func endHoldFastForward() {
         guard isHoldFastForwarding else { return }
         isHoldFastForwarding = false

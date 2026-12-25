@@ -45,6 +45,17 @@ final class StatusColumnLayoutTests: XCTestCase {
         }
     }
 
+    /// The audiobook player's folded status-column controls (Minimize/Stop)
+    /// are bottom-anchored so playing an audiobook — which activates a Now
+    /// Playing Live Activity — never collides with the status indicators.
+    func testFoldedAudioPlayerControlsClearActiveLiveActivity() {
+        typealias Layout = AudioFullPlayerLayout
+        let foldedSheetHeight: CGFloat = 640
+        let controlsHeight = Layout.foldedControlsButtonSize * 2 + Layout.foldedControlsSpacing
+            + Layout.foldedControlsVerticalPadding * 2 + StatusColumnLayout.bottomMargin
+        XCTAssertGreaterThan(foldedSheetHeight - controlsHeight, StatusColumnLayout.systemStatusClearanceTop + 200)
+    }
+
     /// Presented sheets must stay inset beside the status column while their
     /// top is inside the Live Activity + status region, and only widen once
     /// they sit below `systemStatusClearanceTop` (e.g. a `.medium` detent).

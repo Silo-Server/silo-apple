@@ -84,8 +84,7 @@ struct SubtitleAutoResolver {
             // silo-android#572). Nothing when the audio language is unknown or
             // no forced track matches.
             //
-            // Only an automatic start gets here. An Off the viewer chose loads
-            // with `-1` and never reaches the resolver.
+            // An Off the viewer chose never gets here: it loads with `-1`.
             guard inputs.showForced,
                   let audio = inputs.currentAudioLanguage, !audio.isEmpty,
                   let forced = bestLanguageMatch(
