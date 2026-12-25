@@ -181,6 +181,9 @@ enum PosterImageCache {
         urls.map { ImageRequest(artwork: $0) }
     }
 
+    #if os(tvOS)
+    // A focus move needs its look-ahead sooner than a swipe does, so on Apple
+    // TV warm-ups don't wait for the pictures on screen.
     private static let prefetcher: ImagePrefetcher = {
         let prefetcher = ImagePrefetcher(
             pipeline: ImagePipeline.shared,
@@ -200,6 +203,10 @@ enum PosterImageCache {
         prefetcher.priority = .low
         return prefetcher
     }()
+    #else
+    private static let prefetcher = ArtworkWarmUps(destination: .memoryCache, priority: .normal)
+    private static let dataPrefetcher = ArtworkWarmUps(destination: .diskCache, priority: .low)
+    #endif
 
     // MARK: - Pipeline
 

@@ -120,6 +120,10 @@ struct AsyncImageView: View {
             // Ahead of warm-ups, which run at normal priority or lower.
             .priority(.high)
             .onDisappear(.cancel)
+            #if !os(tvOS)
+            // Those already running would still share the connection.
+            .onStart { VisibleArtwork.shared.began($0) }
+            #endif
             .onCompletion { handleCompletion($0) }
             .id(LoadIdentity(url: url, attempt: loadAttempt))
             // The next appearance gets the full retry schedule again.

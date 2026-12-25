@@ -144,6 +144,7 @@ final class DetailPrewarmPathMonitor: @unchecked Sendable {
 /// - Nothing loads on a metered or constrained connection, in Low Power
 ///   Mode, signed out, or while the offering window shows a detail page or
 ///   the player.
+/// - Artwork downloads make way for the pictures on screen (`VisibleArtwork`).
 /// - JSON goes through `MetadataRequestPool`, so a tap during a prewarm
 ///   joins its request. A running prewarm is never cancelled for scrolling,
 ///   so it cannot take down a request the opened page has joined; once the
@@ -669,7 +670,7 @@ enum DetailPrewarmArtwork {
             let original = ImageRequest(artwork: url, priority: .low)
             let wasOnDisk = cache.containsData(for: original)
             if !wasOnDisk {
-                guard let loaded = try? await ImagePipeline.shared.data(for: original) else { continue }
+                guard let loaded = try? await download(original) else { continue }
                 let (data, response) = loaded
                 #if DEBUG
                 result.firstLoaded.append(original)
@@ -691,6 +692,17 @@ enum DetailPrewarmArtwork {
             #endif
         }
         return result
+    }
+
+    /// Starts over whenever it had to make way for a picture on screen.
+    private static func download(_ request: ImageRequest) async throws -> (Data, URLResponse?) {
+        while true {
+            do {
+                return try await VisibleArtwork.shared.loadAhead {
+                    try await ImagePipeline.shared.data(for: request)
+                }
+            } catch is VisibleArtwork.Stopped {}
+        }
     }
 
     /// As `PhoneDetailHero` resolves its artwork: the backdrop, else the
