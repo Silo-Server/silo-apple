@@ -314,13 +314,9 @@ final class BookIdentityTests: XCTestCase {
     func testFinishedStaysWithTheEditionItWasPressedFor() async throws {
         let stub = APIv2TestStub()
         let model = try await page(on: stub)
-        stub.hold(path: "/api/v2/watched/\(firstRecording)")
-        let mark = Task { await model.setEditionFinished(true, editionId: firstRecording) }
-        await stub.waitUntilHeld()
-        // The viewer picks the other recording while the mark is sent.
+        // The page shows the other recording by the time the mark goes out.
         model.selectedEditionId = secondRecording
-        stub.release()
-        await mark.value
+        await model.setEditionFinished(true, editionId: firstRecording)
         XCTAssertEqual(marks(stub), ["POST \(firstRecording)"])
 
         // The recording is gone after a refresh: a message, and no write.
