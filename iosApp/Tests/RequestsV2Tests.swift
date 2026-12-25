@@ -1083,6 +1083,9 @@ final class RequestsV2Tests: XCTestCase {
         let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
             cache: cache ?? RequestDetailCache(), features: features)
         await model.load()
+        // Opening a title never reads the moderation queue, not even for
+        // someone else's request.
+        XCTAssertEqual(stub.requestedPaths.filter { $0.hasPrefix("/api/v2/admin/") }, [])
         stub.reset()
         return (model, features)
     }

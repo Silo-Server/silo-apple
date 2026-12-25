@@ -209,19 +209,26 @@ final class CatalogV2Tests: XCTestCase {
         }
     }
 
-    func testCatalogReadRejectsAccountChangeBeforePublishing() async throws {
-        let (api, tokens) = try await client()
-        stub.reply(200, detailJSON)
-        stub.hold()
-        let request = Task { try await api.catalogItem(id: "one") }
-        await stub.waitUntilHeld()
-        await tokens.switchActiveServer(serverId: "another-account")
-        stub.release()
-        do {
-            _ = try await request.value
-            XCTFail("Expected changed account")
-        } catch HTTPError.authorityChanged { }
-        XCTAssertEqual(stub.requests.count, 1)
+    func testCatalogReadRejectsAccountOrProfileChangeBeforePublishing() async throws {
+        let changes: [(String, (TokenStore) async -> Void)] = [
+            ("account", { await $0.switchActiveServer(serverId: "another-account") }),
+            ("profile", { await $0.setProfileId("another-profile") }),
+        ]
+        for (name, change) in changes {
+            stub.reset()
+            let (api, tokens) = try await client()
+            stub.reply(200, detailJSON)
+            stub.hold()
+            let request = Task { try await api.catalogItem(id: "one") }
+            await stub.waitUntilHeld()
+            await change(tokens)
+            stub.release()
+            do {
+                _ = try await request.value
+                XCTFail("a title read for the previous \(name) cannot publish")
+            } catch HTTPError.authorityChanged { }
+            XCTAssertEqual(stub.requests.count, 1, name)
+        }
     }
 
     func testCatalogFiltersAreBoundToTheCallersOwner() async throws {

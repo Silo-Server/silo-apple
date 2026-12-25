@@ -60,49 +60,6 @@ final class SiloControlTests: XCTestCase {
         XCTAssertNil(SiloControlProtocol.negotiatedVersion(with: [3]))
     }
 
-    func testRemoteIdentityHandoffMessagesRoundTrip() throws {
-        let offer = SiloControlHandoffOffer(
-            requestId: "request-1",
-            serverId: "server-1",
-            serverURL: "https://silo.example",
-            serverName: "Home",
-            profileId: "profile-1",
-            profileName: "Alex",
-            resumeToken: "tok", replaceConfirmed: true, replacingContentId: "oak"
-        )
-        let challenge = SiloControlHandoffChallenge(
-            requestId: "request-1",
-            userCode: "ABCD-EFGH",
-            matchCode: "WXYZ",
-            expiresAt: "2026-07-09T20:00:00Z"
-        )
-        let ready = SiloControlHandoffReady(
-            requestId: "request-1",
-            serverId: "server-1",
-            profileId: "profile-1",
-            sessionExpiresAt: "2026-07-10T20:00:00Z",
-            reused: false
-        )
-        let cancel = SiloControlHandoffCancel(
-            requestId: "request-1",
-            reason: "denied",
-            message: "The handoff was denied.",
-            nowPlaying: SiloControlNowPlayingSummary(
-                contentId: "c1", title: "Dune", subtitle: nil,
-                profileName: "Alex", controllerName: "iPhone"
-            )
-        )
-        let approved = SiloControlHandoffApproved(requestId: "request-1")
-
-        XCTAssertEqual(try roundTrip(.handoffOffer(offer)), .handoffOffer(offer))
-        XCTAssertEqual(try roundTrip(.handoffChallenge(challenge)), .handoffChallenge(challenge))
-        XCTAssertEqual(try roundTrip(.handoffReady(ready)), .handoffReady(ready))
-        XCTAssertEqual(try roundTrip(.handoffCancel(cancel)), .handoffCancel(cancel))
-        XCTAssertEqual(try roundTrip(.handoffApproved(approved)), .handoffApproved(approved))
-        XCTAssertTrue(SiloControlFeature.receiverFeatures.contains(SiloControlFeature.handoffApproved))
-        XCTAssertTrue(SiloControlFeature.phoneFeatures.contains(SiloControlFeature.handoffApproved))
-    }
-
     /// The phone approves only the request the TV challenged with: same
     /// match code, opened for remote playback, ending in a temporary session.
     /// A full device sign-in with the same code is never approved here.

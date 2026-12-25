@@ -133,14 +133,14 @@ final class DownloadRegistryV2Tests: XCTestCase {
     func testListReadsEveryPageForThisDevice() async throws {
         let (api, _, auth) = try await client()
         stub.sequence([
-            .json(200, page([entry("d1"), entry("d2", content: "series-1", episode: "ep-1", file: "7")], next: "c1")),
+            .json(200, page([entry("d1"), entry("d2", content: "series-1", episode: "ep-1", file: "abc")], next: "c1")),
             .json(200, page([entry("d3")])),
         ])
 
         let entries = try await api.listDownloads(auth: auth)
 
         XCTAssertEqual(entries.map(\.id), ["d1", "d2", "d3"])
-        XCTAssertEqual(entries[1].mediaFileId, "7")
+        XCTAssertEqual(entries[1].mediaFileId, "abc", "a file id need not be a number")
         XCTAssertEqual(stub.requests.map(\.path), ["/api/v2/downloads", "/api/v2/downloads"])
         XCTAssertEqual(stub.requests.map { $0.query["limit"] }, ["100", "100"])
         XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1"])

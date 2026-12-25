@@ -157,13 +157,18 @@ final class APIv2ContractTests: XCTestCase {
         XCTAssertEqual(page.page.nextCursor, rawCursor)
     }
 
-    func testListProgressLastPageHasNoCursor() throws {
+    /// A newer server may add members to the page and to an entry. Neither
+    /// may lose the viewer's progress.
+    func testListProgressLastPageHasNoCursorAndUnknownMembersAreIgnored() throws {
         let data = try Support.mutatedBody(named: "list_progress_ok", bundleClass: Self.self) {
             $0["page"] = ["has_more": false]
+            $0["totals"] = ["count": 99]
+            $0["items"] = ($0["items"] as? [[String: Any]])?.map { $0.merging(["extra": ["a": "b"]]) { $1 } }
         }
         let page = try decoder.decode(APIv2ProgressPage.self, from: data)
         XCTAssertFalse(page.page.hasMore)
         XCTAssertNil(page.page.nextCursor, "next_cursor is absent on the last page")
+        XCTAssertEqual(page.items.map(\.mediaItemId), ["movie-8f2c1a"])
     }
 
     func testListProgressProblemFixtures() throws {

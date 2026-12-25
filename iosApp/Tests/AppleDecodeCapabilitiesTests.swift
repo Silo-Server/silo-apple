@@ -27,10 +27,13 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         )
         XCTAssertEqual(caps.clientFeatures, [PlaybackProtocolV3.softwareVideoDecodeFeature])
         // Software-decoded codecs are never claimed as hardware video codecs.
-        XCTAssertTrue(Set(["av1", "vp9", "mpeg2video", "vc1"]).isDisjoint(with: Set(caps.codecsVideo)))
+        XCTAssertTrue(Set(["av1", "vp9", "mpeg2video", "vc1", "qtrle"]).isDisjoint(with: Set(caps.codecsVideo)))
+        XCTAssertTrue(Set(caps.codecsAudio).isSuperset(of: ["aac", "flac"]))
+        XCTAssertTrue(caps.containers.contains("mp4"))
         // Downloads can't be replanned offline, so they keep the conservative
         // list even where the engine decodes more.
         XCTAssertFalse(caps.codecsAudio.contains("mlp"))
+        XCTAssertFalse(caps.containers.contains("flv"))
     }
 
     func testDownloadSoftwareClaimsRetainTheirOwnBounds() {
@@ -62,6 +65,14 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         XCTAssertEqual(software["mpeg2video"]?.1, [8])
         XCTAssertEqual(software["vc1"]?.0, ["advanced"])
         XCTAssertEqual(software["vc1"]?.1, [8])
+
+        // Every claim, hardware ones included, names the decoder that runs it.
+        let claims = DownloadCaps.current().videoDecode
+        XCTAssertEqual(Set(claims.filter(\.hardware).map(\.decoderName)), ["VideoToolbox"])
+        XCTAssertEqual(
+            Dictionary(uniqueKeysWithValues: claims.filter { !$0.hardware }.map { ($0.codec, $0.decoderName) }),
+            ["h264": "libavcodec", "av1": "dav1d", "vp9": "libavcodec", "mpeg2video": "libavcodec", "vc1": "libavcodec"]
+        )
     }
 
     func testDownloadSoftwareEvidenceUsesTheServerWireKeys() throws {
@@ -295,16 +306,22 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
         )
     }
 
-    func testOriginalFileListsKeepBluRayPCMAndMPEGProgramStreams() {
+    func testOriginalFileListsClaimWhatTheEnginePlaysAndLeaveOutASF() {
         let audio = Set(AppleDecodeCapabilities.aetherOriginalHTTPAudioCodecs)
         let containers = Set(AppleDecodeCapabilities.aetherOriginalHTTPContainers)
 
+        // The most common files. Without these the server converts them.
+        XCTAssertTrue(AppleDecodeCapabilities.aetherOriginalHTTPVideoCodecs.contains("h264"))
+        XCTAssertTrue(audio.isSuperset(of: ["aac", "ac3", "flac"]))
+        XCTAssertTrue(containers.contains("mp4"))
         // Without it, an M2TS file with LPCM audio goes through a transcode.
         XCTAssertTrue(audio.contains("pcm_bluray"))
         // The scanner normalizes MPEG program streams (`.mpg`/`.vob`) to
         // `mpeg`; without that token DVD-class sources could never take
         // `original_http` despite the mpeg2video claim.
         XCTAssertTrue(containers.contains("mpeg"))
+        // ASF waits until its audio has been checked too (#299).
+        XCTAssertFalse(containers.contains("asf"))
     }
 
     func testAppleTVHDDeclaresItsHardwareLevelForStreamPlanning() throws {

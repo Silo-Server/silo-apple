@@ -303,6 +303,7 @@ final class TopShelfHTTPClientTests: XCTestCase {
 
         let response = try await h.client.fetchHomeSections(imageSizeQuery: [:])
 
+        XCTAssertFalse(h.stub.requestedPaths.contains(Self.fullHomePath))
         XCTAssertEqual(response.sections.map(\.id), ["cw", "nu"])
         XCTAssertEqual(response.sections.last?.items.count, 0)
     }
@@ -334,6 +335,7 @@ final class TopShelfHTTPClientTests: XCTestCase {
         h.stub.release()
 
         await assertNotAuthenticated(fetch)
+        XCTAssertFalse(h.stub.requestedPaths.contains(Self.fullHomePath))
     }
 
     func testProfileChangeBeforeARowFailsReturnsNothing() async throws {
@@ -353,6 +355,7 @@ final class TopShelfHTTPClientTests: XCTestCase {
 
         // The previous profile's Continue Watching row must not come back.
         await assertNotAuthenticated(fetch)
+        XCTAssertFalse(h.stub.requestedPaths.contains(Self.fullHomePath))
     }
 
     private func assertNotAuthenticated<T>(

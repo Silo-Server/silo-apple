@@ -1633,6 +1633,70 @@ extension DirectConnectionsTests {
         XCTAssertEqual(advice, .stop)
     }
 
+    // MARK: What a start, a replan and a stream may take
+
+    /// On an Automatic device a Watch Party and an AirPlay route keep a
+    /// start on the regular path. A Direct-only device has no regular path
+    /// to give either: every start of its own is asked of the client.
+    func testAPartyOrAnAirPlayRouteKeepsAStartOnTheRegularPathUnlessTheDeviceIsDirectOnly() {
+        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: false, directOnly: false), .advised)
+        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: true, directOnly: false),
+                       .fixed(.regular), "a receiver cannot reach the gateway")
+        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: false),
+                       .fixed(.regular), "an Automatic device's party stays as it was")
+        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: false, airPlayRoute: true, directOnly: true),
+                       .advised, "there is no regular path to give a receiver")
+        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: true),
+                       .advised, "nor one to play a party on")
+        XCTAssertEqual(PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: true, directOnly: true), .advised)
+    }
+
+    /// A replan the app starts itself keeps the transport of the plan it
+    /// replaces. A party whose start is fixed names that instead. On a
+    /// Direct-only device a party's start is not fixed, and its replans are
+    /// those of any other play.
+    func testAPartysReplanNamesTheRegularPathOnlyWhereItsStartDoes() {
+        let automaticParty = PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: false)
+        let directOnlyParty = PlaybackTransportChoice.forStart(watchParty: true, airPlayRoute: false, directOnly: true)
+        XCTAssertNil(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: false, start: .advised),
+                     "the plan's own transport")
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: true, start: automaticParty),
+                       .fixed(.regular))
+        XCTAssertNil(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: true, start: directOnlyParty),
+                     "a room's seek or a recovery keeps the plan's own transport")
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: false, start: .advised),
+                       .advisedNow, "asked afresh, without the start's wait for a path")
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: true, start: automaticParty),
+                       .fixed(.regular))
+        XCTAssertEqual(PlaybackTransportChoice.forReplan(viewerAsked: true, watchParty: true, start: directOnlyParty),
+                       .advisedNow)
+        // An AirPlay start outside a party is fixed too, and its own replans
+        // keep the plan's transport as before.
+        XCTAssertNil(PlaybackTransportChoice.forReplan(viewerAsked: false, watchParty: false, start: .fixed(.regular)))
+    }
+
+    /// A party stays on the saved address, which it can always load from
+    /// again. A Direct-only device may not play from there, so its party's
+    /// stream takes the Local route, and off it a regular plan is refused.
+    func testAPartysStreamTakesTheLocalRouteOnlyOnADirectOnlyDevice() {
+        func takesRoute(party: Bool, directOnly: Bool, offered: Bool = true, credentials: Bool = true) -> Bool {
+            PlaybackTransportChoice.streamTakesLocalRoute(
+                offered: offered, credentialsPerRequest: credentials, watchParty: party, directOnly: directOnly)
+        }
+        XCTAssertTrue(takesRoute(party: false, directOnly: false))
+        XCTAssertFalse(takesRoute(party: true, directOnly: false), "an Automatic device's party stays on the saved address")
+        XCTAssertTrue(takesRoute(party: true, directOnly: true))
+        XCTAssertFalse(takesRoute(party: true, directOnly: true, offered: false), "the load that retries the saved address")
+        XCTAssertFalse(takesRoute(party: true, directOnly: true, credentials: false))
+
+        XCTAssertFalse(DirectOnlyUnavailable.refuses(gatewayPlan: false, onLocalRoute: true, directOnly: true),
+                       "a regular plan on the Local route plays")
+        XCTAssertTrue(DirectOnlyUnavailable.refuses(gatewayPlan: false, onLocalRoute: false, directOnly: true),
+                      "from the saved address it is refused")
+        XCTAssertFalse(DirectOnlyUnavailable.refuses(gatewayPlan: true, onLocalRoute: false, directOnly: true))
+        XCTAssertFalse(DirectOnlyUnavailable.refuses(gatewayPlan: false, onLocalRoute: false, directOnly: false))
+    }
+
     // MARK: The much faster path
 
     private static func comparison(regular: Int, direct: Int, lowerBound: Bool = false,
