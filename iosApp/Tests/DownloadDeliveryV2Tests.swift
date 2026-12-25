@@ -213,5 +213,8 @@ final class DownloadDeliveryV2Tests: XCTestCase {
         XCTAssertEqual(DownloadManager.mediaFailureAction(statusCode: 401, retryCount: 0, message: "HTTP"),
             .retry(keepResumeData: false, refreshToken: true))
         XCTAssertEqual(DownloadManager.mediaFailureAction(statusCode: 409, retryCount: 0, message: "HTTP"), .prepareAgain)
+        // A server that keeps losing the file it prepared is not asked forever.
+        XCTAssertEqual(
+            DownloadManager.mediaFailureAction(statusCode: 409, retryCount: 99, message: "HTTP"), .fail("removed_on_server"))
     }
 }

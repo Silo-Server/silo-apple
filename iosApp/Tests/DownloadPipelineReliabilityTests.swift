@@ -99,6 +99,13 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
         revokedSince.mediaFilename = "media.mp4"
         XCTAssertFalse(DownloadManager.isOrphaned(revokedSince))
         XCTAssertTrue(revokedSince.isOnDevice)
+        // A revoked entry the server lists: only a file already here stays.
+        DownloadManager.setInitialStatus("revoked", on: &revokedSince)
+        XCTAssertEqual(revokedSince.localStatus, .revoked)
+        var neverArrived = record(.queued)
+        DownloadManager.setInitialStatus("revoked", on: &neverArrived)
+        XCTAssertEqual(neverArrived.localStatus, .failed)
+        XCTAssertEqual(neverArrived.lastError, "removed_on_server")
     }
 
     // MARK: Transfer failures

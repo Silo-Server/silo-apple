@@ -103,6 +103,8 @@ final class DownloadManager {
         let taskId: Int
         let owner: DownloadTaskTag
     }
+    /// Transfers changing sessions, by the task being stopped.
+    private var moves: [Int: Move] = [:]
     private var pollTask: Task<Void, Never>?
     /// Identifies the loop `pollTask` holds.
     @ObservationIgnored private var pollToken: UUID?
@@ -265,21 +267,62 @@ final class DownloadManager {
     private func moveTransfersToAllowedNetwork() async {
         let wifiOnly = DownloadSettings.shared.wifiOnly
         for ref in await sessionDelegate.transfers(notMatchingWifiOnly: wifiOnly) {
-            guard let tag = resolveTag(ref) else { continue }
-            if let scope = loadedScope,
-               tag.isOwned(byServerId: scope.serverId, localAccountId: scope.localAccountId, profileId: scope.profileId) {
-                // Not one being paused, deleted or replaced.
-                guard let record = file.records[tag.downloadId], record.localStatus == .downloading,
-                      record.taskIdentifier == ref.taskId else { continue }
-                // A pause whose resume was already requested continues from
-                // its data in the session the setting asks for now.
-                pendingResumeIds.insert(record.id)
-                pauseDownload(id: record.id)
-            } else {
-                // Its events reach its owner by tag, whatever task carries it.
-                await sessionDelegate.move(ref, tag: tag, wifiOnly: wifiOnly)
+            // Changed again: that change looks for itself.
+            guard DownloadSettings.shared.wifiOnly == wifiOnly else { return }
+            if let owner = resolveTag(ref) { await moveTransfer(ref, owner: owner) }
+        }
+    }
+
+    /// A transfer stopped in one session and not yet continued in the other.
+    private struct Move {
+        enum End { case stopped, finished }
+        let owner: DownloadTaskTag
+        /// How its last event says the task ended.
+        var end: End?
+        /// Paused meanwhile, so `finishPause` takes its resume data.
+        var pausing = false
+    }
+
+    /// Continues a transfer in the session Wi-Fi Only asks for by then, with
+    /// the bytes it has. Its record names the stopped task until the new one
+    /// exists, so whatever ends the download meanwhile ends the move too.
+    private func moveTransfer(_ ref: DownloadTaskRef, owner: DownloadTaskTag) async {
+        guard moves[ref.taskId] == nil,
+              removedAccounts[Self.accountKey(owner.serverId, owner.localAccountId)] == nil else { return }
+        moves[ref.taskId] = Move(owner: owner)
+        let stopped = await sessionDelegate.stop(taskId: ref.taskId, expecting: owner, servers: attributionServers)
+        if stopped.resumeData == nil {
+            // Only its last event tells whether it finished instead.
+            for _ in 0..<30 where moves[ref.taskId].map({ $0.end == nil }) ?? false {
+                try? await Task.sleep(for: .milliseconds(100))
             }
         }
+        // Nil when the download was deleted or replaced.
+        guard let move = moves.removeValue(forKey: ref.taskId) else { return }
+        defer { processQueue() }
+        let claim = IntentionalCancel(taskId: ref.taskId, owner: owner)
+        if stopped.resumeData != nil, move.end == nil { intentionalCancels.insert(claim) }
+        if move.pausing {
+            finishPause(recordId: owner.downloadId, resumeData: stopped.resumeData, claim: claim)
+            return
+        }
+        guard stopped.resumeData != nil || move.end == .stopped else { return }
+        let loaded = loadedRecord(for: owner)
+        if isLoaded(owner) {
+            guard loaded?.localStatus == .downloading, loaded?.taskIdentifier == ref.taskId else { return }
+        }
+        let wifiOnly = DownloadSettings.shared.wifiOnly
+        let taskId = if let data = stopped.resumeData {
+            sessionDelegate.resume(data: data, tag: owner, wifiOnly: wifiOnly)
+        } else {
+            stopped.request.map { sessionDelegate.start(request: $0, tag: owner, wifiOnly: wifiOnly) }
+        }
+        // In a store that isn't loaded, the record finds the task by its tag.
+        guard var record = loaded else { return }
+        record.taskIdentifier = taskId
+        if taskId == nil { record.localStatus = .queued }
+        file.records[record.id] = record
+        persist()
     }
 
     /// Starts the queue again whenever the device regains a network path.
@@ -891,7 +934,7 @@ final class DownloadManager {
         // An account whose downloads were deleted stays unloaded while its
         // sign-out finishes; `deleteAllDownloads` resets a load in flight.
         guard !serverId.isEmpty, !accountId.isEmpty, !profileId.isEmpty,
-              !removedAccounts.contains(Self.accountKey(serverId, accountId)) else {
+              removedAccounts[Self.accountKey(serverId, accountId)] == nil else {
             deactivate()
             releaseHeldSessionEvents()
             return false
@@ -1359,8 +1402,9 @@ final class DownloadManager {
     // MARK: - Whole accounts
 
     /// Accounts whose downloads were deleted in this process, keyed by
-    /// `accountKey`. A transfer of theirs that finishes afterwards is dropped.
-    private var removedAccounts: Set<String> = []
+    /// `accountKey`, with how many sign-outs did so and were not refused.
+    /// A transfer of theirs that finishes afterwards is dropped.
+    private var removedAccounts: [String: Int] = [:]
 
     private static func accountKey(_ serverId: String, _ localAccountId: String) -> String {
         serverId + "\n" + localAccountId
@@ -1389,7 +1433,8 @@ final class DownloadManager {
     func deleteAllDownloads(forAccount localAccountId: String, serverId: String) async -> Int64 {
         guard !localAccountId.isEmpty, !serverId.isEmpty else { return 0 }
         let key = Self.accountKey(serverId, localAccountId)
-        removedAccounts.insert(key)
+        removedAccounts[key, default: 0] += 1
+        moves = moves.filter { !$0.value.owner.isOwned(byAccount: localAccountId, onServer: serverId) }
         if (scopeServerId == serverId && scopeAccountId == localAccountId)
             || (fileServerId == serverId && fileAccountId == localAccountId) {
             deactivate()
@@ -1409,14 +1454,18 @@ final class DownloadManager {
         return freed
     }
 
-    /// The sign-out `deleteAllDownloads` ran for was refused, so the account
-    /// is still signed in and can download again.
+    /// The sign-out `deleteAllDownloads` ran for was refused. Unless another
+    /// one also ran, the account is still signed in and can download again.
     func accountRemovalRefused(_ localAccountId: String, serverId: String) {
-        guard removedAccounts.remove(Self.accountKey(serverId, localAccountId)) != nil else { return }
+        let key = Self.accountKey(serverId, localAccountId)
+        guard let count = removedAccounts[key] else { return }
+        removedAccounts[key] = count > 1 ? count - 1 : nil
+        guard count == 1 else { return }
         // After every save queued for the account before its downloads went.
         let previous = saveChain
         saveChain = Task { @MainActor in
             await previous?.value
+            guard self.removedAccounts[key] == nil else { return }
             await DownloadStore.shared.readmitAccount(serverId: serverId, localAccountId: localAccountId)
         }
         Task { await self.ensureCapability() }
@@ -1913,10 +1962,14 @@ final class DownloadManager {
         file.records[id] = record
         clearTransferRate(recordId: id)
         persist()
-        let servers = attributionServers
-        Task {
-            let data = await self.sessionDelegate.pause(taskId: taskId, expecting: owner, servers: servers)
-            self.finishPause(recordId: id, resumeData: data, claim: claim)
+        if moves[taskId] != nil {
+            moves[taskId]?.pausing = true
+        } else {
+            let servers = attributionServers
+            Task {
+                let data = await self.sessionDelegate.pause(taskId: taskId, expecting: owner, servers: servers)
+                self.finishPause(recordId: id, resumeData: data, claim: claim)
+            }
         }
         processQueue()
     }
@@ -2046,7 +2099,7 @@ final class DownloadManager {
                     pauseDownload(id: record.id)
                 }
             }
-            if !transferring { startNextDownload() }
+            if !transferring, moves.isEmpty { startNextDownload() }
         }
         updateHandoffBackgroundTask()
     }
@@ -2840,6 +2893,7 @@ final class DownloadManager {
     /// path for a tagged task, or a staging file for an untagged one.
     private func handleMediaFinished(_ ref: DownloadTaskRef, fileURL: URL) {
         let tag = resolveTag(ref)
+        moves[ref.taskId]?.end = .finished
         if let tag { intentionalCancels.remove(IntentionalCancel(taskId: ref.taskId, owner: tag)) }
         // Decided against `loadedScope`, never `scopeServerId`: while a switch
         // waits on its load, `scopeServerId` already names the new scope but
@@ -2854,7 +2908,7 @@ final class DownloadManager {
         )
         // A transfer that finished as its account's downloads were deleted
         // has no store left to land in.
-        if disposition == .keepForOwner, let tag, removedAccounts.contains(Self.accountKey(tag.serverId, tag.localAccountId)) {
+        if disposition == .keepForOwner, let tag, removedAccounts[Self.accountKey(tag.serverId, tag.localAccountId)] != nil {
             disposition = .discardFile
         }
         let fm = FileManager.default
@@ -3009,6 +3063,10 @@ final class DownloadManager {
         _ ref: DownloadTaskRef, statusCode: Int?, resumeData: Data?, message: String, cause: DownloadFailureCause
     ) {
         let tag = resolveTag(ref)
+        if moves[ref.taskId] != nil {
+            moves[ref.taskId]?.end = .stopped
+            return
+        }
         if let tag, intentionalCancels.remove(IntentionalCancel(taskId: ref.taskId, owner: tag)) != nil { return }
         guard var record = loadedRecord(for: tag), record.taskIdentifier == ref.taskId else { return }
         record.taskIdentifier = nil
@@ -3034,6 +3092,9 @@ final class DownloadManager {
         case .prepareAgain:
             record.localStatus = .fetchingAssets
             record.bytesDownloaded = 0
+            record.retryCount += 1
+            // Reported late, it would describe the next file.
+            record.pendingStatusEvent = nil
             file.records[record.id] = record
             persist()
             let token = claimPipeline(recordId: record.id)
@@ -3079,10 +3140,14 @@ final class DownloadManager {
             }
             return
         }
-        // A capability cached by an earlier version doesn't name this.
-        if capability?.prepareAgain != true { await refreshCapability() }
         do {
-            guard capability?.prepareAgain == true else { throw APIv2Error.httpStatus(409) }
+            // A capability cached by an earlier version doesn't name this.
+            var canPrepare = capability?.prepareAgain == true
+            if !canPrepare {
+                canPrepare = try await SiloAPI.shared.apiV2Client.downloadCapability(auth: owner.auth).prepareAgain
+            }
+            guard pipelineIsCurrent(recordId, token, owner) else { return }
+            guard canPrepare else { throw APIv2Error.httpStatus(409) }
             let entry = try await SiloAPI.shared.apiV2Client.prepareDownloadAgain(id: recordId, auth: owner.auth)
             guard pipelineIsCurrent(recordId, token, owner), var record = file.records[recordId],
                   record.localStatus == .fetchingAssets else { return }
@@ -3126,7 +3191,7 @@ final class DownloadManager {
         let canRetry = retryCount < maxRetries
         switch statusCode {
         case 409:
-            return .prepareAgain
+            return canRetry ? .prepareAgain : .fail("removed_on_server")
         case 404:
             return .fail("not_found")
         case 403:
@@ -3198,6 +3263,7 @@ final class DownloadManager {
             // transfer after a relaunch. With the ID cleared, the cancelled
             // task's failure event matches no record.
             sessionDelegate.cancel(taskId: taskId, ifDownloading: record.id)
+            if moves[taskId]?.owner.downloadId == record.id { moves[taskId] = nil }
             record.taskIdentifier = nil
         }
         abandonPipeline(recordId: record.id)
@@ -3358,7 +3424,9 @@ final class DownloadManager {
             if let row = byId[id] {
                 var record = mergeExistingRecord(original, with: row)
                 switch row.status {
-                case "ready":
+                case "ready", "downloading", "completed":
+                    // The last two only record what a device reported
+                    // (`mapInitialStatus`).
                     if record.localStatus == .preparing || record.localStatus == .registering {
                         record.localStatus = .queued
                     }
@@ -3821,13 +3889,14 @@ final class DownloadManager {
         var changed = false
         var requeued = false
         for (id, record) in file.records {
+            let moving = record.taskIdentifier.map { moves[$0] != nil } ?? false
             let plan = Self.reconnectPlan(
                 status: record.localStatus,
                 taskIdentifier: record.taskIdentifier,
                 taskIdentifierBeforeRead: taskIdsBeforeRead[id],
                 liveTaskId: live[id],
-                pausing: pendingPauseIds.contains(id),
-                restartOwned: restartOwners.ownsRestart(id)
+                pausing: moving || pendingPauseIds.contains(id),
+                restartOwned: moving || restartOwners.ownsRestart(id)
             )
             if plan.taskIdentifier != record.taskIdentifier {
                 records[id]?.taskIdentifier = plan.taskIdentifier
@@ -3841,6 +3910,9 @@ final class DownloadManager {
         }
         if changed { file.records = records }
         if requeued { persist() }
+        // One started before the setting last changed, by an earlier version
+        // or in a process that ended first.
+        await moveTransfersToAllowedNetwork()
     }
 
     /// What reconnect does with one record.
@@ -4966,8 +5038,7 @@ final class DownloadManager {
             merged.episodeLabels = merged.episodeLabels ?? displayEpisodeDate.labels
             merged.airDate = merged.airDate ?? displayEpisodeDate.airDate
             if existing.localStatus == .failed || existing.localStatus == .revoked {
-                merged.localStatus = Self.mapInitialStatus(row.status)
-                merged.lastError = nil
+                Self.setInitialStatus(row.status, on: &merged)
                 merged.retryCount = 0
             }
             records[row.id] = merged
@@ -5023,9 +5094,8 @@ final class DownloadManager {
         record.stableIdentity = nil
         record.expectedBytes = nil
         record.bytesDownloaded = 0
-        record.localStatus = Self.mapInitialStatus(status)
+        Self.setInitialStatus(status, on: &record)
         record.downloadedAt = nil
-        record.lastError = nil
         record.retryCount = 0
         record.taskIdentifier = nil
         // An unsent event describes the replaced bytes.
@@ -5088,7 +5158,18 @@ final class DownloadManager {
             taskIdentifier: nil
         )
         record.preparation = row.status == "preparing" ? row.preparation : nil
+        Self.setInitialStatus(row.status, on: &record)
         return record
+    }
+
+    nonisolated static func setInitialStatus(_ serverStatus: String, on record: inout DownloadRecord) {
+        record.localStatus = mapInitialStatus(serverStatus)
+        record.lastError = nil
+        // Only a file already here outlives its entry.
+        if record.localStatus == .revoked, record.mediaFilename == nil {
+            record.localStatus = .failed
+            record.lastError = "removed_on_server"
+        }
     }
 
     nonisolated static func mapInitialStatus(_ serverStatus: String) -> LocalDownloadStatus {
@@ -5217,10 +5298,14 @@ final class DownloadManager {
     /// The loaded scope's record `tag` names, or nil when there is no tag,
     /// no loaded scope, or the tag names another scope.
     private func loadedRecord(for tag: DownloadTaskTag?) -> DownloadRecord? {
-        guard let tag, let scope = loadedScope,
-              tag.isOwned(byServerId: scope.serverId, localAccountId: scope.localAccountId, profileId: scope.profileId)
-        else { return nil }
+        guard let tag, isLoaded(tag) else { return nil }
         return file.records[tag.downloadId]
+    }
+
+    private func isLoaded(_ tag: DownloadTaskTag) -> Bool {
+        loadedScope.map {
+            tag.isOwned(byServerId: $0.serverId, localAccountId: $0.localAccountId, profileId: $0.profileId)
+        } ?? false
     }
 
     private func fileSizeOnDisk(_ url: URL) -> Int64 {

@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import Foundation
 import XCTest
 @testable import Silo
@@ -6,24 +7,61 @@ import XCTest
 /// is then refused, the app says so and the account stays signed in.
 @MainActor
 final class DownloadRefusedSignOutTests: DownloadScopeTestCase {
-    func testTheAccountCanDownloadAgainAfterARefusedSignOut() async throws {
-        let serverId = "scope-refused-\(UUID().uuidString.lowercased())"
-        let account = try AccountStore.shared.saveSignIn(
-            serverId: serverId, origin: "https://\(serverId).example", serverUserId: "1", username: "Alex",
-            accessToken: "access", refreshToken: nil, replacingOtherAccounts: false
-        ).account
-        defer { _ = try? AccountStore.shared.removeServer(serverId) }
+    private var downloads: DownloadManager { .shared }
 
-        try await withLoadedScope(
-            contentId: "movie-1", includePlaybackData: false, serverId: serverId, localAccountId: account.localAccountId
-        ) { _, record in
-            let downloads = DownloadManager.shared
+    func testTheAccountCanDownloadAgainAfterARefusedSignOut() async throws {
+        try await withSignedInAccount { serverId, accountId, record in
             let removed = await AccountSessions.removeServer(serverId, onlyIf: { false })
             XCTAssertFalse(removed)
             XCTAssertNil(downloads.record(id: record.id), "its downloads went before the refusal")
 
-            let loaded = await downloads.activateScopeIfNeeded()
-            XCTAssertTrue(loaded)
+            let kept = await keepsADownload(record, serverId, accountId)
+            XCTAssertTrue(kept)
+        }
+    }
+
+    /// Two sign-outs of one account can overlap. One that is refused decides
+    /// nothing while the other may still go through.
+    func testARefusalWaitsForAnotherSignOutOfTheAccount() async throws {
+        try await withSignedInAccount { serverId, accountId, record in
+            await downloads.deleteAllDownloads(forAccount: accountId, serverId: serverId)
+            await downloads.deleteAllDownloads(forAccount: accountId, serverId: serverId)
+
+            downloads.accountRemovalRefused(accountId, serverId: serverId)
+            let keptEarly = await keepsADownload(record, serverId, accountId)
+            XCTAssertFalse(keptEarly)
+
+            downloads.accountRemovalRefused(accountId, serverId: serverId)
+            let kept = await keepsADownload(record, serverId, accountId)
+            XCTAssertTrue(kept)
+        }
+    }
+
+    /// Whether the account's downloads load, and one saved now is there later.
+    private func keepsADownload(_ record: DownloadRecord, _ serverId: String, _ accountId: String) async -> Bool {
+        let loaded = await downloads.activateScopeIfNeeded()
+        var file = DownloadStoreFile.empty
+        file.records[record.id] = record
+        let store = DownloadStore.shared
+        await store.save(file, serverId: serverId, localAccountId: accountId, profileId: profileOne)
+        let saved = await store.load(serverId: serverId, localAccountId: accountId, profileId: profileOne)
+        return loaded && saved.records[record.id] != nil
+    }
+
+    private func withSignedInAccount(
+        _ body: (_ serverId: String, _ accountId: String, _ record: DownloadRecord) async throws -> Void
+    ) async throws {
+        let serverId = "scope-refused-\(UUID().uuidString.lowercased())"
+        let accountId = try AccountStore.shared.saveSignIn(
+            serverId: serverId, origin: "https://\(serverId).example", serverUserId: "1", username: "Alex",
+            accessToken: "access", refreshToken: nil, replacingOtherAccounts: false
+        ).account.localAccountId
+        defer { _ = try? AccountStore.shared.removeServer(serverId) }
+        try await withLoadedScope(
+            contentId: "movie-1", includePlaybackData: false, serverId: serverId, localAccountId: accountId
+        ) { _, record in
+            try await body(serverId, accountId, record)
         }
     }
 }
+#endif

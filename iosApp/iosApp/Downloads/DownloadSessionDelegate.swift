@@ -159,25 +159,12 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
 
     // MARK: - Allowed networks
 
-    /// The running transfers that Wi-Fi Only, as it is now set, does not
-    /// describe. A request an earlier version made for Wi-Fi only stays so
-    /// in any session.
+    /// The running transfers in the other session than the one `wifiOnly`
+    /// asks for.
     func transfers(notMatchingWifiOnly wifiOnly: Bool) async -> [DownloadTaskRef] {
         await allTasks().filter { task, session in
-            let allowsCellular = session.configuration.allowsCellularAccess
-                && task.originalRequest?.allowsCellularAccess != false
-            return task.state == .running && allowsCellular == wifiOnly
+            task.state == .running && session.configuration.allowsCellularAccess == wifiOnly
         }.map { DownloadTaskRef($0.task, in: $0.session) }
-    }
-
-    /// Continues a transfer in the session `wifiOnly` asks for. Without
-    /// resume data it ends, and its record starts it again when its store
-    /// next loads.
-    func move(_ ref: DownloadTaskRef, tag: DownloadTaskTag, wifiOnly: Bool) async {
-        guard let (task, _) = await allTasks().first(where: { Self.taskId($0.task, in: $0.session) == ref.taskId }),
-              let download = task as? URLSessionDownloadTask,
-              let data = await download.cancelByProducingResumeData() else { return }
-        _ = resume(data: data, tag: tag, wifiOnly: wifiOnly)
     }
 
     // MARK: - Task control
@@ -195,13 +182,14 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
     /// Resume a previously-interrupted download from its `resumeData`.
     /// Returns nil, without sending anything, when the data resumes a
     /// request other than a v2 download file route (for example one saved
-    /// before the file route moved), or one an earlier version limited to
-    /// Wi-Fi while `wifiOnly` is off; the caller restarts from the manifest.
+    /// before the file route moved); the caller restarts from the manifest.
+    /// A request an earlier version limited to Wi-Fi stays limited in either
+    /// session: only starting over would lift that.
     func resume(data: Data, tag: DownloadTaskTag, wifiOnly: Bool) -> Int? {
         let session = wifiOnly ? wifiSession : self.session
         let task = session.downloadTask(withResumeData: data)
-        guard !Self.isRetired(task), wifiOnly || task.originalRequest?.allowsCellularAccess != false else {
-            Self.logger.notice("Discarding resume data for a retired download URL or a Wi-Fi only request")
+        guard !Self.isRetired(task) else {
+            Self.logger.notice("Discarding resume data for a retired download URL")
             task.cancel()
             return nil
         }
@@ -296,11 +284,23 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
     func pause(
         taskId: Int, expecting expected: DownloadTaskTag, servers: [(id: String, url: String)]
     ) async -> Data? {
+        await stop(taskId: taskId, expecting: expected, servers: servers).resumeData
+    }
+
+    /// `pause`, with the request to start over from when there is no resume
+    /// data: a transfer still waiting for a network has none.
+    func stop(
+        taskId: Int, expecting expected: DownloadTaskTag, servers: [(id: String, url: String)]
+    ) async -> (resumeData: Data?, request: URLRequest?) {
         let owned = await allTasks().first { task, session in
             let ref = DownloadTaskRef(task, in: session)
             return ref.taskId == taskId && Self.isOwned(ref, by: expected, servers: servers)
         }
-        return await (owned?.task as? URLSessionDownloadTask)?.cancelByProducingResumeData()
+        guard let task = owned?.task as? URLSessionDownloadTask else { return (nil, nil) }
+        var request = task.originalRequest
+        // An earlier version limited the request itself to Wi-Fi.
+        request?.allowsCellularAccess = true
+        return (await task.cancelByProducingResumeData(), request)
     }
 
     /// Background tasks from all profiles share a single transfer slot.
@@ -315,7 +315,11 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
     func liveTasks() async -> (current: [DownloadTaskRef], retired: [DownloadTaskRef]) {
         var current: [DownloadTaskRef] = []
         var retired: [DownloadTaskRef] = []
-        for (task, session) in await allTasks() {
+        let tasks = await allTasks()
+        // A transfer that moved sessions can still list the task it left.
+        let running = Set(tasks.filter { $0.task.state == .running }.compactMap(\.task.taskDescription))
+        for (task, session) in tasks {
+            if task.state != .running, let owner = task.taskDescription, running.contains(owner) { continue }
             if Self.isRetired(task) {
                 retired.append(DownloadTaskRef(task, in: session))
             } else {

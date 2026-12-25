@@ -499,7 +499,7 @@ extension AppRouter {
             contentId: leafId,
             resumePosition: fromStart
                 ? 0
-                : DownloadManager.shared.localProgress(forMediaItemId: leafId)?.position
+                : DownloadManager.shared.localProgress(forMediaItemId: leafId)?.resumePosition ?? 0
         )
     }
 }
