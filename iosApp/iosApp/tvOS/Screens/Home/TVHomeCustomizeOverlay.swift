@@ -145,6 +145,7 @@ struct TVHomeCustomizeOverlay: View {
                 normalizeHighlight()
                 reclaimCompositeFocus()
             case .failed:
+                rowOptionsRowId = nil
                 highlighted = .footer(.retry)
                 reclaimCompositeFocus()
             case .loading:
@@ -174,11 +175,10 @@ struct TVHomeCustomizeOverlay: View {
 
             let bannerErrors: [String] = {
                 var messages: [String] = []
-                if let saveError = editor.saveError {
-                    messages.append(saveError)
-                }
-                if let prefError = preferences.errorMessage, !messages.contains(prefError) {
-                    messages.append(prefError)
+                // A failed page shows its own error below.
+                for message in [editor.saveError, preferences.errorMessage].compactMap({ $0 })
+                where editor.phase != .failed(message) && !messages.contains(message) {
+                    messages.append(message)
                 }
                 return messages
             }()
@@ -658,6 +658,8 @@ struct TVHomeCustomizeOverlay: View {
         guard !isOverlayOpen, !isFinishingDone else { return }
 
         if let grabbedId = grabbedRowId {
+            // The editor takes no edit during a reload; keep the row picked up.
+            guard editor.canEditLayout else { return }
             // Drop row in place and persist the final reordered draft once.
             editor.commitDraggedOrder()
             withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
@@ -757,7 +759,10 @@ struct TVHomeCustomizeOverlay: View {
 
     // MARK: - Row Options Popover
 
+    /// The popover is drawn only for a row that exists, but the page is
+    /// disabled as soon as an ID is set.
     private func openRowOptions(for rowId: String) {
+        guard editor.canEditLayout, editor.rows.contains(where: { $0.id == rowId }) else { return }
         rowOptionsRowId = rowId
     }
 
