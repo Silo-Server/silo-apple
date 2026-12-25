@@ -8,10 +8,6 @@ import SwiftUI
 enum PlayerOrientationMode: String {
     case landscapeLocked = "landscapeLocked"
     case rotateFreely = "rotateFreely"
-
-    var isLandscapeLocked: Bool {
-        self == .landscapeLocked
-    }
 }
 
 /// How the video frame fills the player bounds. Maps directly to
@@ -239,7 +235,7 @@ extension SettingKey {
 /// can keep its own resolution and still follow the profile's bitrate cap.
 /// The cellular quality is one preset stored as two keys, written and cleared
 /// together.
-enum ProfileBackedPlaybackSetting: CaseIterable {
+enum ProfileBackedPlaybackSetting {
     case resolution
     case maxBitrate
     /// iPhone and iPad only; see ``PlayerSettings/offersCellularQuality``.
@@ -474,10 +470,6 @@ final class PlayerSettings {
     private(set) var introSkipMode: IntroSkipMode = .default {
         didSet { cache(introSkipMode.wireValue, for: Keys.introSkipMode) }
     }
-
-    /// The deprecated `playback.auto_skip_intro`, projected from
-    /// ``introSkipMode`` so the two can never disagree locally.
-    var autoSkipIntro: Bool { introSkipMode.legacyAutoSkip }
 
     /// What the player does on Auto when playback keeps buffering —
     /// `playback.buffering_quality_mode`. On a server without the setting it
@@ -1294,14 +1286,10 @@ final class PlayerSettings {
         enqueueDeviceValue(.seekCacheEnabled, value: .bool(enabled))
     }
 
-    /// Choose the bridge Aether uses for non-stream-copyable audio codecs.
-    /// Purely local — there is no contract key to enqueue.
     func setLosslessAudioEnabled(_ enabled: Bool) {
         losslessAudioEnabled = enabled
     }
 
-    /// Choose whether video playback survives leaving the app. Purely local —
-    /// there is no contract key to enqueue.
     func setBackgroundPlaybackEnabled(_ enabled: Bool) {
         backgroundPlaybackEnabled = enabled
     }
@@ -1353,14 +1341,10 @@ final class PlayerSettings {
         }
     }
 
-    /// Choose the deinterlacer for interlaced sources. Purely local — there is
-    /// no contract key to enqueue.
     func setDeinterlaceMode(_ mode: DeinterlacePreference) {
         deinterlaceMode = mode
     }
 
-    /// Choose whether TrueHD Atmos and DTS:X keep their heights. Purely local —
-    /// there is no contract key to enqueue.
     func setTrueHDAtmosEnabled(_ enabled: Bool) {
         trueHDAtmosEnabled = enabled
     }
@@ -1618,46 +1602,6 @@ final class PlayerSettings {
     /// none).
     func hasDeviceOverride(_ setting: ProfileBackedPlaybackSetting) -> Bool {
         setting.keys.contains { deviceOverriddenKeys.contains($0) }
-    }
-
-    /// How many settings "Use Profile Settings" would change: each setting
-    /// this device holds its own value for (the cellular pair's two keys
-    /// count once), plus each device-only preference away from its default.
-    var deviceChangedSettingCount: Int {
-        let overridden = Set(deviceOverriddenKeys.map { key -> SettingKey in
-            switch key {
-            case .cellularMaxBitrateKbps: return .cellularPreferredQuality
-            case .nextUpEnabled: return .nextUpPromptSeconds
-            default: return key
-            }
-        })
-        return overridden.count + changedDeviceLocalPreferenceCount
-    }
-
-    /// Whether "Use Profile Settings" would reset something the profile has
-    /// no value for — a device-only synced key or a local preference — which
-    /// goes back to its default rather than to a profile value.
-    var deviceChangesIncludeDeviceOnlySettings: Bool {
-        let profileBacked = Set(
-            ProfileBackedPlaybackSetting.allCases.flatMap(\.keys)
-                + SettingKey.playerFollowedSettings
-                + SettingKey.playerSubtitleBrightnessSettings
-        )
-        return changedDeviceLocalPreferenceCount > 0
-            || deviceOverriddenKeys.contains { !profileBacked.contains($0) }
-    }
-
-    private var changedDeviceLocalPreferenceCount: Int {
-        [
-            !losslessAudioEnabled,
-            !backgroundPlaybackEnabled,
-            bufferAhead != .automatic,
-            deinterlaceMode != .automatic,
-            deinterlaceFieldRate != .deviceDefault,
-            // A build without the object-audio components hides this setting.
-            AetherObjectAudioPolicy.isAvailable && !trueHDAtmosEnabled,
-            stillWatchingThreshold != Self.defaultStillWatchingThreshold,
-        ].filter { $0 }.count
     }
 
     /// Clear this device's own value for one setting so the profile's applies
@@ -2753,11 +2697,8 @@ final class PlayerSettings {
         )
     }
 
-    /// The cached bitrate axis. Absent is uncapped, which is why this reads
-    /// through `object(forKey:)` rather than `integer(forKey:)` — the latter
-    /// answers 0 for a missing key, and 0 is not a cap the contract accepts.
+    /// The cached bitrate axis. Absent or 0 is uncapped.
     private static func cachedMaxBitrateKbps(_ defaults: UserDefaults) -> Int? {
-        guard defaults.object(forKey: cacheKey(Keys.maxBitrateKbps)) != nil else { return nil }
         let stored = defaults.integer(forKey: cacheKey(Keys.maxBitrateKbps))
         return stored > 0 ? stored : nil
     }

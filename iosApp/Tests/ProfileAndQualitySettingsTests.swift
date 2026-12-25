@@ -823,7 +823,6 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
 
         XCTAssertEqual(harness.settings.cellularQualityAxes, AppleQualityAxes(resolution: "1080p", bitrateKbps: 3_000))
         XCTAssertTrue(harness.settings.hasDeviceOverride(.cellularQuality))
-        XCTAssertEqual(harness.settings.deviceChangedSettingCount, 1, "the pair counts once")
     }
 
     /// Discarding a held cellular change repaints the server's pair. While

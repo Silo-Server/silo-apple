@@ -9,26 +9,10 @@
 //  enum of bare resolutions (auto, 480p, 720p, 1080p, 2160p, and the
 //  deprecated original, which this client reads as auto) and
 //  `playback.max_bitrate_kbps` is a separate nullable bandwidth cap. Apple's
-//  ladder — "1080p-high", "720p-medium", "328p" — was never a third axis, only
-//  a bitrate written into the resolution string, and the legacy string-only
-//  registry stored it verbatim because it validated nothing.
-//
-//  The canonical endpoint does validate, so sending "1080p-high" now fails the
-//  enum with `invalid_value`. Splitting it here is what keeps the preference
-//  syncing at all — and it is also what lets a quality chosen on the web or on
-//  Android read back correctly here, since those clients have always stored the
-//  two axes (web/src/lib/qualityPresets.ts, Android's QualityPresets.kt).
-//
-//  The Apple bitrate ladder deliberately stays as it is rather than being
-//  retuned to match the web's presets: the tiers are what the in-player
-//  switcher already offers. The clients agree on the stored *axes*; each
-//  client may map those axes onto its own playback rungs without changing the
-//  authored resolution or bitrate cap.
-//
-//  Because the ladders differ, rejoining has to decide what to do with a pair
-//  that lands between two Apple rungs. The resolution wins — see ``join``. The
-//  bitrate axis is not lost; it is carried separately to the one request shape
-//  that can express it.
+//  ladder — "1080p-high", "720p-medium", "328p" — is not a third axis, only a
+//  bitrate written into the resolution string. The server rejects such an id
+//  with `invalid_value`, so it is split here. Older builds stored compound ids
+//  on the device, and `PlayerSettings` still migrates them through ``split``.
 //
 
 import Foundation
@@ -89,7 +73,7 @@ struct AppleQualityAxes: Equatable {
         if resolution == "auto" || ApplePlaybackQuality.legacySourceIds.contains(resolution) {
             // A bandwidth cap with no resolution cap has no tier to name: this
             // client's picker is keyed on the resolution axis. The cap remains
-            // independent and is sent to V3 or enforced by the legacy planner.
+            // independent and is sent to V3.
             return ApplePlaybackQuality.autoId
         }
         if resolution == "2160p" {

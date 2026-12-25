@@ -400,7 +400,11 @@ final class SettingsConformanceTests: XCTestCase {
         let schema = try XCTUnwrap(definition["value_schema"] as? [String: Any])
         let values = try XCTUnwrap(schema["values"] as? [[String: Any]])
         XCTAssertEqual(values.compactMap { $0["value"] as? String }, BufferingQualityMode.allCases.map(\.wireValue))
-        XCTAssertEqual(values.compactMap { $0["label"] as? String }, BufferingQualityMode.allCases.map(\.label))
+        XCTAssertEqual(values.compactMap { $0["label"] as? String }, [
+            AppLanguage.string(.settingsBufferingQualityNever),
+            AppLanguage.string(.settingsBufferingQualityAsk),
+            AppLanguage.string(.settingsBufferingQualityAlways),
+        ])
         XCTAssertEqual(definition["label"] as? String, AppLanguage.string(SettingsViewModel.bufferingQualityTitle))
         XCTAssertEqual(definition["description"] as? String, AppLanguage.string(SettingsViewModel.bufferingQualityDescription))
         XCTAssertEqual(definition["allowed_scopes"] as? [String], ["profile", "profile_device"])

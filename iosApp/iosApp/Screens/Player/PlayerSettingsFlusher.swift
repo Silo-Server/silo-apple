@@ -58,14 +58,7 @@ enum PlayerSettingWriteScope: String, Codable, Sendable {
 /// debounce and retry behaviour can be exercised without a network.
 protocol PlayerSettingsTransport: AnyObject, Sendable {
     func effectiveValues(keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse
-    func putValue(
-        key: SettingKey,
-        scope: PlayerSettingWriteScope,
-        value: SettingJSONValue,
-        profileId: String?
-    ) async throws
-    func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?) async throws
-    /// The same writes for an operation queued under `scopeIdentifier`
+    /// A write queued under `scopeIdentifier`
     /// (`PlayerSettings.currentScopeIdentifier`).
     func putValue(
         key: SettingKey,
@@ -78,23 +71,6 @@ protocol PlayerSettingsTransport: AnyObject, Sendable {
                      scopeIdentifier: String?) async throws
 }
 
-extension PlayerSettingsTransport {
-    func putValue(
-        key: SettingKey,
-        scope: PlayerSettingWriteScope,
-        value: SettingJSONValue,
-        profileId: String?,
-        scopeIdentifier: String?
-    ) async throws {
-        try await putValue(key: key, scope: scope, value: value, profileId: profileId)
-    }
-
-    func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?,
-                     scopeIdentifier: String?) async throws {
-        try await deleteValue(key: key, scope: scope, profileId: profileId)
-    }
-}
-
 /// The production transport: the canonical endpoints on ``SiloAPI``.
 final class SiloPlayerSettingsTransport: PlayerSettingsTransport {
     private let api: SiloAPI
@@ -105,19 +81,6 @@ final class SiloPlayerSettingsTransport: PlayerSettingsTransport {
 
     func effectiveValues(keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse {
         try await api.getEffectiveValues(keys: keys)
-    }
-
-    func putValue(
-        key: SettingKey,
-        scope: PlayerSettingWriteScope,
-        value: SettingJSONValue,
-        profileId: String?
-    ) async throws {
-        try await putValue(key: key, scope: scope, value: value, profileId: profileId, scopeIdentifier: nil)
-    }
-
-    func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?) async throws {
-        try await deleteValue(key: key, scope: scope, profileId: profileId, scopeIdentifier: nil)
     }
 
     func putValue(
@@ -246,11 +209,6 @@ struct PendingSettingWrite: Equatable, Codable {
         self.profileId = profileId
         self.failedAttempts = failedAttempts
         self.isHeld = isHeld
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case operation, scope, clearsDeviceValue, onlyWhereProfileScoped, fallbackDeviceValue, owedProfileValue, storedProfileValue
-        case scopeIdentifier, profileId, failedAttempts, isHeld
     }
 
     init(from decoder: Decoder) throws {
@@ -694,14 +652,8 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// toggle and immediately swipes the app away has their change sitting in a
     /// timer that never fires.
     ///
-    /// The notification alone is not enough, which is why the durable journal
-    /// exists alongside it. On macOS the only lifecycle signal available before
-    /// a Cmd-Q is `willResignActive`, and AppKit terminates without waiting on
-    /// the flush it starts; on iOS a suspended app killed from the switcher is
-    /// never told at all. Both paths therefore rely on the queue already being
-    /// on disk. What these observers buy is the common case landing *now*
-    /// rather than on next launch — and on iOS, a background-task assertion so
-    /// the request is not suspended mid-flight.
+    /// These notifications do not always arrive: `PlayerSettingsWriteJournal`
+    /// covers the exits they miss.
     private func observeLifecycle() {
         #if canImport(UIKit)
         observe(UIApplication.didEnterBackgroundNotification)
@@ -877,11 +829,6 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return !pending.isEmpty || !inFlight.isEmpty || isDraining
-    }
-
-    /// Whether a debounce timer is waiting to drain the queue. Read by tests.
-    var hasArmedDebounce: Bool {
-        lock.withLock { debounceTask != nil }
     }
 
     /// Whether a backoff timer is waiting to retry a failed write. Read by tests.

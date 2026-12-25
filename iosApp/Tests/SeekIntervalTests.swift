@@ -233,7 +233,6 @@ final class SeekIntervalPreferencesTests: XCTestCase {
         XCTAssertEqual(store.pair(for: .videoSystemControls), video)
         XCTAssertEqual(store.pair(for: .videoRemoteControl), video)
         XCTAssertEqual(store.pair(for: .audiobook), SeekIntervalPair(backward: 15, forward: 45))
-        XCTAssertEqual(store.interval(.forward, for: .audiobook), 45)
     }
 
     func testUnsetProfileValuesResolveToTheContractDefaults() async {
