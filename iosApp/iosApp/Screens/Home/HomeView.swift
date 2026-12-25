@@ -446,10 +446,10 @@ struct HomeView: View {
 
     // MARK: - Navigation
 
-    private func navigateToDetail(_ destinationContentId: String, _ item: SectionItem, libraryId: Int?) {
+    private func navigateToDetail(_ item: SectionItem, libraryId: Int?) {
         router.navigate(
             to: .itemDetail(
-                destinationContentId: destinationContentId,
+                destinationContentId: item.contentId,
                 sectionItem: item,
                 libraryId: libraryId
             )

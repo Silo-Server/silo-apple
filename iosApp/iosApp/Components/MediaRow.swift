@@ -46,7 +46,6 @@ struct MediaRow: View {
     /// Opens the row's full page: a trailing Explore all card on every
     /// platform, and the title on touch platforms.
     var onExploreAll: (() -> Void)? = nil
-    var showProgress: Bool = false
     var icon: String? = nil
     var layout: MediaRowLayout = .poster
     /// Preserve a caller's immediate thumbnail action instead of presenting
@@ -75,10 +74,6 @@ struct MediaRow: View {
     /// where `.userInitiated` defaultFocus alone doesn't fire because the
     /// focus engine isn't doing the moving.
     var focusRequest: Int = 0
-    /// Optional item to claim for a programmatic row handoff. When absent the
-    /// request retains its existing first-item behavior. Skyline uses this to
-    /// restore the exact card last focused in the preceding row.
-    var focusRequestItemId: String? = nil
     /// Monotonic token emitted when a card-pushed detail route pops. The row
     /// that still owns restoration reclaims its exact last-focused card.
     var detailReturnFocusRequest: Int = 0
@@ -112,9 +107,6 @@ struct MediaRow: View {
     /// Optional tvOS-only vertical padding override for the card strip.
     /// Standard rows keep the default breathing room for focus lift.
     var cardVerticalPadding: CGFloat? = nil
-    /// Down at the row's boundary — used by the Skyline section pager to
-    /// page to the next section (there is no row geometrically below).
-    var onMoveDown: (() -> Void)? = nil
     /// tvOS-only ownership gate for focus restoration after membership
     /// mutations. The host keeps this true while this row owns focus (including
     /// its context-menu flow) and clears it when focus moves to chrome or a
@@ -153,7 +145,7 @@ struct MediaRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         #if os(tvOS)
         .focusSection()
-        .modifier(TVRowMoveHandler(onMoveUp: onMoveUp, onMoveDown: onMoveDown))
+        .modifier(TVCatalogFirstRowBoundary(onMoveUp: onMoveUp))
         .modifier(TVRowFocusObserver(focusedItemId: $focusedItemId) { newValue in
             if newValue == SectionExploreAllCard.focusId {
                 lastFocusedItemId = newValue
@@ -178,9 +170,7 @@ struct MediaRow: View {
     #if os(tvOS)
     private func applyFocusRequest(_ request: Int, proxy: ScrollViewProxy) {
         guard request > 0, request != lastAppliedFocusRequest,
-              let targetItem = focusRequestItemId.flatMap({ requestedId in
-                  items.first(where: { $0.contentId == requestedId })
-              }) ?? items.first,
+              let targetItem = items.first,
               focusRestorationOwner?.isOwner != false else { return }
         lastAppliedFocusRequest = request
         focusRestorationGeneration += 1
@@ -621,7 +611,7 @@ struct MediaRow: View {
         switch layout {
         case .poster, .square:
             MediaCard(
-                title: posterTitle(for: item),
+                title: EpisodeCardCaption.cardTitle(for: item),
                 posterUrl: item.posterUrl ?? "",
                 thumbhash: item.posterThumbhash,
                 episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(sectionItem: item) : nil,
@@ -630,7 +620,6 @@ struct MediaRow: View {
                 year: item.year,
                 subtitle: EpisodeCardCaption.line(for: item, locale: locale)
                     ?? CardYears.caption(for: item, locale: locale),
-                progress: showProgress ? item.cardProgress : nil,
                 userState: item.userState,
                 overlayData: OverlayData.from(item),
                 action: { onItemTap(item.contentId) },
@@ -638,19 +627,17 @@ struct MediaRow: View {
                 focusedItemId: rowFocusBinding,
                 contentId: item.contentId,
                 detailSeedSource: .section(item),
-                contextPlayTitle: contextPlayTitle(for: item),
                 contextDetailTitle: contextDetailTitle(for: item),
                 onOpenContextDetail: contextDetailAction(for: item),
                 onRemoveFromContinueWatching: continueWatchingRemovalAction(for: item),
                 onSetWatched: watchedToggleAction(for: item),
                 aspect: layout == .square ? .square : .poster,
                 cardWidthOverride: cardWidth,
-                episodeAccessibilityLabel: episodeAccessibilityLabel(for: item)
+                episodeAccessibilityLabel: EpisodeCardCaption.accessibilityLabel(for: item, locale: locale)
             )
         case .thumbnail:
             EpisodeThumbCard(
                 item: item,
-                showProgress: showProgress,
                 action: { onItemTap(item.contentId) },
                 usesProvidedTapAction: usesProvidedThumbnailTapAction,
                 playAction: playAction(for: item),
@@ -795,18 +782,6 @@ struct MediaRow: View {
     }
     #endif
 
-    /// Caption for a poster card. Episodes are captioned with the series name;
-    /// see `EpisodeCardCaption.cardTitle(for:)`.
-    private func posterTitle(for item: SectionItem) -> String {
-        EpisodeCardCaption.cardTitle(for: item)
-    }
-
-    /// Episode context for accessibility when a poster is captioned with its
-    /// series title.
-    private func episodeAccessibilityLabel(for item: SectionItem) -> String? {
-        EpisodeCardCaption.accessibilityLabel(for: item, locale: locale)
-    }
-
     // MARK: - Metrics
 
     /// Title to the top of the cards. Off tvOS it matches Home's rows, so a
@@ -880,31 +855,6 @@ struct TVRowFocusObserver: ViewModifier {
     func body(content: Content) -> some View {
         content.onChange(of: focusedItemId.wrappedValue) { _, itemId in
             if let itemId { onItemFocus(itemId) }
-        }
-    }
-}
-
-/// Bridges the row's boundary up/down move commands to the host. Only
-/// attaches an `onMoveCommand` when at least one handler is supplied, so a
-/// row that should stay out of the focus path (e.g. a non-paged row)
-/// never intercepts the commands the focus engine needs for normal
-/// row-to-row movement.
-struct TVRowMoveHandler: ViewModifier {
-    let onMoveUp: (() -> Void)?
-    let onMoveDown: (() -> Void)?
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if onMoveUp != nil || onMoveDown != nil {
-            content.onMoveCommand { direction in
-                switch direction {
-                case .up: onMoveUp?()
-                case .down: onMoveDown?()
-                default: break
-                }
-            }
-        } else {
-            content
         }
     }
 }

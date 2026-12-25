@@ -67,8 +67,6 @@ struct CatalogGrid: View {
             }
             ForEach(IndexedItems(items: items)) { entry in
                 let item = entry.item
-                // Search can return episodes: caption them with the series
-                // name and "S01E02 · Pilot", as on Home.
                 CatalogGridCard(
                     item: item,
                     widthOverride: widthOverride,

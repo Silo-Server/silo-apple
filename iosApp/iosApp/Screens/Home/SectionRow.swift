@@ -42,10 +42,7 @@ extension ResolvedSection {
 /// and Continue Watching resume rows).
 struct SectionRow: View {
     let section: ResolvedSection
-    /// Destination ID plus the card that initiated navigation. Continue
-    /// Watching may substitute a parent Series ID while retaining the episode
-    /// card as context for the detail route seed.
-    let onItemTap: (_ destinationContentId: String, _ item: SectionItem) -> Void
+    let onItemTap: (SectionItem) -> Void
     /// Opens the row's full page; see `MediaRow.onExploreAll`.
     var onExploreAll: (() -> Void)? = nil
     var onRemoveFromContinueWatching: ((SectionItem) -> Void)? = nil
@@ -57,8 +54,6 @@ struct SectionRow: View {
     /// when an unrelated view (e.g. the tvOS top menu) hands focus down into
     /// this row rather than the user d-padding into it.
     var focusRequest: Int = 0
-    /// Optional exact item target for the programmatic focus kick.
-    var focusRequestItemId: String? = nil
     /// tvOS detail-pop token forwarded to `MediaRow`; the row's ownership gate
     /// ensures only the launch row restores its exact previously focused card.
     var detailReturnFocusRequest: Int = 0
@@ -77,8 +72,6 @@ struct SectionRow: View {
     /// Optional tvOS card-strip padding override. Skyline uses this to keep
     /// the focused row short enough for the next row title preview.
     var cardVerticalPadding: CGFloat? = nil
-    /// Down at the row boundary — forwarded to `MediaRow` for the section pager.
-    var onMoveDown: (() -> Void)? = nil
     /// Live tvOS ownership gate for context-menu focus restoration.
     var focusRestorationOwner: TVRowRestoration? = nil
     /// Reports watched changes for rows without an owning model's handler.
@@ -98,8 +91,6 @@ struct SectionRow: View {
     private var isContinueWatching: Bool {
         section.isContinueWatchingSection
     }
-
-    private var isEpisodeRow: Bool { Self.isEpisodeRow(section) }
 
     private var layout: MediaRowLayout { Self.layout(for: section) }
 
@@ -156,10 +147,6 @@ struct SectionRow: View {
         #endif
     }
 
-    private var showProgress: Bool {
-        isContinueWatching || isEpisodeRow
-    }
-
     var body: some View {
         #if os(tvOS)
         if section.holdsCollections {
@@ -202,7 +189,6 @@ struct SectionRow: View {
             onCollectionFocus: onCollectionFocus,
             cardWidth: cardWidth,
             cardVerticalPadding: cardVerticalPadding,
-            onMoveDown: onMoveDown,
             focusRestorationOwner: focusRestorationOwner
         )
     }
@@ -215,13 +201,11 @@ struct SectionRow: View {
             onItemTap: selectItem,
             onItemPlay: allowsDirectPlayback ? playItem : nil,
             onExploreAll: section.showsWholeSection ? nil : onExploreAll,
-            showProgress: showProgress,
             icon: isContinueWatching ? "play.circle.fill" : nil,
             layout: layout,
             prefersDefaultFocusOnFirstItem: prefersDefaultFocusOnFirstItem,
             defaultFocusPriority: defaultFocusPriority,
             focusRequest: focusRequest,
-            focusRequestItemId: focusRequestItemId,
             detailReturnFocusRequest: detailReturnFocusRequest,
             onRemoveFromContinueWatching: section.offersHomeDismissal ? onRemoveFromContinueWatching : nil,
             onOpenContextDetail: nil,
@@ -237,7 +221,6 @@ struct SectionRow: View {
             cardWidth: effectivePosterCardWidth,
             thumbnailCardWidth: effectiveThumbnailCardWidth,
             cardVerticalPadding: cardVerticalPadding,
-            onMoveDown: onMoveDown,
             focusRestorationOwner: focusRestorationOwner
         )
         .mediaActionFeedback(watchedFeedback)
@@ -265,7 +248,7 @@ struct SectionRow: View {
             return
         }
 
-        onItemTap(contentId, item)
+        onItemTap(item)
     }
 
     /// Home injects a model-owned mutation so its membership-driven rows and

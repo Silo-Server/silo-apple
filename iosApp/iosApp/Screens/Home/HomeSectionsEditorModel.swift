@@ -70,7 +70,6 @@ final class HomeSectionsEditorModel {
     struct ServerCollectionOption: Identifiable, Hashable, Sendable {
         let collectionId: String
         let title: String
-        let libraryId: Int
         let libraryName: String
         let itemCount: Int
         let posterUrl: String?
@@ -143,7 +142,6 @@ final class HomeSectionsEditorModel {
     @ObservationIgnored private var pickerCatalogCacheToken: UInt64 = 0
 
     @ObservationIgnored private let api: SiloAPI
-    @ObservationIgnored private let newID: () -> String
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     @ObservationIgnored private var auth: CapturedOrdinaryRequestAuth?
     @ObservationIgnored private var saved: [APIv2SectionOverride] = []
@@ -151,7 +149,6 @@ final class HomeSectionsEditorModel {
     @ObservationIgnored private var saveChain: Task<Void, Never>?
     @ObservationIgnored private var quickActionChain: Task<Void, Never>?
     @ObservationIgnored private var quickActionGeneration = 0
-    @ObservationIgnored var onLoadWaitingForQuickActions: (@MainActor () -> Void)?
     @ObservationIgnored private var pendingSaveCount = 0
     @ObservationIgnored private var saveFailureCount = 0
     @ObservationIgnored private var acknowledgedFailureCount = 0
@@ -170,12 +167,10 @@ final class HomeSectionsEditorModel {
     init(
         scope: ProfileSectionsScope = .home,
         api: SiloAPI = .shared,
-        newID: @escaping () -> String = { UUID().uuidString.lowercased() },
         requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile
     ) {
         self.scope = scope
         self.api = api
-        self.newID = newID
         self.requestIdentity = requestIdentity
     }
 
@@ -223,9 +218,6 @@ final class HomeSectionsEditorModel {
         var quickGen: Int
         repeat {
             quickGen = quickActionGeneration
-            if quickActionChain != nil {
-                onLoadWaitingForQuickActions?()
-            }
             await quickActionChain?.value
         } while quickGen != quickActionGeneration && !Task.isCancelled
         guard !Task.isCancelled else { return false }
@@ -417,7 +409,6 @@ final class HomeSectionsEditorModel {
                     librariesForCollections = libraries
                 }
                 var collected: [ServerCollectionOption] = []
-                var libraryErrors = 0
                 var firstLibraryError: Error?
                 await withTaskGroup(of: Result<[ServerCollectionOption], Error>.self) { group in
                     for library in librariesForCollections {
@@ -431,7 +422,6 @@ final class HomeSectionsEditorModel {
                                     ServerCollectionOption(
                                         collectionId: col.id,
                                         title: col.name,
-                                        libraryId: library.id,
                                         libraryName: library.name,
                                         itemCount: col.itemCount ?? 0,
                                         posterUrl: col.posterUrl,
@@ -450,10 +440,7 @@ final class HomeSectionsEditorModel {
                         case .success(let options):
                             collected.append(contentsOf: options)
                         case .failure(let error):
-                            libraryErrors += 1
-                            if firstLibraryError == nil {
-                                firstLibraryError = error
-                            }
+                            firstLibraryError = firstLibraryError ?? error
                         }
                     }
                 }
@@ -468,8 +455,8 @@ final class HomeSectionsEditorModel {
                         return seen.insert(option.id).inserted
                     }
                     .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-                if libraryErrors > 0 {
-                    nextServerError = ErrorState(firstLibraryError ?? URLError(.cannotLoadFromNetwork)).message
+                if let firstLibraryError {
+                    nextServerError = ErrorState(firstLibraryError).message
                     allSucceeded = false
                 } else {
                     nextServerError = nil
@@ -867,7 +854,7 @@ final class HomeSectionsEditorModel {
         let preferredId: String? = (!featured && itemLimit == 20)
             ? committedRows.first(where: { $0.hidden && matchesRequestedRecipe($0) })?.id
             : nil
-        let id = newID()
+        let id = UUID().uuidString.lowercased()
         return applyEdit { rows in
             if let preferredId,
                let existingIdx = rows.firstIndex(where: { $0.id == preferredId }),
@@ -928,7 +915,7 @@ final class HomeSectionsEditorModel {
             }
             return existing.id
         }()
-        let id = newID()
+        let id = UUID().uuidString.lowercased()
         return applyEdit { rows in
             if let preferredId,
                let existingIdx = rows.firstIndex(where: { $0.id == preferredId }),
@@ -974,7 +961,7 @@ final class HomeSectionsEditorModel {
         let effectiveTitle = trimmed.isEmpty
             ? AppLanguage.string(.collectionsTitle)
             : trimmed
-        let id = newID()
+        let id = UUID().uuidString.lowercased()
         return applyEdit { rows in
             guard !rows.contains(where: { $0.id == id }) else { return nil }
             let newRow = APIv2ProfileSectionSetting(
@@ -1275,8 +1262,7 @@ final class HomeSectionsEditorModel {
         let overrides = ProfileHomeLayout.overrides(
             rows: sent,
             baseline: confirmedRows,
-            saved: saved,
-            newID: newID
+            saved: saved
         )
         isSaving = true
         defer { isSaving = false }
@@ -1431,19 +1417,11 @@ final class HomePreferencesModel {
             }
         }
 
-        var title: String {
-            AppLanguage.string(titleResource)
-        }
-
         var subtitleResource: LocalizedStringResource {
             switch self {
             case .combined: .homeCustomizeNextUpCombinedSubtitle
             case .separate: .homeCustomizeNextUpSeparateSubtitle
             }
-        }
-
-        var subtitle: String {
-            AppLanguage.string(subtitleResource)
         }
     }
 
@@ -1462,15 +1440,6 @@ final class HomePreferencesModel {
     private struct KeyScope: Hashable {
         let identity: HTTPRequestIdentity
         let key: SettingKey
-
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(identity.serverId)
-            hasher.combine(identity.serverURL)
-            hasher.combine(identity.profileId)
-            hasher.combine(identity.clientFamily)
-            hasher.combine(identity.localAccountId)
-            hasher.combine(key)
-        }
     }
 
     private(set) var isAuthorized = false

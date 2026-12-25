@@ -175,19 +175,14 @@ extension View {
         hasStateActions: Bool,
         hasExtraActions: Bool = false,
         @ViewBuilder extra: @escaping () -> Extra = { EmptyView() },
-        playTitle: String? = nil,
-        play: (() -> Void)? = nil,
         detailTitle: String? = nil,
         openDetail: (() -> Void)? = nil,
         removalTitle: LocalizedStringResource = .cardMenuRemoveContinueWatching,
         remove: (() -> Void)? = nil,
         stateMenu: @escaping () -> MediaStateMenuItems?
     ) -> some View {
-        if hasExtraActions || hasStateActions || (playTitle != nil && play != nil) || openDetail != nil || remove != nil {
+        if hasExtraActions || hasStateActions || openDetail != nil || remove != nil {
             contextMenu {
-                if let playTitle, let play {
-                    Button(action: play) { Label(playTitle, systemImage: "play.fill") }
-                }
                 if let detailTitle, let openDetail {
                     Button(action: openDetail) { Label(detailTitle, systemImage: "info.circle") }
                 }

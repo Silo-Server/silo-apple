@@ -4,11 +4,7 @@ import SwiftUI
 // MARK: - Native iOS Add Row Flow
 
 /// Native inset-grouped Add Row sheet matching iOS Settings / Shortcuts / Health
-/// drill-in patterns:
-/// - Root searchable catalog grouping Collections and curated recipe families
-/// - Push into native Configure Row form with variant selection, recipe-specific
-///   controls, editable Row Name, Item Limit stepper, and Hero Banner toggle
-/// - Push into native Collection Picker or multi-select Row of Collections builder
+/// drill-in patterns.
 struct IOSAddRowSheet: View {
     @Bindable var editor: HomeSectionsEditorModel
     var pageTitle: String? = nil
@@ -177,7 +173,6 @@ struct IOSAddRowSheet: View {
 private struct IOSConfigureRecipeRowView: View {
     @Bindable var editor: HomeSectionsEditorModel
     let entry: AddRowEntry
-    let initialPresetKey: String?
     let pageLabel: String
     let onFinished: () -> Void
 
@@ -212,7 +207,6 @@ private struct IOSConfigureRecipeRowView: View {
     ) {
         self.editor = editor
         self.entry = entry
-        self.initialPresetKey = initialPresetKey
         self.pageLabel = pageLabel
         self.onFinished = onFinished
 
@@ -1670,9 +1664,6 @@ private enum AddRowCatalog {
         let order: Int
         let titleResource: LocalizedStringResource
         let subtitleResource: LocalizedStringResource
-
-        var title: String { AppLanguage.string(titleResource) }
-        var subtitle: String { AppLanguage.string(subtitleResource) }
     }
 
     struct HolidayTheme {
