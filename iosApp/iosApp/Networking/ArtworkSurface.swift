@@ -136,16 +136,11 @@ enum ArtworkSurface: Sendable {
     #endif
 
     #if os(iOS)
-    /// iPhone and iPad share their screens; only Home's rows, the detail hero
-    /// and the catalog grid lay out wider on iPad.
+    /// iPhone and iPad share their screens; only the detail hero and the
+    /// catalog grid lay out wider on iPad.
     private func iosSlots(on display: ArtworkDisplay) -> ArtworkSlotWidths {
         let screen = display.screenSize
         switch self {
-        case .home where display.isPad:
-            return ArtworkSlotWidths(
-                poster: HomeFeedCardWidths.expandedLandscapePosterWidth,
-                backdrop: HomeFeedCardWidths.expandedLandscapeStillWidth
-            )
         case .home:
             return ArtworkSlotWidths(poster: 132, backdrop: 240)
         case .shelves:
