@@ -224,7 +224,7 @@ owns focus: doing so lets Left choose a different category by geometry.
 The outer focus scope still chooses the active pane for entry. Remember the
 rail's current control separately from the selected category, so Left from the
 details restores the category even after focus was on Sign Out. Back returns to the category, then exits Settings
-to Home.
+to Home. Back from a page opened in Settings returns to the row that opened it.
 
 ## Top Menu Ownership
 

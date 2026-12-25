@@ -25,6 +25,7 @@ struct TVSettingsView: View {
     @State private var preferredFocusOwner: FocusOwner = .rail
     @State private var preferredRailFocus: RailItem = .category(.general)
     @State private var preferredDetailFocus: TVSettingsDetailFocus = .generalProfileLaunch
+    @State private var hasEntered = false
     @FocusState private var railFocus: RailItem?
     @FocusState private var detailFocus: TVSettingsDetailFocus?
     @Environment(\.resetFocus) private var resetFocus
@@ -153,7 +154,7 @@ struct TVSettingsView: View {
             TVURLQROverlay(
                 title: .settingsAboutSourceCode,
                 systemImage: "chevron.left.forwardslash.chevron.right",
-                prompt: .settingsPrivacyPolicyScanPrompt,
+                prompt: .settingsOverviewSourceCodeSubtitle,
                 url: SiloLegalLinks.sourceCode,
                 dismiss: closeModal
             )
@@ -188,8 +189,11 @@ struct TVSettingsView: View {
 
     /// Settings always enters through General. Assign concrete rail focus
     /// before tvOS runs first geometric resolution, then re-assert once both
-    /// focus scopes mount.
+    /// focus scopes mount. `onAppear` also runs when a page opened from here
+    /// goes back: the pane stays then, and tvOS returns focus to its row.
     private func focusGeneralOnEntry() {
+        guard !hasEntered else { return }
+        hasEntered = true
         selectedCategory = .general
         preferredFocusOwner = .rail
         preferredRailFocus = .category(.general)
