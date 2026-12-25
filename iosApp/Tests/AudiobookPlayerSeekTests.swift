@@ -47,7 +47,7 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         }.joined(separator: ",")
         return """
         {"content_id":"book-parts","type":"audiobook","title":"Book","status":"available","genres":[],"keywords":[],
-         "cast":[],"crew":[],"subtitles":[],"user_data":{"played":\(played),"position_seconds":\(position)},"versions":[\(parts)]}
+         "cast":[],"crew":[],"subtitles":[],"user_data":{"played":\(played),"watched_count":0,"unplayed_count":1,"in_progress_count":1,"position_seconds":\(position)},"versions":[\(parts)]}
         """
     }
 
