@@ -1647,8 +1647,8 @@ struct TVMainTabView: View {
     /// Video playback closes the way Menu closes it. A player started from a
     /// detail page is a route and leaves with the pop; one started from a
     /// card is a cover and is dismissed here. An audiobook stops, as Back
-    /// stops it. An open sign-out confirmation is cancelled; Search takes
-    /// focus instead of the profile button.
+    /// stops it. An open sign-out confirmation or Add Profile form is
+    /// cancelled; Search takes focus instead of the profile button.
     ///
     /// A Siri press on this TV's remote means someone here is taking over, so
     /// an idle phone remote-control session ends the way the standby screen's
@@ -1665,6 +1665,7 @@ struct TVMainTabView: View {
             Task { await audioStore.close() }
         }
         router.pendingRemoval = nil
+        router.cancelAddProfile()
         closePanelForContentHandoff()
         if !router.path.isEmpty {
             router.popToRoot()

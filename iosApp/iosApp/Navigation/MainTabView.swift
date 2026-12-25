@@ -532,6 +532,8 @@ struct MainTabView: View {
         router.pendingReplaceRemotePlayback = nil
         router.pendingOfflinePlayChoice = nil
         router.presentedPlayer = nil
+        router.cancelAddProfile()
+        router.isProfileSwitcherPresented = false
         audioStore.dismissFullPlayer()
         siloControl.hideRemoteControl()
         router.dismissItemDetail()
