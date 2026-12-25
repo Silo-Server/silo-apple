@@ -1444,7 +1444,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 contentMode: .fill,
                 placeholderStyle: .artwork,
                 placeholderSymbol: artworkStyle.placeholderSymbol,
-                fallbackUrl: fallbackPosterUrl
+                fallbackUrl: fallbackPosterUrl,
+                showsWholeCover: isCoverArtwork
             )
             .frame(width: size.width, height: size.height)
             .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cardCornerRadius, style: .continuous))
