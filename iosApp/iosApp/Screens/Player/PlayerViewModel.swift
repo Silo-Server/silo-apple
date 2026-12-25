@@ -11669,8 +11669,8 @@ class PlayerViewModel {
     }
 
     /// The server ended this session for good: an administrator stopped it
-    /// while the player could not be told over the control socket, or it
-    /// stayed paused past the server's limit. Leave the way an administrator
+    /// while the player could not be told over the control socket, it made no
+    /// progress, or it stayed paused past the server's limit. Leave the way an administrator
     /// stop does, instead of renewing into a new session, and say which.
     func leaveServerEndedSession(reason: PlaybackServerEndReason) {
         guard !isDisposed, !serverEndedSessionHandled else { return }
@@ -11683,6 +11683,12 @@ class PlayerViewModel {
         case .administrator:
             title = AppLanguage.string(.playerNoticeAdminStoppedTitle)
             message = AppLanguage.string(.playerNoticeAdminEnded)
+        case .noProgress:
+            title = AppLanguage.string(.playerNoticeEndedTitle)
+            message = AppLanguage.string(.webPlayerSessionEndedNoProgress)
+        case .unspecified:
+            title = AppLanguage.string(.playerNoticeEndedTitle)
+            message = AppLanguage.string(.errorPlaybackSessionEnded)
         case .pausedTimeout:
             title = AppLanguage.string(.playerNoticePausedTimeoutTitle)
             message = AppLanguage.string(.playerNoticePausedTimeout)
