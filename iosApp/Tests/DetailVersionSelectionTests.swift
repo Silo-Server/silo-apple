@@ -1253,9 +1253,6 @@ final class DetailVersionSelectionTests: XCTestCase {
         }
         XCTAssertTrue(payload.sessionId == "session-1")
         XCTAssertTrue(payload.fileId == 42)
-        XCTAssertTrue(payload.intro?.start == 12.0)
-        XCTAssertTrue(payload.intro?.end == 75.0)
-        XCTAssertTrue(payload.credits == nil)
         XCTAssertTrue(payload.introUpdate == .set(TimeRange(start: 12.0, end: 75.0)))
         XCTAssertTrue(payload.creditsUpdate == .clear)
         XCTAssertEqual(payload.recapUpdate, .set(TimeRange(start: 80, end: 92)))

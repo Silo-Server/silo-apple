@@ -89,7 +89,7 @@ enum PlaybackReconnectPolicy {
     /// the viewing played joins the reconnect instead of ending playback.
     static func isUnanswered(_ error: Error) -> Bool {
         if isTransient(error) { return true }
-        if let problem = problem(in: error), problem.identifier == "replan_in_progress" {
+        if case APIv2Error.problem(let problem) = error, problem.identifier == "replan_in_progress" {
             return true
         }
         return false
@@ -209,11 +209,6 @@ enum PlaybackReconnectPolicy {
         .sourceOpenFailed,
         .reloadFailed,
     ]
-
-    private static func problem(in error: Error) -> APIv2Problem? {
-        guard case APIv2Error.problem(let problem) = error else { return nil }
-        return problem
-    }
 
     private static func httpStatus(in error: Error) -> Int? {
         switch error {

@@ -20,7 +20,6 @@ actor PlaybackRealtimeClient {
     private let commandHandler: CommandHandler
     private let eventHandler: EventHandler?
     private let pausedTimeoutHandler: PausedTimeoutHandler?
-    private let session: URLSession
     private let handshake: Handshake
     private let ownerIsCurrent: OwnerCheck
     private let encoder = JSONEncoder()
@@ -59,7 +58,6 @@ actor PlaybackRealtimeClient {
     private var notificationTask: Task<Void, Never>?
 
     init(
-        session: URLSession = .shared,
         handshake: @escaping Handshake = { sessionId, authority in
             // Wait out an identity transition instead of spending reconnect
             // attempts on requests the closed dispatch gate would refuse.
@@ -74,7 +72,6 @@ actor PlaybackRealtimeClient {
         eventHandler: EventHandler? = nil,
         pausedTimeoutHandler: PausedTimeoutHandler? = nil
     ) {
-        self.session = session
         self.handshake = handshake
         self.ownerIsCurrent = ownerIsCurrent
         self.reconnectDelaysNanos = reconnectDelaysNanos
@@ -143,7 +140,7 @@ actor PlaybackRealtimeClient {
                 try Task.checkCancellation()
                 guard isCurrentBinding(sessionId: sessionId, generation: generation) else { break }
 
-                let socket = session.webSocketTask(with: ticketed.request)
+                let socket = URLSession.shared.webSocketTask(with: ticketed.request)
                 self.socket = socket
                 seenCommandIds.removeAll()
                 socket.resume()
@@ -324,9 +321,9 @@ actor PlaybackRealtimeClient {
                 seenCommandIds.insert(command.commandId)
 
                 try await send(
-                    makePlaybackRealtimeAck(
-                        sessionId: sessionId,
-                        commandId: command.commandId
+                    PlaybackRealtimeAckEnvelope(
+                        commandId: command.commandId,
+                        sessionId: sessionId
                     ),
                     on: socket
                 )
@@ -334,18 +331,19 @@ actor PlaybackRealtimeClient {
                 do {
                     try await commandHandler(command)
                     try await send(
-                        makePlaybackRealtimeResult(
-                            sessionId: sessionId,
+                        PlaybackRealtimeResultEnvelope(
                             commandId: command.commandId,
-                            status: .completed
+                            sessionId: sessionId,
+                            status: .completed,
+                            error: nil
                         ),
                         on: socket
                     )
                 } catch let error as PlaybackRealtimeCommandExecutionError {
                     try await send(
-                        makePlaybackRealtimeResult(
-                            sessionId: sessionId,
+                        PlaybackRealtimeResultEnvelope(
                             commandId: command.commandId,
+                            sessionId: sessionId,
                             status: .rejected,
                             error: error.rejectionReason
                         ),
@@ -353,9 +351,9 @@ actor PlaybackRealtimeClient {
                     )
                 } catch {
                     try await send(
-                        makePlaybackRealtimeResult(
-                            sessionId: sessionId,
+                        PlaybackRealtimeResultEnvelope(
                             commandId: command.commandId,
+                            sessionId: sessionId,
                             status: .rejected,
                             error: PlaybackRealtimeCommandExecutionError.commandFailed.rejectionReason
                         ),
@@ -371,10 +369,7 @@ actor PlaybackRealtimeClient {
         on socket: URLSessionWebSocketTask
     ) async throws {
         let data = try encoder.encode(envelope)
-        guard let text = String(data: data, encoding: .utf8) else {
-            throw PlaybackRealtimeTransportError.encodingFailure
-        }
-        try await socket.send(.string(text))
+        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
     }
 
     private func decodeInboundMessageData(_ message: URLSessionWebSocketTask.Message) -> Data? {
@@ -408,8 +403,4 @@ actor PlaybackRealtimeClient {
     private func isCurrentBinding(sessionId: String, generation: Int) -> Bool {
         boundSessionId == sessionId && self.generation == generation
     }
-}
-
-enum PlaybackRealtimeTransportError: Error {
-    case encodingFailure
 }

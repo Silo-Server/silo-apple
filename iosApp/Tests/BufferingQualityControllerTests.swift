@@ -52,7 +52,8 @@ final class BufferingQualityControllerTests: XCTestCase {
         XCTAssertEqual(constants["REOFFER_MIN_MS"] as? Int, Controller.reofferMinMs)
         XCTAssertEqual(constants["NO_LOWER_COOLDOWN_MS"] as? Int, Controller.noLowerCooldownMs)
         XCTAssertEqual(constants["REARM_AFTER_UNADOPTED_MS"] as? Int, Controller.rearmAfterUnadoptedMs)
-        XCTAssertEqual(constants["STEP_DOWN_RATIO"] as? Double, Controller.stepDownRatio)
+        XCTAssertEqual((constants["STEP_DOWN_RATIO"] as? Double).map { Int(($0 * 1_000).rounded()) },
+                       Controller.stepDownEstimate(deliveredKbps: 1_000))
         XCTAssertEqual(constants["MIN_ESTIMATE_KBPS"] as? Int, Controller.minEstimateKbps)
         XCTAssertEqual(constants["RENDERER_WAIT_BUFFER_MS"] as? Int, Controller.rendererWaitBufferMs)
 
@@ -1221,7 +1222,7 @@ private struct VectorEvent {
         case .playing: controller.playing()
         case .waiting(let cause): controller.waiting(cause: cause)
         case .pause: controller.paused()
-        case .seek: controller.seeked()
+        case .seek: controller.waiting(cause: .seek)
         case .transportErrorStart: controller.transportTroubleChanged(true)
         case .transportErrorEnd: controller.transportTroubleChanged(false)
         case .replanFailed: controller.replanFailed()
