@@ -524,6 +524,8 @@ actor PlaybackSessionBridge {
     private var progressSequence = PlaybackProgressSequence()
 
     private struct ActiveProtocolV3 {
+        /// The title and its series, whose cards a saved position changes.
+        let titles: Set<String>
         let playbackAttemptId: String
         var planAttemptId: String
         var planAttemptKey: String
@@ -1820,6 +1822,7 @@ actor PlaybackSessionBridge {
         // Attempt keys are server-owned; the client only ever echoes them.
         let planAttemptKey = staged.plan.planAttemptKey
         activeProtocolV3 = ActiveProtocolV3(
+            titles: Set([watchDetail.contentId, watchDetail.seriesId].compactMap(\.self)),
             playbackAttemptId: staged.playbackAttemptId,
             planAttemptId: planAttemptId,
             planAttemptKey: planAttemptKey,
@@ -2703,11 +2706,15 @@ actor PlaybackSessionBridge {
     private var consecutiveProgressFailures = 0
     private var emittedOrphanedSessionWarning = false
     private static let orphanedSessionLogThreshold = 3
+    /// The last position that counted as a change to the title's card. A
+    /// paused player goes on reporting the same one.
+    private var notedProgress: (session: String, position: Double)?
 
     @discardableResult
     func reportProgress(position: Double, isPaused: Bool) async -> PlaybackProgressReportResult {
         guard let sid = sessionId, let authority else { return .transientFailure }
         guard position.isFinite, position >= 0 else { return .transientFailure }
+        let titles = activeProtocolV3?.titles ?? []
 
         do {
             // The sequence is drawn before the await, so samples of one
@@ -2724,6 +2731,12 @@ actor PlaybackSessionBridge {
             )
             consecutiveProgressFailures = 0
             emittedOrphanedSessionWarning = false
+            if notedProgress?.session != sid || notedProgress?.position != position {
+                // The server can count the title as watched while it still
+                // plays, as in Picture in Picture over a list.
+                notedProgress = (sid, position)
+                await ResponseCache.shared.noteTitlesChanged(titles)
+            }
             return .success
         } catch {
             consecutiveProgressFailures += 1
@@ -2804,6 +2817,7 @@ actor PlaybackSessionBridge {
         guard let sid = sessionId else { return }
         let stoppingProtocolV3 = activeProtocolV3
         let stoppingAuthority = authority
+        let playedTitles = protocolV3FirstFramePlanIds.isEmpty ? [] : stoppingProtocolV3?.titles ?? []
         let supersededSessionId = pendingProtocolV3Transition?.priorSessionId
         // The final position rides on the stop as the session's last sample.
         let finalSample = position.isFinite && position >= 0
@@ -2867,6 +2881,8 @@ actor PlaybackSessionBridge {
                 "stop-session DELETE failed for \(sid, privacy: .public); server-side session may linger until idle timeout: \(MediaLogRedactor.sanitize(error), privacy: .public)"
             )
         }
+        // A stop without an answer may still have saved its position.
+        await ResponseCache.shared.noteTitlesChanged(playedTitles)
 
         #if os(tvOS)
         // Nudge the Top Shelf to re-fetch now that progress has advanced.

@@ -132,7 +132,7 @@ final class BrowseViewModelTests: XCTestCase {
         stub.sequence([
             .json(200, Self.page(titles(0..<60), nextCursor: "cursor-2")),
             .json(200, letters),
-            .json(200, Self.page(titles(51..<129))),
+            .json(200, Self.page(titles(51..<130))),
             .json(200, Self.page(titles(0..<60), nextCursor: "cursor-2")),
             .json(200, Self.page(titles(0..<51))),
         ])
@@ -164,6 +164,7 @@ final class BrowseViewModelTests: XCTestCase {
         while parked == nil { await Task.yield() }
         let landed = await viewModel.jump(to: "Y", columns: 3)
         XCTAssertEqual(landed, "movie:t100")
+        XCTAssertFalse(viewModel.hasMore, "the last title is loaded")
         stub.release()
         await reload.value
         parked?.resume()

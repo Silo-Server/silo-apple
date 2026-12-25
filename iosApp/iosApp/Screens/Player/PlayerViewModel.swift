@@ -2108,9 +2108,6 @@ class PlayerViewModel {
     /// apply to the end-of-playback screen.
     private var nextUpPromptDismissed = false
     private(set) var contentIdsNeedingDetailRefresh: Set<String> = []
-    /// Those of them that showed a frame and whose last save isn't recorded yet,
-    /// so their cards may still change.
-    private var playedContentIds: Set<String> = []
     /// Series of the last episode whose watch detail loaded. Covers the gap
     /// while a replacement episode loads and `currentWatchDetail` is empty.
     private var lastSeriesPlayback: (episodeId: String, seriesId: String, seasonNumber: Int?)?
@@ -5421,25 +5418,21 @@ class PlayerViewModel {
     /// before a replacement load or teardown clears `currentWatchDetail`.
     /// Series and synthetic season ids are included because tvOS keeps the
     /// combined Series page resident while its episode player is pushed.
-    /// Returns the ids it affected.
-    @discardableResult
-    private func recordCurrentPlaybackMutation() -> Set<String> {
-        var affected: Set<String> = []
+    private func recordCurrentPlaybackMutation() {
         let currentContentId = currentWatchDetail?.contentId ?? lastLoadRequest?.contentId
         if let currentContentId, !currentContentId.isEmpty {
-            affected.insert(currentContentId)
+            contentIdsNeedingDetailRefresh.insert(currentContentId)
         }
-        if let detail = currentWatchDetail,
-           let seriesId = detail.seriesId?.trimmingCharacters(in: .whitespacesAndNewlines), !seriesId.isEmpty {
-            lastSeriesPlayback = (detail.contentId, seriesId, detail.seasonNumber)
-            affected.insert(seriesId)
-            if let seasonNumber = detail.seasonNumber {
-                affected.insert("\(seriesId)-S\(seasonNumber)")
-            }
+
+        guard let detail = currentWatchDetail,
+              let rawSeriesId = detail.seriesId else { return }
+        let seriesId = rawSeriesId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !seriesId.isEmpty else { return }
+        lastSeriesPlayback = (detail.contentId, seriesId, detail.seasonNumber)
+        contentIdsNeedingDetailRefresh.insert(seriesId)
+        if let seasonNumber = detail.seasonNumber {
+            contentIdsNeedingDetailRefresh.insert("\(seriesId)-S\(seasonNumber)")
         }
-        contentIdsNeedingDetailRefresh.formUnion(affected)
-        if viewingHasPlayed { playedContentIds.formUnion(affected) }
-        return affected
     }
 
     /// The Series episode on screen as the player closes, so its Series page
@@ -7214,7 +7207,7 @@ class PlayerViewModel {
             && lastLoadRequest?.contentId == request.contentId
         let resumesAfterEnd = origin == .resumeAfterEnd || continuesResumeAfterEnd
         let carriedViewerChoices = resumesAfterEnd ? viewerChoices : nil
-        let outgoingContentIds = recordCurrentPlaybackMutation().intersection(playedContentIds)
+        recordCurrentPlaybackMutation()
         let pendingNaturalEndProgressTask = naturalEndProgressTask
         naturalEndProgressTask = nil
         // The plan playing now ends with this start, whatever it loads.
@@ -7388,8 +7381,6 @@ class PlayerViewModel {
                 self.refreshHomeAfterPlaybackWrite?()
                 #endif
             }
-            ResponseCache.shared.noteTitlesChanged(outgoingContentIds)
-            self.playedContentIds.subtract(outgoingContentIds)
             guard !Task.isCancelled,
                   !self.isDisposed,
                   currentFreshLoadGeneration == self.freshLoadGeneration,
@@ -11317,7 +11308,6 @@ class PlayerViewModel {
             if stopServerSessionOnTeardown {
                 await sessionBridge.stopSession(position: finalPosition, isPaused: true)
             }
-            ResponseCache.shared.noteTitlesChanged(playedContentIds)
             #if os(iOS) || os(macOS)
             refreshHomeAfterPlaybackWrite?()
             #endif
@@ -12943,7 +12933,6 @@ class PlayerViewModel {
     private func startProgressReporting() {
         progressTask?.cancel()
         progressTask = Task { @MainActor [weak self] in
-            var notedPosition: Double?
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard !Task.isCancelled else { return }
@@ -12953,15 +12942,10 @@ class PlayerViewModel {
                     continue
                 }
                 if self.watchPartyAdapter?.awaitsFirstFrame == true { continue }
-                let position = self.progressReportPosition
-                let result = await self.sessionBridge.reportProgress(position: position, isPaused: !self.isPlaying)
-                if result == .success, position != notedPosition, !Task.isCancelled {
-                    // The server can count the title as watched while it still
-                    // plays, as in Picture in Picture over a list. A late
-                    // answer may be about a title that was replaced since.
-                    notedPosition = position
-                    ResponseCache.shared.noteTitlesChanged(self.recordCurrentPlaybackMutation())
-                }
+                let result = await self.sessionBridge.reportProgress(
+                    position: self.progressReportPosition,
+                    isPaused: !self.isPlaying
+                )
                 if case .sessionEnded(let reason) = result {
                     // A new load or renewal cancels this loop when it moves
                     // to another session. A late answer about the old one

@@ -90,7 +90,7 @@ class HistoryViewModel {
             }
 
             let read = try await page.refreshing(
-                items, since: keepsPlace || page.startsOver ? firstRead : nil, api: api
+                items, since: reset && !keepsPlace ? nil : firstRead, api: api
             ) { requestGeneration == generation }
             guard requestGeneration == generation, !Task.isCancelled else { return }
             if let last = read.last {
@@ -107,6 +107,8 @@ class HistoryViewModel {
             // keep the current page (and continuation) so the user can retry.
             // Leaving the page while it loads is not a failure.
             guard requestGeneration == generation, !Task.isCancelled else { return }
+            // A cursor from before the profile's PIN was checked again is dead.
+            if case HTTPError.requestIdentityChanged = err { continuation = nil }
             if items.isEmpty {
                 error = ErrorState(err)
             }

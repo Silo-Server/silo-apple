@@ -255,6 +255,8 @@ final class PersonDetailViewModel {
                     continue
                 }
                 unchangedPolls = 0
+                // This read is newer than any load still on its way.
+                personRead += 1
                 person = updatedPerson
                 if !updatedPerson.isMetadataIncomplete {
                     Self.logger.debug("completeMetadataRefresh personId=\(personId, privacy: .public)")

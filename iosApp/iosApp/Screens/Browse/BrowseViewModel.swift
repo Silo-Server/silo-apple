@@ -415,6 +415,7 @@ class BrowseViewModel {
                 isLoading = false
                 isLoadingEarlier = false
                 hasLoaded = true
+                hasMore = windowEnd < letterIndex.total
             }
             return items[position - windowStart].id
         }
