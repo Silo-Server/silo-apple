@@ -155,6 +155,7 @@ final class DownloadActions {
     private(set) var startFeedbackCount = 0
     private(set) var failFeedbackCount = 0
 
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private let lookupRecord: (String) -> DownloadRecord?
     @ObservationIgnored private let deleteRecord: (String) -> Void
 
@@ -311,8 +312,10 @@ final class DownloadActions {
 
     private func showNotice(_ text: LocalizedStringResource) {
         withAnimation(.easeOut(duration: 0.2)) { startNotice = text }
-        Task {
+        noticeTask?.cancel()
+        noticeTask = Task {
             try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
             withAnimation(.easeIn(duration: 0.3)) { startNotice = nil }
         }
     }
