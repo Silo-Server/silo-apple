@@ -181,6 +181,19 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         XCTAssertEqual(offline.items.map(\.contentId), ["fresh"])
     }
 
+    func testComingBackAsAnotherProfileReadsTheCollectionAgain() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.route(StubURLProtocol.any) { Self.page($0.header("x-profile-id") ?? "", type: "movie") }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(model)
+        XCTAssertEqual(model.items.map(\.contentId), ["profile-one"])
+
+        await tokens.setProfileId("profile-two")
+        await open(model)
+        XCTAssertEqual(model.items.map(\.contentId), ["profile-two"])
+    }
+
     private func open(_ model: LibraryCollectionDetailViewModel) async {
         await model.open(libraryId: 7, collectionId: "mixed-review", kind: .regular, mediaScope: .movie)
     }

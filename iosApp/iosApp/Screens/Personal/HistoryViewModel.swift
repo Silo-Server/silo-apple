@@ -22,6 +22,11 @@ class HistoryViewModel {
     /// The cache's write token when the shown list was read; `nil` while only
     /// a cached first page shows.
     private var readToken: UInt64?
+    private let api: SiloAPI
+
+    init(api: SiloAPI = .shared) {
+        self.api = api
+    }
 
     /// "523 items" when the exact total is known, otherwise a lower bound such
     /// as "60+ items" while more pages remain.
@@ -66,19 +71,26 @@ class HistoryViewModel {
         do {
             var page: CatalogListPage
             if let nextPage {
-                page = try await SiloAPI.shared.nextCatalogPage(nextPage)
+                page = try await api.nextCatalogPage(nextPage)
             } else {
-                page = try await SiloAPI.shared.catalogPage(.history(limit: pageSize))
+                page = try await api.catalogPage(.history(limit: pageSize))
             }
             if nextPage != nil, !page.startsOver {
                 items.append(contentsOf: page.response.items)
                 advance(with: page)
             } else {
-                let firstPage = page.response
+                var firstPage = page.response
                 var loaded = firstPage.items
+                var restarted = false
                 while loaded.count < count, let next = page.continuation {
-                    page = try await SiloAPI.shared.nextCatalogPage(next)
-                    if page.startsOver { loaded = [] }
+                    page = try await api.nextCatalogPage(next)
+                    if page.startsOver {
+                        // Don't loop forever if every fresh cursor is rejected.
+                        if restarted { throw APIv2Error.invalidCatalogContinuation }
+                        restarted = true
+                        firstPage = page.response
+                        loaded = []
+                    }
                     loaded += page.response.items
                 }
                 apply(firstPage: firstPage)

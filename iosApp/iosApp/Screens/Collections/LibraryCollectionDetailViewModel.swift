@@ -47,7 +47,12 @@ final class LibraryCollectionDetailViewModel {
               mediaScope: LibraryVideoScope?) async {
         let requested = Selection(libraryId: libraryId, collectionId: collectionId,
                                   kind: kind, mediaScope: mediaScope)
-        if selection == requested, showsLivePage, !items.isEmpty { return }
+        if selection == requested, showsLivePage, !items.isEmpty, let owner {
+            let shown = generation
+            let stillOwnsPages = await api.isCurrentOwner(owner)
+            guard shown == generation, !Task.isCancelled else { return }
+            if stillOwnsPages { return }
+        }
         await load(libraryId: libraryId, collectionId: collectionId, kind: kind,
                    mediaScope: mediaScope, reset: true)
     }

@@ -221,8 +221,13 @@ class SearchViewModel {
         } catch let err {
             guard !Task.isCancelled, myGeneration == generation else { return }
             // A failed next page keeps the results on screen; reaching the end
-            // of them again asks for it again.
-            if reset {
+            // of them again asks for it again. A page of another owner can
+            // never be read, so then the search has to start over.
+            let ownerChanged = switch err {
+            case HTTPError.requestIdentityChanged, HTTPError.authorityChanged: true
+            default: false
+            }
+            if reset || ownerChanged {
                 self.error = ErrorState(err)
                 results = []
                 cancelPeopleSearch()
