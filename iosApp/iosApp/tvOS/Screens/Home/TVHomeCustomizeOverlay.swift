@@ -139,13 +139,17 @@ struct TVHomeCustomizeOverlay: View {
         }
         .onChange(of: editor.phase) { _, phase in
             releaseMissingGrab()
+            // A page that isn't loaded takes no edit, so its row options would do nothing.
+            if phase != .loaded, rowOptionsRowId != nil { closeRowOptions() }
             switch phase {
             case .loaded:
                 seedInitialHighlightIfNeeded()
                 normalizeHighlight()
                 reclaimCompositeFocus()
             case .failed:
-                rowOptionsRowId = nil
+                // A failed page has no Options button, and on a library page
+                // nothing in the open popover could take focus.
+                isShowingOptions = false
                 highlighted = .footer(.retry)
                 reclaimCompositeFocus()
             case .loading:
