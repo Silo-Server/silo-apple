@@ -6,17 +6,25 @@ import SwiftUI
 struct DownloadProgressRing: View {
     let progress: Double
     let isPaused: Bool
+    /// What holds the download back, so the ring doesn't pretend to work on it.
+    var wait: DownloadManager.Wait? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let startingLimit = 0.04
 
-    /// "42%", or "Starting…" while there is nothing to count yet.
-    static func caption(_ progress: Double) -> LocalizedStringResource {
-        progress < startingLimit ? .downloadsNotificationStarting : .verbatim(LocaleFormat.percent(min(99, Int(progress * 100))))
+    /// "42%", or "Starting…" or "Waiting…" while there is nothing to count yet.
+    static func caption(_ progress: Double, wait: DownloadManager.Wait?) -> LocalizedStringResource {
+        if progress >= startingLimit { return .verbatim(LocaleFormat.percent(min(99, Int(progress * 100)))) }
+        return wait == nil ? .downloadsNotificationStarting : .downloadsActiveRowWaiting
+    }
+
+    private var symbol: String {
+        if isPaused { return "play.fill" }
+        return wait == .deviceFull ? "exclamationmark" : "arrow.down"
     }
 
     var body: some View {
-        let isStarting = !isPaused && progress < Self.startingLimit
+        let isStarting = !isPaused && wait == nil && progress < Self.startingLimit
         ZStack {
             Circle().stroke(Color.white.opacity(0.22), lineWidth: 2.5)
             if isStarting, !reduceMotion {
@@ -26,10 +34,10 @@ struct DownloadProgressRing: View {
                 }
             } else {
                 arc(to: max(isStarting ? 0.18 : 0.02, progress))
-                    .opacity(isPaused ? 0.45 : 1)
+                    .opacity(isPaused || wait != nil ? 0.45 : 1)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.45), value: progress)
             }
-            Image(systemName: isPaused ? "play.fill" : "arrow.down")
+            Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.siloOnSurface)
                 .contentTransition(.symbolEffect(.replace))
@@ -59,11 +67,12 @@ struct SeriesDownloadButton: View {
     var body: some View {
         let unit = DownloadManager.shared.downloadUnit(forSeriesId: seriesId)
         let active = unit?.active.isEmpty == false ? unit : nil
+        let wait = active.flatMap(DownloadManager.shared.wait)
         Button(action: action) {
             VStack(spacing: 6) {
                 Group {
                     if let active {
-                        DownloadProgressRing(progress: active.fraction, isPaused: active.isPaused)
+                        DownloadProgressRing(progress: active.fraction, isPaused: active.isPaused, wait: wait)
                     } else {
                         Image(systemName: isMonitored ? "arrow.down.circle.fill" : "arrow.down.to.line")
                             .font(.system(size: 19, weight: .regular))
@@ -72,7 +81,7 @@ struct SeriesDownloadButton: View {
                 }
                 .frame(width: 42, height: 42)
                 .background(Circle().fill(Color.white.opacity(isMonitored || active != nil ? 0.18 : 0.10)))
-                Text(active.map(caption) ?? .audiobookDetailDownload)
+                Text(active.map { caption($0, wait: wait) } ?? .audiobookDetailDownload)
                     .siloScaledFont(size: 10, weight: .medium, relativeTo: .caption2)
                     .foregroundColor(Color.siloOnSurface.opacity(isMonitored || active != nil ? 0.92 : 0.6))
                     .phoneActionCaption()
@@ -82,14 +91,15 @@ struct SeriesDownloadButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(.audiobookDetailDownload))
-        .accessibilityValue(accessibilityValue(active))
+        .accessibilityValue(accessibilityValue(active, wait: wait))
     }
 
-    private func caption(_ unit: DownloadUnit) -> LocalizedStringResource {
-        unit.isPaused ? .downloadsStatusPaused : DownloadProgressRing.caption(unit.fraction)
+    private func caption(_ unit: DownloadUnit, wait: DownloadManager.Wait?) -> LocalizedStringResource {
+        unit.isPaused ? .downloadsStatusPaused : DownloadProgressRing.caption(unit.fraction, wait: wait)
     }
 
-    private func accessibilityValue(_ unit: DownloadUnit?) -> Text {
+    private func accessibilityValue(_ unit: DownloadUnit?, wait: DownloadManager.Wait?) -> Text {
+        if let wait { return Text(verbatim: wait.label) }
         if let unit { return Text(.downloadsActionProgressValue(LocaleFormat.integer(unit.percent))) }
         return isMonitored ? Text(.downloadsMonitorStatusMonitoring) : Text(verbatim: "")
     }
@@ -130,8 +140,10 @@ struct SeasonDownloadStrip: View {
                         .foregroundStyle(status.tone == .plain ? Color.siloOnSurface : status.color)
                         .lineLimit(2)
                     Spacer(minLength: 0)
-                    Text(verbatim: LocaleFormat.percent(unit.percent))
-                        .foregroundStyle(Color.siloSecondaryText)
+                    if status.isRunning || unit.fraction > 0 {
+                        Text(verbatim: LocaleFormat.percent(unit.percent))
+                            .foregroundStyle(Color.siloSecondaryText)
+                    }
                 }
                 .font(.footnote.weight(.medium).monospacedDigit())
                 DownloadUnitBar(fraction: unit.fraction, isRunning: status.isRunning, isFinished: false, height: 3)

@@ -50,28 +50,35 @@ struct DownloadSizeEstimate {
 
     var exceedsLargeThreshold: Bool { maxBytes > Self.largeDownloadThresholdBytes }
 
-    /// Available space of 0 means the volume lookup failed, not a full disk,
-    /// so it never triggers the insufficient-space warning.
-    func exceedsAvailableSpace(_ availableBytes: Int64) -> Bool {
-        availableBytes > 0 && maxBytes > availableBytes
+    struct Warning: Equatable {
+        let text: String
+        /// False when it would have to wait for free space.
+        let hasRoom: Bool
     }
 
     /// Warning copy shared by the one-tap confirmation dialog and the
     /// options-sheet footer; `nil` when the size needs no caveat. The guard
     /// uses `maxBytes` because Auto commits the user to whichever candidate
-    /// the server picks.
-    func warningMessage(availableBytes: Int64) -> String? {
+    /// the server picks. A download confirmed without room waits in the
+    /// queue for it. `space` is nil when the volume could not be read.
+    func warning(space: DownloadSpace?) -> Warning? {
         let size = DownloadFormatting.bytes(maxBytes)
-        if exceedsAvailableSpace(availableBytes) {
-            let free = DownloadFormatting.bytes(availableBytes)
-            return AppLanguage.string(isRange
+        if let space, maxBytes > space.available {
+            let free = DownloadFormatting.bytes(space.available)
+            return Warning(text: AppLanguage.string(isRange
                 ? .downloadsLargeUpToNoSpace(size, free)
-                : .downloadsLargeSizeNoSpace(size, free))
+                : .downloadsLargeSizeNoSpace(size, free)), hasRoom: false)
+        }
+        if let space, !space.fits(expected: maxBytes) {
+            let reserve = DownloadFormatting.bytes(space.reserve)
+            return Warning(text: AppLanguage.string(isRange
+                ? .downloadsLargeUpToKeepsFree(size, reserve)
+                : .downloadsLargeSizeKeepsFree(size, reserve)), hasRoom: false)
         }
         if exceedsLargeThreshold {
-            return AppLanguage.string(isRange
+            return Warning(text: AppLanguage.string(isRange
                 ? .downloadsLargeUpTo(size)
-                : .downloadsLargeSize(size))
+                : .downloadsLargeSize(size)), hasRoom: true)
         }
         return nil
     }

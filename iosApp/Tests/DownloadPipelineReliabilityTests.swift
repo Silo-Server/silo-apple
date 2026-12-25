@@ -148,9 +148,14 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
             .retry(keepResumeData: true, refreshToken: false))
     }
 
-    func testFullStorageFailsWithoutRetrying() {
-        XCTAssertEqual(DownloadManager.mediaFailureAction(statusCode: nil, retryCount: 0, message: "write", cause: .storageFull),
-            .fail("storage_full"))
+    /// It starts again once there is room, but not forever on a device that
+    /// reports room and then refuses the file.
+    func testFullStorageWaitsForRoom() {
+        func action(_ retries: Int) -> DownloadManager.MediaFailureAction {
+            DownloadManager.mediaFailureAction(statusCode: nil, retryCount: retries, message: "write", cause: .storageFull)
+        }
+        XCTAssertEqual(action(0), .waitForSpace)
+        XCTAssertEqual(action(4), .fail("storage_full"))
         XCTAssertTrue(DownloadSessionDelegate.isOutOfSpace(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)))
         XCTAssertTrue(DownloadSessionDelegate.isOutOfSpace(URLError(.cannotWriteToFile,
             userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])))

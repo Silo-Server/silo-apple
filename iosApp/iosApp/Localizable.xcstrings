@@ -252913,6 +252913,246 @@
         }
       }
     },
+    "downloads.device.storageHelpReserve" : {
+      "comment" : "Apple iOS/macOS: Settings, Downloads; text under the Storage limit choice, also when it is Unlimited. {reserve}: space Silo leaves free on the device, for example \"12.8 GB\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينطبق أي حد على كل تنزيلات Silo على هذا الجهاز، ولا يؤدي خفضه إلى حذف الملفات الموجودة. تنتظر التنزيلات الجديدة إذا كانت المساحة الفارغة المتبقية ستقل عن %1$@."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всяко ограничение важи за всички изтегляния от Silo на това устройство, а намаляването му запазва съществуващите файлове. Новите изтегляния изчакват, ако свободното място би останало под %1$@."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qualsevol límit s’aplica a totes les baixades de Silo en aquest dispositiu, i si el redueixes, es conserven els fitxers existents. Les baixades noves esperen si l’espai lliure quedés per sota de %1$@."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jakýkoli limit platí pro všechna stahování Silo v tomto zařízení a jeho snížením se existující soubory zachovají. Nová stahování počkají, pokud by zůstalo volných méně než %1$@."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En eventuel grænse gælder for alle Silo-downloads på denne enhed, og hvis du sænker den, bevares eksisterende filer. Nye downloads venter, hvis der ellers ville være mindre end %1$@ ledigt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Limit gilt für alle Silo-Downloads auf diesem Gerät. Wenn du es senkst, bleiben vorhandene Dateien erhalten. Neue Downloads warten, wenn sonst weniger als %1$@ frei bleiben würden."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Όποιο όριο κι αν ορίσετε ισχύει για όλες τις λήψεις του Silo σε αυτή τη συσκευή. Αν το μειώσετε, τα υπάρχοντα αρχεία διατηρούνται. Οι νέες λήψεις τίθενται σε αναμονή, αν ο ελεύθερος χώρος θα έμενε κάτω από %1$@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Any limit applies to all Silo downloads on this device, and lowering it keeps existing files. New downloads wait if less than %1$@ would stay free."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El límite se aplica a todas las descargas de Silo en este dispositivo y, si lo reduces, se conservan los archivos existentes. Las descargas nuevas esperan si fueran a quedar libres menos de %1$@."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mis tahes piirang kehtib kõigile Silo allalaadimistele selles seadmes ja selle vähendamisel jäävad olemasolevad failid alles. Uued allalaadimised ootavad, kui vabaks jääks vähem kui %1$@."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mahdollinen raja koskee kaikkia Silon latauksia tässä laitteessa, ja rajan pienentäminen säilyttää olemassa olevat tiedostot. Uudet lataukset odottavat, jos vapaata tilaa jäisi alle %1$@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toute limite s’applique à tous les téléchargements Silo sur cet appareil, et la réduire conserve les fichiers existants. Les nouveaux téléchargements sont mis en attente s’il devait rester moins de %1$@ d’espace libre."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "כל מגבלה שנקבעת חלה על כל ההורדות של Silo במכשיר הזה, והורדת המגבלה לא מוחקת קבצים קיימים. הורדות חדשות ימתינו אם יישארו פנויים פחות מ-%1$@."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कोई भी सीमा इस डिवाइस पर Silo के सभी डाउनलोड पर लागू होती है, और इसे कम करने पर मौजूदा फ़ाइलें बनी रहती हैं। अगर %1$@ से कम जगह खाली बचेगी, तो नए डाउनलोड इंतज़ार करते हैं।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bilo koje ograničenje vrijedi za sva Silo preuzimanja na ovom uređaju, a smanjivanjem se postojeće datoteke zadržavaju. Nova preuzimanja čekaju ako bi ostalo manje od %1$@ slobodnog prostora."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Az esetleges korlát az összes Silo-letöltésre vonatkozik ezen az eszközön, és csökkentése esetén a meglévő fájlok megmaradnak. Az új letöltések várakoznak, ha a szabad hely %1$@ alá csökkenne."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Batas apa pun berlaku untuk semua unduhan Silo di perangkat ini, dan menurunkan batas tidak menghapus file yang sudah ada. Unduhan baru akan menunggu jika ruang kosong yang tersisa kurang dari %1$@."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un eventuale limite vale per tutti i download di Silo su questo dispositivo e, se lo abbassi, i file esistenti vengono mantenuti. I nuovi download restano in attesa se lo spazio libero dovesse scendere sotto %1$@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上限を設定すると、このデバイス上のすべてのSiloのダウンロードに適用されます。上限を下げても既存のファイルは残ります。空き容量が%1$@を下回る場合、新しいダウンロードは待機します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정한 한도는 이 기기의 모든 Silo 다운로드에 적용되며, 한도를 낮춰도 기존 파일은 유지돼요. 여유 공간이 %1$@보다 적게 남게 되면 새 다운로드는 대기해요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bet kokia riba taikoma visiems „Silo“ atsisiuntimams šiame įrenginyje, o ją sumažinus, esami failai išlieka. Nauji atsisiuntimai laukia, jei laisvos vietos liktų mažiau nei %1$@."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jebkurš ierobežojums attiecas uz visām Silo lejupielādēm šajā ierīcē, un, ja to samazināsiet, esošie faili tiks saglabāti. Jaunās lejupielādes gaidīs, ja brīvās vietas paliktu mazāk nekā %1$@."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sebarang had terpakai pada semua muat turun Silo pada peranti ini, dan menurunkan had tidak memadam fail sedia ada. Muat turun baharu akan menunggu jika ruang kosong yang tinggal kurang daripada %1$@."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En eventuell grense gjelder alle Silo-nedlastinger på denne enheten, og hvis du senker den, beholdes eksisterende filer. Nye nedlastinger venter hvis mindre enn %1$@ ville vært ledig."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een eventuele limiet geldt voor alle Silo-downloads op dit apparaat. Als je hem verlaagt, blijven bestaande bestanden behouden. Nieuwe downloads wachten als er minder dan %1$@ vrij zou blijven."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Każdy limit dotyczy wszystkich plików pobranych w aplikacji Silo na tym urządzeniu, a jego obniżenie nie usuwa istniejących plików. Nowe pobierania czekają, jeśli wolnego miejsca zostałoby mniej niż %1$@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qualquer limite vale para todos os downloads do Silo neste dispositivo, e reduzi-lo mantém os arquivos existentes. Novos downloads aguardam se restarem menos de %1$@ livres."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O limite, quando existe, aplica-se a todas as transferências do Silo neste dispositivo, e reduzi-lo mantém os ficheiros existentes. As novas transferências ficam a aguardar se o espaço livre restante ficar abaixo de %1$@."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orice limită se aplică tuturor descărcărilor Silo de pe acest dispozitiv, iar dacă o reduceți, fișierele existente se păstrează. Descărcările noi așteaptă dacă spațiul liber rămas ar fi sub %1$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лимит, если он задан, действует для всех загрузок Silo на этом устройстве, а при его снижении уже скачанные файлы сохраняются. Новые загрузки ожидают, если свободного места останется меньше %1$@."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Akýkoľvek limit platí pre všetky stiahnuté súbory aplikácie Silo na tomto zariadení a pri jeho znížení sa existujúce súbory ponechajú. Nové sťahovania počkajú, ak by voľného miesta zostalo menej ako %1$@."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vsaka omejitev velja za vse prenose aplikacije Silo v tej napravi, če jo znižate, pa obstoječe datoteke ostanejo. Novi prenosi počakajo, če bi ostalo prostega manj kot %1$@."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En eventuell gräns gäller alla Silo-nedladdningar på den här enheten, och om du sänker den behålls befintliga filer. Nya nedladdningar väntar om mindre än %1$@ skulle bli ledigt."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ขีดจำกัดที่ตั้งไว้จะใช้กับการดาวน์โหลดทั้งหมดของ Silo ในอุปกรณ์นี้ และการลดขีดจำกัดจะไม่ลบไฟล์ที่มีอยู่ การดาวน์โหลดใหม่จะรอหากพื้นที่ว่างจะเหลือน้อยกว่า %1$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Belirlenen sınır, bu cihazdaki tüm Silo indirmeleri için geçerlidir ve sınırı düşürmek mevcut dosyaları silmez. Boş alan %1$@ değerinin altına düşecekse yeni indirmeler bekletilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ліміт, якщо його задано, застосовується до всіх завантажень Silo на цьому пристрої, а якщо зменшити його, наявні файли збережуться. Нові завантаження чекатимуть, якщо вільного місця залишиться менше ніж %1$@."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mọi giới hạn đều áp dụng cho tất cả bản tải xuống của Silo trên thiết bị này, và khi giảm giới hạn, các tệp hiện có vẫn được giữ lại. Bản tải xuống mới sẽ chờ nếu dung lượng trống còn lại ít hơn %1$@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任何上限都适用于此设备上的所有Silo下载，降低上限不会删除现有文件。如果剩余空间将不足%1$@，新的下载会等待。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任何上限都適用於此裝置上所有 Silo 下載項目，調低上限會保留現有檔案。若可用空間將低於 %1$@，新的下載項目會等待。"
+          }
+        }
+      }
+    },
     "downloads.device.storageLimit" : {
       "comment" : "Apple iOS/macOS and Android phone, Downloads. Row and picker title for the maximum space all Silo downloads can use on this device.",
       "extractionState" : "manual",
@@ -260113,6 +260353,246 @@
         }
       }
     },
+    "downloads.large.sizeKeepsFree" : {
+      "comment" : "Apple iOS/macOS: alert before a download, and the warning in the download options; the file is smaller than the free space, but would leave too little. {size}: file size; {reserve}: space Silo leaves free on the device, for example \"12.8 GB\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حجم هذا التنزيل %1$@. يُبقي Silo مساحة %2$@ فارغة على هذا الجهاز، لذا سينتظر التنزيل حتى تتوفر مساحة كافية."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Размерът на това изтегляне е %1$@. Silo оставя %2$@ свободно място на това устройство, така че изтеглянето ще изчака, докато се освободи място."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquesta baixada ocupa %1$@. Silo manté %2$@ d’espai lliure en aquest dispositiu, així que esperarà fins que hi hagi espai."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velikost stahování je %1$@. Silo v tomto zařízení ponechává volných %2$@, proto stahování počká, než bude dost místa."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne download fylder %1$@. Silo holder %2$@ ledigt på denne enhed, så den venter, indtil der er plads."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Download ist %1$@ groß. Silo hält auf diesem Gerät %2$@ frei, daher wartet er, bis genug Platz ist."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το μέγεθος αυτής της λήψης είναι %1$@. Το Silo διατηρεί ελεύθερο χώρο %2$@ σε αυτή τη συσκευή, οπότε η λήψη θα περιμένει μέχρι να υπάρξει χώρος."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This download is %1$@. Silo keeps %2$@ free on this device, so it will wait until there is room."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta descarga ocupa %1$@. Silo mantiene %2$@ libres en este dispositivo, así que esperará hasta que haya espacio."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selle allalaadimise maht on %1$@. Silo hoiab selles seadmes vabana %2$@, seega ootab allalaadimine, kuni ruumi on piisavalt."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tämän latauksen koko on %1$@. Silo pitää tässä laitteessa vapaana %2$@, joten lataus odottaa, kunnes tilaa on riittävästi."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce téléchargement fait %1$@. Silo conserve %2$@ d’espace libre sur cet appareil, le téléchargement attendra donc qu’il y ait de la place."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "גודל ההורדה הזו: %1$@. Silo שומר %2$@ פנויים במכשיר הזה, ולכן ההורדה תמתין עד שיהיה מקום."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "यह डाउनलोड %1$@ का है। Silo इस डिवाइस पर %2$@ खाली रखता है, इसलिए यह डाउनलोड जगह होने तक इंतज़ार करेगा।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovo preuzimanje ima %1$@. Silo na ovom uređaju ostavlja %2$@ slobodnog prostora, pa će preuzimanje čekati dok ne bude mjesta."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ennek a letöltésnek a mérete: %1$@. A Silo %2$@ szabad helyet tart fenn ezen az eszközön, ezért a letöltés megvárja, amíg lesz elég hely."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukuran unduhan ini %1$@. Silo menyisakan ruang kosong %2$@ di perangkat ini, jadi unduhan ini akan menunggu hingga ruang tersedia."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo download occupa %1$@. Silo mantiene liberi %2$@ su questo dispositivo, quindi il download resterà in attesa finché non ci sarà spazio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このダウンロードは%1$@です。Siloはこのデバイスに%2$@の空き容量を残すため、空きができるまで待機します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 다운로드는 %1$@ 크기예요. Silo는 이 기기에 %2$@의 여유 공간을 남겨 두므로, 공간이 생길 때까지 대기해요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šio atsisiuntimo dydis: %1$@. „Silo“ šiame įrenginyje palieka %2$@ laisvos vietos, todėl atsisiuntimas lauks, kol atsiras vietos."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šīs lejupielādes lielums ir %1$@. Silo šajā ierīcē patur %2$@ brīvas vietas, tāpēc lejupielāde gaidīs, līdz atbrīvosies vieta."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muat turun ini bersaiz %1$@. Silo mengekalkan %2$@ ruang kosong pada peranti ini, jadi muat turun akan menunggu sehingga ada ruang."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne nedlastingen er på %1$@. Silo holder %2$@ ledig på denne enheten, så den venter til det er plass."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze download is %1$@. Silo houdt %2$@ vrij op dit apparaat, dus de download wacht tot er ruimte is."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozmiar pobierania: %1$@. Aplikacja Silo zachowuje na tym urządzeniu %2$@ wolnego miejsca, więc pobieranie zaczeka, aż będzie dość miejsca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este download tem %1$@. O Silo mantém %2$@ livres neste dispositivo, então ele aguardará até haver espaço."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta transferência tem %1$@. O Silo mantém %2$@ de espaço livre neste dispositivo, por isso a transferência vai aguardar até haver espaço."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Această descărcare are %1$@. Silo lasă liber un spațiu de %2$@ pe acest dispozitiv, așa că descărcarea va aștepta până când va fi loc."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Размер загрузки: %1$@. Silo оставляет на этом устройстве %2$@ свободного места, поэтому загрузка подождёт, пока не появится место."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toto sťahovanie má %1$@. Silo ponecháva na tomto zariadení %2$@ voľného miesta, preto sťahovanie počká, kým bude dosť miesta."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta prenos obsega %1$@. Aplikacija Silo v tej napravi ohranja %2$@ prostega prostora, zato bo prenos počakal, dokler ne bo dovolj prostora."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här nedladdningen är %1$@. Silo håller %2$@ ledigt på den här enheten, så nedladdningen väntar tills det finns plats."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การดาวน์โหลดนี้มีขนาด %1$@ Silo จะเว้นพื้นที่ว่าง %2$@ ไว้ในอุปกรณ์นี้ การดาวน์โหลดจึงจะรอจนกว่าจะมีพื้นที่พอ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu indirmenin boyutu %1$@. Silo bu cihazda %2$@ boş alan bırakır; bu nedenle indirme, yer açılana kadar bekler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Розмір цього завантаження: %1$@. Silo залишає на цьому пристрої %2$@ вільного місця, тому завантаження чекатиме, доки місця стане достатньо."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản tải xuống này có dung lượng %1$@. Silo luôn để trống %2$@ trên thiết bị này, nên bản tải xuống sẽ chờ cho đến khi đủ chỗ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此下载大小为%1$@。Silo会在此设备上保留%2$@可用空间，因此此下载会等到空间足够时再开始。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此下載項目大小為 %1$@。Silo 會在此裝置上保留 %2$@ 可用空間，因此會等到空間足夠時再下載。"
+          }
+        }
+      }
+    },
     "downloads.large.sizeNoSpace" : {
       "comment" : "Apple iOS/macOS: size warning in the large download confirmation and the Download Options sheet footer. {size}: file size; {free}: free space on the device.",
       "extractionState" : "manual",
@@ -260829,6 +261309,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此下載項目最大可能達 %1$@。"
+          }
+        }
+      }
+    },
+    "downloads.large.upToKeepsFree" : {
+      "comment" : "Apple iOS/macOS: alert before a download, and the warning in the download options; the same as downloads.large.sizeKeepsFree when only the largest possible size is known. {size}: largest size; {reserve}: space Silo leaves free on the device, for example \"12.8 GB\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد يصل حجم هذا التنزيل إلى %1$@. يُبقي Silo مساحة %2$@ فارغة على هذا الجهاز، لذا قد ينتظر التنزيل حتى تتوفر مساحة كافية."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Размерът на това изтегляне може да достигне %1$@. Silo оставя %2$@ свободно място на това устройство, така че изтеглянето може да изчака, докато се освободи място."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquesta baixada pot ocupar fins a %1$@. Silo manté %2$@ d’espai lliure en aquest dispositiu, així que potser esperarà fins que hi hagi espai."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stahování může mít až %1$@. Silo v tomto zařízení ponechává volných %2$@, proto stahování možná počká, než bude dost místa."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne download kan fylde op til %1$@. Silo holder %2$@ ledigt på denne enhed, så den kan komme til at vente, indtil der er plads."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Download kann bis zu %1$@ groß sein. Silo hält auf diesem Gerät %2$@ frei, daher wartet er eventuell, bis genug Platz ist."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το μέγεθος αυτής της λήψης μπορεί να φτάσει έως %1$@. Το Silo διατηρεί ελεύθερο χώρο %2$@ σε αυτή τη συσκευή, οπότε η λήψη ίσως περιμένει μέχρι να υπάρξει χώρος."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This download may be up to %1$@. Silo keeps %2$@ free on this device, so it may wait until there is room."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta descarga puede ocupar hasta %1$@. Silo mantiene %2$@ libres en este dispositivo, así que puede que espere hasta que haya espacio."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selle allalaadimise maht võib olla kuni %1$@. Silo hoiab selles seadmes vabana %2$@, seega võib allalaadimine oodata, kuni ruumi on piisavalt."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tämän latauksen koko voi olla enintään %1$@. Silo pitää tässä laitteessa vapaana %2$@, joten lataus voi joutua odottamaan, kunnes tilaa on riittävästi."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce téléchargement peut atteindre %1$@. Silo conserve %2$@ d’espace libre sur cet appareil, le téléchargement pourra donc attendre qu’il y ait de la place."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "גודל ההורדה הזו עשוי להגיע עד %1$@. Silo שומר %2$@ פנויים במכשיר הזה, ולכן ייתכן שההורדה תמתין עד שיהיה מקום."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "यह डाउनलोड %1$@ तक का हो सकता है। Silo इस डिवाइस पर %2$@ खाली रखता है, इसलिए हो सकता है कि यह डाउनलोड जगह होने तक इंतज़ार करे।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovo preuzimanje može imati do %1$@. Silo na ovom uređaju ostavlja %2$@ slobodnog prostora, pa će preuzimanje možda čekati dok ne bude mjesta."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ennek a letöltésnek a mérete legfeljebb %1$@ lehet. A Silo %2$@ szabad helyet tart fenn ezen az eszközön, ezért előfordulhat, hogy a letöltés megvárja, amíg lesz elég hely."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukuran unduhan ini bisa mencapai %1$@. Silo menyisakan ruang kosong %2$@ di perangkat ini, jadi unduhan ini mungkin menunggu hingga ruang tersedia."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo download può occupare fino a %1$@. Silo mantiene liberi %2$@ su questo dispositivo, quindi il download potrebbe restare in attesa finché non ci sarà spazio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このダウンロードは最大%1$@になる可能性があります。Siloはこのデバイスに%2$@の空き容量を残すため、空きができるまで待機することがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 다운로드는 최대 %1$@일 수 있어요. Silo는 이 기기에 %2$@의 여유 공간을 남겨 두므로, 공간이 생길 때까지 대기할 수 있어요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šio atsisiuntimo dydis gali siekti iki %1$@. „Silo“ šiame įrenginyje palieka %2$@ laisvos vietos, todėl atsisiuntimas gali laukti, kol atsiras vietos."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šīs lejupielādes lielums var būt līdz %1$@. Silo šajā ierīcē patur %2$@ brīvas vietas, tāpēc lejupielādei var nākties gaidīt, līdz atbrīvosies vieta."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muat turun ini mungkin sehingga %1$@. Silo mengekalkan %2$@ ruang kosong pada peranti ini, jadi muat turun mungkin menunggu sehingga ada ruang."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne nedlastingen kan være på opptil %1$@. Silo holder %2$@ ledig på denne enheten, så den kan måtte vente til det er plass."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze download kan tot %1$@ groot zijn. Silo houdt %2$@ vrij op dit apparaat, dus de download wacht mogelijk tot er ruimte is."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To pobieranie może mieć rozmiar do %1$@. Aplikacja Silo zachowuje na tym urządzeniu %2$@ wolnego miejsca, więc pobieranie może zaczekać, aż będzie dość miejsca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este download pode ter até %1$@. O Silo mantém %2$@ livres neste dispositivo, então ele pode aguardar até haver espaço."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta transferência pode ter até %1$@. O Silo mantém %2$@ de espaço livre neste dispositivo, por isso a transferência poderá ter de aguardar até haver espaço."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Această descărcare poate avea până la %1$@. Silo lasă liber un spațiu de %2$@ pe acest dispozitiv, așa că descărcarea ar putea aștepta până când va fi loc."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Размер загрузки может достигать %1$@. Silo оставляет на этом устройстве %2$@ свободного места, поэтому загрузке, возможно, придётся подождать, пока не появится место."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toto sťahovanie môže mať až %1$@. Silo ponecháva na tomto zariadení %2$@ voľného miesta, preto sťahovanie možno počká, kým bude dosť miesta."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta prenos lahko obsega do %1$@. Aplikacija Silo v tej napravi ohranja %2$@ prostega prostora, zato bo prenos morda počakal, dokler ne bo dovolj prostora."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här nedladdningen kan vara upp till %1$@. Silo håller %2$@ ledigt på den här enheten, så nedladdningen kan behöva vänta tills det finns plats."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การดาวน์โหลดนี้อาจมีขนาดสูงสุด %1$@ Silo จะเว้นพื้นที่ว่าง %2$@ ไว้ในอุปกรณ์นี้ การดาวน์โหลดจึงอาจต้องรอจนกว่าจะมีพื้นที่พอ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu indirme en fazla %1$@ olabilir. Silo bu cihazda %2$@ boş alan bırakır; bu nedenle indirme, yer açılana kadar bekleyebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Розмір цього завантаження може сягати %1$@. Silo залишає на цьому пристрої %2$@ вільного місця, тому завантаження може чекати, доки місця стане достатньо."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản tải xuống này có thể lên đến %1$@. Silo luôn để trống %2$@ trên thiết bị này, nên bản tải xuống có thể phải chờ cho đến khi đủ chỗ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此下载最大可能为%1$@。Silo会在此设备上保留%2$@可用空间，因此此下载可能会等到空间足够时再开始。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此下載項目最大可能達 %1$@。Silo 會在此裝置上保留 %2$@ 可用空間，因此可能會等到空間足夠時再下載。"
           }
         }
       }
@@ -343339,6 +344059,246 @@
         }
       }
     },
+    "downloads.storage.freeOnDevice" : {
+      "comment" : "Apple iOS/macOS: Downloads tab, storage card; line under the space downloads use. {free}: free space on the device, for example \"38 GB\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ متاحة على هذا الجهاز"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Свободно на това устройство: %1$@"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ d’espai lliure en aquest dispositiu"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volné místo v tomto zařízení: %1$@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ ledigt på denne enhed"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ frei auf diesem Gerät"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ελεύθερος χώρος σε αυτή τη συσκευή: %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ free on this device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ libres en este dispositivo"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selles seadmes on vaba %1$@"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ vapaana tässä laitteessa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ d’espace libre sur cet appareil"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "פנויים במכשיר הזה: %1$@"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस डिवाइस पर %1$@ खाली"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ slobodno na ovom uređaju"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ szabad hely ezen az eszközön"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ kosong di perangkat ini"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ liberi su questo dispositivo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスの空き容量：%1$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기의 여유 공간 %1$@"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šiame įrenginyje laisva %1$@"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brīvā vieta šajā ierīcē: %1$@"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ ruang kosong pada peranti ini"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ ledig på denne enheten"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ vrij op dit apparaat"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wolne na tym urządzeniu: %1$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ livres neste dispositivo"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ de espaço livre neste dispositivo"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spațiu liber pe acest dispozitiv: %1$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Свободно на этом устройстве: %1$@"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voľné miesto na tomto zariadení: %1$@"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prosto v tej napravi: %1$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ ledigt på den här enheten"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "พื้นที่ว่าง %1$@ ในอุปกรณ์นี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu cihazda %1$@ boş alan"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вільно на цьому пристрої: %1$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thiết bị này còn trống %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备剩余%1$@可用空间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此裝置剩餘 %1$@ 可用空間"
+          }
+        }
+      }
+    },
     "downloads.storage.inProgress" : {
       "comment" : "Apple iOS/macOS: Downloads tab storage card; line under the used space while downloads are transferring. {count}: how many; {count_text}: the same number as written by the app (a count that can pass 999 goes in as text).",
       "extractionState" : "manual",
@@ -345279,6 +346239,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "，此裝置共 %1$@"
+          }
+        }
+      }
+    },
+    "downloads.storage.ofLimit" : {
+      "comment" : "Apple iOS/macOS: Downloads tab, storage card; grey text right after the space downloads use (\"2.3 GB\"), when the person set a limit. {limit}: the limit, for example \"25 GB\".",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "من حد %1$@"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "от ограничение %1$@"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "d’un límit de %1$@"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "z limitu %1$@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "af grænsen på %1$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "von maximal %1$@"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "από όριο %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "of %1$@ limit"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "de un límite de %1$@"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "piirangust %1$@"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "rajasta %1$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sur une limite de %1$@"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "מתוך מגבלה של %1$@"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/ %1$@ की सीमा"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "od ograničenja %1$@"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/ %1$@ korlát"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "dari batas %1$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "su un limite di %1$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/ 上限%1$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/ 한도 %1$@"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iš %1$@ ribos"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "no %1$@ ierobežojuma"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "daripada had %1$@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "av grensen på %1$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "van limiet %1$@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "z limitu %1$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "de um limite de %1$@"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "de um limite de %1$@"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "din limita de %1$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "из лимита %1$@"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "z limitu %1$@"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "od omejitve %1$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "av gränsen %1$@"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จากขีดจำกัด %1$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/ %1$@ sınır"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "з ліміту %1$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "trên giới hạn %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/ 上限%1$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/ 上限 %1$@"
           }
         }
       }

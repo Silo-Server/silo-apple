@@ -64,7 +64,7 @@ struct SeriesDownloadSheet: View {
     @State private var loadedWatchDetailLibraryId: Int?
     @State private var loadedWatchDetailOwner: SessionOwner?
     @State private var watchDetailRequestGeneration: UInt64 = 0
-    @State private var availableBytes: Int64 = 0
+    @State private var space: DownloadSpace?
     @State private var loadedSeasons: [Season] = []
     @State private var prefilled = false
     @State private var isWorking = false
@@ -182,7 +182,7 @@ struct SeriesDownloadSheet: View {
         }
         .task {
             prefill()
-            availableBytes = DownloadFilePaths.availableCapacity()
+            space = .current()
             async let capabilityLoad: Void = manager.refreshCapability()
             async let seasonsLoad: Void = loadSeasonsIfNeeded()
             _ = await (capabilityLoad, seasonsLoad)
@@ -374,7 +374,7 @@ struct SeriesDownloadSheet: View {
 
     private var primaryButton: some View {
         VStack(spacing: 8) {
-            if kind == .oneTime, let warning = episodeSizeWarning {
+            if kind == .oneTime, let warning = sizeWarning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
                     .foregroundColor(.orange)
@@ -597,10 +597,13 @@ struct SeriesDownloadSheet: View {
         )
     }
 
-    private var episodeSizeWarning: String? {
-        guard oneTime == .episode else { return nil }
+    private var sizeWarning: String? {
+        guard oneTime == .episode else {
+            // A season's size is unknown here, but a full device takes none of it.
+            return space?.fits(expected: 0) == false ? AppLanguage.string(.downloadsFailureStorageFull, locale: locale) : nil
+        }
         return DownloadSizeEstimate.estimate(versions: effectiveVersions, fileId: effectiveVersion?.fileId)?
-            .warningMessage(availableBytes: availableBytes)
+            .warning(space: space)?.text
     }
 
     private var editionPickerSection: some View {

@@ -109,12 +109,15 @@ struct DownloadSectionHeader: View {
 
 // MARK: - Storage summary
 
-/// The storage card at the top of the Downloads Manager: a big "used of
-/// device" figure over a breakdown bar in the Silo wordmark's colors
-/// (series / movies / audiobooks / other).
+/// The storage card at the top of the Downloads Manager: what downloads use,
+/// what is free on the device, and a bar of the room downloads have, split in
+/// the Silo wordmark's colors (series / movies / audiobooks / other).
 struct DownloadsStorageHeader: View {
     let used: Int64
     let breakdown: DownloadStorageBreakdown
+    let space: DownloadSpace?
+    /// The limit the person set; 0 for none.
+    let limit: Int64
     @Environment(\.locale) private var locale
 
     private static let seriesColor = Color.siloBrandBlue
@@ -124,16 +127,24 @@ struct DownloadsStorageHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            let amount = Text(DownloadFormatting.bytes(used))
-                .font(.title2.bold())
-                .foregroundColor(.siloOnSurface)
-            let context = Text(contextSuffix)
-                .font(.subheadline)
-                .foregroundColor(.siloSecondaryText)
-            Text("\(amount)\(context)") // i18n-ignore: joins two Text values
+            VStack(alignment: .leading, spacing: 2) {
+                let amount = Text(DownloadFormatting.bytes(used))
+                    .font(.title2.bold())
+                    .foregroundColor(.siloOnSurface)
+                let context = Text(verbatim: contextSuffix)
+                    .font(.subheadline)
+                    .foregroundColor(.siloSecondaryText)
+                if used > 0 || space == nil {
+                    Text("\(amount)\(context)") // i18n-ignore: joins two Text values
+                }
+                if let space {
+                    Text(.downloadsStorageFreeOnDevice(DownloadFormatting.bytes(space.available)))
+                        .font(used > 0 ? .footnote : .subheadline)
+                        .foregroundColor(.siloSecondaryText)
+                }
+            }
 
-            // The bar splits what is used, so a few kilobytes of artwork
-            // would fill it.
+            // Not for the few kilobytes a starting download saves.
             if breakdown.total >= 1_000_000 {
                 breakdownBar
                 legend
@@ -144,22 +155,20 @@ struct DownloadsStorageHeader: View {
     }
 
     private var contextSuffix: String {
-        let deviceTotal = DownloadFilePaths.totalCapacity
-        let suffix: LocalizedStringResource = deviceTotal > 0
-            ? .downloadsStorageOfDevice(DownloadFormatting.bytes(deviceTotal))
-            : .downloadsStorageDownloaded
+        let suffix: LocalizedStringResource = limit > 0
+            ? .downloadsStorageOfLimit(AutoDownloadRules.limitText(limit)) : .downloadsStorageDownloaded
         return "  " + AppLanguage.string(suffix, locale: locale)
     }
 
     private var breakdownBar: some View {
         GeometryReader { geo in
-            let total = max(CGFloat(breakdown.total), 1)
-            let width = geo.size.width
+            let room = limit > 0 ? limit : space.map { breakdown.total + $0.available } ?? breakdown.total
+            let scale = geo.size.width / CGFloat(max(room, breakdown.total, 1))
             HStack(spacing: 2) {
-                segment(width: width * CGFloat(breakdown.series) / total, color: Self.seriesColor)
-                segment(width: width * CGFloat(breakdown.movies) / total, color: Self.moviesColor)
-                segment(width: width * CGFloat(breakdown.audiobooks) / total, color: Self.audiobooksColor)
-                segment(width: width * CGFloat(breakdown.other) / total, color: Self.otherColor)
+                segment(breakdown.series, scale: scale, color: Self.seriesColor)
+                segment(breakdown.movies, scale: scale, color: Self.moviesColor)
+                segment(breakdown.audiobooks, scale: scale, color: Self.audiobooksColor)
+                segment(breakdown.other, scale: scale, color: Self.otherColor)
             }
         }
         .frame(height: 18)
@@ -167,8 +176,8 @@ struct DownloadsStorageHeader: View {
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
-    private func segment(width: CGFloat, color: Color) -> some View {
-        color.frame(width: max(0, width))
+    @ViewBuilder private func segment(_ bytes: Int64, scale: CGFloat, color: Color) -> some View {
+        if bytes > 0 { color.frame(width: max(3, CGFloat(bytes) * scale)) }
     }
 
     /// Two columns, so the categories fit a phone width without wrapping

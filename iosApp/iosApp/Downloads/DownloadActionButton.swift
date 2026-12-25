@@ -143,7 +143,7 @@ final class DownloadActions {
 
     var showsOptions = false
     /// Guard text for the pre-download confirmation; non-nil presents it.
-    var largeDownloadWarning: String?
+    var largeDownloadWarning: DownloadSizeEstimate.Warning?
     /// The file the large-download warning describes, so confirming it
     /// downloads that file even if the connection changed Auto's meanwhile.
     private(set) var warnedFileId: Int?
@@ -186,7 +186,7 @@ final class DownloadActions {
         let fileId = target.displayedVersionFileId
         let estimate = DownloadSizeEstimate.estimate(versions: target.versions, fileId: fileId)
             ?? DownloadSizeEstimate.estimate(fileSizes: target.versions.compactMap(\.fileSize))
-        if let warning = estimate?.warningMessage(availableBytes: DownloadFilePaths.availableCapacity()) {
+        if let warning = estimate?.warning(space: .current()) {
             warnedFileId = fileId
             largeDownloadWarning = warning
             return
@@ -389,7 +389,7 @@ private struct DownloadActionsHost: ViewModifier {
             // confirmation dialogs on one view compete for the same SwiftUI
             // presentation host and can consume the tap without showing either.
             .alert(
-                Text(.downloadsLargeTitle),
+                Text(actions.largeDownloadWarning?.hasRoom == false ? .downloadsFailureStorageFull : .downloadsLargeTitle),
                 isPresented: Binding(
                     get: { actions.largeDownloadWarning != nil },
                     set: { if !$0 { actions.largeDownloadWarning = nil } }
@@ -406,7 +406,7 @@ private struct DownloadActionsHost: ViewModifier {
                 Button(.commonCancel, role: .cancel) {}
             } message: {
                 if let warning = actions.largeDownloadWarning {
-                    Text(.downloadsLargeMessage(warning))
+                    warning.hasRoom ? Text(.downloadsLargeMessage(warning.text)) : Text(verbatim: warning.text)
                 } else {
                     Text(.downloadsLargeMessageDefault)
                 }
@@ -553,7 +553,10 @@ struct DownloadActionButton: View {
         switch record.localStatus {
         case .registering, .preparing, .queued, .fetchingAssets, .downloading, .paused:
             labeledGlyph(record: record, active: true) {
-                DownloadProgressRing(progress: progress(of: record), isPaused: record.localStatus == .paused)
+                DownloadProgressRing(
+                    progress: progress(of: record), isPaused: record.localStatus == .paused,
+                    wait: DownloadManager.shared.wait(for: record)
+                )
             }
         case .completed:
             circleLabel(icon: "checkmark.circle.fill", record: record, active: true, tint: .green)
@@ -623,7 +626,9 @@ struct DownloadActionButton: View {
         case .none: return .audiobookDetailDownload
         case .paused: return .downloadsStatusPaused
         case .registering, .preparing, .queued, .fetchingAssets, .downloading:
-            return DownloadProgressRing.caption(record.map(progress(of:)) ?? 0)
+            return DownloadProgressRing.caption(
+                record.map(progress(of:)) ?? 0, wait: record.flatMap { DownloadManager.shared.wait(for: $0) }
+            )
         case .completed, .revoked: return .audiobookDetailDownloaded
         case .failed: return .downloadsStatusFailed
         }

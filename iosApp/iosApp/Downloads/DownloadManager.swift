@@ -1012,9 +1012,17 @@ final class DownloadManager {
         abandonAllRestarts()
         var records = file.records
         var changed = false
-        for (id, record) in records where Self.isOrphaned(record) {
-            records[id]?.localStatus = .queued
-            changed = true
+        for (id, record) in records {
+            if Self.isOrphaned(record) {
+                records[id]?.localStatus = .queued
+                changed = true
+            } else if record.localStatus == .failed, record.lastError == "storage_full" {
+                // The device was full. The queue checks for room now.
+                records[id]?.localStatus = .queued
+                records[id]?.lastError = nil
+                records[id]?.retryCount = 0
+                changed = true
+            }
         }
         if changed {
             file.records = records
@@ -2078,6 +2086,8 @@ final class DownloadManager {
     // MARK: - Pipeline
 
     private var deviceBytesUsed: Int64 = 0
+    /// Read before every queue pass; nil until then, or when it can't be read.
+    private(set) var space: DownloadSpace?
     @ObservationIgnored private var storageCheck: Task<Void, Never>?
     @ObservationIgnored private var storageChangedDuringCheck = false
 
@@ -2112,6 +2122,7 @@ final class DownloadManager {
                     return DownloadFilePaths.bytes(under: root, countingPartialsOutside: active)
                 }.value
             }
+            let space = await Task.detached(priority: .utility) { DownloadSpace.current() }.value
             // The shared background session outlives a profile switch and a
             // process restart. A task from any owner still occupies the slot.
             let transferring = await sessionDelegate.hasActiveTransfer()
@@ -2123,6 +2134,7 @@ final class DownloadManager {
                 return
             }
             deviceBytesUsed = bytes
+            self.space = space
             for record in file.records.values where record.localStatus == .downloading && record.taskIdentifier != nil {
                 if exceedsDeviceLimit(record) {
                     pendingResumeIds.insert(record.id)
@@ -2145,6 +2157,18 @@ final class DownloadManager {
             received: record.bytesDownloaded)
     }
 
+    /// Whether the rest of a file has no room on the device. It waits in the
+    /// queue, and a queue pass after space was freed starts it.
+    private func exceedsDeviceSpace(_ record: DownloadRecord) -> Bool {
+        guard let space else { return false }
+        return !space.fits(expected: record.expectedBytes ?? record.fileSize, received: record.bytesDownloaded)
+    }
+
+    /// Reads the free space again, for a page that shows it.
+    func refreshSpace() async {
+        space = await Task.detached(priority: .utility) { DownloadSpace.current() }.value
+    }
+
     private func startNextDownload() {
         guard ConnectionMonitor.shared.isDeviceOnline else { return }
         let transferring = file.records.values.filter {
@@ -2158,7 +2182,9 @@ final class DownloadManager {
         let queued = file.records.values
             .filter { $0.localStatus == .queued }
             .sorted(by: Self.queuesBefore)
-        if let record = queued.first(where: { !exceedsDeviceLimit($0) && !exceedsStorageCap(for: $0) }) {
+        if let record = queued.first(where: {
+            !exceedsDeviceLimit($0) && !exceedsDeviceSpace($0) && !exceedsStorageCap(for: $0)
+        }) {
             startQueuedRecord(record)
         }
     }
@@ -2306,7 +2332,7 @@ final class DownloadManager {
         guard pipelineIsCurrent(recordId, token, owner), var record = file.records[recordId],
               record.localStatus == .fetchingAssets, record.taskIdentifier == nil else { return .stopped }
         // The manifest can be the first response that supplies the size.
-        if exceedsDeviceLimit(record) || exceedsStorageCap(for: record) {
+        if exceedsDeviceLimit(record) || exceedsDeviceSpace(record) || exceedsStorageCap(for: record) {
             setLocalStatus(.queued, id: recordId)
             return .stopped
         }
@@ -2785,6 +2811,8 @@ final class DownloadManager {
         /// The series' storage limit holds this download back.
         case storageLimit
         case deviceStorageLimit
+        /// The device has no room for it.
+        case deviceFull
 
         var label: String {
             switch self {
@@ -2792,6 +2820,7 @@ final class DownloadManager {
             case .wifi: return AppLanguage.string(.downloadsWaitWifi)
             case .storageLimit: return AppLanguage.string(.downloadsWaitStorageLimit)
             case .deviceStorageLimit: return AppLanguage.string(.downloadsDeviceStorageFull)
+            case .deviceFull: return AppLanguage.string(.downloadsFailureStorageFull)
             }
         }
     }
@@ -2800,6 +2829,7 @@ final class DownloadManager {
         switch record.localStatus {
         case .queued:
             if exceedsDeviceLimit(record) { return .deviceStorageLimit }
+            if exceedsDeviceSpace(record) { return .deviceFull }
             if exceedsStorageCap(for: record) { return .storageLimit }
             return networkWait()
         case .downloading, .fetchingAssets:
@@ -3141,6 +3171,7 @@ final class DownloadManager {
         let keepsPartialFile: Bool
         switch action {
         case let .retry(keepResumeData, _): keepsPartialFile = keepResumeData
+        case .waitForSpace: keepsPartialFile = true
         case .fail: keepsPartialFile = cause == .storageFull
         case .revoke: keepsPartialFile = false
         }
@@ -3164,6 +3195,12 @@ final class DownloadManager {
             persist()
             notifyTerminalFailure(record)
             processQueue()
+        case .waitForSpace:
+            record.retryCount += 1
+            record.localStatus = .queued
+            file.records[record.id] = record
+            persist()
+            processQueue()
         case let .retry(keepResumeData, refreshToken):
             if !keepResumeData { record.bytesDownloaded = 0 }
             if cause == .forceQuit {
@@ -3185,6 +3222,8 @@ final class DownloadManager {
     enum MediaFailureAction: Equatable {
         case revoke
         case fail(String)
+        /// Back in the queue, which starts it once the device has room.
+        case waitForSpace
         /// Send the transfer again after a back-off. Without resume data the
         /// download restarts from its manifest and a fresh file URL.
         case retry(keepResumeData: Bool, refreshToken: Bool)
@@ -3197,7 +3236,9 @@ final class DownloadManager {
     ) -> MediaFailureAction {
         switch cause {
         case .forceQuit: return .retry(keepResumeData: true, refreshToken: false)
-        case .storageFull: return .fail("storage_full")
+        // Bounded too: a device that reports room and then refuses the file
+        // would otherwise start it over and over.
+        case .storageFull: return retryCount < maxRetries ? .waitForSpace : .fail("storage_full")
         case .other: break
         }
         let canRetry = retryCount < maxRetries
@@ -3664,11 +3705,12 @@ final class DownloadManager {
     }
 
     /// Fetches one poster for each title now, so its card shows it while the
-    /// server still prepares the files. Every download gets its own artwork
-    /// once its transfer starts.
+    /// server still prepares the files, or while it waits for room or Wi-Fi.
+    /// Every download gets its own artwork once its transfer starts.
     private func fetchEarlyArtwork(_ manifests: [String: OfflineManifest], owner: ScopeOwner) async {
         let waiting = manifests.keys.compactMap { file.records[$0] }
-            .filter { $0.localStatus == .preparing }.sorted(by: Self.queuesBefore)
+            .filter { $0.localStatus == .preparing || ($0.localStatus == .queued && wait(for: $0) != nil) }
+            .sorted(by: Self.queuesBefore)
         var covered = Set(file.records.values.filter { tilePosterImageURL(for: $0) != nil }.map(DownloadUnit.unitId))
         for record in waiting where covered.insert(DownloadUnit.unitId(for: record)).inserted {
             guard let manifest = manifests[record.id], isCurrent(owner), !restartOwners.fetchesAssets(record.id) else { continue }
@@ -5395,6 +5437,7 @@ final class DownloadManager {
             // the new scope's number.
             guard serverId == scopeServerId, accountId == scopeAccountId, profileId == scopeProfileId else { return }
             totalBytesUsed = bytes
+            await refreshSpace()
         }
     }
 
