@@ -443,8 +443,8 @@ struct TVItemDetailView: View {
                         router.navigate(to: .personDetail(personId: personId))
                     }
                 },
-                onNavigateToItem: { id in
-                    router.openRelatedTitle(contentId: id)
+                onNavigateToItem: { item in
+                    router.openRelatedTitle(contentId: item.contentId, card: item.card)
                 },
                 synopsisStatus: viewModel.descriptionTranslationStatus,
                 isTranslatingEpisodes: viewModel.isTranslatingSeasonEpisodes,
@@ -548,8 +548,8 @@ struct TVItemDetailView: View {
                         router.navigate(to: .personDetail(personId: personId))
                     }
                 },
-                onNavigateToItem: { id in
-                    router.openRelatedTitle(contentId: id)
+                onNavigateToItem: { item in
+                    router.openRelatedTitle(contentId: item.contentId, card: item.card)
                 },
                 synopsisStatus: viewModel.descriptionTranslationStatus,
                 onTranslateDescription: translateDescriptionAction,
