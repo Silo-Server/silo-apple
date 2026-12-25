@@ -1259,13 +1259,51 @@ final class ExternalSignInTests: XCTestCase {
         stub.release()
         await earlier.value
         XCTAssertTrue(model.identities.isEmpty)
-        XCTAssertTrue(model.hasLoaded)
         XCTAssertNotNil(model.resultMessage)
 
         stub.reply(path: APIv2Client.externalSignInCapabilitiesPath, 500, serverError)
         await model.load()
         XCTAssertNotNil(model.errorMessage)
         XCTAssertNil(model.resultMessage)
+    }
+
+    /// The read after a disconnect says what is left to connect. A visit that
+    /// is left again replaces that read without an answer, so the page mustn't
+    /// claim there is nothing: its entry stays until the next visit reads.
+    @MainActor
+    func testAVisitLeftAfterADisconnectKeepsTheEntryForTheNextOne() async throws {
+        let model = try await makeLinkedAccountPage()
+        await model.load()
+        let identity = try XCTUnwrap(model.identities.first)
+
+        let empty = #"{"items":[],"can_unlink":true}"#
+        let afterDisconnect = StubURLProtocol.Gate(), visit = StubURLProtocol.Gate()
+        stub.reply(path: "/api/v2/account/identities/4", 204, "")
+        stub.reply(path: APIv2Client.accountIdentitiesPath, 200, empty)
+        stub.sequence(path: APIv2Client.accountIdentitiesPath, [
+            .made { await afterDisconnect.wait(); return .json(empty) },
+            .made { await visit.wait(); return .json(empty) },
+        ])
+        func identityReads() -> Int { stub.requestedPaths.filter { $0 == APIv2Client.accountIdentitiesPath }.count }
+
+        let disconnecting = Task { await model.disconnect(identity) }
+        try await waitUntil("the read after the disconnect") { identityReads() == 2 }
+        let leaving = Task { await model.load() }
+        try await waitUntil("the newer visit's read") { identityReads() == 3 }
+        leaving.cancel()
+        await leaving.value
+        XCTAssertFalse(model.isLoading, "nobody is left waiting")
+        XCTAssertFalse(model.hasLoaded)
+        XCTAssertTrue(model.showsEntry)
+
+        await afterDisconnect.open()
+        let disconnected = await disconnecting.value
+        XCTAssertTrue(disconnected)
+        XCTAssertTrue(model.showsEntry, "the replaced answer doesn't count")
+
+        await model.load()
+        XCTAssertEqual(model.connectable.map(\.id), ["plugin:3:ldap"])
+        XCTAssertTrue(model.hasLoaded)
     }
 
     private let serverError =

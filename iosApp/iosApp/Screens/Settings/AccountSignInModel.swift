@@ -42,7 +42,7 @@ final class AccountSignInModel {
     /// Whether the server serves the account's identities at all.
     private(set) var isSupported = false
     private(set) var isLoading = false
-    /// False until the first read ends, and again after a disconnect.
+    /// False until a read ends with an answer, and again after a disconnect.
     private(set) var hasLoaded = false
     /// Counts reads; only the newest one publishes, so an older or cancelled
     /// one can't bring back what a later read or a change replaced.
@@ -91,7 +91,7 @@ final class AccountSignInModel {
         reads += 1
         let number = reads
         isLoading = true
-        defer { if number == reads { isLoading = false; hasLoaded = true } }
+        defer { if number == reads { isLoading = false; if !Task.isCancelled { hasLoaded = true } } }
         let current = await tokenStore.refreshAccountIdentity()
         guard number == reads else { return }
         guard let account = current else {
