@@ -119,7 +119,7 @@ struct TVCatalogGrid: View {
             imageIsEpisodeStill: item.posterIsEpisodeStill,
             mediaType: boxSet == nil ? item.type : "movie",
             year: item.year,
-            subtitle: boxSet?.cardCaption
+            subtitle: boxSet?.cardCaption(locale: locale)
                 ?? EpisodeCardCaption.line(for: item, locale: locale)
                 ?? CardYears.caption(for: item, locale: locale),
             userState: boxSet == nil ? item.userState : nil,

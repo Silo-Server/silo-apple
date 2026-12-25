@@ -37,10 +37,8 @@ struct CatalogBoxSet: Codable, Hashable, Identifiable {
         return (first ?? last).map { LocaleFormat.integer($0) }
     }
 
-    var filmCountText: String { Self.filmCount(movieCount) }
-
-    static func filmCount(_ count: Int) -> String {
-        "\(LocaleFormat.integer(count)) \(count == 1 ? "film" : "films")"
+    func filmCountText(locale: Locale = AppLanguage.formattingLocale) -> String {
+        AppLanguage.string(.boxSetsFilm(movieCount), locale: locale)
     }
 
     /// Watched share for the card's progress bar; nil before the first film.
@@ -51,15 +49,23 @@ struct CatalogBoxSet: Codable, Hashable, Identifiable {
 
     /// A card's second line: watched progress once started, else the years,
     /// else the film count.
-    var cardCaption: String {
-        if playedCount > 0 { return "\(LocaleFormat.integer(playedCount)) / \(LocaleFormat.integer(movieCount)) watched" }
-        return yearsText ?? filmCountText
+    func cardCaption(locale: Locale = AppLanguage.formattingLocale) -> String {
+        if playedCount > 0 {
+            return AppLanguage.string(
+                .boxSetsWatchedCard(LocaleFormat.integer(playedCount, locale: locale), movieCount), locale: locale
+            )
+        }
+        return yearsText ?? filmCountText(locale: locale)
     }
 
-    var accessibilityLabel: String {
-        var parts = [title, "Box set of \(filmCountText)"]
+    func accessibilityLabel(locale: Locale = AppLanguage.formattingLocale) -> String {
+        var parts = [AppLanguage.string(.boxSetsAudio(title, filmCountText(locale: locale)), locale: locale)]
         if let yearsText { parts.append(yearsText) }
-        if playedCount > 0 { parts.append("\(LocaleFormat.integer(playedCount)) of \(LocaleFormat.integer(movieCount)) watched") }
+        if playedCount > 0 {
+            parts.append(AppLanguage.string(
+                .boxSetsWatchedFact(LocaleFormat.integer(playedCount, locale: locale), movieCount), locale: locale
+            ))
+        }
         return parts.joined(separator: ", ")
     }
 }
@@ -104,7 +110,7 @@ struct CatalogBoxSetDetail: Decodable {
 
     /// Hero facts: film count, year range, and watched progress once started.
     var factTokens: [String] {
-        var tokens = [boxSet.filmCountText]
+        var tokens = [boxSet.filmCountText()]
         if let years = boxSet.yearsText { tokens.append(years) }
         if boxSet.playedCount > 0 {
             tokens.append("\(LocaleFormat.integer(boxSet.playedCount)) of \(LocaleFormat.integer(boxSet.movieCount)) watched")

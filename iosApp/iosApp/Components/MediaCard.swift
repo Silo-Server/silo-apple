@@ -464,7 +464,7 @@ struct MediaCard: View {
     private var isPlayed: Bool { personalState.isPlayed(userState) }
 
     private var accessibilityDescription: String {
-        if let boxSet { return boxSet.accessibilityLabel }
+        if let boxSet { return boxSet.accessibilityLabel(locale: locale) }
         let label = mediaCardAccessibilityLabel(
             title: title,
             episodeLabel: episodeAccessibilityLabel,
