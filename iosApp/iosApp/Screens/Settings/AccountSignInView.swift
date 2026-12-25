@@ -49,7 +49,9 @@ struct AccountSignInView: View {
                         .foregroundStyle(Color.red)
                         .accessibilityIdentifier("accountSignIn.error")
                 }
-            } else if let message = model.resultMessage {
+            }
+
+            if let message = model.resultMessage {
                 Section {
                     Label(message, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(Color.siloOnSurface)

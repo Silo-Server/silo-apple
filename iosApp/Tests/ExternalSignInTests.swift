@@ -1207,6 +1207,51 @@ final class ExternalSignInTests: XCTestCase {
         XCTAssertEqual(model.identities.map(\.id), ["4"])
     }
 
+    /// A read that failed says nothing about the account: the page keeps what
+    /// it knew and says it couldn't load, and never offers to connect a
+    /// provider that may be connected already.
+    @MainActor
+    func testAccountPageKeepsWhatItKnowsWhenAReadFails() async throws {
+        let runner = FakeRunner { _ in XCTFail("browser opened"); throw ExternalSignInError.canceled }
+        let (_, _, tokens) = try await makeService(runner: runner, signedIn: true)
+        let api = APIv2Client(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens,
+            isUpdateRequired: { false })
+        let model = AccountSignInModel(api: api, tokenStore: tokens, link: { _, _ in XCTFail("browser link used") })
+        let capabilities = Support.text(named: "get_external_sign_in_capabilities_ok", bundleClass: Self.self)
+        // The provider the fixture's identity is linked to.
+        stub.reply(path: APIv2Client.authProvidersPath, 200, #"{"items":[{"id":"plugin:3:ldap","display_name":"Directory","#
+            + #""mode":"credentials","default":false,"installation_id":"3"}],"password_login":true}"#)
+        stub.reply(path: APIv2Client.oauthCapabilitiesPath, 200,
+            Support.text(named: "get_oauth_handshake_capabilities_ok", bundleClass: Self.self))
+        stub.reply(path: APIv2Client.externalSignInCapabilitiesPath, 200, capabilities)
+        let serverError = #"{"type":"https://siloserver.org/docs/api/v2/problems/internal_error","title":"t","status":500,"detail":"d"}"#
+
+        stub.reply(path: APIv2Client.accountIdentitiesPath, 500, serverError)
+        await model.load()
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertTrue(model.connectable.isEmpty, "whether the provider is connected isn't known")
+        XCTAssertTrue(model.showsEntry, "the page can still be opened to read why")
+
+        stub.reply(path: APIv2Client.accountIdentitiesPath, 200,
+            Support.text(named: "list_account_identities_ok", bundleClass: Self.self))
+        await model.load()
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.identities.map(\.id), ["4"])
+
+        stub.reply(path: APIv2Client.externalSignInCapabilitiesPath, 500, serverError)
+        await model.load()
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertEqual(model.identities.map(\.id), ["4"])
+        XCTAssertTrue(model.showsEntry)
+
+        // An older server without the route has no external sign-in.
+        stub.reply(path: APIv2Client.externalSignInCapabilitiesPath, 404,
+            #"{"type":"https://siloserver.org/docs/api/v2/problems/not_found","title":"t","status":404,"detail":"d"}"#)
+        await model.load()
+        XCTAssertNil(model.errorMessage)
+        XCTAssertFalse(model.showsEntry)
+    }
+
     @MainActor
     func testDirectoryConnectAsksForBothCredentialsBeforeSending() async throws {
         let runner = FakeRunner { _ in XCTFail("browser opened"); throw ExternalSignInError.canceled }

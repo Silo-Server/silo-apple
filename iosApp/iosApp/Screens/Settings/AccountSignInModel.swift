@@ -64,13 +64,17 @@ final class AccountSignInModel {
 
     /// Whether Settings shows the Sign-in entry: the server serves identities
     /// and has a provider this app can connect, or the account already has an
-    /// identity.
-    var showsEntry: Bool { isSupported && (!connectable.isEmpty || !identities.isEmpty) }
+    /// identity. It stays while a failed load leaves that open, so the page
+    /// can say so.
+    var showsEntry: Bool { isSupported && (!connectable.isEmpty || !identities.isEmpty || errorMessage != nil) }
 
     var isBusy: Bool { busyID != nil }
 
     /// Loads the providers and the account's identities. A server without
     /// external sign-in leaves the page unsupported rather than failing.
+    /// When what it serves or the identities can't be read, the page keeps the
+    /// identities it showed, says so, and offers nothing to connect: a
+    /// provider may be connected already, or its row out of date.
     func load() async {
         guard !isLoading else { return }
         isLoading = true
@@ -84,14 +88,26 @@ final class AccountSignInModel {
         let url = account.serverURL
         async let providersRead = try? api.authProviders(serverURL: url)
         async let oauthRead = try? api.oauthCapabilities(serverURL: url)
-        async let capabilitiesRead = try? api.externalSignInCapabilities(expectedAccount: account)
-        let (providers, oauth, capabilities) = await (providersRead, oauthRead, capabilitiesRead)
+        async let capabilitiesRead = api.externalSignInCapabilities(expectedAccount: account)
+        let (providers, oauth) = await (providersRead, oauthRead)
+        let capabilities: APIv2ExternalSignInCapabilities?
+        do {
+            capabilities = try await capabilitiesRead
+        } catch where Self.isNotServed(error) {
+            capabilities = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = Self.message(for: error, action: .load)
+            connectable = []
+            return
+        }
         guard let capabilities, capabilities.supportsIdentities else {
             isSupported = false
             identities = []
             canUnlink = nil
             connectable = []
             networkLinkKeepsPassword = false
+            errorMessage = nil
             return
         }
         do {
@@ -100,7 +116,11 @@ final class AccountSignInModel {
             canUnlink = page.canUnlink
             errorMessage = nil
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = Self.message(for: error, action: .load)
+            connectable = []
+            isSupported = true
+            return
         }
         connectable = Self.connectable(providers: providers?.items ?? [], oauth: oauth,
             credentialsLinking: capabilities.supportsCredentialsLinking,
@@ -108,6 +128,16 @@ final class AccountSignInModel {
         networkLinkKeepsPassword = capabilities.keepsPasswordOnNetworkLink
         // Last, so the entry never shows before the state it leads to.
         isSupported = true
+    }
+
+    /// Whether the server answered that it has no such route: it predates
+    /// external sign-in.
+    private nonisolated static func isNotServed(_ error: Error) -> Bool {
+        switch error {
+        case APIv2Error.serverUpdateRequired, APIv2Error.httpStatus(404): return true
+        case APIv2Error.problem(let problem): return problem.status == 404
+        default: return false
+        }
     }
 
     /// The external providers the account has no identity at, with how each
@@ -249,6 +279,11 @@ final class AccountSignInModel {
                 ? .settingsSignInDisconnectedFromUnnamed
                 : .settingsSignInDisconnectedFrom(identity.providerName)
             await load()
+            if errorMessage != nil {
+                // The list wasn't read again, but this one is gone.
+                identities.removeAll { $0.id == identity.id }
+                canUnlink = nil
+            }
             return true
         } catch {
             errorMessage = Self.message(for: error, action: .disconnect)
