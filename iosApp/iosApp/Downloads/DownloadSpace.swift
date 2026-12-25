@@ -18,15 +18,21 @@ struct DownloadSpace: Equatable, Sendable {
         available - max(0, expected - received) >= reserve
     }
 
-    #if !os(tvOS)
-    /// Nil when the volume can't be read. Not for view bodies.
+    /// "1.2 GB", and zero in words rather than the dash of an unknown size.
+    var availableText: String { LocaleFormat.bytes(max(0, available)) }
+
+    /// Nil when the volume can't be read, and on Apple TV, which has no
+    /// downloads. Not for view bodies.
     static func current() -> DownloadSpace? {
+        #if os(tvOS)
+        return nil
+        #else
         let values = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [
             .volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
         ])
         guard let total = values?.volumeTotalCapacity, total > 0,
               let available = values?.volumeAvailableCapacityForImportantUsage else { return nil }
         return DownloadSpace(total: Int64(total), available: available)
+        #endif
     }
-    #endif
 }

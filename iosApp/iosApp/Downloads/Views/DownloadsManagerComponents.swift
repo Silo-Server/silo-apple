@@ -138,7 +138,7 @@ struct DownloadsStorageHeader: View {
                     Text("\(amount)\(context)") // i18n-ignore: joins two Text values
                 }
                 if let space {
-                    Text(.downloadsStorageFreeOnDevice(DownloadFormatting.bytes(space.available)))
+                    Text(.downloadsStorageFreeOnDevice(space.availableText))
                         .font(used > 0 ? .footnote : .subheadline)
                         .foregroundColor(.siloSecondaryText)
                 }

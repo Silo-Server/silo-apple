@@ -651,6 +651,10 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
         return max(0, bytesDownloaded)
     }
 
+    /// What a restart needn't fetch again. Without resume data it starts from
+    /// zero, whatever the last attempt had received.
+    var resumableBytes: Int64 { resumeDataFilename == nil ? 0 : max(0, bytesDownloaded) }
+
     var isPlayableOffline: Bool { isOnDevice && mediaFilename != nil }
 
     /// The leaf media item id watch-progress is keyed by: the episode id for

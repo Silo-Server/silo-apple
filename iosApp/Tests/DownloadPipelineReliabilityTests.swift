@@ -117,6 +117,29 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
         XCTAssertFalse(ended("size_mismatch"))
     }
 
+    /// Without a partial file the transfer starts from zero, so what the last
+    /// attempt had received must not make it look as if the rest still fits.
+    func testOnlyAPartialFileCountsAsReceived() {
+        var stopped = record(.queued, bytes: 800)
+        XCTAssertEqual(stopped.resumableBytes, 0)
+        stopped.resumeDataFilename = "resume.bin"
+        XCTAssertEqual(stopped.resumableBytes, 800)
+    }
+
+    /// A device that keeps refusing a file it reports room for isn't asked
+    /// again each time Silo opens.
+    func testFullStorageRestartsUntilItsRetriesAreUsedUp() {
+        func restarts(_ error: String, retries: Int) -> Bool {
+            var failed = record(.failed)
+            failed.lastError = error
+            failed.retryCount = retries
+            return DownloadManager.restartsAfterFullStorage(failed)
+        }
+        XCTAssertTrue(restarts("storage_full", retries: 0))
+        XCTAssertFalse(restarts("storage_full", retries: 4))
+        XCTAssertFalse(restarts("server_failed", retries: 0))
+    }
+
     func testInProgressListLeadsWithWhatIsTransferring() {
         let sorted = DownloadManager.sortedByActivity([
             record(.queued, id: "queued-old", age: 50),

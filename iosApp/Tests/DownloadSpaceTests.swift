@@ -32,6 +32,11 @@ final class DownloadSpaceTests: XCTestCase {
         XCTAssertFalse(iPad.fits(expected: gb))
     }
 
+    /// A dash would read as an unknown size.
+    func testFullDeviceSaysZeroIsFree() {
+        XCTAssertEqual(space(total: 64, free: 0).availableText, LocaleFormat.bytes(0))
+    }
+
     func testWarningSaysWhetherTheFileHasRoom() throws {
         let estimate = try XCTUnwrap(DownloadSizeEstimate.estimate(fileSizes: [8 * gb]))
         XCTAssertEqual(estimate.warning(space: space(total: 128, free: 100))?.hasRoom, true)

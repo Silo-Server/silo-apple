@@ -64,7 +64,7 @@ struct DownloadSizeEstimate {
     func warning(space: DownloadSpace?) -> Warning? {
         let size = DownloadFormatting.bytes(maxBytes)
         if let space, maxBytes > space.available {
-            let free = DownloadFormatting.bytes(space.available)
+            let free = space.availableText
             return Warning(text: AppLanguage.string(isRange
                 ? .downloadsLargeUpToNoSpace(size, free)
                 : .downloadsLargeSizeNoSpace(size, free)), hasRoom: false)

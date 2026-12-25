@@ -1016,11 +1016,10 @@ final class DownloadManager {
             if Self.isOrphaned(record) {
                 records[id]?.localStatus = .queued
                 changed = true
-            } else if record.localStatus == .failed, record.lastError == "storage_full" {
-                // The device was full. The queue checks for room now.
+            } else if Self.restartsAfterFullStorage(record) {
                 records[id]?.localStatus = .queued
                 records[id]?.lastError = nil
-                records[id]?.retryCount = 0
+                records[id]?.retryCount += 1
                 changed = true
             }
         }
@@ -1028,6 +1027,13 @@ final class DownloadManager {
             file.records = records
             persist()
         }
+    }
+
+    /// The device was full, and the queue checks for room now. Each restart
+    /// uses up a retry, so a device that keeps refusing the file isn't asked
+    /// again every time Silo opens.
+    nonisolated static func restartsAfterFullStorage(_ record: DownloadRecord) -> Bool {
+        record.localStatus == .failed && record.lastError == "storage_full" && record.retryCount < maxRetries
     }
 
     /// Mid-pipeline, or waiting to restart a transfer, with nothing live.
@@ -2161,7 +2167,7 @@ final class DownloadManager {
     /// queue, and a queue pass after space was freed starts it.
     private func exceedsDeviceSpace(_ record: DownloadRecord) -> Bool {
         guard let space else { return false }
-        return !space.fits(expected: record.expectedBytes ?? record.fileSize, received: record.bytesDownloaded)
+        return !space.fits(expected: record.expectedBytes ?? record.fileSize, received: record.resumableBytes)
     }
 
     /// Reads the free space again, for a page that shows it.
