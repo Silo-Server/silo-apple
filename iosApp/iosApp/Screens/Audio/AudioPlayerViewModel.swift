@@ -20,11 +20,9 @@ final class AudioPlayerViewModel {
     /// The retained book is a recovery surface. Its interrupted stream
     /// already queued its one final save, even when the offer is dismissed.
     private var streamProgressFinalized = false
-    /// The last position the server took, or that waits for it with the
-    /// book's download. A sync can be acknowledged without applying a
-    /// below-threshold position. Keep the detail's baseline in the context
-    /// independently.
-    private var lastSavedPosition: Double?
+    /// A sync can be acknowledged without applying a below-threshold
+    /// position. Keep the detail's baseline in the context independently.
+    private var lastAcknowledgedPosition: Double?
     private var submittedPosition: Double?
     private var activeTrackIndex: Int?
     /// Standard playback session for the file currently loaded in the
@@ -194,7 +192,9 @@ final class AudioPlayerViewModel {
     /// The place last saved for the open book. A page that shows the book
     /// while the player stays open takes it from here.
     private(set) var savedPlace: AudiobookPlace?
-    /// When Home and the other lists last heard of a save of the open book.
+    /// Whether the server took a place that Home and the other lists have
+    /// not heard of, and when they last heard of one.
+    @ObservationIgnored private var hasUnannouncedSave = false
     @ObservationIgnored private var announcedSaveAt: ContinuousClock.Instant?
     /// The request identity that owns the active playback session, if any.
     var activePlaybackAuth: CapturedOrdinaryRequestAuth? { playbackAuth }
@@ -449,9 +449,10 @@ final class AudioPlayerViewModel {
             playbackAuth = auth
             playbackDownloadScope = lookupScope
             duration = context.totalDurationSeconds
-            lastSavedPosition = nil
+            lastAcknowledgedPosition = nil
             submittedPosition = nil
             savedPlace = nil
+            hasUnannouncedSave = false
             announcedSaveAt = nil
             let interruption = AudiobookInterruption(contentId: contentId, scope: lookupScope)
             let saved = interruption?.current
@@ -757,14 +758,15 @@ final class AudioPlayerViewModel {
         var prepare: () -> Void = {}
         var load: () -> Void = {}
         var stop: (String) async -> Void = { _ in }
-        var savePosition: ((Double) -> Void)?
+        var savePosition: ((Double) async -> Void)?
         var uploadSucceeded = true
         var loadLocal: (() -> Void)?
     }
     @ObservationIgnored var streamFixture: StreamFixture?
     var hasEngineSourceForTesting: Bool { engine.activeLoadEpoch != nil }
     var hasSyncLoopForTesting: Bool { syncTask != nil }
-    func syncNowForTesting() async { await syncNow() }
+    /// One turn of the sync loop.
+    func syncNowForTesting() async { await syncNow(isPeriodic: true) }
 
     func loadStreamForTesting() async throws {
         precondition(streamFixture != nil)
@@ -848,14 +850,13 @@ final class AudioPlayerViewModel {
         let position = currentTime
         let total = duration
         let listened = hasListened
-        let savesPosition = listened && !isSaved(position)
         let scopeOwner = currentProgressScopeOwner()
         let auth = playbackAuth
         let sampledAt = Date()
         // A success can mean the server kept a newer position or ignored
         // a short start. Retire the hint only after a new load succeeds.
         let interruption = directInterruption && listened ? closedContext.map { book in
-            let previous: [Double?] = [book.resumePositionSeconds, lastSavedPosition, submittedPosition]
+            let previous: [Double?] = [book.resumePositionSeconds, lastAcknowledgedPosition, submittedPosition]
             return AudiobookInterruption.Sample(
                 position: position, previousPositions: previous.compactMap { $0 },
                 wasPlayed: book.wasPlayed, sampledAt: sampledAt)
@@ -874,10 +875,6 @@ final class AudioPlayerViewModel {
             guard let self else { return }
             if let closedContext {
                 if listened {
-                    // A save still on its way is this position or an older one.
-                    await self.inFlightPositionSaves[closedContext.contentId]?.value
-                }
-                if savesPosition {
                     await self.saveBookPosition(
                         contentId: closedContext.contentId,
                         position: position,
@@ -888,8 +885,6 @@ final class AudioPlayerViewModel {
                         directInterruption: directInterruption,
                         label: "final audiobook sync" // i18n-ignore: log label
                     )
-                }
-                if listened {
                     // The book's page, its cards and Continue Listening read
                     // the new place instead of a copy from before it.
                     PersonalStateSync.invalidateItemState(
@@ -933,6 +928,7 @@ final class AudioPlayerViewModel {
         streamProgressFinalized = false
         hasListened = false
         savedPlace = nil
+        hasUnannouncedSave = false
         announcedSaveAt = nil
         clearSeekFilter()
         loadGeneration += 1
@@ -1591,7 +1587,7 @@ final class AudioPlayerViewModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 if Task.isCancelled { return }
-                await self?.syncNow()
+                await self?.syncNow(isPeriodic: true)
             }
         }
     }
@@ -1601,7 +1597,7 @@ final class AudioPlayerViewModel {
     /// never persisted because the session started with
     /// `disable_progress_persistence`), and `/sync/progress` gets the
     /// whole-book position that powers resume and Continue Listening.
-    private func syncNow() async {
+    private func syncNow(isPeriodic: Bool = false) async {
         guard let context, !streamProgressFinalized else { return }
         // The whole-book sample is taken before any await, so a newer start
         // while the session sample is on the wire can't mix into it.
@@ -1635,9 +1631,6 @@ final class AudioPlayerViewModel {
             }
         }
         guard hasListened, generation == startGeneration, !streamProgressFinalized, !Task.isCancelled else { return }
-        // A paused book that did not move has nothing new to say, and saying
-        // it again would undo listening on another device since.
-        guard !isSaved(position) else { return }
         submittedPosition = position
         await saveBookPosition(
             contentId: contentId,
@@ -1648,23 +1641,19 @@ final class AudioPlayerViewModel {
             auth: auth,
             label: "audiobook progress sync" // i18n-ignore: log label
         )
-    }
-
-    /// Whether `position` is where the last save left the book. Pausing can
-    /// still move the playhead a fraction of a second.
-    private func isSaved(_ position: Double) -> Bool {
-        lastSavedPosition.map { abs($0 - position) < 0.5 } ?? false
+        announceSave(isPeriodic: isPeriodic)
     }
 
     /// Uploads the whole-book position through `POST /api/v2/sync/progress`,
     /// the only durable resume point for an audiobook. Each call is a new
     /// write of the current position: a failed or unanswered upload is never
     /// re-sent, and the next periodic sync or close carries a fresh value.
+    @discardableResult
     private func uploadBookPosition(contentId: String, position: Double, duration: Double,
                                     auth: CapturedOrdinaryRequestAuth?, eventTime: Date?, label: String) async -> Bool {
         #if DEBUG
         if let fixture = streamFixture, let save = fixture.savePosition {
-            save(position)
+            await save(position)
             return fixture.uploadSucceeded
         }
         #endif
@@ -1846,8 +1835,8 @@ final class AudioPlayerViewModel {
             guard let auth else { return playbackAuth == nil }
             return playbackAuth?.sameCredentialIdentity(as: auth) == true
         }
-        func noteSaved() {
-            lastSavedPosition = position
+        func showOnPage() {
+            guard isOpenBook() else { return }
             savedPlace = AudiobookPlace(contentId: contentId, position: position, duration: duration, savedAt: .now)
         }
         func queue(_ owner: DownloadManager.ProgressOwner) {
@@ -1855,7 +1844,7 @@ final class AudioPlayerViewModel {
             downloads.recordOfflineProgress(mediaItemId: contentId, position: position, duration: duration,
                                             completed: completed, owner: owner, sampledAt: sampledAt,
                                             latchesCompleted: false)
-            if isOpenBook() { noteSaved() }
+            showOnPage()
         }
         let canUploadOnline = ConnectionMonitor.shared.isServerReachable
             && auth != nil
@@ -1869,8 +1858,9 @@ final class AudioPlayerViewModel {
         let uploaded = await uploadBookPosition(contentId: contentId, position: position, duration: duration,
                                                 auth: auth, eventTime: directInterruption ? sampledAt : nil, label: label)
         if uploaded, isOpenBook() {
-            noteSaved()
-            announceSave()
+            if lastAcknowledgedPosition != position { hasUnannouncedSave = true }
+            lastAcknowledgedPosition = position
+            showOnPage()
         }
         guard let owner = downloadOwner else { return }
         if uploaded {
@@ -1883,15 +1873,18 @@ final class AudioPlayerViewModel {
         }
     }
 
-    /// Lets Home, the library pages and cached book pages read the place just
-    /// saved for the open book: with its first save, whenever it is paused,
-    /// and once a minute while it plays with the app on screen.
-    private func announceSave() {
-        guard let context else { return }
-        if isPlaying {
+    /// Lets Home, the library pages and cached book pages read the place
+    /// saved for the open book. The sync loop does so with its first save and
+    /// then once a minute while the book plays with the app on screen; a
+    /// pause, a seek and the end of the book do so at once, also for a place
+    /// the loop kept to itself.
+    private func announceSave(isPeriodic: Bool) {
+        guard hasUnannouncedSave, let context else { return }
+        if isPeriodic, isPlaying {
             let isDue = announcedSaveAt.map { ContinuousClock.now - $0 >= .seconds(60) } ?? true
             guard isDue, ProfileLaunchPreferences.isAppOnScreen else { return }
         }
+        hasUnannouncedSave = false
         announcedSaveAt = .now
         PersonalStateSync.invalidateItemState(contentId: context.contentId, seriesId: context.workId)
     }

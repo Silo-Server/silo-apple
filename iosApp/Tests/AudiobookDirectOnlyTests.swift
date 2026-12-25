@@ -75,18 +75,65 @@ final class AudiobookDirectOnlyTests: XCTestCase {
     /// Start Over opens a book at zero. Closed before a sound, it must not
     /// save that zero over the listener's place.
     func testClosingABookThatNeverPlayedLeavesItsPlaceAlone() async throws {
-        for (played, expected) in [(false, []), (true, [300.0])] {
+        for (played, expected) in [(false, []), (true, [300.0, 300.0])] {
             let player = AudioPlayerViewModel()
             var saves: [Double] = []
             player.streamFixture = .init(session: session("fixture"), authority: owner(setTo: .automatic),
                                          savePosition: { saves.append($0) })
             player.installPreviewSession(context: try book(), currentTime: played ? 300 : 0, isPlaying: played)
             await player.syncNowForTesting()
-            let synced = saves
             await player.close()
-            XCTAssertEqual(synced, expected)
-            XCTAssertEqual(saves, expected, "nothing moved since, so closing has nothing to save")
+            XCTAssertEqual(saves, expected)
         }
+    }
+
+    /// The listener seeks on and straight back, and closes the player before
+    /// the place further on has been sent. Where they left the book wins.
+    func testASeekBackWhileTheOtherPlaceIsStillSentIsWhatStays() async throws {
+        let player = AudioPlayerViewModel()
+        var saves: [Double] = []
+        let upload = StubURLProtocol.Gate()
+        player.streamFixture = .init(session: session("fixture"), authority: owner(setTo: .automatic), savePosition: {
+            if $0 == 1200 { await upload.wait() }
+            saves.append($0)
+        })
+        player.installPreviewSession(context: try book(), currentTime: 600, isPlaying: true)
+        await player.syncNowForTesting()
+        player.commitPlayheadForTesting(at: 1200, isExplicitSeek: true)
+        let further = Task { await player.syncNowForTesting() }
+        while await upload.waiterCount == 0 { await Task.yield() }
+
+        player.commitPlayheadForTesting(at: 600, isExplicitSeek: true)
+        let back = Task { await player.syncNowForTesting() }
+        let closing = Task { await player.close() }
+        for _ in 0..<20 { await Task.yield() }
+        await upload.open()
+        for task in [further, back, closing] { await task.value }
+
+        XCTAssertTrue(saves.contains(1200))
+        XCTAssertEqual(saves.last, 600)
+    }
+
+    /// While a book plays, Home reads its place once a minute at most. A
+    /// pause tells it at once, also when the loop has just saved that place.
+    func testAPauseTellsHomeAtOnce() async throws {
+        let player = AudioPlayerViewModel()
+        player.streamFixture = .init(session: session("fixture"), authority: owner(setTo: .automatic), savePosition: { _ in })
+        player.installPreviewSession(context: try book(), currentTime: 300, isPlaying: true)
+        let first = expectation(forNotification: .homeSectionsShouldRefresh, object: nil)
+        await player.syncNowForTesting()
+        await fulfillment(of: [first], timeout: 5)
+
+        player.commitPlayheadForTesting(at: 330, isExplicitSeek: true)
+        let quiet = expectation(forNotification: .homeSectionsShouldRefresh, object: nil)
+        quiet.isInverted = true
+        await player.syncNowForTesting()
+        await fulfillment(of: [quiet], timeout: 0.2)
+
+        let paused = expectation(forNotification: .homeSectionsShouldRefresh, object: nil)
+        player.pause()
+        await fulfillment(of: [paused], timeout: 5)
+        await player.close()
     }
 
     private func announceDirectOnly() async {
