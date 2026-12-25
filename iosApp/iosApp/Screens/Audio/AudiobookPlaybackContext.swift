@@ -193,7 +193,9 @@ struct AudiobookPlace: Equatable {
     let contentId: String
     let position: Double
     let duration: Double
-    let savedAt: Date
+    /// Orders it against reads of the book's page, also when the device's
+    /// clock is set meanwhile.
+    let savedAt: ContinuousClock.Instant
 }
 
 /// A streamed book has no download queue. Keep a Direct interruption in

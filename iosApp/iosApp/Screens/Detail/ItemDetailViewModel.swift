@@ -397,7 +397,7 @@ class ItemDetailViewModel {
         do {
             let userStateGeneration = userStateMutationGeneration
             let ratingGeneration = ratingMutationGeneration
-            let readAt = Date()
+            let readAt = ContinuousClock.now
             personalStateOwner = await tokenStore.captureOrdinaryRequestAuth()
 
             let item: ItemDetail
@@ -1974,8 +1974,8 @@ class ItemDetailViewModel {
 
     /// The player's last save, while it stays open.
     @ObservationIgnored private var playerPlace: AudiobookPlace?
-    /// When the read of the loaded page began.
-    @ObservationIgnored private var detailReadAt = Date.distantPast
+    /// When the read of the loaded page began; nil while a cached copy shows.
+    @ObservationIgnored private var detailReadAt: ContinuousClock.Instant?
 
     /// Shows the place the open player saved, unless the page was read since.
     func follow(_ place: AudiobookPlace?) {
@@ -1984,8 +1984,9 @@ class ItemDetailViewModel {
         self.detail = followingPlayer(detail, readAt: detailReadAt)
     }
 
-    private func followingPlayer(_ item: ItemDetail, readAt: Date) -> ItemDetail {
-        guard let playerPlace, playerPlace.savedAt >= readAt else { return item }
+    private func followingPlayer(_ item: ItemDetail, readAt: ContinuousClock.Instant?) -> ItemDetail {
+        guard let playerPlace else { return item }
+        if let readAt, playerPlace.savedAt < readAt { return item }
         var item = item
         item.book?.follow(playerPlace)
         return item

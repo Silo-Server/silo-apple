@@ -196,9 +196,6 @@ final class AudioPlayerViewModel {
     private(set) var savedPlace: AudiobookPlace?
     /// When Home and the other lists last heard of a save of the open book.
     @ObservationIgnored private var announcedSaveAt: ContinuousClock.Instant?
-    /// The newest server time known for each book saved online. The server
-    /// orders writes by time, and this device's clock can be behind it.
-    @ObservationIgnored private var serverSaveTimes: [String: Date] = [:]
     /// The request identity that owns the active playback session, if any.
     var activePlaybackAuth: CapturedOrdinaryRequestAuth? { playbackAuth }
     /// The download scope bound to the active playback session, if any.
@@ -1685,9 +1682,6 @@ final class AudioPlayerViewModel {
             )
             return false
         }
-        if case .answered(let results) = outcome, let time = results.first?.serverTime {
-            serverSaveTimes[contentId] = max(serverSaveTimes[contentId] ?? time, time)
-        }
         return true
     }
 
@@ -1847,17 +1841,6 @@ final class AudioPlayerViewModel {
             latestRecordedSample[contentId] = sampledAt
             return true
         }
-        // The server keeps the write with the later time. With a slow clock,
-        // `sampledAt` could lie before what it already has.
-        func eventTime() -> Date {
-            let known = [
-                serverSaveTimes[contentId],
-                downloadOwner.flatMap {
-                    downloads.localProgress(forMediaItemId: contentId, in: $0.accountScope)?.serverUpdatedAt
-                },
-            ].compactMap { $0 }.max()
-            return DownloadManager.progressEventTime(sampledAt: sampledAt, after: known)
-        }
         func isOpenBook() -> Bool {
             guard !directInterruption, context?.contentId == contentId else { return false }
             guard let auth else { return playbackAuth == nil }
@@ -1865,12 +1848,12 @@ final class AudioPlayerViewModel {
         }
         func noteSaved() {
             lastSavedPosition = position
-            savedPlace = AudiobookPlace(contentId: contentId, position: position, duration: duration, savedAt: Date())
+            savedPlace = AudiobookPlace(contentId: contentId, position: position, duration: duration, savedAt: .now)
         }
         func queue(_ owner: DownloadManager.ProgressOwner) {
             guard isLatest() else { return }
             downloads.recordOfflineProgress(mediaItemId: contentId, position: position, duration: duration,
-                                            completed: completed, owner: owner, sampledAt: eventTime(),
+                                            completed: completed, owner: owner, sampledAt: sampledAt,
                                             latchesCompleted: false)
             if isOpenBook() { noteSaved() }
         }
@@ -1884,7 +1867,7 @@ final class AudioPlayerViewModel {
         // Use the captured event time for a policy stop so a delayed final
         // write cannot force an older position over a newer one elsewhere.
         let uploaded = await uploadBookPosition(contentId: contentId, position: position, duration: duration,
-                                                auth: auth, eventTime: directInterruption ? eventTime() : nil, label: label)
+                                                auth: auth, eventTime: directInterruption ? sampledAt : nil, label: label)
         if uploaded, isOpenBook() {
             noteSaved()
             announceSave()
@@ -1893,8 +1876,8 @@ final class AudioPlayerViewModel {
         if uploaded {
             guard isLatest() else { return }
             downloads.recordLocalProgress(mediaItemId: contentId, position: position, duration: duration,
-                                          completed: completed, owner: owner, sampledAt: eventTime(),
-                                          latchesCompleted: false, serverTime: serverSaveTimes[contentId])
+                                          completed: completed, owner: owner, sampledAt: sampledAt,
+                                          latchesCompleted: false)
         } else {
             queue(owner)
         }

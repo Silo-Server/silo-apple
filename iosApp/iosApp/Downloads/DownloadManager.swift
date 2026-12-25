@@ -4315,33 +4315,16 @@ final class DownloadManager {
     /// playback whose progress reached the server directly. That position
     /// supersedes the item's queued ones that aren't on their way, so they
     /// are dropped rather than sent after it.
-    /// `serverTime` is when the server had it.
     func recordLocalProgress(mediaItemId: String, position: Double, duration: Double, completed: Bool,
                              owner: ProgressOwner? = nil, sampledAt: Date = Date(),
-                             latchesCompleted: Bool = true, serverTime: Date? = nil) {
+                             latchesCompleted: Bool = true) {
         guard owner.map(isCurrent) ?? true,
               updateLocalProgress(mediaItemId: mediaItemId, position: position, duration: duration,
                                   completed: completed, at: sampledAt, latchesCompleted: latchesCompleted) != nil
         else { return }
-        noteServerTime(serverTime, forMediaItemId: mediaItemId)
         let inFlight = progressUploadsInFlight
         file.progressQueue.removeAll { $0.mediaItemId == mediaItemId && !inFlight.contains($0.id) }
         persist()
-    }
-
-    /// The time a place that a book reached at `sampledAt` is sent with: that
-    /// time or, when the device's clock is behind the server's, just after
-    /// the newest server time `known` for the book. The server keeps the
-    /// write with the later time, so the raw time would lose the place.
-    nonisolated static func progressEventTime(sampledAt: Date, after known: Date?) -> Date {
-        guard let known else { return sampledAt }
-        return max(sampledAt, known.addingTimeInterval(0.001))
-    }
-
-    private func noteServerTime(_ time: Date?, forMediaItemId mediaItemId: String) {
-        guard let time, var entry = file.localProgress[mediaItemId] else { return }
-        entry.serverUpdatedAt = max(entry.serverUpdatedAt ?? time, time)
-        file.localProgress[mediaItemId] = entry
     }
 
     /// Writes the local resume point in memory and returns its time, or nil
@@ -4508,12 +4491,10 @@ final class DownloadManager {
             queue = file.progressQueue
             OfflineProgressQueue.resolve(&queue, batch: batch, outcome: outcome)
             file.progressQueue = queue
-            if case .answered(let results) = outcome {
-                let applied = results.filter(\.succeeded)
-                appliedProgressItemIds.formUnion(applied.map(\.mediaItemId))
-                for result in applied { noteServerTime(result.serverTime, forMediaItemId: result.mediaItemId) }
-            }
             persist()
+            if case .answered(let results) = outcome {
+                appliedProgressItemIds.formUnion(results.filter(\.succeeded).map(\.mediaItemId))
+            }
             if let failure = outcome.failureSummary {
                 Self.logger.warning("offline progress upload: \(failure, privacy: .public)")
             }
@@ -4864,7 +4845,6 @@ final class DownloadManager {
             if let existing = local[item.mediaItemId],
                existing.updatedAt > item.updatedAt || seededDuringRead(existing) {
                 merged[item.mediaItemId] = existing
-                merged[item.mediaItemId]?.serverUpdatedAt = max(existing.serverUpdatedAt ?? item.updatedAt, item.updatedAt)
                 continue
             }
             let duration = item.durationSeconds > 0 ? item.durationSeconds : (local[item.mediaItemId]?.duration ?? 0)
@@ -4872,8 +4852,7 @@ final class DownloadManager {
                 position: item.positionSeconds,
                 duration: duration,
                 completed: item.completed,
-                updatedAt: item.updatedAt,
-                serverUpdatedAt: item.updatedAt
+                updatedAt: item.updatedAt
             )
         }
         return merged

@@ -335,7 +335,7 @@ struct APIv2Client: Sendable {
                     requestIdentity: identity, acceptedStatuses: [404], expectedAccount: auth.account, expectedAuth: auth)
             }
         }
-        let serverDate = Self.serverDate(of: raw)
+        let serverDate = raw.header("date").flatMap(Self.httpDate.date(from:))
         if raw.statusCode == 404 {
             let problem = try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: raw.data)
             guard problem.status == 404, problem.identifier == "not_found" else {
@@ -354,10 +354,6 @@ struct APIv2Client: Sendable {
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
         return formatter
     }()
-
-    static func serverDate(of response: HTTPRawResponse) -> Date? {
-        response.header("date").flatMap(httpDate.date(from:))
-    }
 
     /// Answers the response's `Date` header, a server time the change is
     /// stamped no later than.
@@ -378,7 +374,7 @@ struct APIv2Client: Sendable {
             }
         }
         guard response.statusCode == 204 else { throw APIv2Error.httpStatus(response.statusCode) }
-        return Self.serverDate(of: response)
+        return response.header("date").flatMap(Self.httpDate.date(from:))
     }
 
     /// Whether `auth` still describes the current owner. Goes through the one

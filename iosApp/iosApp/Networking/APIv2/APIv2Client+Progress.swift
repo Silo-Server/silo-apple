@@ -115,11 +115,7 @@ extension APIv2Client {
         }
         do {
             let result = try HTTPClient.makeJSONDecoder().decode(APIv2ProgressSyncBatchResult.self, from: response.data)
-            var results = try Self.matchedResults(result, to: items)
-            // The header has whole seconds, so the write can be up to one later.
-            let serverTime = Self.serverDate(of: response)?.addingTimeInterval(1)
-            for index in results.indices { results[index].serverTime = serverTime }
-            return .answered(results)
+            return .answered(try Self.matchedResults(result, to: items))
         } catch {
             return .uncertain(error)
         }
