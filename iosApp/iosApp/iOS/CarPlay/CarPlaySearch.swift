@@ -19,6 +19,8 @@ final class CarPlaySearch: NSObject {
     private var pendingCompletion: PendingSearchCompletion?
     /// The latest results, for the keyboard's Search button.
     private var results: [CarPlayBookRow] = []
+    /// The latest search, when the server could not be reached for it.
+    private var failedQuery: APIv2CatalogQuery?
 
     /// How long typing must pause before a search goes out.
     private static let debounce: Duration = .milliseconds(300)
@@ -37,6 +39,7 @@ final class CarPlaySearch: NSObject {
         pendingCompletion?.finish(with: [])
         pendingCompletion = nil
         results = []
+        failedQuery = nil
         searchGeneration += 1
         let generation = searchGeneration
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -52,7 +55,12 @@ final class CarPlaySearch: NSObject {
             defer { pending.finish(with: []) }
             try? await Task.sleep(for: Self.debounce)
             guard !Task.isCancelled else { return }
-            let page = try? await SiloAPI.shared.catalogPage(query)
+            let read: Result<CatalogListPage, Error>
+            do {
+                read = .success(try await SiloAPI.shared.catalogPage(query))
+            } catch {
+                read = .failure(error)
+            }
             guard let self,
                   !Task.isCancelled,
                   self.searchGeneration == generation,
@@ -60,13 +68,32 @@ final class CarPlaySearch: NSObject {
                 return
             }
             self.pendingCompletion = nil
-            self.results = CarPlayLibraryModel.libraryRows(
-                page?.response.items ?? [],
-                libraryId: self.libraryId,
-                locale: AppLanguage.formattingLocale
-            )
-            pending.finish(with: self.results.map(self.resultItem))
+            switch read {
+            case .success(let page):
+                self.results = CarPlayLibraryModel.libraryRows(
+                    page.response.items,
+                    libraryId: self.libraryId,
+                    locale: AppLanguage.formattingLocale
+                )
+                pending.finish(with: self.results.map(self.resultItem))
+            case .failure(let error):
+                guard !CarPlayTemplates.isStaleOwnerError(error) else { return }
+                self.failedQuery = query
+                pending.finish(with: [self.failureItem(for: query)])
+            }
         }
+    }
+
+    /// Stands in for the results of a search the server could not answer, so
+    /// it doesn't look like a search without matches. Choosing it opens the
+    /// results list, which reads them again with the query the row carries.
+    private func failureItem(for query: APIv2CatalogQuery) -> CPListItem {
+        let item = CPListItem(
+            text: AppLanguage.string(.commonRetry),
+            detailText: AppLanguage.string(.settingsProfilePrefsUnreachable)
+        )
+        item.userInfo = query
+        return item
     }
 
     /// A result row. Its book travels with the row, so a tap previews it even
@@ -82,6 +109,7 @@ final class CarPlaySearch: NSObject {
     /// The keyboard's Search button: the results as a list, the way Apple
     /// asks for, which also stays readable once the car hides the keyboard.
     private func showResultsList() {
+        if let failedQuery { return retry(failedQuery) }
         guard let controller,
               controller.isActiveScope(expectedScope, generation: expectedGeneration),
               !results.isEmpty else { return }
@@ -94,6 +122,17 @@ final class CarPlaySearch: NSObject {
             expectedGeneration: expectedGeneration
         )
         pager.show(offset: 0)
+        CarPlayTemplates.push(list, on: controller.interfaceController)
+    }
+
+    /// The results list for a search that failed. Its pager reads the search
+    /// again and offers Retry while the server stays out of reach.
+    private func retry(_ query: APIv2CatalogQuery) {
+        guard let controller,
+              controller.isActiveScope(expectedScope, generation: expectedGeneration) else { return }
+        let list = CPListTemplate(title: AppLanguage.string(.tabSearch), sections: [])
+        CarPlayTemplates.showLoading(list)
+        CarPlayBookPager(template: list, query: query, libraryId: libraryId, controller: controller).loadFirstPage()
         CarPlayTemplates.push(list, on: controller.interfaceController)
     }
 }
@@ -188,6 +227,10 @@ extension CarPlaySearch: CPSearchTemplateDelegate {
         completionHandler: @escaping () -> Void
     ) {
         MainActor.assumeIsolated {
+            if let failedQuery = item.userInfo as? APIv2CatalogQuery {
+                retry(failedQuery)
+                return completionHandler()
+            }
             guard let row = item.userInfo as? CarPlayBookRow, let controller else { return completionHandler() }
             controller.showBook(
                 row,

@@ -220,8 +220,10 @@ class SearchViewModel {
             hasSearched = true
         } catch let err {
             guard !Task.isCancelled, myGeneration == generation else { return }
-            self.error = ErrorState(err)
+            // A failed next page keeps the results on screen; reaching the end
+            // of them again asks for it again.
             if reset {
+                self.error = ErrorState(err)
                 results = []
                 cancelPeopleSearch()
                 cancelBoxSetSearch()

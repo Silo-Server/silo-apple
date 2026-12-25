@@ -468,7 +468,7 @@ struct SearchView: View {
             refreshAudiobookAvailability()
         }
         .onChange(of: navPrefs.showAudiobooks) {
-            refreshAudiobookAvailability(applySearch: true)
+            refreshAudiobookAvailability()
         }
     }
 
@@ -820,10 +820,12 @@ struct SearchView: View {
         )
     }
 
-    private func refreshAudiobookAvailability(applySearch: Bool = false) {
+    /// Searches again when the setting changed, also while Search was closed:
+    /// the iPhone keeps the last query and its results.
+    private func refreshAudiobookAvailability() {
         let previous = viewModel.audiobooksEnabled
         viewModel.audiobooksEnabled = audiobooksAvailable
-        guard applySearch, previous != viewModel.audiobooksEnabled else { return }
+        guard previous != viewModel.audiobooksEnabled else { return }
         Task { await viewModel.applyMediaType() }
     }
 
