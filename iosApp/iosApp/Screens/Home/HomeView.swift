@@ -22,6 +22,7 @@ struct HomeView: View {
     #if !os(tvOS)
     @State private var isCustomizingHome = false
     @State private var homeEditor = HomeSectionsEditorModel(scope: .home)
+    @Environment(\.homeFeedCardWidths) private var cardWidths
     #endif
     @State private var watchStateRefresh: Task<Void, Never>?
     @State private var watchStateRefreshPending = false
@@ -426,10 +427,10 @@ struct HomeView: View {
         guard let index = sections.firstIndex(where: { $0.id == section.id }) else { return }
         let next = sections.dropFirst(index + 1).prefix(ArtworkLookahead.rowsAhead)
         ArtworkLookahead.warmRows(next, items: \.items) { section, item in
-            HomeFeedRow.cardArtwork(for: item, in: section)
+            HomeFeedRow.cardArtwork(for: item, in: section, cardWidths: cardWidths)
         }
         ArtworkLookahead.warmRows(next, items: \.collections) { _, card in
-            HomeCollectionsRow.cardArtwork(for: card)
+            HomeCollectionsRow.cardArtwork(for: card, cardWidths: cardWidths)
         }
     }
     #endif
