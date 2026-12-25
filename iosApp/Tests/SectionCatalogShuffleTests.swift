@@ -34,46 +34,71 @@ final class SectionCatalogShuffleTests: XCTestCase {
         #"{"id":"\#(id)","section_type":"collection","title":"\#(id)","default_title":"","featured":false,"item_limit":20,"hidden":false,"is_custom":true,"customized":false,"position":0,"config":\#(config)}"#
     }
 
-    func testCollectionRowShufflesTheCollectionItLists() async throws {
-        let stub = APIv2TestStub()
-        let rows = [
-            row("mine", config: #"{"user_collection_id":"c-holiday"}"#),
-            row("server", config: #"{"library_collection_id":"lc-award"}"#),
-        ].joined(separator: ",")
-        stub.reply(path: settingsPath, 200, #"{"items":[\#(rows)]}"#)
-        let model = try await model(stub)
-
-        await model.findShuffleScope(target("mine"))
-        XCTAssertEqual(model.shuffleScope, ShuffleScopeRequest(kind: .userCollection, id: "c-holiday"))
-        XCTAssertEqual(stub.requests.last?.query["scope"], "home")
-
-        await model.findShuffleScope(target("server", scope: .library(7)))
-        XCTAssertEqual(model.shuffleScope, ShuffleScopeRequest(kind: .libraryCollection, id: "lc-award"))
-        XCTAssertEqual(stub.requests.last?.query["library_id"], "7")
+    private func layout(_ rows: String...) -> String {
+        #"{"items":[\#(rows.joined(separator: ","))]}"#
     }
 
-    func testRowsShuffleCannotMatchOfferNone() async throws {
+    /// Loads the page and waits for the lookup that runs beside it.
+    private func open(_ model: SectionCatalogViewModel, _ target: SectionCatalogTarget) async throws {
+        await model.load(target, reset: true)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while model.isFindingShuffleScope {
+            guard ContinuousClock.now < deadline else { return XCTFail("The lookup never ended") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    private func stub() -> APIv2TestStub {
         let stub = APIv2TestStub()
+        stub.reply(200, #"{"items":[{"content_id":"e1","type":"episode","title":"One"}],"total":1,"total_exact":true,"page":{"has_more":false}}"#)
+        return stub
+    }
+
+    func testCollectionRowShufflesTheCollectionItLists() async throws {
+        let stub = stub()
+        stub.reply(path: settingsPath, 200, layout(
+            row("mine", config: #"{"user_collection_id":"c-holiday","library_collection_id":"lc-old"}"#),
+            row("server", config: #"{"library_collection_id":"lc-award"}"#)
+        ))
         let model = try await model(stub)
 
-        await model.findShuffleScope(target("recent", type: "recently_added"))
-        await model.findShuffleScope(target("mine", scope: .library(7), mediaScope: .movie))
+        try await open(model, target("mine"))
+        XCTAssertEqual(model.items.map(\.contentId), ["e1"])
+        XCTAssertEqual(model.shuffleScope, ShuffleScopeRequest(kind: .userCollection, id: "c-holiday"))
+        XCTAssertEqual(stub.requests.last { $0.path == settingsPath }?.query["scope"], "home")
+
+        try await open(model, target("server", scope: .library(7)))
+        XCTAssertEqual(model.shuffleScope, ShuffleScopeRequest(kind: .libraryCollection, id: "lc-award"))
+        XCTAssertEqual(stub.requests.last { $0.path == settingsPath }?.query["library_id"], "7")
+    }
+
+    func testRowsAShuffleCannotMatchOfferNone() async throws {
+        let stub = stub()
+        let model = try await model(stub)
+
+        try await open(model, target("recent", type: "recently_added"))
+        try await open(model, target("mine", scope: .library(7), mediaScope: .movie))
 
         XCTAssertNil(model.shuffleScope)
-        XCTAssertFalse(model.isFindingShuffleScope)
-        XCTAssertTrue(stub.requests.isEmpty)
+        XCTAssertFalse(stub.requestedPaths.contains(settingsPath))
     }
 
-    func testFailedLookupIsRetriedByTheNextOne() async throws {
-        let stub = APIv2TestStub()
+    func testRefreshFollowsTheRow() async throws {
+        let stub = stub()
         let model = try await model(stub)
         stub.reply(path: settingsPath, 500, "{}")
-        await model.findShuffleScope(target("mine"))
+        try await open(model, target("mine"))
         XCTAssertNil(model.shuffleScope)
-        XCTAssertFalse(model.isFindingShuffleScope)
+        XCTAssertEqual(model.items.map(\.contentId), ["e1"], "A failed lookup leaves the titles alone")
 
-        stub.reply(path: settingsPath, 200, #"{"items":[\#(row("mine", config: #"{"user_collection_id":"c-holiday"}"#))]}"#)
-        await model.findShuffleScope(target("mine"))
+        stub.reply(path: settingsPath, 200, layout(row("mine", config: #"{"user_collection_id":"c-holiday"}"#)))
+        try await open(model, target("mine"))
         XCTAssertEqual(model.shuffleScope?.id, "c-holiday")
+
+        // The row was removed elsewhere: its page is gone, and so is Shuffle.
+        stub.reply(404, "{}")
+        try await open(model, target("mine"))
+        XCTAssertTrue(model.isUnavailable)
+        XCTAssertNil(model.shuffleScope)
     }
 }

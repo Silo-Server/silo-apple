@@ -21,7 +21,7 @@ final class SectionCatalogViewModel {
     private let api: SiloAPI
     private let tokens: TokenStore
     private var target: SectionCatalogTarget?
-    private var shuffleTarget: SectionCatalogTarget?
+    private var shuffleLookup: Task<Void, Never>?
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
@@ -38,31 +38,32 @@ final class SectionCatalogViewModel {
         await load(requested, reset: true)
     }
 
-    /// Finds the collection `requested` lists. A failed read keeps the last
-    /// answer and leaves the page's titles alone; opening the page again
-    /// retries one that found nothing, and `refresh` always reads again.
-    func findShuffleScope(_ requested: SectionCatalogTarget, refresh: Bool = false) async {
-        if shuffleTarget != requested {
-            shuffleTarget = requested
-            shuffleScope = nil
-        }
+    /// Finds the collection the row lists, beside the page's first titles. A
+    /// failed read keeps the last answer; refreshing the page reads again.
+    private func findShuffleScope(_ requested: SectionCatalogTarget, owner: CapturedOrdinaryRequestAuth) {
         // A shuffle has no media type, so a Movies or Series view of a mixed
         // library would shuffle titles the page leaves out.
         guard ShuffleFeatureStore.isPlatformSupported, requested.isCollection,
-              requested.mediaScope == nil, refresh || shuffleScope == nil else {
-            isFindingShuffleScope = false
-            return
-        }
-        isFindingShuffleScope = true
+              requested.mediaScope == nil else { return }
         let scope: ProfileSectionsScope = switch requested.scope {
         case .home: .home
         case .library(let id): .library(id)
         }
-        let rows = try? await api.profileSectionSettings(scope: scope)
-        guard shuffleTarget == requested, !Task.isCancelled else { return }
-        if let rows {
-            shuffleScope = rows.first { $0.id == requested.sectionId }?.shuffleScope
+        isFindingShuffleScope = true
+        shuffleLookup = Task {
+            let rows = try? await api.profileSectionSettings(scope: scope, auth: owner)
+            // Cancelled when a reload or a cleared page supersedes it.
+            guard !Task.isCancelled else { return }
+            if let rows {
+                shuffleScope = rows.first { $0.id == requested.sectionId }?.shuffleScope
+            }
+            isFindingShuffleScope = false
         }
+    }
+
+    private func cancelShuffleLookup() {
+        shuffleLookup?.cancel()
+        shuffleLookup = nil
         isFindingShuffleScope = false
     }
 
@@ -73,6 +74,7 @@ final class SectionCatalogViewModel {
             // Supersede an in-flight page before checking its loading flag.
             generation += 1
             target = requested
+            cancelShuffleLookup()
             // Refreshing the same row keeps the visible cards if the network
             // fails. A different row cannot reuse them.
             if targetChanged { clearPage() }
@@ -93,6 +95,7 @@ final class SectionCatalogViewModel {
             guard requestGeneration == generation, !Task.isCancelled else { return }
             if let owner, !owner.sameCredentialIdentity(as: requestOwner) { clearPage() }
             owner = requestOwner
+            if resetsPage { findShuffleScope(requested, owner: requestOwner) }
 
             var nextPage = resetsPage ? nil : continuation
             var loaded: [BrowseItem] = []
@@ -162,6 +165,8 @@ final class SectionCatalogViewModel {
     }
 
     private func clearPage() {
+        cancelShuffleLookup()
+        shuffleScope = nil
         items = []
         continuation = nil
         totalItems = nil

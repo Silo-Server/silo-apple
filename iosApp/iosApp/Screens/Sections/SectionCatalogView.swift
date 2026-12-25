@@ -66,13 +66,8 @@ struct SectionCatalogView: View {
             // Coming back from a card's detail page keeps the pages read.
             await viewModel.open(target)
         }
-        .task(id: target) {
-            await viewModel.findShuffleScope(target)
-        }
         .refreshable {
-            async let scope: Void = viewModel.findShuffleScope(target, refresh: true)
             await load(reset: true)
-            await scope
         }
         .shuffleFailureAlert(shuffleLauncher)
     }
@@ -90,7 +85,10 @@ struct SectionCatalogView: View {
                     onItemTap: { item in
                         router.navigate(to: .itemDetail(browseItem: item, libraryId: libraryId))
                     },
-                    onNearEnd: { _ in Task { await load(reset: false) } }
+                    onNearEnd: { _ in Task { await load(reset: false) } },
+                    // Shuffle above can be ready first; the page still opens
+                    // on its first card.
+                    prefersDefaultFocusOnFirstItem: target.isCollection
                 )
                 #else
                 CatalogGrid(
