@@ -1156,11 +1156,7 @@ final class ServerRegistry {
             activeServerId = survivor
         }
         if activeServerId == nil || !entries.contains(where: { $0.id == activeServerId }) {
-            // A launch that couldn't read the list cleared the active server
-            // below. This person's selected account still names it; the last
-            // one used may be another Apple TV user's.
-            activeServerId = selectedAccountServerId()
-                ?? entries.sorted { $0.lastUsedAt > $1.lastUsedAt }.first?.id
+            activeServerId = entries.sorted { $0.lastUsedAt > $1.lastUsedAt }.first?.id
         }
         registerDiagnosticsSensitiveHosts(entries)
         mirrorActiveServer()
@@ -1186,25 +1182,6 @@ final class ServerRegistry {
         }
         #endif
     }
-
-    #if os(tvOS)
-    /// The saved server of this person's selected account. Nil once somebody
-    /// signed that account out: the server alone could open another person's
-    /// account there. An account that can't be read isn't known to be gone, so
-    /// it still counts.
-    private func selectedAccountServerId() -> String? {
-        guard let selected = accounts.selection(),
-              entries.contains(where: { $0.id == selected.serverId }) else { return nil }
-        do {
-            // `selection` leaves a merged account's old ID when its own lookup
-            // can't be read; here a failed read throws.
-            let kept = try accounts.loadIndex()?.mergedAccountIds?[selected.localAccountId]
-            return try accounts.account(kept ?? selected.localAccountId, onServer: selected.serverId)?.serverId
-        } catch {
-            return selected.serverId
-        }
-    }
-    #endif
 
     /// Registry transition line.
     ///
