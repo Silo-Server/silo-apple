@@ -190,11 +190,11 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     static func writeFailureMessage(for error: Error) -> String {
         switch SettingsAPIError.from(error) {
         case .transport:
-            return "Couldn't save Show Advisory Age. Check the connection and try again."
+            return AppLanguage.string(.settingsAdvisoryAgeSaveConnection)
         case .serverUpgradeRequired, .unknownSetting:
-            return "This server can't save Show Advisory Age."
+            return AppLanguage.string(.settingsAdvisoryAgeSaveUnsupported)
         default:
-            return "The server didn't save Show Advisory Age. Try again."
+            return AppLanguage.string(.settingsAdvisoryAgeSaveRejected)
         }
     }
 }

@@ -306,11 +306,11 @@ final class ThemeMusicPreferences {
     static func writeFailureMessage(for error: Error) -> String {
         switch SettingsAPIError.from(error) {
         case .transport:
-            return "Couldn't save the theme music setting. Check the connection and try again."
+            return AppLanguage.string(.settingsThemeMusicSaveConnection)
         case .serverUpgradeRequired, .unknownSetting, .scopeNotAllowed:
-            return "This server can't save the theme music setting."
+            return AppLanguage.string(.settingsThemeMusicSaveUnsupported)
         default:
-            return "The server didn't save the theme music setting. Try again."
+            return AppLanguage.string(.settingsThemeMusicSaveRejected)
         }
     }
 }

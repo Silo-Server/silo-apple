@@ -44,7 +44,7 @@ enum TVSettingsOptions {
 
     /// The Resolution picker, tagged with the contract's resolution members.
     static let resolution: [TVSettingsOption] = SiloQualityPresets.resolutionChoices.map {
-        .init(id: $0, label: .verbatim(SiloQualityPresets.resolutionLabel($0)))
+        .init(id: $0, label: SiloQualityPresets.resolutionLabel($0))
     }
 
     /// The Maximum Bitrate picker: "No limit", then each cap.

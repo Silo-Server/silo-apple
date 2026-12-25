@@ -38,10 +38,10 @@ final class SettingsViewModel {
     // screens follow a reset, a refresh or an in-player change without a copy.
 
     /// A summary of the quality pair, for the Playback row on the overview.
-    var preferredQualityLabel: String { PlayerSettings.shared.preferredQualityLabel }
+    var preferredQualityLabel: LocalizedStringResource { PlayerSettings.shared.preferredQualityLabel }
 
     /// The Resolution picker's value.
-    var qualityResolutionLabel: String {
+    var qualityResolutionLabel: LocalizedStringResource {
         SiloQualityPresets.resolutionLabel(PlayerSettings.shared.preferredQualityResolution)
     }
 
@@ -62,7 +62,7 @@ final class SettingsViewModel {
         var text = AppLanguage.string(
             resolution == SiloQualityPresets.resolutionAuto
                 ? .settingsQualityFooterOriginal
-                : .settingsQualityFooterUpTo(SiloQualityPresets.resolutionLabel(resolution))
+                : .settingsQualityFooterUpTo(AppLanguage.string(SiloQualityPresets.resolutionLabel(resolution)))
         )
         if PlayerSettings.shared.maxBitrateKbps != nil {
             text += " " + AppLanguage.string(.settingsQualityFooterBitrate)
@@ -73,7 +73,7 @@ final class SettingsViewModel {
     /// The selected cellular preset's id, or nil for a stored pair no preset
     /// covers; the picker then lists ``cellularQualityLabel`` on its own.
     var cellularQualityPresetId: String? { PlayerSettings.shared.currentCellularQualityPreset?.id }
-    var cellularQualityLabel: String { PlayerSettings.shared.cellularQualityLabel }
+    var cellularQualityLabel: LocalizedStringResource { PlayerSettings.shared.cellularQualityLabel }
     static let cellularQualityFooterText: LocalizedStringResource = .settingsQualityCellularFooter
 
     var bufferingQualityMode: BufferingQualityMode {

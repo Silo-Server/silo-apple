@@ -493,16 +493,16 @@ final class TitleArtPreferences {
         scope == .profile ? .profile : .profileDevice
     }
 
-    static let readFailureMessage = "Couldn't reach the server. Showing the last saved title art setting."
+    static var readFailureMessage: String { AppLanguage.string(.settingsTitleArtReadFailed) }
 
     static func writeFailureMessage(for error: Error) -> String {
         switch SettingsAPIError.from(error) {
         case .transport:
-            return "Couldn't save the title art setting. Check the connection and try again."
+            return AppLanguage.string(.settingsTitleArtSaveConnection)
         case .serverUpgradeRequired, .unknownSetting, .scopeNotAllowed:
-            return "This server can't save the title art setting."
+            return AppLanguage.string(.settingsTitleArtSaveUnsupported)
         default:
-            return "The server didn't save the title art setting. Try again."
+            return AppLanguage.string(.settingsTitleArtSaveRejected)
         }
     }
 
