@@ -45,6 +45,9 @@ final class AetherScrubPreviewProvider {
 
     private static let requestDebounce: Duration = .milliseconds(80)
     private static let thumbnailWidth = 480
+    /// How far from its own time a still may stay up when nothing replaces
+    /// it. The engine's keyframes stand in over the same distance.
+    private static let maximumStillDistance: Double = 60
 
     private struct PendingRequest {
         let sourceTime: Double
@@ -68,6 +71,8 @@ final class AetherScrubPreviewProvider {
     /// `requestGeneration`, for the engine's queues.
     private let latestRequest = OSAllocatedUnfairLock<UInt64>(initialState: 0)
     private var pendingRequest: PendingRequest?
+    /// The source time the still on screen is from, nil without one.
+    private var shownStillTime: Double?
     private var workerTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
     private var shutdownTasks: [UUID: Task<Void, Never>] = [:]
@@ -95,7 +100,7 @@ final class AetherScrubPreviewProvider {
     /// never allowed to compete with startup/recovery media.
     func begin(atSourceTime sourceTime: Double) {
         guard let spec = activeSpec else { return }
-        onPreview?(nil)
+        publish(nil)
         // The extractor is kept even when the server's previews are set: it
         // is the fallback for a sheet that cannot be fetched.
         if !engine.supportsCacheBackedStills {
@@ -118,7 +123,8 @@ final class AetherScrubPreviewProvider {
     /// Requests only the latest scrub target. The short trailing debounce,
     /// single pending slot, and prompt extractor shutdown bound work during a
     /// fast drag. A valid local request keeps the last successful still visible
-    /// until a replacement succeeds; cache misses are not lifecycle boundaries.
+    /// until a replacement succeeds, or until nothing answers a target more
+    /// than a minute away from that still: it would show the wrong scene.
     /// Both session and request generations fence late cache/decode results
     /// before publication.
     ///
@@ -141,7 +147,7 @@ final class AetherScrubPreviewProvider {
             // frame can land after this newer request.
             requestGeneration &+= 1
             pendingRequest = nil
-            onPreview?(nil)
+            publish(nil)
             return
         }
         guard let spec = activeSpec else {
@@ -156,7 +162,7 @@ final class AetherScrubPreviewProvider {
             playerTime = nil
         } else {
             pendingRequest = nil
-            onPreview?(nil)
+            publish(nil)
             return
         }
         pendingRequest = PendingRequest(
@@ -179,7 +185,7 @@ final class AetherScrubPreviewProvider {
         pendingRequest = nil
         prewarmTask?.cancel()
         prewarmTask = nil
-        onPreview?(nil)
+        publish(nil)
         retireExtractor()
     }
 
@@ -202,6 +208,11 @@ final class AetherScrubPreviewProvider {
         }
     }
 
+    private func publish(_ preview: Preview?, stillTime: Double? = nil) {
+        shownStillTime = stillTime
+        onPreview?(preview)
+    }
+
     /// One worker means at most one cache decode or independent-reader pull
     /// is in flight. Requests arriving during that await replace the single
     /// pending slot, so a drag is bounded to one active + one latest target.
@@ -218,6 +229,7 @@ final class AetherScrubPreviewProvider {
             // server's previews cover the rest of the file. A second network
             // reader is the last resort, after the server's previews.
             var image: CGImage?
+            var imageTime = request.sourceTime
             if engine.supportsCacheBackedStills, let playerTime = request.playerTime {
                 // Do not fall through to a second network reader: that
                 // breaks single-connection/debrid sources.
@@ -242,13 +254,16 @@ final class AetherScrubPreviewProvider {
                 // every minute of the title and then every half minute. This
                 // asks for the last it holds before the target, else the
                 // next, and reads nothing itself. A newer request ends it.
-                image = await engine.scrubPreviewFrame(
+                if let frame = await engine.scrubPreviewFrame(
                     atSeconds: playerTime, refined: false, maxWidth: Self.thumbnailWidth,
                     isCancelled: { [latestRequest, generation = request.requestGeneration] in
                         latestRequest.withLock { $0 } != generation
                     }
-                )?.image
-                isStandIn = image != nil
+                ) {
+                    image = frame.image
+                    imageTime += frame.actualSeconds - playerTime
+                    isStandIn = true
+                }
             }
             if image == nil, !engine.supportsCacheBackedStills,
                let playerTime = request.playerTime, let extractor = request.extractor {
@@ -263,13 +278,14 @@ final class AetherScrubPreviewProvider {
                 continue
             }
             guard let image else {
-                // A target outside the loaded stream must not keep the
-                // previous target's still (see `request(atSourceTime:)`).
-                if request.playerTime == nil { onPreview?(nil) }
+                // A target outside the loaded stream, or too far from the
+                // last still, must not keep it (see `request(atSourceTime:)`).
+                let isFar = shownStillTime.map { abs($0 - request.sourceTime) > Self.maximumStillDistance } ?? false
+                if request.playerTime == nil || isFar { publish(nil) }
                 if !request.isRetry { retryWhenSheetArrives(request) }
                 continue
             }
-            onPreview?(Preview(image: image, sourceTime: request.sourceTime))
+            publish(Preview(image: image, sourceTime: request.sourceTime), stillTime: imageTime)
             // A sheet that arrives late still replaces the stand-in.
             if isStandIn, !request.isRetry { retryWhenSheetArrives(request) }
         }

@@ -10,6 +10,8 @@ final class FakeScrubPreviewEngine: ScrubPreviewEngine {
     var supportsCacheBackedStills = true
     var cached: CGImage?
     var keyframe: @MainActor (Double) async -> CGImage? = { _ in nil }
+    /// Where in the film the keyframe for a target is from.
+    var keyframeTime: @MainActor (Double) -> Double = { $0 }
     private(set) var keyframesAsked: [Double] = []
     private(set) var latestIsCancelled: (@Sendable () -> Bool)?
 
@@ -21,7 +23,7 @@ final class FakeScrubPreviewEngine: ScrubPreviewEngine {
     ) async -> ScrubFrame? {
         keyframesAsked.append(seconds)
         latestIsCancelled = isCancelled
-        return await keyframe(seconds).map { ScrubFrame(image: $0, actualSeconds: seconds, refined: refined) }
+        return await keyframe(seconds).map { ScrubFrame(image: $0, actualSeconds: keyframeTime(seconds), refined: refined) }
     }
 
     func makeFrameExtractor(url: URL, httpHeaders: [String: String]) -> FrameExtractor {
