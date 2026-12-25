@@ -375,6 +375,24 @@ final class SeekIntervalPreferencesTests: XCTestCase {
         XCTAssertTrue(store.allowsEditing)
     }
 
+    /// Nobody finishes a cancelled check, so it must not go on showing as one.
+    func testACancelledRefreshDoesNotLeaveTheRowsChecking() async {
+        for wasUnavailable in [false, true] {
+            let store = makeStore()
+            transport.onCapabilityProbe = nil
+            transport.capabilities = .unavailable
+            if wasUnavailable { await store.refresh() }
+
+            var refresh: Task<Void, Never>?
+            transport.onCapabilityProbe = { refresh?.cancel() }
+            refresh = Task { await store.refresh() }
+            await refresh?.value
+
+            XCTAssertEqual(store.syncState, .unavailable, "unavailable before: \(wasUnavailable)")
+            XCTAssertNotNil(store.statusMessage)
+        }
+    }
+
     func testAChoiceMadeDuringTheProbeSurvivesAStaleRead() async {
         transport.effective = ["player.video_skip_forward_seconds": 45]
         let store = makeStore()

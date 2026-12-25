@@ -111,6 +111,8 @@ final class PlanSummaryJournalTests: XCTestCase {
         let cases: [(error: Error, kept: Bool)] = [
             (APIv2Error.httpStatus(502), true),
             (try problem(503, "dependency_unavailable"), true),
+            (try problem(401, "unauthorized"), true),
+            (APIv2Error.httpStatus(408), true),
             (try problem(429, "rate_limited"), false),
             (try problem(422, "validation_failed"), false),
         ]

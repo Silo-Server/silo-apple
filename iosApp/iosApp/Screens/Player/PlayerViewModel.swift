@@ -10080,8 +10080,12 @@ class PlayerViewModel {
 
     func selectAudio(_ track: PlayerTrack) {
         // The menu opens on the playing track. Choosing it is still the
-        // viewer's pick to remember, but a switch would reload the stream.
-        if track.trackId == selectedAudioId, pendingAudioFfIndex == nil {
+        // viewer's pick to remember, but a switch would reload the stream. A
+        // server remux or transcode keeps its plan's own ordinal pending. A
+        // replan under way may be bringing another track, which this pick has
+        // to replace.
+        if track.trackId == selectedAudioId, protocolV3ReplanTask == nil,
+           pendingAudioFfIndex == nil || pendingAudioFfIndex == audioSelectionIndex(for: track) {
             persistAudioSelection(track)
             scheduleHideControls()
             return
