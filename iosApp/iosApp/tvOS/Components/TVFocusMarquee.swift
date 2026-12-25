@@ -507,7 +507,8 @@ final class TVContinueWatchingPlaybackMetadataStore {
         }
 
         let audioTrack = selectedAudioTrack(in: version)
-        let audioCodec = audioLabel(audioTrack, codec: audioTrack?.codec ?? version.codecAudio)
+        let audioCodec = audioLabel(audioTrack, codec: audioTrack?.codec)
+            ?? audioLabel(nil, codec: version.codecAudio)
         let audioLayout = compactAudioLayout(audioTrack)
         let hdr = dynamicRangeLabel(version)
 
@@ -563,22 +564,37 @@ final class TVContinueWatchingPlaybackMetadataStore {
 
     private static let atmosLabel = "Atmos"  // i18n-ignore: overlay data in the server's audio format
 
-    /// The codec's label, or the format the server's card summary names
-    /// instead: Atmos by the track's profile or title, DTS-HD by its title.
+    private static let dtsHDLabel = "DTS-HD"  // i18n-ignore: overlay data in the server's audio format
+
+    /// The track's label by the rules of the server's card summary: an Atmos
+    /// profile decides, then the first title that names any format may refine
+    /// a codec it fits, or stand in for a missing one.
     private static func audioLabel(_ track: AudioTrack?, codec: String?) -> String? {
+        if audioFormat(in: track?.profile) == atmosLabel { return atmosLabel }
         let label = DetailPlaybackFormatting.normalizedAudioCodec(codec)
-        func names(_ formats: [String], in fields: String?...) -> Bool {
-            fields.contains { field in formats.contains { field?.lowercased().contains($0) == true } }
-        }
+        let titled = audioFormat(in: track?.title) ?? audioFormat(in: track?.embeddedTitle)
         switch label {
+        case nil:
+            return titled
         case "EAC3", "TrueHD":
-            return names(["atmos"], in: track?.profile, track?.title, track?.embeddedTitle) ? atmosLabel : label
+            return titled == atmosLabel ? atmosLabel : label
         case "DTS":
-            let isHD = names(["dts-hd", "dts:x", "dtsx"], in: codec, track?.title, track?.embeddedTitle)
-            return isHD ? "DTS-HD" : label  // i18n-ignore: overlay data in the server's audio format
+            return [audioFormat(in: codec), titled].contains(dtsHDLabel) ? dtsHDLabel : label
         default:
             return label
         }
+    }
+
+    /// The first format of the server's order that `text` names.
+    private static func audioFormat(in text: String?) -> String? {
+        guard let text = text?.lowercased() else { return nil }
+        let formats = [
+            ("atmos", atmosLabel), ("truehd", "TrueHD"),
+            ("dts-hd", dtsHDLabel), ("dts:x", dtsHDLabel), ("dtsx", dtsHDLabel), ("dts", "DTS"),
+            ("eac3", "EAC3"), ("e-ac-3", "EAC3"), ("dd+", "EAC3"), ("ac3", "AC3"), ("ac-3", "AC3"),
+            ("aac", "AAC"), ("flac", "FLAC"),
+        ]
+        return formats.first { text.contains($0.0) }?.1
     }
 
     private static func compactAudioLayout(_ track: AudioTrack?) -> String? {
