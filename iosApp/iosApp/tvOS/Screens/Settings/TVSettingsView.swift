@@ -139,7 +139,7 @@ struct TVSettingsView: View {
         case .leaveWatchParty:
             TVSettingsConfirmationOverlay(
                 title: .watchPartyOptionsLeave,
-                message: .settingsGeneralWatchPartySubtitle,
+                message: WatchPartyEntry.turnOffMessage,
                 confirmTitle: .watchPartyOptionsLeave,
                 cancel: closeModal,
                 confirm: {

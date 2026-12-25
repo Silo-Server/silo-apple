@@ -80,7 +80,7 @@ struct GeneralSettingsView: View {
             }
             Button(.commonCancel, role: .cancel) {}
         } message: {
-            Text(.settingsGeneralWatchPartySubtitle)
+            Text(WatchPartyEntry.turnOffMessage)
         }
     }
 
