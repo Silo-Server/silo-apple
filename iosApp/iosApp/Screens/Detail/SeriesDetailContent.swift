@@ -65,6 +65,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     let onSetEpisodeWatched: (EpisodeListItem, Bool) async -> PersonalStateOutcome
     let onSetEpisodeFavorite: (String, Bool) async -> PersonalStateOutcome
     let onSetEpisodeWatchlist: (String, Bool) async -> PersonalStateOutcome
+    let onOpenEpisodeMenu: (String) -> Void
     let onPersonTap: (String) -> Void
     let onNavigateToItem: (String) -> Void
     /// Play a local extra from the trailers rail. Routed separately from
@@ -1054,6 +1055,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             watchlistStates: episodeWatchlistStates,
                             onSetFavorite: onSetEpisodeFavorite,
                             onSetWatchlist: onSetEpisodeWatchlist,
+                            onOpenMenu: onOpenEpisodeMenu,
                             gapEntries: gapMerge.entries,
                             gaps: episodeGaps
                         )

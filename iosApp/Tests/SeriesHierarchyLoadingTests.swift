@@ -89,7 +89,7 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
         let gate = ResponseGate<EpisodesResponse>()
         let started = expectation(description: "episode request started")
         let task = Task {
-            await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false, fetchEpisodes: { _, _ in
+            await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, _ in
                 started.fulfill()
                 return await gate.wait()
             })
@@ -100,12 +100,12 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
         await task.value
         XCTAssertFalse(model.isLoadingSeriesHierarchy)
         XCTAssertNil(model.seriesLoadErrorMessage)
-        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false, fetchEpisodes: { _, _ in
+        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, _ in
             throw URLError(.timedOut)
         })
         XCTAssertFalse(model.isLoadingEpisodes)
         XCTAssertNotNil(model.seriesLoadErrorMessage)
-        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false, fetchEpisodes: { _, _ in try self.episodes([1]) })
+        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, _ in try self.episodes([1]) })
         XCTAssertEqual(model.episodes.map(\.episodeNumber), [1])
         XCTAssertNil(model.seriesLoadErrorMessage)
         clearCache()
@@ -116,7 +116,7 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
         model.seasons = try seasons([1]).seasons
         model.selectedSeason = model.seasons[0]
         model.episodesBySeason[1] = try episodes([1]).episodes
-        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false, fetchEpisodes: { _, _ in
+        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, _ in
             await MainActor.run {
                 XCTAssertFalse(model.isLoadingSeriesHierarchy)
                 XCTAssertEqual(model.episodes.map(\.episodeNumber), [1])
@@ -133,7 +133,7 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
         let gate = ResponseGate<EpisodesResponse>()
         let started = expectation(description: "episodes requested")
         let task = Task {
-            await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false, fetchEpisodes: { _, _ in
+            await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, _ in
                 started.fulfill()
                 return await gate.wait()
             })
@@ -172,7 +172,7 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
         let gate = ResponseGate<EpisodesResponse>()
         let started = expectation(description: "retry started")
         let task = Task {
-            await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false, fetchEpisodes: { _, _ in
+            await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, _ in
                 started.fulfill()
                 return await gate.wait()
             })
@@ -194,13 +194,13 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
         let gate = ResponseGate<EpisodesResponse>()
         let started = expectation(description: "old page started")
         let task = Task {
-            await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false, fetchEpisodes: { _, _ in
+            await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, _ in
                 started.fulfill()
                 return await gate.wait()
             })
         }
         await fulfillment(of: [started], timeout: 2)
-        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false, fetchEpisodes: { _, _ in try self.episodes([2]) })
+        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, _ in try self.episodes([2]) })
         await gate.finish(try episodes([1]))
         await task.value
         XCTAssertEqual(model.episodes.map(\.episodeNumber), [2])
@@ -389,6 +389,71 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
         XCTAssertEqual(model.episodesBySeason[1], [])
     }
 #endif
+
+    /// Only an episode's menu shows its favorite and watchlist state, so a
+    /// season asks for none of it and an opened menu asks for its own.
+    func testEpisodeFlagsAreReadForAnOpenedMenuAndNotForTheSeason() async throws {
+        let server = try await signIn(status: 404, body: """
+        {"type":"https://siloserver.org/docs/api/v2/problems/not_found","title":"Not found","status":404,"detail":"No entry"}
+        """)
+        let model = ItemDetailViewModel()
+        model.seasons = try seasons([1]).seasons
+        model.selectedSeason = model.seasons[0]
+        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, _ in
+            try self.episodes(Array(1...24))
+        })
+        XCTAssertEqual(model.episodes.count, 24)
+        XCTAssertEqual(flagReads(server), [])
+
+        await model.refreshSeriesEpisodePersonalLists(contentId: "regression-episode-7")
+        XCTAssertEqual(flagReads(server), [
+            "GET /api/v2/favorites/regression-episode-7 HTTP/1.1",
+            "GET /api/v2/watchlist/regression-episode-7 HTTP/1.1",
+        ])
+        XCTAssertEqual(model.episodeFavoriteStates, ["regression-episode-7": false])
+        XCTAssertEqual(model.episodeWatchlistStates, ["regression-episode-7": false])
+        clearCache()
+    }
+
+    func testFailedFlagReadKeepsWhatTheMenuShowed() async throws {
+        let server = try await signIn(status: 503, body: "{}")
+        let model = ItemDetailViewModel()
+        model.episodeFavoriteStates = ["regression-episode-7": true]
+        model.episodeWatchlistStates = ["regression-episode-7": true]
+        await model.refreshSeriesEpisodePersonalLists(contentId: "regression-episode-7")
+        XCTAssertFalse(flagReads(server).isEmpty)
+        XCTAssertEqual(model.episodeFavoriteStates, ["regression-episode-7": true])
+        XCTAssertEqual(model.episodeWatchlistStates, ["regression-episode-7": true])
+    }
+
+    /// Signs the shared session in to a loopback server that gives every
+    /// request the same answer.
+    private func signIn(status: Int, body: String) async throws -> LoopbackHTTPListener {
+        _ = await SessionBootstrap.shared.localResolution(applyingAwayTimeout: false)
+        let prior = ServerRegistry.shared.activeServerId
+        let serverId = "series-hierarchy-\(UUID().uuidString)"
+        let server = try LoopbackHTTPListener(
+            status: status, body: Data(body.utf8), headers: ["Content-Type": "application/problem+json"])
+        let port = try await server.start()
+        addTeardownBlock { @MainActor in
+            if let prior, ServerRegistry.shared.entry(with: prior) != nil {
+                _ = await ServerRegistry.shared.switchTo(serverId: prior)
+            }
+            _ = await ServerRegistry.shared.remove(serverId: serverId)
+            server.stop()
+        }
+        XCTAssertNotNil(ServerRegistry.shared.addOrUpdate(
+            ServerEntry(id: serverId, url: "http://127.0.0.1:\(port)", fetchedName: "Hierarchy", lastUsedAt: Date())))
+        let switched = await ServerRegistry.shared.switchTo(serverId: serverId)
+        XCTAssertTrue(switched)
+        _ = await TokenStore.shared.saveTokens(accessToken: "access", refreshToken: "refresh")
+        await TokenStore.shared.setProfileId("profile")
+        return server
+    }
+
+    private func flagReads(_ server: LoopbackHTTPListener) -> [String] {
+        server.requestLines().filter { $0.contains("/favorites/") || $0.contains("/watchlist/") }.sorted()
+    }
 
     private func clearCache() {
         ResponseCache.shared.remove(CacheKey.itemSeasons(seriesId))

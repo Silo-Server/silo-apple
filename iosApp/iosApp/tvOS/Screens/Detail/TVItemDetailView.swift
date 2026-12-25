@@ -163,7 +163,6 @@ struct TVItemDetailView: View {
             isPageVisible = false
             viewModel.cancelDetailLoading()
             Self.focusLogger.debug("itemDetail.disappear contentId=\(contentId, privacy: .public) pathDepth=\(router.path.count, privacy: .public)")
-            viewModel.cancelDeferredEpisodePersonalListStateRefresh()
             // The coordinator's poll is not owned by `.task`, so it would
             // otherwise keep running (and retaining the view model) after
             // this route pops.

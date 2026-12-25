@@ -77,7 +77,6 @@ class ItemDetailViewModel {
         itemCollectionsTask?.cancel()
         seasonsLoadGeneration += 1
         episodeLoadGeneration += 1
-        episodePersonalListRefreshGeneration += 1
         if seasonsLoadState == .loading { seasonsLoadState = .idle }
         isLoadingEpisodes = false
     }
@@ -190,14 +189,6 @@ class ItemDetailViewModel {
     /// Protects local context-menu updates from older favorite lookups that
     /// finish after the user has already changed an episode's state.
     private var episodePersonalListMutationVersions: [String: Int] = [:]
-    private var episodePersonalListRefreshGeneration = 0
-    #if os(tvOS)
-    /// Favorite lookups are below-fold decoration. Keep their bounded fanout
-    /// out of the detail screen's initial metadata wave and cancel stale work
-    /// when the user moves to another season.
-    @ObservationIgnored
-    private var episodePersonalListRefreshTask: Task<Void, Never>?
-    #endif
     /// Cancels publication from an older season request after the user has
     /// already moved to another page.
     private var episodeLoadGeneration = 0
@@ -466,12 +457,11 @@ class ItemDetailViewModel {
                 #if !os(tvOS)
                 if !Task.isCancelled, generation == detailGeneration,
                    let selectedSeason {
-                    // Secondary seasons/favorites stay outside the resume
-                    // page's initial metadata wave.
+                    // Secondary seasons stay outside the resume page's
+                    // initial metadata wave.
                     startEpisodePagePrefetch(
                         seriesId: contentId, seasons: seasons, selectedSeason: selectedSeason
                     )
-                    await refreshEpisodePersonalListStates(for: episodes)
                 }
                 #endif
             } else {
@@ -1312,9 +1302,6 @@ class ItemDetailViewModel {
             // cached page. Otherwise it could finish later and replace this
             // selection with stale content.
             episodeLoadGeneration += 1
-            #if os(tvOS)
-            cancelDeferredEpisodePersonalListStateRefresh()
-            #endif
             episodes = cached
             loadedSeasonNumber = season.seasonNumber
             isLoadingEpisodes = false
@@ -1337,9 +1324,6 @@ class ItemDetailViewModel {
     /// and no read under way can publish over it or roll it back.
     private func showUnavailableSeason(_ season: Season) {
         episodeLoadGeneration += 1
-        #if os(tvOS)
-        cancelDeferredEpisodePersonalListStateRefresh()
-        #endif
         episodesBySeason[season.seasonNumber] = nil
         selectedSeason = season
         episodes = []
@@ -1438,7 +1422,6 @@ class ItemDetailViewModel {
     /// A cold visit then requests this season directly; a warm visit paints it.
     func prepareInitialSeriesSeason(_ number: Int, seriesId: String) {
         episodeLoadGeneration += 1
-        cancelDeferredEpisodePersonalListStateRefresh()
         initialResumeSeasonNumber = number
         seriesContentId = seriesId
         selectedSeason = seasons.first { $0.seasonNumber == number }
@@ -1486,7 +1469,6 @@ class ItemDetailViewModel {
               let page = episodesBySeason[seasonNumber] else { return }
         episodeLoadGeneration += 1
         seasonChoiceGeneration += 1
-        cancelDeferredEpisodePersonalListStateRefresh()
         selectedSeason = season
         episodes = page
         loadedSeasonNumber = season.seasonNumber
@@ -1499,15 +1481,11 @@ class ItemDetailViewModel {
     func loadEpisodes(
         seriesId: String,
         seasonNumber: Int,
-        refreshFavoriteStates: Bool = true,
         fallbackSeasonNumber: Int? = nil,
         coalescesMetadataRequest: Bool = true,
         fetchEpisodes: (@Sendable (String, Int) async throws -> EpisodesResponse)? = nil
     ) async {
         guard !Task.isCancelled else { return }
-        #if os(tvOS)
-        cancelDeferredEpisodePersonalListStateRefresh()
-        #endif
         episodeLoadGeneration += 1
         let generation = episodeLoadGeneration
         let translationPublications = translatedEpisodePublications[seasonNumber, default: 0]
@@ -1587,126 +1565,24 @@ class ItemDetailViewModel {
                 isLoadingEpisodes = false
             }
         }
-
-        if refreshFavoriteStates,
-           generation == episodeLoadGeneration,
-           (selectedSeason?.seasonNumber == seasonNumber || selectedSeason == nil) {
-            let loadedEpisodes = episodesBySeason[seasonNumber] ?? episodes
-            #if os(tvOS)
-            if detail?.type != "series" {
-                scheduleEpisodePersonalListStateRefresh(
-                    for: loadedEpisodes,
-                    episodeLoadGeneration: generation
-                )
-            }
-            #else
-            await refreshEpisodePersonalListStates(for: loadedEpisodes)
-            #endif
-        }
     }
 
-    #if os(tvOS)
-    /// Series needs personal-list state for the card whose context menu can open.
-    /// Loading a long season must not start one request per episode.
+    /// Reads both flags for the one episode whose menu can open: the focused
+    /// card on Apple TV, the pressed card elsewhere. Only that menu shows them,
+    /// so loading a long season must not start one request per episode.
     func refreshSeriesEpisodePersonalLists(contentId: String) async {
         let mutationVersion = episodePersonalListMutationVersions[contentId, default: 0]
         let owner = await currentPersonalStateOwner()
         let api = SiloAPI.shared.apiV2Client
-        do {
-            // Episodes carry `user_data` but no `user_state`, so each card
-            // still reads its two memberships.
-            async let favorite = api.personalMembership(id: contentId, watchlist: false, auth: owner)
-            async let watchlist = api.personalMembership(id: contentId, watchlist: true, auth: owner)
-            let state = try await (favorite, watchlist)
-            guard !Task.isCancelled,
-                  episodePersonalListMutationVersions[contentId, default: 0] == mutationVersion else { return }
-            episodeFavoriteStates[contentId] = state.0
-            episodeWatchlistStates[contentId] = state.1
-        } catch {
-            // Preserve the last known value on a transient failure.
-        }
-    }
-
-    private func scheduleEpisodePersonalListStateRefresh(
-        for episodes: [EpisodeListItem],
-        episodeLoadGeneration: Int
-    ) {
-        guard !episodes.isEmpty else { return }
-
-        episodePersonalListRefreshTask = Task(priority: .utility) { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(1_100))
-            guard !Task.isCancelled,
-                  let self,
-                  self.episodeLoadGeneration == episodeLoadGeneration else { return }
-
-            await self.refreshEpisodePersonalListStates(for: episodes)
-            guard !Task.isCancelled,
-                  self.episodeLoadGeneration == episodeLoadGeneration else { return }
-            self.episodePersonalListRefreshTask = nil
-        }
-    }
-
-    func cancelDeferredEpisodePersonalListStateRefresh() {
-        episodePersonalListRefreshTask?.cancel()
-        episodePersonalListRefreshTask = nil
-        episodePersonalListRefreshGeneration += 1
-    }
-    #endif
-
-    private func refreshEpisodePersonalListStates(for episodes: [EpisodeListItem]) async {
-        let maxConcurrent = 6
-        episodePersonalListRefreshGeneration += 1
-        let generation = episodePersonalListRefreshGeneration
-        let mutationVersionsAtStart = episodePersonalListMutationVersions
-        let owner = await currentPersonalStateOwner()
-        let api = SiloAPI.shared.apiV2Client
-        var states: [String: (favorite: Bool?, watchlist: Bool?)] = [:]
-
-        // Query in small batches so a long season cannot fan out an
-        // unbounded number of requests against the server.
-        for batchStart in stride(from: 0, to: episodes.count, by: maxConcurrent) {
-            guard !Task.isCancelled,
-                  generation == episodePersonalListRefreshGeneration else { return }
-            let batchEnd = min(batchStart + maxConcurrent, episodes.count)
-            let batch = Array(episodes[batchStart..<batchEnd])
-            let batchStates = await withTaskGroup(of: (String, Bool?, Bool?).self) { group in
-                for episode in batch {
-                    group.addTask {
-                        async let isFavorite = try? api.personalMembership(
-                            id: episode.contentId, watchlist: false, auth: owner
-                        )
-                        async let inWatchlist = try? api.personalMembership(
-                            id: episode.contentId, watchlist: true, auth: owner
-                        )
-                        return await (episode.contentId, isFavorite, inWatchlist)
-                    }
-                }
-
-                var results: [String: (favorite: Bool?, watchlist: Bool?)] = [:]
-                for await (contentId, isFavorite, inWatchlist) in group {
-                    results[contentId] = (isFavorite, inWatchlist)
-                }
-                return results
-            }
-            guard !Task.isCancelled,
-                  generation == episodePersonalListRefreshGeneration else { return }
-            states.merge(batchStates) { _, refreshed in refreshed }
-        }
-
-        let currentIds = Set(self.episodes.map(\.contentId))
-        guard generation == episodePersonalListRefreshGeneration,
-              currentIds == Set(episodes.map(\.contentId)) else { return }
-
-        var mergedStates = episodeFavoriteStates.filter { currentIds.contains($0.key) }
-        var mergedWatchlistStates = episodeWatchlistStates.filter { currentIds.contains($0.key) }
-        for (contentId, state) in states {
-            guard episodePersonalListMutationVersions[contentId]
-                    == mutationVersionsAtStart[contentId] else { continue }
-            if let favorite = state.favorite { mergedStates[contentId] = favorite }
-            if let watchlist = state.watchlist { mergedWatchlistStates[contentId] = watchlist }
-        }
-        episodeFavoriteStates = mergedStates
-        episodeWatchlistStates = mergedWatchlistStates
+        // Episodes carry `user_data` but no `user_state`, so each card still
+        // reads its two memberships. One that fails keeps its last known value.
+        async let favorite = try? api.personalMembership(id: contentId, watchlist: false, auth: owner)
+        async let watchlist = try? api.personalMembership(id: contentId, watchlist: true, auth: owner)
+        let state = await (favorite: favorite, watchlist: watchlist)
+        guard !Task.isCancelled,
+              episodePersonalListMutationVersions[contentId, default: 0] == mutationVersion else { return }
+        if let isFavorite = state.favorite { episodeFavoriteStates[contentId] = isFavorite }
+        if let inWatchlist = state.watchlist { episodeWatchlistStates[contentId] = inWatchlist }
     }
 
     // MARK: - User Actions
@@ -2027,7 +1903,7 @@ class ItemDetailViewModel {
         // unless a later selection or refresh has already taken ownership.
         guard let selected, seriesContentId == contentId, selectionGeneration == episodeLoadGeneration,
               reloadSeasonNumber == selected, !Task.isCancelled else { return }
-        await loadEpisodes(seriesId: contentId, seasonNumber: selected, refreshFavoriteStates: false,
+        await loadEpisodes(seriesId: contentId, seasonNumber: selected,
                            coalescesMetadataRequest: false, fetchEpisodes: fetchEpisodes)
     }
     #endif
@@ -2064,7 +1940,6 @@ class ItemDetailViewModel {
             await loadEpisodes(
                 seriesId: seriesId,
                 seasonNumber: seasonNumber,
-                refreshFavoriteStates: false,
                 coalescesMetadataRequest: false
             )
         }

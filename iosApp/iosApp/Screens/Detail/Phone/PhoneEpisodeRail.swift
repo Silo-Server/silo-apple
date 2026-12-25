@@ -17,6 +17,8 @@ struct PhoneEpisodeRail: View {
     var watchlistStates: [String: Bool] = [:]
     var onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)? = nil
     var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
+    /// Asks for an episode's favorite and watchlist state, as its menu opens.
+    var onOpenMenu: ((String) -> Void)? = nil
     /// Upcoming and missing episodes merged into `episodes`, by id.
     var gapEntries: [String: EpisodeGapEntry] = [:]
     var gaps: EpisodeGapsStore? = nil
@@ -131,7 +133,8 @@ struct PhoneEpisodeRail: View {
             isFavorite: favoriteStates[episode.contentId] ?? false,
             inWatchlist: watchlistStates[episode.contentId] ?? false,
             onSetFavorite: onSetFavorite,
-            onSetWatchlist: onSetWatchlist
+            onSetWatchlist: onSetWatchlist,
+            onOpenMenu: onOpenMenu
         )
         .id(episode.contentId)
     }
@@ -261,6 +264,8 @@ struct PhoneEpisodeStack: View {
     var watchlistStates: [String: Bool] = [:]
     var onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)? = nil
     var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
+    /// Asks for an episode's favorite and watchlist state, as its menu opens.
+    var onOpenMenu: ((String) -> Void)? = nil
     /// Upcoming and missing episodes merged into `episodes`, by id.
     var gapEntries: [String: EpisodeGapEntry] = [:]
     var gaps: EpisodeGapsStore? = nil
@@ -349,6 +354,7 @@ struct PhoneEpisodeStack: View {
             inWatchlist: watchlistStates[episode.contentId] ?? false,
             onSetFavorite: onSetFavorite,
             onSetWatchlist: onSetWatchlist,
+            onOpenMenu: onOpenMenu,
             isRow: style == .list
         )
         .id(episode.contentId)
@@ -507,12 +513,16 @@ struct PhoneEpisodeCard: View {
     let inWatchlist: Bool
     let onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)?
     let onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)?
+    var onOpenMenu: ((String) -> Void)? = nil
     /// A list row: the still on the leading side, then the title, its
     /// metadata and one line of description beside it.
     var isRow = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var actionFeedback = MediaActionFeedback()
+    #if os(macOS)
+    @State private var hoverRead: Task<Void, Never>?
+    #endif
     /// The episode tab chosen on a multi-episode video's card; nil is its
     /// first episode.
     @State private var selectedPartId: String?
@@ -592,6 +602,7 @@ struct PhoneEpisodeCard: View {
                     { actionFeedback.perform { await update(episode.contentId, !inWatchlist) } }
                 }
             )
+            .onAppear { onOpenMenu?(episode.contentId) }
             #if os(iOS)
             if let metadataSeries {
                 MetadataManageMenu(target: .from(episode: episode, part: episode.tabbedPart(selectedId: selectedPartId),
@@ -599,6 +610,18 @@ struct PhoneEpisodeCard: View {
             }
             #endif
         }
+        #if os(macOS)
+        // A Mac menu does not run `onAppear` when it opens, but the pointer
+        // rests on the card first. An open menu follows a late answer.
+        .onHover { isHovering in
+            hoverRead?.cancel()
+            guard isHovering else { return }
+            hoverRead = Task {
+                try? await Task.sleep(for: .milliseconds(120))
+                if !Task.isCancelled { onOpenMenu?(episode.contentId) }
+            }
+        }
+        #endif
     }
 
     private var caption: some View {

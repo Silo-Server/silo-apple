@@ -339,7 +339,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         let gate = ContinueWatchingResponseGate()
         let started = expectation(description: "Read started before the change")
         let earlier = Task {
-            await model.loadEpisodes(seriesId: id, seasonNumber: 3, refreshFavoriteStates: false) { _, _ in
+            await model.loadEpisodes(seriesId: id, seasonNumber: 3) { _, _ in
                 started.fulfill()
                 await gate.wait()
                 return EpisodesResponse(episodes: [])

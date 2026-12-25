@@ -105,7 +105,7 @@ final class SeriesPlaybackReturnTests: XCTestCase {
             fetchEpisodes: { _, season in
                 // A post-playback refresh starts its own episode load mid-fetch.
                 await model.loadEpisodes(
-                    seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false,
+                    seriesId: seriesId, seasonNumber: 1,
                     fetchEpisodes: { _, number in try self.page(number, count: 2) }
                 )
                 return try self.page(season, count: 2)
@@ -123,7 +123,7 @@ final class SeriesPlaybackReturnTests: XCTestCase {
         defer { clearCache() }
         let readGeneration = model.episodeReadGeneration
         await model.loadEpisodes(
-            seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false,
+            seriesId: seriesId, seasonNumber: 1,
             fetchEpisodes: { _, number in try self.page(number, count: 3) }
         )
         XCTAssertFalse(model.publishTranslatedEpisodes(
@@ -148,7 +148,7 @@ final class SeriesPlaybackReturnTests: XCTestCase {
         defer { clearCache() }
         let seriesId = self.seriesId
         await model.loadEpisodes(
-            seriesId: seriesId, seasonNumber: 1, refreshFavoriteStates: false,
+            seriesId: seriesId, seasonNumber: 1,
             fetchEpisodes: { _, number in
                 // The translator's read begins after this load and lands first.
                 let translated = try self.page(number, count: 4)
