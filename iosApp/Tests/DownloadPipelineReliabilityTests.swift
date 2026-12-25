@@ -126,6 +126,43 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
         XCTAssertEqual(stopped.resumableBytes, 800)
     }
 
+    /// A full device can refuse the partial file itself.
+    func testPartialFileCountsOnlyOnceItIsSaved() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func resumable(_ data: Data?, at url: URL) -> Int64 {
+            var stopped = record(.downloading, bytes: 800)
+            DownloadManager.keepPartialFile(data, at: url, for: &stopped)
+            return stopped.resumableBytes
+        }
+        let file = folder.appendingPathComponent("resume.bin")
+        XCTAssertEqual(resumable(nil, at: file), 0)
+        XCTAssertEqual(resumable(Data([1]), at: folder.appendingPathComponent("missing/resume.bin")), 0)
+        XCTAssertEqual(resumable(Data([1]), at: file), 800)
+    }
+
+    /// A manifest without a size says zero, which must not read as a file
+    /// that needs no room.
+    func testServerSizeStandsInForAManifestWithoutOne() {
+        var queued = record(.queued)
+        queued.fileSize = 5_000
+        queued.expectedBytes = 0
+        XCTAssertEqual(queued.transferBytes, 5_000)
+        queued.expectedBytes = 4_000
+        XCTAssertEqual(queued.transferBytes, 4_000)
+    }
+
+    /// A smaller replacement must not wait for the room its predecessor needed.
+    func testReplacedFileForgetsItsPredecessorsSize() {
+        var replaced = record(.completed)
+        replaced.fileSize = 5_000
+        replaced.expectedBytes = 5_000
+        DownloadManager.resetLocalAssets(on: &replaced, status: "ready")
+        XCTAssertEqual(replaced.localStatus, .queued)
+        XCTAssertEqual(replaced.transferBytes, 0)
+    }
+
     /// A device that keeps refusing a file it reports room for isn't asked
     /// again each time Silo opens.
     func testFullStorageRestartsUntilItsRetriesAreUsedUp() {

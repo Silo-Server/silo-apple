@@ -1075,9 +1075,9 @@ final class DownloadManager {
                let serverURL,
                let key = DownloadSessionDelegate.legacyTransferKey(APIv2Client.downloadFileURL(id: id, serverURL: serverURL)),
                let data = legacySessionResumeData.removeValue(forKey: key),
-               let url = absoluteFileURLForNewAsset(recordId: id, filename: "resume.bin"),
+               let url = absoluteFileURLForNewAsset(recordId: id, filename: Self.resumeFilename),
                (try? data.write(to: url, options: .atomic)) != nil {
-                record.resumeDataFilename = "resume.bin"
+                record.resumeDataFilename = Self.resumeFilename
             }
             record.taskIdentifier = nil
             file.records[id] = record
@@ -2028,17 +2028,26 @@ final class DownloadManager {
         guard record.localStatus == .paused else { return }
         intentionalCancels.remove(claim)
         record.taskIdentifier = nil
-        if let resumeData,
-           let url = absoluteFileURLForNewAsset(recordId: recordId, filename: "resume.bin") {
-            try? resumeData.write(to: url, options: .atomic)
-            record.resumeDataFilename = "resume.bin"
-        }
+        Self.keepPartialFile(
+            resumeData, at: absoluteFileURLForNewAsset(recordId: recordId, filename: Self.resumeFilename), for: &record
+        )
         if resumeRequested {
             record.localStatus = .queued
         }
         file.records[recordId] = record
         persist()
         if resumeRequested { processQueue() }
+    }
+
+    nonisolated private static let resumeFilename = "resume.bin"
+
+    /// Saves what a stopped transfer needs to continue. The record names the
+    /// file only once it is written: a full device can refuse it, and then the
+    /// download starts from zero.
+    nonisolated static func keepPartialFile(_ resumeData: Data?, at url: URL?, for record: inout DownloadRecord) {
+        guard let resumeData, let url,
+              (try? resumeData.write(to: url, options: .atomic)) != nil else { return }
+        record.resumeDataFilename = resumeFilename
     }
 
     func retryDownload(id: String) {
@@ -2157,17 +2166,15 @@ final class DownloadManager {
         guard limit > 0 else { return false }
         let partials = file.records.values.lazy.filter { $0.id != record.id }
             .reduce(Int64(0)) { $0 + $1.retainedPartialBytes }
-        let expected = record.expectedBytes ?? 0
         return !DownloadSettings.fits(limit: limit, used: deviceBytesUsed + partials,
-            expected: expected > 0 ? expected : record.fileSize,
-            received: record.bytesDownloaded)
+            expected: record.transferBytes, received: record.bytesDownloaded)
     }
 
     /// Whether the rest of a file has no room on the device. It waits in the
     /// queue, and a queue pass after space was freed starts it.
     private func exceedsDeviceSpace(_ record: DownloadRecord) -> Bool {
         guard let space else { return false }
-        return !space.fits(expected: record.expectedBytes ?? record.fileSize, received: record.resumableBytes)
+        return !space.fits(expected: record.transferBytes, received: record.resumableBytes)
     }
 
     /// Reads the free space again, for a page that shows it.
@@ -3181,10 +3188,11 @@ final class DownloadManager {
         case .fail: keepsPartialFile = cause == .storageFull
         case .revoke: keepsPartialFile = false
         }
-        if keepsPartialFile, let resumeData,
-           let url = absoluteFileURLForNewAsset(recordId: record.id, filename: "resume.bin"),
-           (try? resumeData.write(to: url, options: .atomic)) != nil {
-            record.resumeDataFilename = "resume.bin"
+        if keepsPartialFile {
+            Self.keepPartialFile(
+                resumeData, at: absoluteFileURLForNewAsset(recordId: record.id, filename: Self.resumeFilename),
+                for: &record
+            )
         }
 
         switch action {
@@ -5168,7 +5176,7 @@ final class DownloadManager {
             // record's transfer.
             stopActiveWork(on: &record)
             removeDownloadDirectory(recordId: record.id)
-            resetLocalAssets(on: &record, status: row.status)
+            Self.resetLocalAssets(on: &record, status: row.status)
         }
         applyServerRow(row, to: &record)
         return record
@@ -5181,7 +5189,7 @@ final class DownloadManager {
         return record.mediaFileId != row.mediaFileId || record.format != row.quality
     }
 
-    private func resetLocalAssets(on record: inout DownloadRecord, status: String) {
+    nonisolated static func resetLocalAssets(on record: inout DownloadRecord, status: String) {
         record.mediaFilename = nil
         record.manifestFilename = nil
         record.posterFilename = nil
@@ -5194,8 +5202,11 @@ final class DownloadManager {
         record.resumeDataFilename = nil
         record.container = nil
         record.stableIdentity = nil
+        // The new file's size comes from its server row and manifest.
+        record.expectedBytes = nil
+        record.fileSize = 0
         record.bytesDownloaded = 0
-        record.localStatus = Self.mapInitialStatus(status)
+        record.localStatus = mapInitialStatus(status)
         record.downloadedAt = nil
         record.lastError = nil
         record.retryCount = 0
