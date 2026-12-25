@@ -666,6 +666,49 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertFalse(session.isEngaged)
     }
 
+    /// An episode picked from its series brings its still, which can't stand
+    /// in for the room's series backdrop, so the series' own one does.
+    @MainActor
+    func testThePickedEpisodesSeriesBackdropStandsInForTheRooms() async throws {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.dateEncodingStrategy = .iso8601
+        func receipt(selecting contentId: String?, revision: Int64) throws -> String {
+            var lobby = room(revision: revision, phase: .lobby)
+            lobby.selectedContentId = contentId
+            lobby.selfCanManageRoom = true
+            return String(decoding: try encoder.encode(WatchPartyRoomResponse(room: lobby, roomAccessToken: "room-proof")), as: UTF8.self)
+        }
+        let empty = try receipt(selecting: nil, revision: 1), picked = try receipt(selecting: "episode:1", revision: 2)
+        let handler = StubURLProtocol.Handler()
+        let socketGate = StubURLProtocol.Gate()
+        let caps = sessionCapabilities
+        handler.route(StubURLProtocol.pathSuffix("/capabilities")) { _ in .json(caps) }
+        handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in
+            await socketGate.wait()
+            return .status(503)
+        }
+        handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(empty) }
+        handler.route(StubURLProtocol.pathSuffix("/staged-selection")) { _ in .json(picked) }
+        handler.route(StubURLProtocol.path("/api/v2/catalog/items/episode:1")) { _ in
+            .json(#"{"content_id":"episode:1","type":"episode","title":"Pilot","status":"","genres":[],"keywords":[],"cast":[],"crew":[],"versions":[],"subtitles":[],"backdrop_url":"https://party.example/room.jpg","backdrop_is_episode_still":false}"#)
+        }
+        let session = try await sessionClient(urlSession: handler.makeSession())
+        defer { session.leave() }
+        let preview = WatchPartySelectedItem(previewContentId: "episode:1", type: "episode", title: "Pilot", posterUrl: nil,
+            backdropUrl: "https://party.example/still.jpg", backdropIsEpisodeStill: true,
+            standInBackdropUrl: "https://party.example/series.jpg")
+
+        let entered = await session.join(code: "PARTY")
+        XCTAssertTrue(entered)
+        let staged = await session.stageEpisode(WatchPartySelection(contentId: "episode:1"), preview: preview)
+        XCTAssertTrue(staged)
+        try await waitUntil("the room's title", { session.selectedItem != nil })
+        XCTAssertEqual(session.selectedItem?.backdropUrl, "https://party.example/room.jpg")
+        XCTAssertEqual(session.selectedItem?.standInBackdropUrl, "https://party.example/series.jpg")
+        await socketGate.open()
+    }
+
     /// A playback failure says why in the room. When the player then has a
     /// session of its own ready, here in a room that plays, the room stops
     /// saying it. The failure and the snapshots are fed to the adapter

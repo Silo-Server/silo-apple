@@ -463,7 +463,8 @@ struct WatchPartyLobbyView: View {
                     url: displayedItem?.backdropUrl ?? displayedItem?.posterUrl ?? leadingSuggestionPoster,
                     thumbhash: displayedItem?.backdropUrl != nil ? displayedItem?.backdropThumbhash : displayedItem?.posterThumbhash,
                     isPoster: displayedItem?.backdropUrl == nil,
-                    hidesStill: backdropHidesStill)
+                    hidesStill: backdropHidesStill,
+                    fallbackUrl: displayedItem?.standInBackdropUrl)
                 #if os(tvOS)
                 tvLobby(room)
                     .tvFocusCover(isPresented: showsHostControls, onDismiss: {

@@ -141,13 +141,33 @@ final class ArtworkSizingRequestTests: XCTestCase {
 
     #if os(iOS)
     /// iPhone 17 Pro Max, portrait: the detail hero is 440 × 519 pt, so a
-    /// 16:9 backdrop needs 924 pt; the episode rail's 240 pt stills are 720 px.
+    /// 16:9 backdrop needs 924 pt, 2772 px. It asks for the server's 2560 px
+    /// backdrop, 8% smaller, rather than the original. The episode rail's
+    /// 240 pt stills are 720 px.
     func testIPhoneWidthsFollowItsLayout() async throws {
         let capability = try await capability(display: ArtworkDisplay(scale: 3, screenSize: CGSize(width: 956, height: 440)))
         XCTAssertEqual(capability.requestQuery(for: .detail),
-                       ["backdrop_width": "2772", "logo_width": "1152", "photo_width": "228"])
+                       ["backdrop_width": "2559", "logo_width": "1152", "photo_width": "228"])
         XCTAssertEqual(capability.requestQuery(for: .episodes), ["still_width": "720"])
         XCTAssertEqual(capability.requestQuery(for: .home), ["poster_width": "396", "backdrop_width": "720"])
+        // The Watch Party room reuses the detail page's artwork.
+        XCTAssertEqual(capability.requestQuery(for: .watchParty), capability.requestQuery(for: .detail))
+    }
+
+    /// Only heroes the 2560 px backdrop nearly fills settle for it. The open
+    /// iPhone Duo's would be enlarged by 12% and more, so it keeps the original.
+    func testOnlyHeroesClosestTo2560PixelsAskForLess() async throws {
+        let screens: [(size: CGSize, width: String)] = [
+            (CGSize(width: 874, height: 402), "2532"),
+            (CGSize(width: 896, height: 414), "2559"),
+            (CGSize(width: 912, height: 420), "2559"),
+            (CGSize(width: 932, height: 430), "2559"),
+            (CGSize(width: 951, height: 669), "2880"),
+        ]
+        for screen in screens {
+            let capability = try await capability(display: ArtworkDisplay(scale: 3, screenSize: screen.size))
+            XCTAssertEqual(capability.requestQuery(for: .detail)["backdrop_width"], screen.width, "\(screen.size)")
+        }
     }
 
     /// 13-inch iPad in landscape: the split detail hero is the full window
@@ -164,21 +184,31 @@ final class ArtworkSizingRequestTests: XCTestCase {
     #endif
 
     #if os(tvOS)
-    /// The issue's Apple TV 4K table.
+    /// The issue's Apple TV 4K table, with the hero backdrop at the 1.6× it
+    /// is decoded at.
     func testAppleTV4KWidths() async throws {
         let capability = try await capability()
-        XCTAssertEqual(ArtworkSurface.tvHeroBackdropWidth, 1344)
         XCTAssertEqual(capability.requestQuery(for: .home),
-                       ["image_size": "medium", "backdrop_width": "2688", "logo_width": "1760"])
+                       ["image_size": "medium", "backdrop_width": "2151", "logo_width": "1760"])
         XCTAssertEqual(capability.requestQuery(for: .shelves), capability.requestQuery(for: .home))
         XCTAssertEqual(capability.requestQuery(for: .detail),
-                       ["poster_width": "920", "backdrop_width": "2688", "logo_width": "1760", "photo_width": "400"])
+                       ["poster_width": "920", "backdrop_width": "2151", "logo_width": "1760", "photo_width": "400"])
         XCTAssertEqual(capability.requestQuery(for: .episodes), ["still_width": "720"])
         // Cards seed the detail hero with their backdrop, so they ask for the hero's.
-        XCTAssertEqual(capability.requestQuery(for: .similar), ["poster_width": "440", "backdrop_width": "2688"])
-        XCTAssertEqual(capability.requestQuery(for: .cards), ["poster_width": "520", "backdrop_width": "2688"])
-        XCTAssertEqual(capability.requestQuery(for: .lists), ["poster_width": "352", "backdrop_width": "2688"])
+        XCTAssertEqual(capability.requestQuery(for: .similar), ["poster_width": "440", "backdrop_width": "2151"])
+        XCTAssertEqual(capability.requestQuery(for: .cards), ["poster_width": "520", "backdrop_width": "2151"])
+        XCTAssertEqual(capability.requestQuery(for: .lists), ["poster_width": "352", "backdrop_width": "2151"])
         XCTAssertTrue(capability.requestQuery(for: .watch).isEmpty)
+        // The Watch Party room draws its backdrop across the whole screen.
+        XCTAssertEqual(capability.requestQuery(for: .watchParty), ["poster_width": "920", "backdrop_width": "3840"])
+    }
+
+    func testAppleTVHDAsksForTheWholeHeroWidth() async throws {
+        let display = ArtworkDisplay(scale: 1, screenSize: CGSize(width: 1920, height: 1080))
+        let capability = try await capability(display: display)
+        for surface in [ArtworkSurface.home, .shelves, .detail, .similar, .cards, .lists] {
+            XCTAssertEqual(capability.requestQuery(for: surface)["backdrop_width"], "1344")
+        }
     }
     #endif
 }

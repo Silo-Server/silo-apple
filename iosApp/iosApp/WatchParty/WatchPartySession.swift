@@ -1412,9 +1412,8 @@ final class WatchPartySession {
         selectedItemTask = Task { [weak self] in
             guard let self else { return }
             do {
-                // The room draws its backdrop across the whole window, like a detail hero.
                 let detail = try await self.api.catalogItem(id: contentId, libraryId: room.selectedLibraryId,
-                                                            artwork: await SiloAPI.shared.artworkQuery(.detail, slotWidthsOnly: true), auth: auth)
+                                                            artwork: await SiloAPI.shared.artworkQuery(.watchParty, slotWidthsOnly: true), auth: auth)
                 var item = WatchPartySelectedItem(detail)
                 // Servers with `episode_parent_artwork` already put the
                 // season or series poster on the episode.
@@ -1429,6 +1428,7 @@ final class WatchPartySession {
                 guard await self.validateIdentity(), owner == self.engagement, self.isEngaged, !Task.isCancelled,
                       self.room?.selectedContentId == contentId, self.room?.selectedLibraryId == room.selectedLibraryId else { return }
                 if let position = self.locallyStartedPosition { item.recordPlaybackProgress(position) }
+                if let preview = self.selectionPreview { item.keepBackdrop(of: preview) }
                 self.selectedItem = item
                 if self.selectionPreview?.contentId == contentId { self.selectionPreview = nil }
                 self.recentRoom?.selectedTitle = detail.title

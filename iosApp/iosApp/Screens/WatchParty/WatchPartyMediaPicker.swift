@@ -23,6 +23,8 @@ private struct WatchPartyMediaChoice: Hashable {
     private(set) var posterIsEpisodeStill: Bool?
     private(set) var backdropIsEpisodeStill: Bool?
     private(set) var episodeWatchState: EpisodeWatchState?
+    /// An episode's series backdrop, which the lobby shows for the episode.
+    private var seriesBackdropURL: String?
     /// The lobby hero's wording differs from this page's: an episode leads
     /// with its own title and puts the series and code underneath.
     private var lobbyTitle: String?
@@ -43,6 +45,7 @@ private struct WatchPartyMediaChoice: Hashable {
                                year: year, runtimeMinutes: runtimeMinutes, overview: overview,
                                posterIsEpisodeStill: posterIsEpisodeStill,
                                backdropIsEpisodeStill: backdropIsEpisodeStill,
+                               standInBackdropUrl: seriesBackdropURL,
                                episodeWatchState: episodeWatchState)
     }
 
@@ -57,6 +60,7 @@ private struct WatchPartyMediaChoice: Hashable {
         posterThumbhash = item.posterThumbhash
         backdropURL = item.backdropUrl
         backdropIsEpisodeStill = item.backdropIsEpisodeStill
+        seriesBackdropURL = item.seriesBackdropUrl
         episodeWatchState = item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil
         backdropThumbhash = item.backdropThumbhash
         overview = item.overview
@@ -84,6 +88,7 @@ private struct WatchPartyMediaChoice: Hashable {
         backdropThumbhash = episode.stillUrl != nil ? episode.stillThumbhash : series.backdropThumbhash
         overview = episode.overview
         backdropIsEpisodeStill = episode.stillUrl != nil ? episode.stillIsEpisodeStill : false
+        seriesBackdropURL = series.backdropUrl
         episodeWatchState = EpisodeWatchState(episode.userData)
         if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) { facts = [runtime] }
         lobbyTitle = episode.title ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))
@@ -114,6 +119,7 @@ private struct WatchPartyMediaChoice: Hashable {
         backdropThumbhash = item.backdropThumbhash
         overview = item.overview
         backdropIsEpisodeStill = item.backdropIsEpisodeStill
+        seriesBackdropURL = item.seriesBackdropUrl
         episodeWatchState = EpisodeWatchState(sectionItem: item)
         if let runtime = MediaTextFormatting.runtime(minutes: item.runtime) { facts = [runtime] }
         lobbyTitle = item.title

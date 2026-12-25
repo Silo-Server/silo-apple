@@ -61,13 +61,16 @@ struct WatchPartyBackdrop: View {
     var isPoster = false
     /// Spoiler protection for an unwatched episode's still.
     var hidesStill = false
+    /// Drawn here before `url`; see `AsyncImageView.fallbackUrl`.
+    var fallbackUrl: String? = nil
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 Color.siloBackground
                 if let url, !url.isEmpty {
-                    AsyncImageView(url: url, thumbhash: thumbhash, contentMode: .fill, placeholderStyle: .clear)
+                    AsyncImageView(url: url, thumbhash: thumbhash, contentMode: .fill, placeholderStyle: .clear,
+                                   fallbackUrl: fallbackUrl)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .clipped()
                         .blur(radius: isPoster ? 28 : (hidesStill ? EpisodeSpoilerBlur.radius : 0))
