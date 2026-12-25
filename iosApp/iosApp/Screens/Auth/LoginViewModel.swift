@@ -207,7 +207,7 @@ final class LoginViewModel {
               SelectAccountPrompt.shared.consumeAutoStart(serverId: serverId),
               browserProviders.count == 1, let provider = browserProviders.first else { return }
         await signIn(with: provider, router: router)
-        if Task.isCancelled {
+        if Task.isCancelled, router.authState == .needsLogin {
             SelectAccountPrompt.shared.restoreAutoStart(serverId: serverId)
         }
     }

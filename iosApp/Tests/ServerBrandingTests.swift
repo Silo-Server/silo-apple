@@ -30,6 +30,13 @@ final class ServerBrandingTests: XCTestCase {
         XCTAssertNil(ServerBranding.resolve("https://silo.example.com:8443/mark.png", base: "https://silo.example.com"))
         XCTAssertNil(ServerBranding.resolve("http://silo.example.com/mark.png", base: "https://silo.example.com"))
     }
+
+    /// Without its brackets, an IPv6 address and its port read as another address.
+    func testHostLabelKeepsAnIPv6AddressApartFromItsPort() {
+        XCTAssertEqual(ServerBranding.hostLabel("http://[fd00::1]:8080"), "[fd00::1]:8080")
+        XCTAssertEqual(ServerBranding.hostLabel("https://silo.example.com:8443/prefix"), "silo.example.com:8443")
+        XCTAssertEqual(ServerBranding.hostLabel("https://silo.example.com"), "silo.example.com")
+    }
 }
 
 /// Where a successful connect leads.

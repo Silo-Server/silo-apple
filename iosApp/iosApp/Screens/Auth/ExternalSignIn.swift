@@ -483,6 +483,9 @@ final class SelectAccountPrompt {
         return true
     }
 
+    /// The person left the login screen, so no later visit starts by itself.
+    func cancelAutoStart() { autoStartServerId = nil }
+
     /// Gives back an auto-start that `consumeAutoStart` took for a sign-in
     /// that never finished because its login screen went away. Does nothing
     /// once a browser sign-in succeeded (`clear`).

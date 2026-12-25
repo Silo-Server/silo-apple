@@ -64,12 +64,7 @@ struct TVServerNeedsSetupView: View {
         .onDisappear { retryModel.cancel() }
     }
 
-    private var hostLabel: String {
-        let serverURL = AuthService.shared.serverUrl
-        guard let url = URL(string: serverURL), let host = url.host else { return serverURL }
-        if let port = url.port { return "\(host):\(port)" }
-        return host
-    }
+    private var hostLabel: String { ServerBranding.hostLabel(AuthService.shared.serverUrl) }
 
     private func retry() {
         retryModel.retry { router.goBack() }

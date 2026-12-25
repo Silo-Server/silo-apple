@@ -551,6 +551,7 @@ extension AppRouter {
                     // The TV approval waiting on this sign-in has none to wait
                     // on; a newer one that arrived during the switch stays.
                     if let approval, pendingDeviceApproval == approval { _ = takePendingDeviceApproval() }
+                    SelectAccountPrompt.shared.cancelAutoStart()
                     #endif
                     accountActionError = AccountSwitchError.serverSwitchFailed.errorDescription
                     return
