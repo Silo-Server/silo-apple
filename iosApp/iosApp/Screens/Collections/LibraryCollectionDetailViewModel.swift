@@ -33,8 +33,8 @@ final class LibraryCollectionDetailViewModel {
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
-    /// A card near the end asked for the next page and no page came of it yet.
-    /// The cards that stay on screen during a refresh don't ask again.
+    /// A card near the end asked for the next page, which hasn't arrived. Cards
+    /// that stay on screen don't ask again, so the next refresh loads it.
     private var isNextPageDue = false
     /// The cache's write token when the first page was read, and the count that
     /// came with it; `nil` while only a cached page shows, which has no cursor.
@@ -71,10 +71,7 @@ final class LibraryCollectionDetailViewModel {
         error = nil
         let token = ResponseCache.shared.writeToken
         defer {
-            if requestGeneration == generation {
-                isLoading = false
-                if !resetsPage { isNextPageDue = false }
-            }
+            if requestGeneration == generation { isLoading = false }
         }
 
         do {
@@ -127,16 +124,17 @@ final class LibraryCollectionDetailViewModel {
                 ResponseCache.shared.set(CachedPage(owner: requestOwner, response: read.first.response),
                                          for: requested.cacheKey, fetchedAt: token)
             }
-            if resetsPage, isNextPageDue {
-                isLoading = false
-                await load(libraryId: libraryId, collectionId: collectionId, kind: kind,
-                           mediaScope: mediaScope, reset: false)
-            }
+            if !resetsPage { isNextPageDue = false }
         } catch {
             guard requestGeneration == generation, !Task.isCancelled else { return }
             if case HTTPError.requestIdentityChanged = error { clearPage() }
             if case HTTPError.authorityChanged = error { clearPage() }
             if items.isEmpty { self.error = ErrorState(error) }
+        }
+        if resetsPage, isNextPageDue {
+            isLoading = false
+            await load(libraryId: libraryId, collectionId: collectionId, kind: kind,
+                       mediaScope: mediaScope, reset: false)
         }
     }
 

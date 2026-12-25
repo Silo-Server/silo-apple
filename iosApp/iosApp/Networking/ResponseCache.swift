@@ -102,6 +102,10 @@ final class ResponseCache {
         titleChanges[contentId] = writeToken
     }
 
+    func noteTitlesChanged(_ contentIds: Set<String>) {
+        for contentId in contentIds { noteTitleChanged(contentId) }
+    }
+
     /// For a change whose titles aren't known one by one.
     func noteAllTitlesChanged() {
         writeToken &+= 1

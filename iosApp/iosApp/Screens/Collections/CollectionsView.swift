@@ -864,7 +864,7 @@ struct LibraryCollectionDetailView: View {
                     onItemTap: { item in
                         router.navigate(to: .itemDetail(browseItem: item))
                     },
-                    onNearEnd: { _ in Task { await loadMoreIfNeeded() } }
+                    onNearEnd: { _ in Task { await loadItems(reset: false) } }
                 )
                 #else
                 CatalogGrid(
@@ -876,7 +876,7 @@ struct LibraryCollectionDetailView: View {
                         router.navigate(to: .itemDetail(browseItem: item))
                     },
                     onLoadMore: {
-                        Task { await loadMoreIfNeeded() }
+                        Task { await loadItems(reset: false) }
                     }
                 )
                 #endif
@@ -893,11 +893,6 @@ struct LibraryCollectionDetailView: View {
         }
         let count = viewModel.totalItems ?? viewModel.items.count
         return .collectionsItemCount(count: count, LocaleFormat.groupedCount(count))
-    }
-
-    private func loadMoreIfNeeded() async {
-        guard viewModel.hasMore, !viewModel.isLoading else { return }
-        await loadItems(reset: false)
     }
 
     private func loadItems(reset: Bool, keepsPlace: Bool = false) async {

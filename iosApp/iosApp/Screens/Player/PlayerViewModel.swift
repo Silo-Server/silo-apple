@@ -7215,7 +7215,7 @@ class PlayerViewModel {
             && lastLoadRequest?.contentId == request.contentId
         let resumesAfterEnd = origin == .resumeAfterEnd || continuesResumeAfterEnd
         let carriedViewerChoices = resumesAfterEnd ? viewerChoices : nil
-        recordCurrentPlaybackMutation()
+        let outgoingContentIds = recordCurrentPlaybackMutation().intersection(playedContentIds)
         let pendingNaturalEndProgressTask = naturalEndProgressTask
         naturalEndProgressTask = nil
         // The plan playing now ends with this start, whatever it loads.
@@ -7389,6 +7389,7 @@ class PlayerViewModel {
                 self.refreshHomeAfterPlaybackWrite?()
                 #endif
             }
+            ResponseCache.shared.noteTitlesChanged(outgoingContentIds)
             guard !Task.isCancelled,
                   !self.isDisposed,
                   currentFreshLoadGeneration == self.freshLoadGeneration,
@@ -11316,9 +11317,7 @@ class PlayerViewModel {
             if stopServerSessionOnTeardown {
                 await sessionBridge.stopSession(position: finalPosition, isPaused: true)
             }
-            for contentId in playedContentIds {
-                ResponseCache.shared.noteTitleChanged(contentId)
-            }
+            ResponseCache.shared.noteTitlesChanged(playedContentIds)
             #if os(iOS) || os(macOS)
             refreshHomeAfterPlaybackWrite?()
             #endif
@@ -12959,9 +12958,7 @@ class PlayerViewModel {
                     // The server can count the title as watched while it still
                     // plays, as in Picture in Picture over a list.
                     self.notedPlaybackPosition = position
-                    for contentId in self.recordCurrentPlaybackMutation() {
-                        ResponseCache.shared.noteTitleChanged(contentId)
-                    }
+                    ResponseCache.shared.noteTitlesChanged(self.recordCurrentPlaybackMutation())
                 }
                 if case .sessionEnded(let reason) = result {
                     // A new load or renewal cancels this loop when it moves

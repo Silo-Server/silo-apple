@@ -20,8 +20,8 @@ class HistoryViewModel {
     private var continuation: APIv2CatalogContinuation?
     private let pageSize = 60
     private var generation = 0
-    /// A card near the end asked for the next page and no page came of it yet.
-    /// The cards that stay on screen during a refresh don't ask again.
+    /// A card near the end asked for the next page, which hasn't arrived. Cards
+    /// that stay on screen don't ask again, so the next refresh loads it.
     private var isNextPageDue = false
     /// The cache's write token when the first page was read, and the count that
     /// came with it; `nil` while only a cached first page shows.
@@ -64,10 +64,7 @@ class HistoryViewModel {
         isLoading = true
         error = nil
         defer {
-            if requestGeneration == generation {
-                isLoading = false
-                if !reset { isNextPageDue = false }
-            }
+            if requestGeneration == generation { isLoading = false }
         }
 
         // Leave the live continuation untouched until the call succeeds: if a
@@ -88,6 +85,7 @@ class HistoryViewModel {
             if nextPage != nil, !page.startsOver {
                 items.append(contentsOf: page.response.items)
                 advance(with: page)
+                isNextPageDue = false
                 return
             }
 
@@ -103,10 +101,7 @@ class HistoryViewModel {
             items = read.items
             firstRead = (token, read.first.exactTotal)
             ResponseCache.shared.set(read.first.response, for: CacheKey.history, fetchedAt: token)
-            if reset, isNextPageDue {
-                isLoading = false
-                await load(reset: false)
-            }
+            if !reset { isNextPageDue = false }
         } catch let err {
             // Only surface an error when there's nothing on screen; otherwise
             // keep the current page (and continuation) so the user can retry.
@@ -115,6 +110,10 @@ class HistoryViewModel {
             if items.isEmpty {
                 error = ErrorState(err)
             }
+        }
+        if reset, isNextPageDue {
+            isLoading = false
+            await load(reset: false)
         }
     }
 
