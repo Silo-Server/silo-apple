@@ -429,7 +429,9 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
     /// Signs the shared session in to a loopback server that gives every
     /// request the same answer.
     private func signIn(status: Int, body: String) async throws -> LoopbackHTTPListener {
+        #if os(iOS)
         _ = await SessionBootstrap.shared.localResolution(applyingAwayTimeout: false)
+        #endif
         let prior = ServerRegistry.shared.activeServerId
         let serverId = "series-hierarchy-\(UUID().uuidString)"
         let server = try LoopbackHTTPListener(
