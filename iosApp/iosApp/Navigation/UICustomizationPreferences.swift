@@ -153,9 +153,6 @@ final class UICustomizationPreferences {
         }
     }
 
-    /// Whether a backoff timer will resend failed writes. Read by tests.
-    var hasArmedOutboxRetry: Bool { outboxRetryTask != nil }
-
     private struct InFlightRefresh {
         let cacheKey: String?
         let mutationRevision: Int
@@ -228,12 +225,6 @@ final class UICustomizationPreferences {
         /// clearing a newer same-scope reset that still needs to be replayed.
         let operationId: String
         var retry = OutboxRetryState()
-
-        private enum CodingKeys: String, CodingKey {
-            case scope
-            case operationId
-            case retry
-        }
 
         init(scope: SettingScope, operationId: String = UUID().uuidString) {
             self.scope = scope
@@ -427,71 +418,20 @@ final class UICustomizationPreferences {
     var cardPresentationUsesDeviceOverride: Bool {
         cardPresentationSource == .scope(.profileDevice)
     }
-    var cardPresentationUsesFamilyOverride: Bool {
-        cardPresentationSource == .scope(.profileClient)
-    }
-    var hasDeviceOverrides: Bool {
-        cardPresentationUsesDeviceOverride
-    }
 
-    /// Clear the higher-precedence per-device row so the family-scoped
-    /// controls can truthfully represent and sync the effective value again.
-    func useFamilySettings() {
-        guard let context = operationContext() else { return }
-        if cardPresentationUsesDeviceOverride {
-            scheduleDelete(
-                key: .uiCardPresentation,
-                scope: .profileDevice,
-                context: context
-            )
-        }
-        let deletes = saveTail
-        Task { @MainActor [weak self] in
-            await deletes?.value
-            guard let self,
-                  self.contextIsCurrent(context),
-                  self.syncErrorsByKey.isEmpty else { return }
-            await self.refresh(force: true)
-        }
-    }
-
-    /// Remove this family's explicit card row so resolution falls through to
-    /// the profile-wide value or the contract default. This is distinct from
-    /// clearing an older per-device row, which only exposes the family row.
-    func resetCardPresentationToInherited() {
-        guard let context = operationContext() else { return }
-        localMutationRevision += 1
-        pendingSyncWrites.removeValue(forKey: SettingKey.uiCardPresentation.rawValue)
-        storedCardPresentationSource = nil
-        scheduleDelete(
-            key: .uiCardPresentation,
-            scope: .profileClient,
-            context: context
-        )
-        let delete = saveTail
-        Task { @MainActor [weak self] in
-            await delete?.value
-            guard let self,
-                  self.contextIsCurrent(context),
-                  self.syncErrorsByKey[SettingKey.uiCardPresentation.rawValue] == nil else { return }
-            await self.refresh(force: true)
-        }
-    }
-
-    @discardableResult
     private func persist<T: Encodable>(
         key: SettingKey,
         scope: SettingScopeIdentity,
         value: T,
         clearsDeviceOverride: Bool = false,
         context: OperationContext
-    ) -> Bool {
+    ) {
         let encodedValue: SettingJSONValue
         do {
             encodedValue = try SettingJSONValue.encoding(value)
         } catch {
             setSyncError(Self.message(for: error), for: key)
-            return false
+            return
         }
         let pendingWrite = PendingSyncWrite(
             value: encodedValue,
@@ -505,7 +445,6 @@ final class UICustomizationPreferences {
             write: pendingWrite,
             context: context
         )
-        return true
     }
 
     private func enqueuePersist(
@@ -586,9 +525,6 @@ final class UICustomizationPreferences {
         scope: SettingScopeIdentity,
         context: OperationContext
     ) {
-        if scope.scope == .profileClient {
-            pendingSyncWrites.removeValue(forKey: key.rawValue)
-        }
         let pendingDelete = PendingDelete(scope: scope.scope)
         pendingDeletes[Self.deleteIdentity(key: key, scope: scope.scope)] = pendingDelete
         saveCache(for: context.cacheKey)
