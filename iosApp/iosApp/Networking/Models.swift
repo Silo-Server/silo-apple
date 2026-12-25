@@ -1404,11 +1404,14 @@ struct AudioTrack: Codable, Identifiable, Hashable {
     let embeddedTitle: String?
     /// Server field is the reserved word `default`.
     let isDefault: Bool?
+    /// The codec profile as probed, such as "Dolby TrueHD + Dolby Atmos".
+    var profile: String? = nil
     var id: Int { index ?? 0 }
 
     enum CodingKeys: String, CodingKey {
         case index
         case codec
+        case profile
         case channels
         case channelLayout = "layout"
         case bitrate

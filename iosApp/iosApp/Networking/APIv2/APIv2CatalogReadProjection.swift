@@ -491,6 +491,7 @@ extension AudioTrack {
         self.title = value.title
         self.embeddedTitle = value.embeddedTitle
         self.isDefault = value.`default`
+        self.profile = value.profile
     }
 }
 

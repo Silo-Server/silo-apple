@@ -164,6 +164,7 @@ enum APIv2CatalogRead {
         let embeddedTitle: String?
         let language: String?
         let layout: String?
+        let profile: String?
         let sampleRate: Int64?
         let title: String?
     }
