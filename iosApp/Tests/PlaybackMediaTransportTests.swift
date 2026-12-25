@@ -605,6 +605,30 @@ final class PlaybackMediaTransportTests: XCTestCase {
         }
     }
 
+    /// The gateway has no URL for a subtitle stored after its plan, so adding
+    /// one asks for a new plan with that row selected. A regular stream takes
+    /// the row beside the running video and never replans for it.
+    @MainActor
+    func testALateDownloadOnTheGatewayAsksForAPlanThatSelectsIt() async throws {
+        let row = DownloadedSubtitle(id: "10", mediaFileId: 42, provider: "opensubtitles", language: "en", format: "srt")
+        for gateway in [true, false] {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            if gateway { _ = try playDirectPlan(on: model) } else { try playPlan(on: model, accountSetTo: .automatic) }
+            model.adoptReplannedVersion(try XCTUnwrap(watchDetail().versions.first))
+            var asked = false
+            model.replanWillAsk = {
+                asked = true
+                try await Task.sleep(for: .seconds(60))
+            }
+
+            XCTAssertEqual(model.replanOntoStoredSubtitle(row, ordinal: 5), gateway)
+            for _ in 0..<100 where !asked { try? await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(asked, gateway)
+            XCTAssertEqual(model.selectedSubtitleId, gateway ? SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: 5) : nil)
+        }
+    }
+
     func testThePathLabelComesFromThePlansOwnRoute() {
         XCTAssertEqual(PlaybackConnectionPathLabel(route: route(gateway: true, transport: .direct), usesLocalRoute: false), .direct)
         XCTAssertEqual(PlaybackConnectionPathLabel(route: route(gateway: false, transport: .regular), usesLocalRoute: true), .local)

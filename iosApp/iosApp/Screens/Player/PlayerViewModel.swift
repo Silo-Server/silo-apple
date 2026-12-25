@@ -1428,6 +1428,9 @@ class PlayerViewModel {
             },
             registerDescriptorWithoutSelecting: { [weak self] descriptor in
                 self?.registerCompletedAISubtitle(descriptor, autoSelect: false)
+            },
+            replanOntoStoredSubtitle: { [weak self] subtitle, ordinal in
+                self?.replanOntoStoredSubtitle(subtitle, ordinal: ordinal) ?? false
             }
         )
     }
@@ -10474,7 +10477,8 @@ class PlayerViewModel {
 
     /// Download a chosen search result and hand it to the picker (register +
     /// auto-select) with **no session restart** — the same sidecar path the AI
-    /// completion uses.
+    /// completion uses. A Silo Direct stream cannot take a new sidecar, so
+    /// there it replans (see ``replanOntoStoredSubtitle(_:ordinal:)``).
     ///
     /// Mirrors `SubtitleAIController.completePersistedHandoff` minus the
     /// job/latch/websocket machinery: the download response carries the stored
@@ -10511,13 +10515,13 @@ class PlayerViewModel {
                 // it to the viewer who downloaded it.
                 self.subtitleSync.bind(mediaFileId: fileId)
                 self.subtitleSync.remember(listing[position])
-                guard let context = self.makeSubtitleHandoffContext(),
-                      let descriptor = listing[position].synthesizedDescriptor(
-                          sessionId: context.sessionId,
-                          ordinal: context.ordinals.ordinal(at: position, in: listing),
-                          resolveURL: context.resolveURL
-                      )
-                else { return false }
+                guard let context = self.makeSubtitleHandoffContext() else { return false }
+                let ordinal = context.ordinals.ordinal(at: position, in: listing)
+                guard let descriptor = listing[position].synthesizedDescriptor(
+                    sessionId: context.sessionId, ordinal: ordinal, resolveURL: context.resolveURL
+                ) else {
+                    return self.replanOntoStoredSubtitle(listing[position], ordinal: ordinal)
+                }
                 self.registerCompletedAISubtitle(descriptor, autoSelect: true)
                 return true
             }
@@ -10636,6 +10640,37 @@ class PlayerViewModel {
             ordinals: Self.protocolV3DownloadedSubtitleOrdinals(inventory),
             resolveURL: { [weak self] path in self?.resolveServerUrl(path, serverUrl: serverUrl) }
         )
+    }
+
+    /// Selects a subtitle stored after a Silo Direct plan was made. The
+    /// gateway serves only the URLs its plan published, so the row cannot be
+    /// registered beside the running stream; a new plan publishes it. False
+    /// when playback is not on the gateway or no replan could be asked for.
+    func replanOntoStoredSubtitle(_ subtitle: DownloadedSubtitle, ordinal: Int) -> Bool {
+        guard activePreparedProtocolV3?.route?.usesGateway == true
+                || aetherPlaybackController.holdsGatewayPlan else { return false }
+        let trackId = SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: ordinal)
+        Self.logger.info(
+            "[CMP-SUB] replan for stored subtitle id=\(subtitle.id, privacy: .public) index=\(ordinal, privacy: .public)"
+        )
+        choosePrimarySubtitle(PlayerTrack(
+            trackId: trackId,
+            kind: .sub,
+            title: subtitle.releaseName.isEmpty ? subtitle.provider : subtitle.releaseName,
+            lang: subtitle.language,
+            codec: subtitle.format,
+            audioChannelCount: nil,
+            bitrate: nil,
+            isDefault: false,
+            isForced: false,
+            isHearingImpaired: subtitle.hearingImpaired ?? false,
+            isExternal: true,
+            isSelected: false,
+            ffIndex: nil,
+            srcId: ordinal,
+            isDownloaded: true
+        ), savesPreference: false)
+        return selectedSubtitleId == trackId
     }
 
     /// Reads each published downloaded row's ordinal from the
