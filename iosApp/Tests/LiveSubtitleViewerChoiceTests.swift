@@ -44,7 +44,12 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         accept(on: player)
         early?(player)
         streamFirstCues(on: player)
-        XCTAssertTrue(SubtitleTrackIdSpace.isAILive(try XCTUnwrap(player.selectedSubtitleId)))
+        if early == nil {
+            XCTAssertTrue(SubtitleTrackIdSpace.isAILive(try XCTUnwrap(player.selectedSubtitleId)))
+        } else {
+            XCTAssertEqual(player.selectedSubtitleId, 2, "the job starting does not take over")
+            XCTAssertTrue(player.subtitleAI.viewerPickedSinceSubmit)
+        }
         pick?(player)
         player.subtitleAI.realtimeDidBecomeUnavailable()
         return player.selectedSubtitleId
@@ -59,7 +64,7 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         XCTAssertEqual(try selectionAfterASocketDrop(picking: pickFrench), 2, "French stays")
         XCTAssertEqual(
             try selectionAfterASocketDrop(pickingWhileQueued: pickFrench, picking: nil), 2,
-            "French, picked before the job started, comes back"
+            "French, picked before the job started, stays"
         )
     }
 
@@ -86,6 +91,22 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         player.subtitleAI.realtimeDidBecomeUnavailable()
         XCTAssertEqual(player.selectedSubtitleId, 1, "the player put English back")
         XCTAssertFalse(player.viewerPickedSubtitle(since: beforeTheDrop))
+    }
+
+    /// The first job's live row closes late while its stored subtitle is
+    /// still on its way. A second job's cues use the same buffer by then.
+    func testALateCloseOfTheFirstJobKeepsTheSecondJobsCues() async {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        player.deferredLiveSubtitleCloseWait = .milliseconds(20)
+        let first = player.installLiveSubtitleTrackRow(ordinal: 0, label: "Spanish", language: "es")
+        player.armDeferredLiveSubtitleClose(trackId: first, restoring: nil)
+        let second = player.installLiveSubtitleTrackRow(ordinal: 1, label: "French", language: "fr")
+        var cues = LiveSubtitleTrack()
+        player.feedLiveSubtitleCue(cues.makeCue(start: 10, end: 12, text: "salut")!)
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(player.livePrimarySubtitleCues.count, 1)
+        XCTAssertEqual(player.subtitleTracks.map(\.trackId), [second])
     }
 
     private func playsAfterFirstCues(viewer: (PlayerViewModel) -> Void) -> Bool {

@@ -639,7 +639,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
     }
 
     /// The plan that turns a finished AI subtitle on replaces the live track.
-    /// Refused after that track closed, it must not leave the picker on it.
+    /// Refused after that track closed, it must not leave the picker on it,
+    /// and neither may a refused plan for what comes back instead.
     @MainActor
     func testARefusedPlanForAFinishedAISubtitleBringsTheEarlierOneBack() async throws {
         let model = PlayerViewModel()
@@ -649,20 +650,19 @@ final class PlaybackMediaTransportTests: XCTestCase {
         model.deferredLiveSubtitleCloseWait = .milliseconds(1)
         let live = model.installLiveSubtitleTrackRow(ordinal: 0, label: "Spanish", language: "es")
         model.selectLiveSubtitleTrack(trackId: live)
-        var requests = 0
+        var refusals = 0
         model.replanWillAsk = {
-            requests += 1
-            guard requests == 1 else { return try await Task.sleep(for: .seconds(60)) }
             try await Task.sleep(for: .milliseconds(100))
+            refusals += 1
             throw PlaybackV3SubtitleRefusal(reason: "subtitle_unavailable", message: "refused")
         }
 
         let row = DownloadedSubtitle(id: "10", mediaFileId: 42, provider: "ai", language: "es", format: "srt")
         XCTAssertTrue(model.replanOntoStoredSubtitle(row, ordinal: 5))
         model.armDeferredLiveSubtitleClose(trackId: live, restoring: nil)
-        for _ in 0..<200 where model.subtitleTracks.contains(where: { $0.trackId == live }) {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        for _ in 0..<200 where refusals < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(refusals, 2)
         XCTAssertFalse(model.subtitleTracks.contains { $0.trackId == live })
         XCTAssertNil(model.selectedSubtitleId, "subtitles were off before the job")
     }

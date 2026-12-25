@@ -10888,6 +10888,11 @@ class PlayerViewModel {
     /// row. Returns the live track id.
     @discardableResult
     func installLiveSubtitleTrackRow(ordinal: Int, label: String?, language: String?) -> Int64 {
+        // One buffer holds the live cues, and it now belongs to this track. An
+        // earlier one still waiting to close only loses its row.
+        if let previousId = takeDeferredLiveSubtitleClose() {
+            removeLiveSubtitleTrackRow(trackId: previousId)
+        }
         openLiveSubtitleTrack()
         return appendLiveSubtitleTrack(ordinal: ordinal, label: label, language: language)
     }
@@ -10959,11 +10964,18 @@ class PlayerViewModel {
     /// inventory publishes the persisted sidecar selection, so the swap is
     /// seamless (selection has already moved off the live row).
     private func performDeferredLiveSubtitleCloseIfNeeded() {
-        guard let trackId = pendingLiveSubtitleCloseTrackId else { return }
+        guard let trackId = takeDeferredLiveSubtitleClose() else { return }
+        closeLiveSubtitleTrackRow(trackId: trackId)
+    }
+
+    /// Ends the wait of a deferred live-track close, if armed, and returns
+    /// the track that waited.
+    private func takeDeferredLiveSubtitleClose() -> Int64? {
+        guard let trackId = pendingLiveSubtitleCloseTrackId else { return nil }
         pendingLiveSubtitleCloseTrackId = nil
         deferredLiveSubtitleCloseTask?.cancel()
         deferredLiveSubtitleCloseTask = nil
-        closeLiveSubtitleTrackRow(trackId: trackId)
+        return trackId
     }
 
     /// Restore a prior subtitle selection (or disable if there was none).
@@ -10972,6 +10984,9 @@ class PlayerViewModel {
     /// AI-live id is refused — that track is being torn down.
     func restoreLiveSubtitleSelection(_ trackId: Int64?) {
         guard selectedSubtitleId.map(SubtitleTrackIdSpace.isAILive) == true else { return }
+        // The live track is going away, so a refused plan for what replaces
+        // it must not roll back to it.
+        selectedSubtitleId = nil
         guard let trackId,
               !SubtitleTrackIdSpace.isAILive(trackId),
               let track = subtitleTracks.first(where: { $0.trackId == trackId }) else {
@@ -14838,6 +14853,9 @@ private final class LiveSubtitleSinkAdapter: LiveSubtitleSink {
 
     func selectLive(trackKey: String) {
         guard let owner, let trackId = installedTrackId, installedTrackKey == trackKey else { return }
+        // A queued job can start after the viewer moved on. Its live row is
+        // in the picker then, and what they picked stays on.
+        guard !owner.subtitleAI.viewerPickedSinceSubmit else { return }
         owner.selectLiveSubtitleTrack(trackId: trackId)
     }
 

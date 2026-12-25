@@ -216,6 +216,10 @@ final class SubtitleAIController {
     private let viewerPickedSubtitle: @MainActor (_ since: UInt64) -> Bool
     private var subtitlePicksAtSubmit: UInt64 = 0
 
+    /// The viewer picked another subtitle, or Off, since they asked for this
+    /// job, so nothing the job does selects its own.
+    var viewerPickedSinceSubmit: Bool { viewerPickedSubtitle(subtitlePicksAtSubmit) }
+
     /// The in-flight Task draining the poller stream. Cancelled on a new
     /// submission, on `cancelActiveJob()`, and on `reset()`.
     private var pollDrainTask: Task<Void, Never>?
@@ -807,7 +811,7 @@ final class SubtitleAIController {
                 sessionId: context.sessionId, ordinal: ordinal, resolveURL: context.resolveURL
             )
             // What the viewer picked while the job ran stays on screen.
-            let selects = autoSelect && !self.viewerPickedSubtitle(self.subtitlePicksAtSubmit)
+            let selects = autoSelect && !self.viewerPickedSinceSubmit
             if descriptor == nil {
                 // The plan does not serve this row. Only a subtitle about to
                 // be shown is worth a new plan: any other shows up with the
