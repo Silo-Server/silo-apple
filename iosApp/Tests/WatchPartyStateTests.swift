@@ -731,8 +731,7 @@ final class WatchPartyStateTests: XCTestCase {
         handler.route(StubURLProtocol.path("/api/v2/watch-together/join")) { _ in .json(receipt) }
         handler.route(StubURLProtocol.path("/api/v2/watch-together/rooms/room-one")) { _ in .json(receipt) }
         handler.route(StubURLProtocol.pathSuffix("/ws-ticket")) { _ in .status(503) }
-        let item = String(decoding: try APIv2FixtureTestSupport.data(named: "get_catalog_item_ok", bundleClass: Self.self), as: UTF8.self)
-            .replacingOccurrences(of: "movie:heat-1995", with: "movie:123")
+        let item = #"{"content_id":"movie:123","type":"movie","title":"Heat","status":"","genres":[],"keywords":[],"cast":[],"crew":[],"versions":[],"subtitles":[]}"#
         let reads = OSAllocatedUnfairLock(initialState: 0)
         handler.route({ $0.path.contains("/catalog/items/") }) { _ in
             reads.withLock { $0 += 1; return $0 } == 1 ? .status(503) : .json(item)
