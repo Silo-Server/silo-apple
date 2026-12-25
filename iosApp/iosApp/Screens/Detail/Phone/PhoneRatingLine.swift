@@ -157,6 +157,11 @@ struct PhoneRatingLine: View {
             }
             .layoutPriority(1)
         }
+        // Fill the line so the scores are placed with the room they were
+        // measured in. At its own width the stack offers them their width
+        // plus the chip's minus the chip's, which can round a hair short and
+        // leave the empty choice.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: alignment)
     }
 }
 
