@@ -89,7 +89,7 @@ final class AetherPlaybackController {
         /// Aether changed the player/session/route that owns system media.
         case systemMediaChanged
         /// Truthful external-video capability and active-route state.
-        case externalPlaybackChanged(supported: Bool)
+        case externalPlaybackChanged
     }
 
     enum SeekResult: Equatable {
@@ -489,6 +489,9 @@ final class AetherPlaybackController {
             && (requiresExplicitTransportResume || spec.declaresEmbeddedTrackExtract)
         var options = spec.options
         if usesSubtitleOverlay { options.externalSubtitles = [] }
+        // An AirPlay receiver left without an item between two streams, as on
+        // an audio or quality change, can stay on its spinner.
+        if options.nativeRemoteHLS, isOnExternalScreen { engine.prepareForItemReplacement() }
         do {
             try await engine.load(
                 url: spec.sourceURL,
@@ -698,6 +701,10 @@ final class AetherPlaybackController {
     }
 
     var isPaused: Bool { engine.state != .playing }
+
+    /// Another screen shows the video: an AirPlay receiver or a cabled
+    /// display. False for an AirPlay speaker, which takes only the sound.
+    var isOnExternalScreen: Bool { engine.currentAVPlayer?.isExternalPlaybackActive == true }
 
     #if os(iOS) || os(tvOS)
     /// Aether's player-scoped native-video session. It appears only after a
@@ -1564,13 +1571,14 @@ final class AetherPlaybackController {
         #if os(iOS) || os(tvOS)
         NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
             .sink { [weak self] notification in
+                // It does not arrive on the main thread.
+                Task { @MainActor in self?.externalPlaybackPolicyGuard.apply() }
                 self?.refreshExternalPlaybackState()
                 let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
                 let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
                 let gone = previous?.outputs.map(\.portType)
                 guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
                       gone.map(AetherSyncOutput.pauses(withoutPorts:)) ?? true else { return }
-                // It does not arrive on the main thread.
                 Task { @MainActor in
                     self?.isOutputGone = true
                     self?.onSoundLost?(true)
@@ -1741,15 +1749,22 @@ final class AetherPlaybackController {
         )
     }
 
-    /// A loopback route is receiver-reachable through Aether's AirPlay host
-    /// rewrite. A remote-HLS bypass is receiver-fetchable only without custom
-    /// request headers; AVURLAsset headers stay on the sending device and are
-    /// not credentials an AirPlay receiver can reproduce.
+    /// An AirPlay receiver only ever gets media it fetches from the server
+    /// itself: server HLS on a signed URL, without request headers, which
+    /// stay on the sending device. Aether's own loopback stream may still go
+    /// to a display on a cable, which this device feeds.
     private var externalPlaybackIsReceiverFetchable: Bool {
         guard permitsExternalPlayback, !holdsGatewayPlan, hasCommittedActiveLoad, activeSpec != nil else { return false }
         switch engine.videoRoute {
         case .loopback:
+            #if os(iOS)
+            return AVAudioSession.sharedInstance().currentRoute.outputs
+                .contains { $0.portType == .HDMI || $0.portType == .displayPort }
+            #elseif os(macOS)
+            return false
+            #else
             return true
+            #endif
         case .remoteBypass:
             return activeSpec?.options.httpHeaders.isEmpty == true
         case .none, .software, .audio:
@@ -1803,7 +1818,7 @@ final class AetherPlaybackController {
         #endif
         guard supported != lastExternalPlaybackSupport else { return }
         lastExternalPlaybackSupport = supported
-        onControllerEvent?(.externalPlaybackChanged(supported: supported))
+        onControllerEvent?(.externalPlaybackChanged)
     }
 
     private func publishSystemMediaChanged() {

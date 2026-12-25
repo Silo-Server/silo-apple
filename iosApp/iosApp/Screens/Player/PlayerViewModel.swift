@@ -1366,10 +1366,12 @@ class PlayerViewModel {
     /// pipeline on a view that's already gone.
     private var isDisposed = false
     var needsReplacementForPresentation: Bool { isDisposed }
-    /// Whether Aether currently has a receiver-fetchable native video route.
-    /// Header-authenticated remote HLS remains false because the receiver
-    /// cannot reproduce the sender's AVURLAsset request headers.
-    private(set) var supportsExternalPlayback = false
+    /// Whether an AirPlay receiver can play this title: one the server
+    /// streams, on a device that may use the regular path. The receiver
+    /// fetches the media itself, so a download has nothing to give it.
+    var supportsExternalPlayback: Bool {
+        activePreparedProtocolV3 != nil && DirectConnections.shared.connectionPath != .directOnly
+    }
     #if os(iOS)
     private var isPlayerPresentationVisible = false
     /// AVKit's restore completion handler, held while the re-presented cover
@@ -2070,7 +2072,8 @@ class PlayerViewModel {
     }
 
     private static let autoplayStartSessionTimeout: TimeInterval = 15
-    private(set) var lastLoadRequest: LoadRequest?
+    /// Settable for tests.
+    var lastLoadRequest: LoadRequest?
     /// Where a Keep Watching remount resumes, until it shows a frame. Retry
     /// remounts there as Keep Watching did, keeping the viewer's choices,
     /// whichever way the load failed. The first frame clears it, as does any
@@ -2342,6 +2345,9 @@ class PlayerViewModel {
                 guard let self,
                       let activeProtocolV3 = self.activePreparedProtocolV3,
                       !self.isDisposed,
+                      !self.followReceiver(),
+                      // One receiver or another, the media stays the same.
+                      !activeProtocolV3.isForReceiver,
                       !self.isLoading else { return }
                 let observedSnapshot = ApplePlaybackV3Capabilities.snapshot()
                 guard PlaybackSessionBridge.isMaterialOutputRouteChange(
@@ -2673,6 +2679,7 @@ class PlayerViewModel {
             }
             currentTime = movieTime
             sourceWatch.observePlayhead(movieTime, hasMediaAhead: engineHasMediaAhead)
+            leaveReceiverStreamOnSpeaker()
             updateNextUpPresentation(for: movieTime)
             syncIntroSkipPrompt()
             // Not `movieTime`: an intro skip just above may have moved the
@@ -2752,8 +2759,7 @@ class PlayerViewModel {
         case .systemMediaChanged:
             syncNowPlayingDestination()
             refreshPlaybackStats(force: true)
-        case .externalPlaybackChanged(let supported):
-            supportsExternalPlayback = supported
+        case .externalPlaybackChanged:
             refreshPlaybackStats(force: true)
         }
     }
@@ -3149,6 +3155,7 @@ class PlayerViewModel {
         guard result == .success,
               protocolV3ReplanTask == nil,
               let protocolV3 = activePreparedProtocolV3,
+              !protocolV3.isForReceiver,
               protocolV3.serverFeatures.contains(
                   PlaybackProtocolV3.headerAuthenticatedMediaFeature
               ),
@@ -3195,6 +3202,8 @@ class PlayerViewModel {
     ) -> Bool {
         guard protocolV3ReplanTask == nil,
               let protocolV3 = activePreparedProtocolV3,
+              // A receiver's URL is signed and holds no credential to renew.
+              !protocolV3.isForReceiver,
               protocolV3.serverFeatures.contains(
                   PlaybackProtocolV3.headerAuthenticatedMediaFeature
               ),
@@ -3966,7 +3975,8 @@ class PlayerViewModel {
                     subtitleTrackIndex: requestedSubtitleTrackIndex,
                     keepsSessionOnSubtitleRefusal: subtitlePick != nil,
                     outputRouteSnapshot: outputRouteSnapshot,
-                    bufferingQualityMode: self.settings.bufferingQualityMode,
+                    bufferingQualityMode: priorPreparedProtocolV3?.isForReceiver == true
+                        ? .never : self.settings.bufferingQualityMode,
                     bandwidthEstimateKbps: requestedEstimateKbps,
                     bandwidthEstimateSource: bandwidthEstimateSource,
                     learnedLimit: learnedLimit,
@@ -5682,6 +5692,7 @@ class PlayerViewModel {
             // A plan on the Direct gateway needs no credentials from the
             // player at all: the gateway holds the media authorization.
             let resolvesRequestCredentials = !streamRequest.isGateway
+                && !v3.isForReceiver
                 && v3.serverFeatures.contains(PlaybackProtocolV3.headerAuthenticatedMediaFeature)
                 && AetherAuthenticationRecoveryPolicy.resolvesRequestCredentials(
                     delivery: v3.plan.delivery,
@@ -5802,6 +5813,7 @@ class PlayerViewModel {
                 // fonts, on the address they are fetched from.
                 resolveURL: { raw in
                     if streamRequest.isGateway { return PlaybackGatewayURL.admit(raw) }
+                    if v3.isForReceiver { return streamRequest.url }
                     return StreamRequest.resolve(
                         rawURL: raw,
                         serverURL: streamRequest.serverUrl,
@@ -5820,7 +5832,8 @@ class PlayerViewModel {
                 deinterlaceMode: deinterlaceMode,
                 deinterlaceFieldRate: deinterlaceFieldRate,
                 dolbyVisionHandling: dolbyVisionHandling,
-                resumeSourcePosition: resumeSourcePosition
+                resumeSourcePosition: resumeSourcePosition,
+                isForReceiver: v3.isForReceiver
             )
         } else if streamRequest.url.isFileURL {
             let audioStreamIndex: Int32?
@@ -7805,7 +7818,9 @@ class PlayerViewModel {
         } else {
             networkQuality?.sessionStarted(tier: networkTier, keepsViewerPick: keepsViewerPick)
         }
-        let bufferingQualityMode = settings.bufferingQualityMode
+        let forReceiver = playsOnReceiver(airPlayRoute: Self.routeMayBeReceiver)
+        // This device does not see how the receiver's own stream arrives.
+        let bufferingQualityMode = forReceiver ? .never : settings.bufferingQualityMode
         let preparation = watchPartyAdapter?.preparation
         let startSession = { [sessionBridge] () async throws -> PreparedPlayback in
             let prefetchedDetail: WatchDetail?
@@ -7849,6 +7864,7 @@ class PlayerViewModel {
                 startsAtFirstPart: request.startsAtFirstPart,
                 prefetchedWatchDetail: prefetchedDetail,
                 mediaTransport: self.mediaTransportChoice,
+                forReceiver: forReceiver,
                 remoteStart: remoteStart,
                 onVersionSelected: { [weak self] in self?.prepareDisplay(for: $0) }
             )
@@ -10172,6 +10188,19 @@ class PlayerViewModel {
             showUnsupportedSubtitleNotice()
             return
         }
+        // The server puts only a file's own tracks in a stream. Any other is
+        // drawn on this device, where the AirPlay viewer is not looking.
+        if let playing = activePreparedProtocolV3, playing.isForReceiver,
+           ProtocolV3SubtitleSelection(track: track, plan: playing.plan)?
+            .inventoryItem(in: playing.plan)?.source != "embedded" {
+            showNotice(
+                title: AppLanguage.string(.playerNoticeSubtitleChangeFailedTitle),
+                message: AppLanguage.string(.playerNoticeSubtitleChangeFailed),
+                tone: .warning,
+                duration: 5
+            )
+            return
+        }
         choosePrimarySubtitle(track, savesPreference: savesPreference)
     }
 
@@ -10204,6 +10233,13 @@ class PlayerViewModel {
         }
 
         let isLive = track.map { SubtitleTrackIdSpace.isAILive($0.trackId) } ?? false
+        if let playing = activePreparedProtocolV3, playing.isForReceiver, !playing.carriesReceiverSubtitles,
+           track != nil, !isLive {
+            // The receiver's HDR stream has no room for subtitles.
+            if savesPreference { persistSubtitleSelection(track) }
+            _ = startAgainInPlace()
+            return
+        }
         if activePreparedProtocolV3 != nil, !isLive {
             if applyLocalProtocolV3SubtitleSelection(track, reason: "user_selection") {
                 if savesPreference { persistSubtitleSelection(track) }
@@ -11768,12 +11804,48 @@ class PlayerViewModel {
     /// Whether the audio route is one an AirPlay receiver may take the video
     /// over on. Only an iPhone or iPad hands video to a receiver; an Apple
     /// TV with AirPlay speakers still plays the video itself.
-    private static var audioRouteIsAirPlay: Bool {
+    private static var audioRouteIsAirPlay: Bool { airPlayRouteID != nil }
+
+    private static var airPlayRouteID: String? {
         #if os(iOS)
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+        AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.uid
         #else
-        false
+        nil
         #endif
+    }
+
+    /// AirPlay routes that turned out to be speakers. iOS names a speaker and
+    /// a TV alike, and only playing shows whether the video leaves the device.
+    private static var speakerRouteIDs: Set<String> = []
+
+    /// The audio route is AirPlay, and not to a known speaker.
+    private static var routeMayBeReceiver: Bool {
+        airPlayRouteID.map { !speakerRouteIDs.contains($0) } ?? false
+    }
+
+    /// Since when a stream meant for a receiver has played on this device's
+    /// own screen.
+    @ObservationIgnored private var receiverStreamHereSince: ContinuousClock.Instant?
+
+    /// Returns to this device's own stream when the AirPlay route is a
+    /// speaker. A receiver takes the video before it plays, so a stream that
+    /// has played here for a few seconds has none.
+    private func leaveReceiverStreamOnSpeaker() {
+        guard activePreparedProtocolV3?.isForReceiver == true, isPlaying,
+              !aetherPlaybackController.isOnExternalScreen,
+              let route = Self.airPlayRouteID else {
+            receiverStreamHereSince = nil
+            return
+        }
+        let now = ContinuousClock.now
+        guard let since = receiverStreamHereSince else {
+            receiverStreamHereSince = now
+            return
+        }
+        guard now - since >= .seconds(4) else { return }
+        receiverStreamHereSince = nil
+        Self.speakerRouteIDs.insert(route)
+        followReceiver()
     }
 
     /// The playing plan's route changed: names this player to the Direct
@@ -11916,6 +11988,48 @@ class PlayerViewModel {
         )
     }
 
+    /// Starts the title again, where it is and with its tracks, when an
+    /// AirPlay receiver took the route or let go of it. A receiver plays the
+    /// server's own stream on a signed URL, and the server fixes how a session's
+    /// URLs sign in when it starts, so a replan cannot change it.
+    ///
+    /// iOS can name a receiver picked earlier only once the audio session
+    /// starts, so this also runs when work that held the source ends
+    /// (``answerDeferredDirectPlanAction()``). False when nothing started.
+    /// Internal for tests.
+    @discardableResult
+    func followReceiver(airPlayRoute: Bool? = nil) -> Bool {
+        guard freshLoadTask == nil, protocolV3ReplanTask == nil,
+              !isDisposed, !isWatchPartyPlayback, !reconnectCycle.isActive, !hasReachedEndOfFile,
+              let playing = activePreparedProtocolV3,
+              playing.isForReceiver != playsOnReceiver(airPlayRoute: airPlayRoute ?? Self.routeMayBeReceiver)
+        else { return false }
+        Self.logger.info("Starting the title again for \(playing.isForReceiver ? "this device" : "an AirPlay receiver", privacy: .public)")
+        return startAgainInPlace()
+    }
+
+    /// The same title from where it is, with the tracks chosen now, on a new
+    /// session.
+    private func startAgainInPlace() -> Bool {
+        guard let request = makeRecoveryLoadRequest() else { return false }
+        beginFreshLoad(
+            request: request,
+            progressPosition: sourcePlayhead,
+            initialPlayIntent: viewerWantsToPlay,
+            finalizeCurrentSession: true,
+            resumePositionOverride: sourcePlayhead,
+            allowNearEndResume: true,
+            origin: .recovery
+        )
+        return true
+    }
+
+    /// Whether a start is for an AirPlay receiver. A Direct-only device has no
+    /// regular path to give one, and a Watch Party plays on its own screen.
+    private func playsOnReceiver(airPlayRoute: Bool) -> Bool {
+        airPlayRoute && !isWatchPartyPlayback && DirectConnections.shared.connectionPath != .directOnly
+    }
+
     /// A replan and a same-plan reload (including a gateway reopen) release
     /// the same queue. A route replacement goes first and inherits any Restore.
     private func answerDeferredPlanReplacement() -> Bool {
@@ -11938,6 +12052,7 @@ class PlayerViewModel {
     private func answerDeferredDirectPlanAction() -> Bool {
         guard freshLoadTask == nil, protocolV3ReplanTask == nil else { return false }
         if owesDirectOnlyHold, holdPlanToDirectOnly() { return true }
+        if followReceiver() { return true }
         guard let deferred = deferredDirectPlanAction else { return false }
         deferredDirectPlanAction = nil
         guard !isDisposed, !reconnectCycle.isActive,
@@ -12452,7 +12567,10 @@ class PlayerViewModel {
     private func applyLocalProtocolV3SubtitleSelection(_ track: PlayerTrack?, reason: String) -> Bool {
         guard let plan = activePreparedProtocolV3?.plan,
               protocolV3ReplanTask == nil || protocolV3ReplanIsReport, isAetherLoadEstablished,
-              let selection = ProtocolV3SubtitleSelection(track: track, plan: plan) else { return false }
+              let selection = ProtocolV3SubtitleSelection(track: track, plan: plan),
+              // A receiver shows only what its stream carries.
+              activePreparedProtocolV3?.isForReceiver != true || selection.isStreamRenditionChoice(in: plan)
+        else { return false }
         let isMounted = track.map {
             registerProtocolV3EmbeddedSubtitleIfAvailable($0, plan: plan)
                 || aetherPlaybackController.containsSubtitle(appTrackID: $0.trackId)

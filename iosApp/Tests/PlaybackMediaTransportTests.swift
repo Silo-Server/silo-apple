@@ -415,7 +415,7 @@ final class PlaybackMediaTransportTests: XCTestCase {
     @MainActor
     private func playPlan(
         on model: PlayerViewModel, gateway: Bool = false, localRoute: LocalRoute? = nil,
-        accountSetTo path: DirectConnectionPath = .directOnly
+        accountSetTo path: DirectConnectionPath = .directOnly, forReceiver: Bool = false
     ) throws {
         let account = AccountSelection(serverId: "server-\(UUID().uuidString)", localAccountId: "local")
         DirectConnectionPathStore().set(path, for: account)
@@ -432,7 +432,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
             planAttemptKey: plan.planAttemptKey, outputContextId: nil, serverFeatures: [], plan: plan,
             route: PlaybackPlanRoute(
                 id: UUID(), planID: plan.planId, usesGateway: gateway, mediaTransport: gateway ? .direct : .regular,
-                requiresHTTP11: false))
+                requiresHTTP11: false),
+            isForReceiver: forReceiver)
         model.installPlayingProtocolV3(
             watchDetail: try watchDetail(), prepared: prepared, owner: owner, localRoute: localRoute)
         model.adoptBufferingPlan(prepared, sessionId: "session", activeQualityId: "auto")
@@ -476,6 +477,78 @@ final class PlaybackMediaTransportTests: XCTestCase {
             XCTAssertFalse(model.isLoading, name)
             XCTAssertNil(model.error, name)
         }
+    }
+
+    /// Picking an AirPlay receiver, and coming back from one, starts the
+    /// title again: the server fixes how a session's media URLs sign in.
+    @MainActor
+    func testTheStreamFollowsAnAirPlayReceiverBothWays() throws {
+        func follows(playingOnReceiver: Bool, airPlayRoute: Bool, ended: Bool = false) throws -> Bool {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            model.lastLoadRequest = .init(
+                contentId: "title", preferredFileId: nil, preferredAudioTrackIndex: nil,
+                preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
+            try playPlan(on: model, gateway: !playingOnReceiver, accountSetTo: .automatic, forReceiver: playingOnReceiver)
+            model.hasReachedEndOfFile = ended
+            return model.followReceiver(airPlayRoute: airPlayRoute)
+        }
+        XCTAssertTrue(try follows(playingOnReceiver: false, airPlayRoute: true))
+        XCTAssertTrue(try follows(playingOnReceiver: true, airPlayRoute: false))
+        XCTAssertFalse(try follows(playingOnReceiver: true, airPlayRoute: true))
+        XCTAssertFalse(try follows(playingOnReceiver: false, airPlayRoute: false))
+        XCTAssertFalse(try follows(playingOnReceiver: false, airPlayRoute: true, ended: true))
+    }
+
+    /// A receiver fetches the media itself: the account's credential stays
+    /// here, and an address only this device can reach is refused.
+    func testAReceiversMediaCarriesNoCredentialAndNeverComesFromThisDevice() throws {
+        func url(_ raw: String, server: String = "https://silo.example/") -> String? {
+            guard let request = StreamRequest.receiver(rawURL: raw, serverURL: server, capturedAuth: nil) else { return nil }
+            XCTAssertTrue(request.headers.isEmpty)
+            return request.url.absoluteString
+        }
+        let path = "/api/v2/playback/transcode/s1/st/token/master.m3u8"
+        XCTAssertEqual(url(path), "https://silo.example" + path)
+        let node = "https://node.example/stream/transcode/token/master.m3u8"
+        XCTAssertEqual(url(node), node, "a media node serves it on its own signed URL")
+        XCTAssertNil(url("http://node.example/stream/transcode/token/master.m3u8"), "never https to http")
+        XCTAssertNil(url("/playback/transcode/s1/master.m3u8"))
+        XCTAssertNil(url("http://127.0.0.1:54545/d/\(token)" + path, server: "http://silo.example"))
+    }
+
+    /// The server signs media URLs only for an attempt that does not claim
+    /// to send a header, and picks the route from what the receiver plays.
+    func testAReceiverStartAsksForServerHLSOnSignedURLs() {
+        let features = ApplePlaybackV3Capabilities.startFeatures(
+            authorizedMediaOrigins: true, subtitleRenditionsAll: true, forReceiver: true)
+        XCTAssertFalse(features.contains(PlaybackProtocolV3.headerAuthenticatedMediaFeature))
+        XCTAssertFalse(features.contains(PlaybackProtocolV3.authorizedMediaOriginsFeature))
+        XCTAssertTrue(features.contains(PlaybackProtocolV3.hlsSubtitleRenditionsAllFeature))
+        let snapshot = ApplePlaybackV3Capabilities.receiverSnapshot()
+        XCTAssertEqual(Array(snapshot.context.deliveries.keys), [PlaybackProtocolV3.DeliveryClass.hls])
+        XCTAssertEqual(snapshot.updatingOutput(from: ApplePlaybackV3Capabilities.snapshot()), snapshot,
+                       "a replan keeps asking for the receiver")
+    }
+
+    /// An Apple TV refuses the playlist an HDR title needs for subtitles, so
+    /// the title keeps its HDR only while the viewer wants none.
+    func testAReceiverGetsHDROrSubtitlesButNotBoth() {
+        func claims(hdr: Bool, subtitles: Bool) -> (hdr: Bool, subtitles: Bool) {
+            let snapshot = ApplePlaybackV3Capabilities.receiverSnapshot(sourceIsHDR: hdr, wantsSubtitles: subtitles)
+            let features = ApplePlaybackV3Capabilities.startFeatures(
+                authorizedMediaOrigins: false, subtitleRenditionsAll: true,
+                forReceiver: true, receiverSubtitles: snapshot.carriesReceiverSubtitles)
+            let inStream = [
+                PlaybackProtocolV3.hlsSubtitleRenditionsFeature, PlaybackProtocolV3.hlsRemuxSubtitleRenditionsFeature,
+                PlaybackProtocolV3.hlsSubtitleRenditionsAllFeature
+            ].filter(features.contains)
+            XCTAssertTrue(inStream.isEmpty || inStream.count == 3)
+            return (snapshot.capabilities.hdr, !inStream.isEmpty)
+        }
+        XCTAssertTrue(claims(hdr: true, subtitles: false) == (true, false))
+        XCTAssertTrue(claims(hdr: true, subtitles: true) == (false, true))
+        XCTAssertTrue(claims(hdr: false, subtitles: false) == (false, true), "an SDR title can turn them on later")
     }
 
     /// A title that has ended is not replanned, but one the player ended

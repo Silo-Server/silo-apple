@@ -30,6 +30,26 @@ struct StreamRequest {
                              isGateway: true)
     }
 
+    /// The request for media an AirPlay receiver fetches itself. The URL is
+    /// signed for this one session, so it goes out as the server named it,
+    /// with no header, and may be on a media node's own address.
+    static func receiver(
+        rawURL: String, serverURL: String, capturedAuth: CapturedOrdinaryRequestAuth?
+    ) -> StreamRequest? {
+        let normalizedServer = serverURL
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let server = URL(string: normalizedServer), let serverScheme = server.scheme?.lowercased(),
+              let url = URL(string: rawURL.hasPrefix(mediaRoot) ? normalizedServer + rawURL : rawURL),
+              let scheme = url.scheme?.lowercased(), url.host?.isEmpty == false,
+              url.user == nil, url.password == nil,
+              // A server on https never sends its media over plain http.
+              scheme == "https" || (scheme == "http" && serverScheme == "http"),
+              // The Direct gateway is on this device.
+              PlaybackGatewayURL.admit(url.absoluteString) == nil else { return nil }
+        return StreamRequest(url: url, headers: [:], serverUrl: normalizedServer, capturedAuth: capturedAuth)
+    }
+
     /// This request with its media moved to `route`'s local origin, when the
     /// route belongs to the credential owner's server and the media is on the
     /// saved origin. A proxy-node origin or a local file stays as it is.
