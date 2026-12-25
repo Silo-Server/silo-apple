@@ -559,7 +559,16 @@ actor DiagnosticsCoordinator {
             await reevaluateActiveProfileBreadcrumbEligibility(generation: eligibilityGeneration, foreground: foreground)
         }
 
-        _ = consentStore.record(for: binding, currentNoticeVersion: status.consentNoticeVersion)
+        let generation = consentStore.mutationGeneration
+        let record = consentStore.record(
+            for: binding,
+            currentNoticeVersion: status.consentNoticeVersion
+        )
+        if record.mode == .always {
+            consentStore.requestConsentAgain(
+                for: binding, noticeVersion: status.consentNoticeVersion, expectedGeneration: generation
+            )
+        }
         return snapshot
     }
 
@@ -1075,6 +1084,8 @@ actor DiagnosticsCoordinator {
         let refreshedMode: ConsentMode
         if report.manifest.consent.mode == .manual {
             refreshedMode = .manual
+        } else if destination == .hosted {
+            refreshedMode = .prompt
         } else {
             refreshedMode = currentConsent.mode.manifestMode
         }
@@ -1560,10 +1571,13 @@ actor DiagnosticsCoordinator {
 
         guard startingProfileID == AuthService.shared.profileId,
               destination == destinationStore.selectedDestination else { return nil }
+        let manifestConsentMode: ConsentMode = destination == .hosted && record.mode == .always
+            ? .prompt
+            : record.mode.manifestMode
         return DiagnosticsCaptureContext(
             binding: snapshot.binding,
             profileID: destination == .hosted ? nil : AuthService.shared.profileId,
-            consentMode: record.mode.manifestMode,
+            consentMode: manifestConsentMode,
             noticeVersion: snapshot.status.consentNoticeVersion,
             appVersion: applicationVersionOverride.flatMap { $0.isEmpty ? nil : $0 }
                 ?? AppleDeviceIdentity.bundleAppVersion,
