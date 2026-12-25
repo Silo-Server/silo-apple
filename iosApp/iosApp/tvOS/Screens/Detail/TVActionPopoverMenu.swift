@@ -44,6 +44,7 @@ struct TVActionPopoverMenu: View {
     let onClose: () -> Void
 
     @FocusState private var highlightedId: String?
+    @Environment(\.layoutDirection) private var layoutDirection
     @Namespace private var optionFocusScope
     /// Stack of entered parent item IDs. Submenu rows are resolved live from
     /// `items` so dynamic state updates (e.g. `isEnabled`) stay fresh while open.
@@ -97,7 +98,7 @@ struct TVActionPopoverMenu: View {
         VStack(alignment: .leading, spacing: 0) {
             if let submenuTitle = currentSubmenuTitle {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.left")
+                    Image(systemName: "chevron.backward")
                         .font(.system(size: 14, weight: .semibold))
                     Text(submenuTitle)
                         .font(.system(size: 18, weight: .semibold))
@@ -123,7 +124,7 @@ struct TVActionPopoverMenu: View {
         .focusScope(optionFocusScope)
         .defaultFocus($highlightedId, initialOptionId, priority: .userInitiated)
         .onMoveCommand { direction in
-            switch direction {
+            switch direction.inLayout(layoutDirection) {
             case .left:
                 if isInSubmenu {
                     handleExit()
@@ -330,7 +331,7 @@ private struct TVActionPopoverRow: View {
             Spacer(minLength: 0)
 
             if item.hasSubmenu {
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(foreground.opacity(0.55))
             }
