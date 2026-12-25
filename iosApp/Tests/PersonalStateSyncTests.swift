@@ -93,8 +93,10 @@ final class PersonalStateSyncTests: XCTestCase {
         let (api, tokens) = try await client()
         let holds = PersonalStateHolds()
         stub.reply(204, "")
+        let before = ResponseCache.shared.writeToken
 
         let favorite = await set(.favorite, api: api, tokens: tokens, holds: holds)
+        XCTAssertTrue(ResponseCache.shared.titleChanged("movie:one", after: before), "lists read the title again")
         let watched = await set(.watched, to: false, api: api, tokens: tokens, holds: holds)
         let notInterested = await set(.notInterested, api: api, tokens: tokens, holds: holds)
 

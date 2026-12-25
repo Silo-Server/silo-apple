@@ -52,7 +52,6 @@ enum PersonalListSync {
             ),
             for: key
         )
-        ResponseCache.shared.noteTitleChanged(contentId)
         PersonalStateSync.invalidateDerivedLists()
     }
 }

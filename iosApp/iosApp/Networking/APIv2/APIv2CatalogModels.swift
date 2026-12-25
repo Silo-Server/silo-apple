@@ -349,11 +349,16 @@ struct CatalogListPage {
         var items = response.items
         guard let read else { return (self, items, self) }
         let later = shown.dropFirst(items.count)
+        let changed = later.contains { item in
+            // Marking a season or series changes its episodes too.
+            [item.contentId, item.seriesId].compactMap(\.self).contains {
+                ResponseCache.shared.titleChanged($0, after: read.token)
+            }
+        }
         if !startsOver, continuation != nil, !later.isEmpty, exactTotal == read.total,
            shown.prefix(items.count).map(\.id) == items.map(\.id),
            // A cursor from before the profile's PIN was checked again is dead.
-           next.map({ $0.auth.sameCredentialIdentity(as: auth) }) ?? true,
-           !later.contains(where: { ResponseCache.shared.titleChanged($0.contentId, after: read.token) }) {
+           next.map({ $0.auth.sameCredentialIdentity(as: auth) }) ?? true, !changed {
             return (self, items + later, nil)
         }
         var first = self

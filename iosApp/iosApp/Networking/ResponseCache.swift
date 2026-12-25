@@ -102,6 +102,12 @@ final class ResponseCache {
         titleChanges[contentId] = writeToken
     }
 
+    /// For a change whose titles aren't known one by one.
+    func noteAllTitlesChanged() {
+        writeToken &+= 1
+        allTitlesChange = writeToken
+    }
+
     func titleChanged(_ contentId: String, after token: UInt64) -> Bool {
         max(titleChanges[contentId] ?? 0, allTitlesChange) > token
     }
@@ -169,7 +175,7 @@ final class ResponseCache {
     /// at the same call site.
     func invalidateAllItemMetadata() {
         removeAll(withPrefix: "item:")
-        allTitlesChange = writeToken
+        noteAllTitlesChanged()
         remove(CacheKey.homeSections)
         remove(CacheKey.recommendations)
         if let scope = snapshotScope {

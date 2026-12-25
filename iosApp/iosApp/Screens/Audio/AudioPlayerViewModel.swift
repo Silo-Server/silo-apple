@@ -1815,6 +1815,8 @@ final class AudioPlayerViewModel {
            playbackAuth?.sameCredentialIdentity(as: auth) == true {
             lastAcknowledgedPosition = position
         }
+        // A finished book's card changes even while the player stays open.
+        if uploaded, completed { ResponseCache.shared.noteTitleChanged(contentId) }
         guard let owner = downloadOwner else { return }
         if uploaded {
             guard isLatest() else { return }

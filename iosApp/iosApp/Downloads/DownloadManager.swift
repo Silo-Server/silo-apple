@@ -4497,10 +4497,13 @@ final class DownloadManager {
                 appliedProgressItemIds.formUnion(applied)
                 for contentId in applied {
                     ResponseCache.shared.noteTitleChanged(contentId)
-                    // A list shows the series of an episode.
-                    if let seriesId = fileRecord(forContentId: contentId)?.seriesId {
-                        ResponseCache.shared.noteTitleChanged(seriesId)
+                    // A list may show an episode's series, which only the
+                    // download names. It can be deleted before the upload.
+                    guard let record = fileRecord(forContentId: contentId) else {
+                        ResponseCache.shared.noteAllTitlesChanged()
+                        continue
                     }
+                    if let seriesId = record.seriesId { ResponseCache.shared.noteTitleChanged(seriesId) }
                 }
             }
             if let failure = outcome.failureSummary {

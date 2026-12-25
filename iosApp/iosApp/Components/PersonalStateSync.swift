@@ -203,6 +203,7 @@ enum PersonalStateSync {
         guard await tokens.currentOrdinaryRequestAuth(matchingIdentityOf: owner) != nil else {
             throw HTTPError.authorityChanged
         }
+        ResponseCache.shared.noteTitleChanged(contentId)
     }
 
     static func outcome(for error: Error) -> PersonalStateOutcome {

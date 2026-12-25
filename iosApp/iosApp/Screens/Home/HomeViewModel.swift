@@ -211,6 +211,7 @@ class HomeViewModel {
 
         do {
             try await updateWatchedState(item.contentId, played)
+            if let seriesId = item.seriesId { ResponseCache.shared.noteTitleChanged(seriesId) }
 
             // Never join or apply a Home request that began before this
             // mutation. It can carry the old Next Up membership.
