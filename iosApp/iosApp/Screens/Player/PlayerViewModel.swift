@@ -5790,7 +5790,8 @@ class PlayerViewModel {
                 dolbyVisionHandling: dolbyVisionHandling,
                 resumeSourcePosition: resumeSourcePosition
             )
-        } else if streamRequest.url.isFileURL {
+        } else {
+            // Only a download has no server plan, and its URL is a local file.
             let audioStreamIndex: Int32?
             if let ordinal = prepared.session.audioTrackIndex {
                 let localURL = streamRequest.url
@@ -5823,22 +5824,6 @@ class PlayerViewModel {
                 startPosition: prepared.session.position,
                 audioOnly: prepared.selectedVersion.codecVideo == nil,
                 audioSourceStreamIndex: audioStreamIndex,
-                sidecars: prepared.session.subtitleUrls ?? [],
-                preferredAudioLanguages: preferredAudio,
-                preferredSubtitleLanguages: preferredSubtitles,
-                forwardBufferSegments: forwardBufferSegments,
-                audioBridgeMode: audioBridgeMode,
-                objectAudioRendering: objectAudioRendering,
-                deinterlaceMode: deinterlaceMode,
-                deinterlaceFieldRate: deinterlaceFieldRate,
-                dolbyVisionHandling: dolbyVisionHandling
-            )
-        } else {
-            spec = try AetherLoadSpec(
-                directURL: streamRequest.url,
-                headers: streamRequest.headers,
-                startPosition: prepared.session.position,
-                audioOnly: prepared.selectedVersion.codecVideo == nil,
                 sidecars: prepared.session.subtitleUrls ?? [],
                 preferredAudioLanguages: preferredAudio,
                 preferredSubtitleLanguages: preferredSubtitles,
