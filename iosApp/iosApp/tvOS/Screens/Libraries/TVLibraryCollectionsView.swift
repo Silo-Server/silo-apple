@@ -113,6 +113,7 @@ struct TVLibraryCollectionsView: View {
                                 defaultFocusNamespace: collectionsFocusNamespace,
                                 focusRequest: isFirstOverall ? contentFocusToken : 0,
                                 onMoveUp: isFirstSection && index < columnCount ? onMoveUp : nil,
+                                showsItemCount: mediaScope == nil,
                                 action: {
                                     router.navigate(to: .libraryCollection(
                                         libraryId: library.id,
@@ -235,6 +236,7 @@ private struct TVCollectionCard: View {
     /// to the pill row. Lower rows omit it so native grid movement still walks
     /// through every intervening collection row.
     var onMoveUp: (() -> Void)? = nil
+    var showsItemCount = true
     let action: () -> Void
 
     /// Drives the programmatic entry kick through the poster card's external
@@ -251,6 +253,7 @@ private struct TVCollectionCard: View {
         TVCollectionPosterCard(
             collection: collection,
             action: action,
+            showsItemCount: showsItemCount,
             prefersDefaultFocus: prefersDefaultFocus,
             defaultFocusNamespace: defaultFocusNamespace,
             focusBinding: $focusedId,
