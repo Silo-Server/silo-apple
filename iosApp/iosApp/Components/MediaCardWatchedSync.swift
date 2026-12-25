@@ -13,6 +13,9 @@ enum MediaCardWatchedSync {
         }
         if outcome == .applied {
             PersonalStateSync.invalidateItemState(contentId: contentId, seriesId: seriesId)
+            #if os(tvOS)
+            ItemDetailCache.shared.cardWatchedDidChange(seriesId: seriesId ?? contentId)
+            #endif
         }
         return outcome
     }

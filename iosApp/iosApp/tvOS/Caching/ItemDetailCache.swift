@@ -82,6 +82,15 @@ final class ItemDetailCache {
         for target in targets { refresh(target) }
     }
 
+    /// A card changed the watched state of a series or one of its episodes.
+    /// Every season its page holds may be out of date, as after a change made
+    /// on the page itself.
+    func cardWatchedDidChange(seriesId: String) {
+        for (key, vm) in entries where key.contentId == seriesId {
+            Task { await vm.refreshWatchedSeries(seriesId: seriesId) }
+        }
+    }
+
     /// Refresh resident detail models only after the player's final progress
     /// write has completed. Unlike `markStaleFamily`, this is awaited by the
     /// player teardown path so a catalog read can never overtake the watched
@@ -107,14 +116,7 @@ final class ItemDetailCache {
         let residentTargets = order.reversed().filter { targets.contains($0.contentId) }
         for key in residentTargets {
             guard let viewModel = entries[key] else { continue }
-            // Refresh the season the page shows rather than re-running the
-            // initial pick, which could move it to an earlier season.
-            viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
-                ?? viewModel.initialResumeSeasonNumber
-            await viewModel.loadDetail(
-                contentId: key.contentId,
-                coalescesMetadataRequests: false
-            )
+            await reload(viewModel, contentId: key.contentId)
         }
         return Set(residentTargets.map(\.contentId))
     }
@@ -131,11 +133,16 @@ final class ItemDetailCache {
 
     private func refresh(_ contentId: String) {
         for (key, vm) in entries where key.contentId == contentId {
-            // A mutation refresh must not join a read dispatched before the write.
-            Task {
-                await vm.loadDetail(contentId: key.contentId, coalescesMetadataRequests: false)
-            }
+            Task { await reload(vm, contentId: key.contentId) }
         }
+    }
+
+    /// A refresh after a write must not join a read dispatched before it. It
+    /// keeps the season the page shows rather than re-running the initial
+    /// pick, which could move the page to an earlier season.
+    private func reload(_ vm: ItemDetailViewModel, contentId: String) async {
+        vm.initialResumeSeasonNumber = vm.reloadSeasonNumber ?? vm.initialResumeSeasonNumber
+        await vm.loadDetail(contentId: contentId, coalescesMetadataRequests: false)
     }
 
     private func touch(_ key: Key) {

@@ -119,7 +119,9 @@ class ItemDetailViewModel {
             guard hadSelection, !Task.isCancelled, seasonsLoadState == .loaded,
                   selectionGeneration == episodeLoadGeneration else { return }
         }
-        if episodesLoadFailed,
+        // An earlier refresh can also have dropped the page without a new one.
+        let lacksPage = selectedSeason.map { episodesBySeason[$0.seasonNumber] == nil } ?? false
+        if episodesLoadFailed || lacksPage,
            let target = seasons.first(where: { $0.seasonNumber == failedEpisodeSeasonNumber })
                     ?? selectedSeason {
             await selectSeason(target, forceRefresh: true, fetchEpisodes: fetchEpisodes)
@@ -1916,13 +1918,6 @@ class ItemDetailViewModel {
                 isWatched = requested
             }
             let isSeries = detail?.type == "series" && detail?.contentId == contentId
-            #if os(tvOS)
-            if isSeries {
-                // The stale-detail reload below must keep the season on screen,
-                // not re-pick the first unwatched one.
-                initialResumeSeasonNumber = reloadSeasonNumber ?? initialResumeSeasonNumber
-            }
-            #endif
             invalidateRelatedCaches(contentId: contentId)
             if isSeries {
                 await refreshWatchedSeries(seriesId: contentId)
@@ -1983,7 +1978,7 @@ class ItemDetailViewModel {
     /// cached reads so whichever loads them next (a chip tap, the iOS page
     /// prefetch, the tvOS rail's neighbour load) fetches the new state, then
     /// refresh the selected season like a season change.
-    private func refreshWatchedSeries(seriesId: String) async {
+    func refreshWatchedSeries(seriesId: String) async {
         guard seriesContentId == seriesId, !Task.isCancelled,
               let selectedNumber = selectedSeason?.seasonNumber else { return }
         invalidateEpisodePages(seriesId: seriesId, keeping: selectedNumber)
