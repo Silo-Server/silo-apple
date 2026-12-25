@@ -52,6 +52,9 @@ final class AudioPlayerViewModel {
     private var activeTimeline: PlaybackTimelineMapper?
     private var loadingEngineEpoch: AetherAudioPlaybackController.LoadEpoch?
     private var activeEngineEpoch: AetherAudioPlaybackController.LoadEpoch?
+    /// The load whose source failed. A seek that was under way still ends as
+    /// if it had worked: the engine reports its target, and playing.
+    private var failedEngineEpoch: AetherAudioPlaybackController.LoadEpoch?
     /// Invalidates an in-flight track load when the user seeks again or
     /// closes the player while `/playback/start` is still on the wire.
     private var loadGeneration = 0
@@ -130,6 +133,10 @@ final class AudioPlayerViewModel {
     /// waits for it, so dead sessions do not count against the account's
     /// stream limit.
     @ObservationIgnored private var sessionRetirement: Task<Void, Never>?
+    /// The book has not loaded its first part, so its position is only where
+    /// it was asked to start. Saving it would let Start Over erase the
+    /// listener's place before anything has played.
+    @ObservationIgnored private var isAwaitingFirstPart = false
     private(set) var isLoading = false
     private(set) var error: ErrorState?
 
@@ -291,7 +298,8 @@ final class AudioPlayerViewModel {
         preview: AudioPlaybackPreview? = nil,
         expectedScope: AccountScope? = nil,
         expectedOwner: CredentialOwnerSnapshot? = nil,
-        recovering stop: DirectStop? = nil
+        recovering stop: DirectStop? = nil,
+        retrying stopped: AudiobookInterruption.Sample? = nil
     ) async -> AudioStartOutcome {
         // A start cancelled before it ran, or already belonging to an outgoing
         // account/profile scope or ended temporary handoff, must not interrupt
@@ -441,6 +449,7 @@ final class AudioPlayerViewModel {
                 return .superseded
             }
             self.context = context
+            isAwaitingFirstPart = true
             contextLoadGeneration = loadGeneration
             requestedPlayback = stop?.shouldPlay ?? true
             isOfflineSession = opensOffline
@@ -454,7 +463,7 @@ final class AudioPlayerViewModel {
             let saved = interruption?.current
             var target = startPosition ?? (restart ? 0 : context.resumePositionSeconds)
             // Preserve explicit chapter choices, even a seek to zero.
-            if let sample = stop?.interruption ?? saved, !restart, download == nil,
+            if let sample = stop?.interruption ?? stopped ?? saved, !restart, download == nil,
                startPosition == nil || stop?.position == sample.position {
                 target = sample.resumePosition(serverPosition: context.resumePositionSeconds, played: context.wasPlayed)
             }
@@ -489,7 +498,6 @@ final class AudioPlayerViewModel {
             }
             guard !streamProgressFinalized else { return .superseded }
             if let saved, activeEngineEpoch != nil { interruption?.clear(saved) }
-            startSyncLoop()
             outcome = .playing(sessionGeneration: generation)
             onStarted?(context, auth)
         } catch where error is CancellationError || Self.isCancellation(error) {
@@ -754,6 +762,7 @@ final class AudioPlayerViewModel {
         let authority: PlaybackV2SessionAuthority
         var prepare: () -> Void = {}
         var load: () async throws -> Void = {}
+        var seek: (() async -> Void)?
         var stop: (String) async -> Void = { _ in }
         var savePosition: ((Double) -> Void)?
         var uploadSucceeded = true
@@ -762,6 +771,11 @@ final class AudioPlayerViewModel {
     @ObservationIgnored var streamFixture: StreamFixture?
     var hasEngineSourceForTesting: Bool { engine.activeLoadEpoch != nil }
     var hasSyncLoopForTesting: Bool { syncTask != nil }
+    /// An event of the source that is playing, as the engine reports it.
+    func reportEngineEventForTesting(_ event: AetherAudioPlaybackController.Event) {
+        guard let activeEngineEpoch else { return }
+        handleEngineEvent(.init(epoch: activeEngineEpoch, event: event))
+    }
     func syncNowForTesting() async { await syncNow() }
 
     func loadStreamForTesting() async throws {
@@ -855,12 +869,7 @@ final class AudioPlayerViewModel {
         let sampledAt = Date()
         // A success can mean the server kept a newer position or ignored
         // a short start. Retire the hint only after a new load succeeds.
-        let interruption = directInterruption ? closedContext.map { book in
-            let previous: [Double?] = [book.resumePositionSeconds, lastAcknowledgedPosition, submittedPosition]
-            return AudiobookInterruption.Sample(
-                position: position, previousPositions: previous.compactMap { $0 },
-                wasPlayed: book.wasPlayed, sampledAt: sampledAt)
-        } : nil
+        let interruption = directInterruption && closedContext != nil ? stoppedSample(at: sampledAt) : nil
         if let interruption, let closedContext, let auth, let profile = auth.profileId,
            api.ownerSnapshot.matches(auth), let scope = playbackDownloadScope, scope == AccountScope.current,
            AccountLocalData.permitsWrite(APIv2Client.requestIdentity(auth, profile: profile)),
@@ -871,7 +880,7 @@ final class AudioPlayerViewModel {
         let retirement = sessionRetirement
         closeTaskSequence += 1
         let sequence = closeTaskSequence
-        let finalSave = closedContext.map { closedContext in
+        let finalSave = isAwaitingFirstPart ? nil : closedContext.map { closedContext in
             Task { @MainActor [weak self] in
                 await priorClose?.value
                 guard let self else { return }
@@ -911,6 +920,17 @@ final class AudioPlayerViewModel {
         return interruption
     }
 
+    /// Where the book stopped, with the positions the server may still hold
+    /// from before. A different one on the server is newer and wins.
+    func stoppedSample(at sampledAt: Date = Date()) -> AudiobookInterruption.Sample? {
+        context.map { book in
+            let previous: [Double?] = [book.resumePositionSeconds, lastAcknowledgedPosition, submittedPosition]
+            return AudiobookInterruption.Sample(
+                position: currentTime, previousPositions: previous.compactMap { $0 },
+                wasPlayed: book.wasPlayed, sampledAt: sampledAt)
+        }
+    }
+
     /// Retires any server session opened by an aborted `start()` without
     /// writing `currentTime` (such as `0` on a superseded restart) into the
     /// outgoing profile's saved progress.
@@ -943,6 +963,7 @@ final class AudioPlayerViewModel {
         sleepEndOfChapterID = nil
         sleepTimer.cancel()
         context = nil
+        isAwaitingFirstPart = false
         isOfflineSession = false
         progressScopeOwner = nil
         playbackAuth = nil
@@ -983,8 +1004,11 @@ final class AudioPlayerViewModel {
            canSeekInEngine(activeEngineEpoch) {
             switch activeTimeline.seekDisposition(forSourceTime: localTime) {
             case .local(let playerSeconds):
-                try await engine.seek(to: playerSeconds, epoch: activeEngineEpoch)
+                try await seekSource(activeEngineEpoch, to: playerSeconds)
                 try requireCurrentLoad(generation)
+                // A source that failed or ended meanwhile never got there:
+                // keep the old position and the error it reported.
+                guard engineHasLiveSource else { throw CancellationError() }
                 requiresNewSession = false
             case .replan:
                 break
@@ -1139,6 +1163,10 @@ final class AudioPlayerViewModel {
         } else {
             clearSeekFilter()
         }
+        isAwaitingFirstPart = false
+        // Whichever load gets the book playing starts its periodic saves: a
+        // chapter picked during the start takes over from it.
+        if syncTask == nil { startSyncLoop() }
         directStop = nil
         // The book plays at the new position, so a failure from before this
         // load no longer describes it.
@@ -1155,7 +1183,8 @@ final class AudioPlayerViewModel {
     /// The engine ignores a seek once its source has ended or failed; playing
     /// on from there takes a new load.
     private var engineHasLiveSource: Bool {
-        switch engineState {
+        if let failedEngineEpoch, failedEngineEpoch == activeEngineEpoch { return false }
+        return switch engineState {
         case .idle, .ended, .error: false
         case .loading, .playing, .paused, .seeking: true
         }
@@ -1184,11 +1213,10 @@ final class AudioPlayerViewModel {
         let stops = dead.map { session in
             Task { await stopPlaybackSession(session.sessionId, authority: session.authority, reason: "audio part can no longer play") }
         }
-        let earlier = sessionRetirement
-        sessionRetirement = Task {
-            await earlier?.value
-            for stop in stops { await stop.value }
-        }
+        let retiring = stops + [sessionRetirement].compactMap { $0 }
+        // Not for long: a server that doesn't answer a stop must not hold the
+        // book back.
+        sessionRetirement = Task { await TrackSelectionPersistence.waitForAll(retiring, timeout: .seconds(3)) }
     }
 
     private func requireStreamable(_ candidate: LoadingStream) throws {
@@ -1215,6 +1243,16 @@ final class AudioPlayerViewModel {
         }
         #endif
         try await engine.finishLoad(epoch, url: request.url, headers: request.headers, startSeconds: start)
+    }
+
+    private func seekSource(_ epoch: AetherAudioPlaybackController.LoadEpoch, to seconds: Double) async throws {
+        #if DEBUG
+        if let seek = streamFixture?.seek {
+            await seek()
+            return
+        }
+        #endif
+        try await engine.seek(to: seconds, epoch: epoch)
     }
 
     private func resetEngineAfterLoadFailure(ifCurrent generation: Int) {
@@ -1468,11 +1506,12 @@ final class AudioPlayerViewModel {
             }
             pushNowPlaying()
         case .time(let localTime):
-            if isActiveEpoch {
+            if isActiveEpoch, scopedEvent.epoch != failedEngineEpoch {
                 handleEngineTime(localTime)
             }
         case .failure(let failure):
             if isActiveEpoch, let failure {
+                failedEngineEpoch = scopedEvent.epoch
                 handlePlaybackFailure(failure)
             }
         }
@@ -1663,7 +1702,7 @@ final class AudioPlayerViewModel {
     /// `disable_progress_persistence`), and `/sync/progress` gets the
     /// whole-book position that powers resume and Continue Listening.
     private func syncNow() async {
-        guard let context, !streamProgressFinalized else { return }
+        guard let context, !streamProgressFinalized, !isAwaitingFirstPart else { return }
         // The whole-book sample is taken before any await, so a newer start
         // while the session sample is on the wire can't mix into it.
         let generation = startGeneration

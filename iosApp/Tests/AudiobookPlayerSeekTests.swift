@@ -1,10 +1,11 @@
+import AetherEngine
 import Foundation
 import XCTest
 @testable import Silo
 
 #if DEBUG
-/// Seeks, chapter jumps, retries and cancelled starts in a streamed audiobook
-/// with one file per part, while another part is loading or after one failed.
+/// Seeks, chapter jumps, retries and interrupted starts in a streamed audiobook
+/// with one file per part, while a part is loading or after one failed.
 @MainActor
 final class AudiobookPlayerSeekTests: XCTestCase {
     private struct LoadFailed: Error {}
@@ -21,18 +22,39 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         _ id: String,
         prepare: @escaping () -> Void = {},
         load: @escaping () async throws -> Void = {},
-        stop: @escaping (String) async -> Void = { _ in }
+        seek: (() async -> Void)? = nil,
+        stop: @escaping (String) async -> Void = { _ in },
+        save: @escaping (Double) -> Void = { _ in }
     ) -> AudioPlayerViewModel.StreamFixture {
         .init(session: PlaybackSessionResponse(
             sessionId: id, userId: nil, profileId: "p", mediaFileId: 41, playMethod: "direct",
             position: 0, isPaused: false, streamUrl: "/api/v2/stream/\(id)", audioTrackIndex: nil,
             durationSeconds: 600, subtitleUrls: nil, playbackInfo: nil
-        ), authority: authority, prepare: prepare, load: load, stop: stop, savePosition: { _ in })
+        ), authority: authority, prepare: prepare, load: load, seek: seek, stop: stop, savePosition: save)
     }
 
-    /// A signed-in player whose server has one book: three parts of ten
-    /// minutes, one chapter each.
-    private func signedInPlayer() async throws -> (player: AudioPlayerViewModel, owner: CredentialOwnerSnapshot) {
+    private let bookPath = "/api/v2/catalog/items/book-parts"
+
+    /// Three parts of ten minutes, one chapter each, heard up to `position`.
+    private func bookJSON(savedAt position: Double = 0) -> String {
+        let parts = (1...3).map { part in
+            """
+            {"file_id":"\(40 + part)","file_name":"Part \(part).mp3","resolution":"","codec_video":"","codec_audio":"mp3",
+             "hdr":false,"container":"mp3","file_size":123,"duration":600,"bitrate":12,
+             "added_at":"2026-09-05T12:00:00.123Z","presentation_kind":"audiobook_part","presentation_part_index":\(part),
+             "chapters":[{"index":0,"title":"Part \(part)","start_seconds":0,"end_seconds":600,"source":"embedded"}]}
+            """
+        }.joined(separator: ",")
+        return """
+        {"content_id":"book-parts","type":"audiobook","title":"Book","status":"available","genres":[],"keywords":[],
+         "cast":[],"crew":[],"subtitles":[],"user_data":{"played":false,"position_seconds":\(position)},"versions":[\(parts)]}
+        """
+    }
+
+    /// A signed-in player whose server has that book.
+    private func signedInPlayer(
+        savedAt position: Double = 0
+    ) async throws -> (player: AudioPlayerViewModel, owner: CredentialOwnerSnapshot, server: APIv2TestStub) {
         let name = "AudiobookPlayerSeekTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
@@ -42,27 +64,16 @@ final class AudiobookPlayerSeekTests: XCTestCase {
             credentialGenerationID: UUID(), serverId: "seek-tests", serverURL: "https://silo.example",
             accessToken: "token", refreshToken: "refresh", profileId: "p", profileToken: "profile-token",
             controllerDeviceId: "controller", expiresAt: Date().addingTimeInterval(3600)))
-        let parts = (1...3).map { part in
-            """
-            {"file_id":"\(40 + part)","file_name":"Part \(part).mp3","resolution":"","codec_video":"","codec_audio":"mp3",
-             "hdr":false,"container":"mp3","file_size":123,"duration":600,"bitrate":12,
-             "added_at":"2026-09-05T12:00:00.123Z","presentation_kind":"audiobook_part","presentation_part_index":\(part),
-             "chapters":[{"index":0,"title":"Part \(part)","start_seconds":0,"end_seconds":600,"source":"embedded"}]}
-            """
-        }.joined(separator: ",")
         let stub = APIv2TestStub()
-        stub.reply(path: "/api/v2/catalog/items/book-parts", 200, """
-        {"content_id":"book-parts","type":"audiobook","title":"Book","status":"available","genres":[],"keywords":[],
-         "cast":[],"crew":[],"subtitles":[],"versions":[\(parts)]}
-        """)
+        stub.reply(path: bookPath, 200, bookJSON(savedAt: position))
         let player = AudioPlayerViewModel(api: SiloAPI(
             http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens))
-        return (player, try XCTUnwrap(tokens.temporaryOwnerSnapshot))
+        return (player, try XCTUnwrap(tokens.temporaryOwnerSnapshot), stub)
     }
 
     /// A player with part 1 playing in session "part-1", at `position`.
     private func player(at position: Double) async throws -> AudioPlayerViewModel {
-        let (player, owner) = try await signedInPlayer()
+        let (player, owner, _) = try await signedInPlayer()
         player.streamFixture = stream("part-1")
         let outcome = await player.start(contentId: "book-parts", expectedOwner: owner)
         guard case .playing = outcome else {
@@ -131,7 +142,7 @@ final class AudiobookPlayerSeekTests: XCTestCase {
 
     /// The book was begun with Start Over; its retry must not begin it again.
     func testTryAgainContinuesWhereTheBookStopped() async throws {
-        let (player, owner) = try await signedInPlayer()
+        let (player, owner, _) = try await signedInPlayer()
         let store = AudioPlaybackStore(player: player)
         player.onStarted = nil
         var starts: [Double] = []
@@ -154,9 +165,126 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         await store.close()
     }
 
+    /// The first retry fails before the book opens, and by the second one the
+    /// listener has gone further on another device.
+    func testTryAgainYieldsToANewerPlaceFromAnotherDevice() async throws {
+        let (player, owner, server) = try await signedInPlayer(savedAt: 300)
+        let store = AudioPlaybackStore(player: player)
+        player.onStarted = nil
+        var starts: [Double] = []
+        let working = stream("working", load: { [unowned player] in starts.append(player.currentTime) })
+        player.streamFixture = working
+        _ = await store.start(contentId: "book-parts", expectedOwner: owner)
+        player.commitPlayheadForTesting(at: 900, isExplicitSeek: true)
+        player.streamFixture = stream("refused", load: { throw LoadFailed() })
+        player.seek(to: 1300)
+        let failed = await eventually { player.error != nil }
+        XCTAssertTrue(failed)
+
+        player.streamFixture = working
+        server.reply(path: bookPath, 503, "{}")
+        store.retryLastRequest()
+        let failedAgain = await eventually { !player.isLoading && !player.hasActiveSession && player.error != nil }
+        XCTAssertTrue(failedAgain)
+        server.reply(path: bookPath, 200, bookJSON(savedAt: 1700))
+        store.retryLastRequest()
+        let retried = await eventually { starts.count == 2 }
+        XCTAssertTrue(retried)
+        XCTAssertEqual(starts, [300, 1700])
+        await store.close()
+    }
+
+    /// A seek that ends after its source failed looks fine: the engine
+    /// reports the target, and playing.
+    func testASeekWhoseSourceFailsMeanwhileKeepsThePlaceAndTheError() async throws {
+        let player = try await player(at: 100)
+        var saves: [Double] = []
+        player.streamFixture = stream("part-1", seek: { [unowned player] in
+            player.reportEngineEventForTesting(.failure(.init(kind: .audioSessionFailed, message: "gone")))
+            player.reportEngineEventForTesting(.time(400))
+            player.reportEngineEventForTesting(.state(.playing))
+        }, save: { saves.append($0) })
+        player.seek(to: 400)
+        let ended = await eventually { player.error != nil && player.requestedTime < 400 }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(player.currentTime, 100)
+        XCTAssertNotNil(player.error, "The failure is what the listener has to see")
+        XCTAssertEqual(saves, [])
+
+        player.streamFixture = stream("part-1-again")
+        player.seek(to: 400)
+        let reloaded = await eventually { player.streamedSessionIDForTesting == "part-1-again" }
+        XCTAssertTrue(reloaded, "A failed source has to load again")
+        await player.close()
+    }
+
+    func testAServerThatNeverAnswersAStopDoesNotHoldTheBookBack() async throws {
+        let player = try await player(at: 590)
+        let loading = expectation(description: "Part 2 is loading")
+        let (answered, answer) = AsyncStream<Void>.makeStream()
+        player.streamFixture = stream("part-2", load: {
+            loading.fulfill()
+            for await _ in answered { break }
+        })
+        player.commitPlayheadForTesting(at: 600, isExplicitSeek: false)
+        let partTwo = Task { try await player.loadStreamForTesting() }
+        await fulfillment(of: [loading], timeout: 5)
+
+        let (stopped, stop) = AsyncStream<Void>.makeStream()
+        player.streamFixture = stream("part-1-again", stop: { id in
+            guard id == "part-1" else { return }
+            for await _ in stopped { break }
+        })
+        player.seek(to: 590)
+        let reloaded = await eventually(timeout: .seconds(10)) { player.streamedSessionIDForTesting == "part-1-again" }
+        XCTAssertTrue(reloaded)
+        stop.finish()
+        answer.finish()
+        _ = await partTwo.result
+        await player.close()
+    }
+
+    /// Nothing has played yet, so the zero of Start Over is not a place.
+    func testStoppingBeforeTheFirstPartLoadsSavesNothing() async throws {
+        let (player, owner, _) = try await signedInPlayer(savedAt: 900)
+        let loading = expectation(description: "Part 1 is loading")
+        let (answered, answer) = AsyncStream<Void>.makeStream()
+        var saves: [Double] = []
+        player.streamFixture = stream("part-1", load: {
+            loading.fulfill()
+            for await _ in answered { break }
+        }, save: { saves.append($0) })
+        let start = Task { await player.start(contentId: "book-parts", restart: true, expectedOwner: owner) }
+        await fulfillment(of: [loading], timeout: 5)
+        await player.close()
+        answer.finish()
+        _ = await start.value
+        XCTAssertEqual(saves, [])
+    }
+
+    func testAChapterPickedDuringTheStartStillSavesPeriodically() async throws {
+        let (player, owner, _) = try await signedInPlayer()
+        let loading = expectation(description: "Part 1 is loading")
+        let (answered, answer) = AsyncStream<Void>.makeStream()
+        player.streamFixture = stream("part-1", load: {
+            loading.fulfill()
+            for await _ in answered { break }
+        })
+        let start = Task { await player.start(contentId: "book-parts", expectedOwner: owner) }
+        await fulfillment(of: [loading], timeout: 5)
+        player.streamFixture = stream("part-2")
+        player.jumpToChapter(player.chapters[1])
+        let playing = await eventually { player.streamedSessionIDForTesting == "part-2" }
+        XCTAssertTrue(playing)
+        answer.finish()
+        _ = await start.value
+        XCTAssertTrue(player.hasSyncLoopForTesting)
+        await player.close()
+    }
+
     /// A stop sent from the cancelled task itself never leaves the device.
     func testAStartCancelledBeforeItsStreamLoadsStillStopsTheSession() async throws {
-        let (player, owner) = try await signedInPlayer()
+        let (player, owner, _) = try await signedInPlayer()
         var stops: [(id: String, cancelled: Bool)] = []
         var start: Task<AudioStartOutcome, Never>?
         player.streamFixture = stream(

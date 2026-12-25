@@ -166,13 +166,15 @@ final class AudioPlaybackStore {
     }
 
     /// Try Again. A book that stopped part way continues from there, even when
-    /// it was begun with Start Over or from a chapter; a book that never
-    /// started repeats the original request.
+    /// it was begun with Start Over or from a chapter, unless the server has
+    /// a newer place from another device by then. A book that never started
+    /// repeats the original request.
     func retryLastRequest() {
         guard var request = lastRequest else { return }
         if player.context?.contentId == request.contentId {
             request.restart = false
-            request.startPosition = player.currentTime
+            request.startPosition = nil
+            request.stopped = player.stoppedSample()
             lastRequest = request
         }
         _ = startRequest(request)
@@ -239,7 +241,8 @@ final class AudioPlaybackStore {
                 preview: request.preview,
                 expectedScope: request.expectedScope,
                 expectedOwner: request.expectedOwner,
-                recovering: stop
+                recovering: stop,
+                retrying: request.stopped
             )
             if outcome == .superseded,
                self.playbackTaskSequence == sequence,
@@ -303,6 +306,8 @@ private struct AudioPlaybackRequest {
     let preview: AudioPlaybackPreview?
     let expectedScope: AccountScope?
     let expectedOwner: CredentialOwnerSnapshot?
+    /// Where the book stopped, when this repeats a request that had played.
+    var stopped: AudiobookInterruption.Sample?
 }
 
 /// Book metadata a caller already has on screen, shown by the full player
