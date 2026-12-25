@@ -1,4 +1,3 @@
-#if os(macOS)
 import AetherEngine
 import AppKit
 import SwiftUI
@@ -499,4 +498,3 @@ private struct MacSubtitleLayer: View {
         )
     }
 }
-#endif

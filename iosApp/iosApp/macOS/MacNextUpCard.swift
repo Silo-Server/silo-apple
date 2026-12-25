@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// The Mac player's Up Next: a glass card in the bottom-trailing corner over
@@ -108,4 +107,3 @@ struct MacNextUpCard: View {
         .accessibilityElement(children: .contain)
     }
 }
-#endif
