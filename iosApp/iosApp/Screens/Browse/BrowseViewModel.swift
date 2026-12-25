@@ -413,6 +413,7 @@ class BrowseViewModel {
             if pagesByPosition, reloadGeneration == generation {
                 generation += 1
                 isLoading = false
+                isLoadingEarlier = false
                 hasLoaded = true
             }
             return items[position - windowStart].id

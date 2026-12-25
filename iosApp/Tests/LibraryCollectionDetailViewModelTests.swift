@@ -167,13 +167,15 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
         await open(model)
         await load(model, scope: .movie, reset: false)
+        // A change to a title on the first page comes with that page.
+        PersonalStateSync.invalidateItemState(contentId: "first")
         await open(model)
         XCTAssertEqual(model.items.map(\.contentId), ["first", "second"])
         XCTAssertFalse(model.hasMore)
         XCTAssertEqual(handler.requests.count, 3)
     }
 
-    /// A collection can hide watched titles. The one watched on its own page
+    /// A collection can hide watched titles. The one played from its own page
     /// was further down, so the first page alone doesn't show the change.
     func testATitleWatchedMeanwhileLeavesTheListAndThePlaceIsKept() async throws {
         let handler = StubURLProtocol.Handler()
@@ -187,9 +189,25 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         await load(model, scope: .movie, reset: false)
         XCTAssertEqual(model.items.map(\.contentId), ["first", "watched"])
 
+        model.openedTitle = "watched"
         PersonalStateSync.invalidateDerivedLists()
         await open(model)
         XCTAssertEqual(model.items.map(\.contentId), ["first", "next"])
+    }
+
+    func testAPageOpenedOfflineShowsWhatWasCachedAndIsReadOnReturn() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.expect(StubURLProtocol.any) { _ in Self.page("cached", type: "movie") }
+        handler.expect(StubURLProtocol.any) { _ in throw URLError(.networkConnectionLost) }
+        handler.route(StubURLProtocol.any) { _ in Self.page("fresh", type: "movie") }
+        let (api, tokens) = try await client(handler)
+        await open(LibraryCollectionDetailViewModel(api: api, tokens: tokens))
+
+        let offline = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(offline)
+        XCTAssertEqual(offline.items.map(\.contentId), ["cached"])
+        await open(offline)
+        XCTAssertEqual(offline.items.map(\.contentId), ["fresh"])
     }
 
     func testComingBackAsAnotherProfileReadsTheCollectionAgain() async throws {

@@ -20,9 +20,9 @@ class HistoryViewModel {
     private var continuation: APIv2CatalogContinuation?
     private let pageSize = 60
     private var generation = 0
-    /// The cache's write token when the shown list was read; `nil` while only
-    /// a cached first page shows.
-    private var readToken: UInt64?
+    /// The cache's write token when the first page was read, and the count that
+    /// came with it; `nil` while only a cached first page shows.
+    private var firstRead: (token: UInt64, total: Int?)?
     private let api: SiloAPI
 
     init(api: SiloAPI = .shared) {
@@ -83,12 +83,15 @@ class HistoryViewModel {
                 return
             }
 
-            let isStale = readToken.map {
-                ResponseCache.shared.wasInvalidated(CacheKey.history, after: $0)
-            } ?? false
+            let shown = keepsPlace ? firstRead : nil
             let read = try await page.refreshing(
-                keepsPlace && readToken != nil ? items : [], total: totalItems, isStale: isStale, api: api
-            )
+                shown == nil ? [] : items, total: shown?.total, next: continuation, api: api
+            ) { item in
+                guard let shown else { return true }
+                let cache = ResponseCache.shared
+                return cache.wasInvalidated(CacheKey.history, after: shown.token)
+                    && cache.wasInvalidated(CacheKey.itemDetail(item.contentId), after: shown.token)
+            }
             guard requestGeneration == generation, !Task.isCancelled else { return }
             if let last = read.last {
                 apply(firstPage: read.first.response)
@@ -96,7 +99,7 @@ class HistoryViewModel {
                 hasMore = last.continuation != nil
             }
             items = read.items
-            readToken = token
+            firstRead = (token, read.first.exactTotal)
             ResponseCache.shared.set(read.first.response, for: CacheKey.history, fetchedAt: token)
         } catch let err {
             // Only surface an error when there's nothing on screen; otherwise

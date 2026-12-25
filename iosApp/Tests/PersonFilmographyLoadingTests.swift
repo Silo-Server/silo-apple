@@ -9,8 +9,9 @@ final class PersonFilmographyLoadingTests: XCTestCase {
     private let handler = StubURLProtocol.Handler()
     private let gate = StubURLProtocol.Gate()
 
-    /// A page whose first credits read matching `held` waits for `gate`.
-    private func makeModel(holding held: @escaping @Sendable (StubURLProtocol.Request) -> Bool) async throws -> PersonDetailViewModel {
+    nonisolated private static let personPath = "/api/v2/catalog/people/42"
+
+    private func client(_ handler: StubURLProtocol.Handler) async throws -> SiloAPI {
         let name = "PersonFilmographyLoadingTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
@@ -19,6 +20,11 @@ final class PersonFilmographyLoadingTests: XCTestCase {
         await tokens.switchActiveServer(serverId: "person-test")
         await tokens.setServerUrl("https://person.example")
         await tokens.setProfileId("profile-one")
+        return SiloAPI(http: HTTPClient(session: handler.makeSession(), tokenStore: tokens), tokenStore: tokens)
+    }
+
+    /// A page whose first credits read matching `held` waits for `gate`.
+    private func makeModel(holding held: @escaping @Sendable (StubURLProtocol.Request) -> Bool) async throws -> PersonDetailViewModel {
         handler.expect({ Self.isCredits($0) && held($0) }) { [gate] request in
             await gate.wait()
             return Self.page(request)
@@ -27,10 +33,7 @@ final class PersonFilmographyLoadingTests: XCTestCase {
         handler.route(StubURLProtocol.any) { _ in
             .json(#"{"id":"42","name":"Ada","bio":"b","birth_date":"1980-01-01","photo_url":"/p.jpg"}"#)
         }
-        return PersonDetailViewModel(
-            personId: "42",
-            api: SiloAPI(http: HTTPClient(session: handler.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        )
+        return PersonDetailViewModel(personId: "42", api: try await client(handler))
     }
 
     /// The filmography itself, not the one-title reads that decide which
@@ -73,28 +76,31 @@ final class PersonFilmographyLoadingTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.contentId), ["movie-1"])
     }
 
-    /// Retry runs on after the viewer leaves, so its answer can come after
-    /// that of the load their return started.
-    func testAnOlderPersonReadDoesNotReplaceANewerOne() async throws {
-        let model = try await makeModel { _ in false }
-        let personPath = "/api/v2/catalog/people/42"
-        handler.reset()
-        handler.expect(StubURLProtocol.path(personPath)) { [gate] _ in
-            await gate.wait()
-            return .json(#"{"id":"42","name":"Older","bio":"b","birth_date":"1980-01-01","photo_url":"/p.jpg"}"#)
-        }
-        handler.route(StubURLProtocol.path(personPath)) { _ in
-            .json(#"{"id":"42","name":"Newer","bio":"b","birth_date":"1980-01-01","photo_url":"/p.jpg"}"#)
-        }
-        handler.route(StubURLProtocol.any) { Self.page($0) }
-        let retry = Task { await model.reload() }
-        try await handler.waitForRequest { $0.path == personPath }
+    /// Retry runs on after the viewer leaves, so its answer can come before or
+    /// after that of the load their return started. The newer one counts.
+    func testTheNewestPersonReadWinsWhicheverAnswersFirst() async throws {
+        for olderFirst in [true, false] {
+            let handler = StubURLProtocol.Handler()
+            let older = StubURLProtocol.Gate(), newer = StubURLProtocol.Gate()
+            for (name, gate) in [("Older", older), ("Newer", newer)] {
+                handler.expect(StubURLProtocol.path(Self.personPath)) { _ in
+                    await gate.wait()
+                    return .json(#"{"id":"42","name":"\#(name)","bio":"b","birth_date":"1980-01-01","photo_url":"/p.jpg"}"#)
+                }
+            }
+            handler.route(StubURLProtocol.any) { Self.page($0) }
+            let model = PersonDetailViewModel(personId: "42", api: try await client(handler))
+            let retry = Task { await model.reload() }
+            try await waitUntil("the retry's read") { handler.requests.filter { $0.path == Self.personPath }.count == 1 }
+            let visit = Task { await model.loadInitial() }
+            try await waitUntil("the return's read") { handler.requests.filter { $0.path == Self.personPath }.count == 2 }
 
-        await model.loadInitial()
-        XCTAssertEqual(model.person?.name, "Newer")
-        await gate.open()
-        await retry.value
-        XCTAssertEqual(model.person?.name, "Newer")
-        XCTAssertFalse(model.isLoadingPerson)
+            await (olderFirst ? older : newer).open()
+            await (olderFirst ? retry : visit).value
+            await (olderFirst ? newer : older).open()
+            await (olderFirst ? visit : retry).value
+            XCTAssertEqual(model.person?.name, "Newer", "older first: \(olderFirst)")
+            XCTAssertFalse(model.isLoadingPerson)
+        }
     }
 }

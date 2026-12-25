@@ -329,20 +329,29 @@ struct CatalogListPage {
         return (try await firstPage(), true)
     }
 
+    var exactTotal: Int? { response.totalExact == false ? nil : response.total }
+
     /// The list to show once this first page was read again for one that shows
-    /// `shown`, as when its page comes back from a title's page. `shown` keeps
-    /// its later pages while it still starts with these titles and nothing
-    /// says it is stale; `last` is nil then. Otherwise the list is read on
-    /// until it is as long as `shown`, which keeps the viewer's place.
+    /// `shown`, as when its page comes back from a title's page. `total` is
+    /// the count that came with the first page then, and `next` its cursor.
+    ///
+    /// `shown` keeps its later pages, and `last` is nil, while it still starts
+    /// with these titles, counts as many and none of the later ones `changed`.
+    /// Otherwise the list is read on until it is as long as `shown`, which
+    /// keeps the viewer's place.
     @MainActor
     func refreshing(
-        _ shown: [BrowseItem], total: Int?, isStale: Bool, api: SiloAPI
+        _ shown: [BrowseItem], total: Int?, next: APIv2CatalogContinuation?, api: SiloAPI,
+        changed: (BrowseItem) -> Bool
     ) async throws -> (first: CatalogListPage, items: [BrowseItem], last: CatalogListPage?) {
         var items = response.items
-        if !isStale, continuation != nil, shown.count > items.count,
-           (response.totalExact == false ? nil : response.total) == total,
-           shown.prefix(items.count).map(\.id) == items.map(\.id) {
-            return (self, items + shown.dropFirst(items.count), nil)
+        let later = shown.dropFirst(items.count)
+        if continuation != nil, !later.isEmpty, exactTotal == total,
+           shown.prefix(items.count).map(\.id) == items.map(\.id),
+           // A cursor from before the profile's PIN was checked again is dead.
+           next.map({ $0.auth.sameCredentialIdentity(as: auth) }) ?? true,
+           !later.contains(where: changed) {
+            return (self, items + later, nil)
         }
         var first = self
         var last = self

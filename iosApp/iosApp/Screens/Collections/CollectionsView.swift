@@ -862,6 +862,7 @@ struct LibraryCollectionDetailView: View {
                     isLoading: viewModel.isLoading,
                     hasMore: viewModel.hasMore,
                     onItemTap: { item in
+                        viewModel.openedTitle = item.contentId
                         router.navigate(to: .itemDetail(browseItem: item))
                     },
                     onNearEnd: { _ in Task { await loadMoreIfNeeded() } }
@@ -873,6 +874,7 @@ struct LibraryCollectionDetailView: View {
                     hasMore: viewModel.hasMore,
                     forcesThreeColumnsOnPhone: true,
                     onItemTap: { item in
+                        viewModel.openedTitle = item.contentId
                         router.navigate(to: .itemDetail(browseItem: item))
                     },
                     onLoadMore: {

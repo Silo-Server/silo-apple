@@ -33,9 +33,12 @@ final class LibraryCollectionDetailViewModel {
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
-    /// The cache's write token when the shown list was read; `nil` while only
-    /// a cached first page shows, which has no cursor.
-    private var readToken: UInt64?
+    /// The cache's write token when the first page was read, and the count that
+    /// came with it; `nil` while only a cached page shows, which has no cursor.
+    private var firstRead: (token: UInt64, total: Int?)?
+    /// The title whose page was opened last. Playback there clears the cached
+    /// list without saying which title it changed.
+    @ObservationIgnored var openedTitle: String?
 
     init(api: SiloAPI = .shared, tokens: TokenStore = .shared) {
         self.api = api
@@ -100,12 +103,16 @@ final class LibraryCollectionDetailViewModel {
             let appends = nextPage != nil && !page.startsOver
             var read = (first: page, items: items + page.response.items, last: Optional(page))
             if !appends {
-                let isStale = readToken.map {
-                    ResponseCache.shared.wasInvalidated(requested.cacheKey, after: $0)
-                } ?? false
+                let shown = keepsPlace ? firstRead : nil
                 read = try await page.refreshing(
-                    keepsPlace && readToken != nil ? items : [], total: totalItems, isStale: isStale, api: api
-                )
+                    shown == nil ? [] : items, total: shown?.total, next: continuation, api: api
+                ) { item in
+                    guard let shown else { return true }
+                    let cache = ResponseCache.shared
+                    return cache.wasInvalidated(requested.cacheKey, after: shown.token)
+                        && (item.contentId == openedTitle
+                            || cache.wasInvalidated(CacheKey.itemDetail(item.contentId), after: shown.token))
+                }
             }
             let stillOwnsRequest = await api.isCurrentOwner(requestOwner)
             guard requestGeneration == generation, !Task.isCancelled else { return }
@@ -113,12 +120,12 @@ final class LibraryCollectionDetailViewModel {
 
             items = read.items
             if let last = read.last {
-                totalItems = last.response.totalExact == false ? nil : last.response.total
+                totalItems = last.exactTotal
                 continuation = last.continuation
                 hasMore = last.continuation != nil
             }
             if !appends {
-                readToken = token
+                firstRead = (token, read.first.exactTotal)
                 ResponseCache.shared.set(CachedPage(owner: requestOwner, response: read.first.response),
                                          for: requested.cacheKey, fetchedAt: token)
             }
@@ -135,6 +142,6 @@ final class LibraryCollectionDetailViewModel {
         continuation = nil
         totalItems = nil
         hasMore = true
-        readToken = nil
+        firstRead = nil
     }
 }

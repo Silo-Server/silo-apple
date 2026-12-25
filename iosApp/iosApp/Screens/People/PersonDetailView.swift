@@ -111,8 +111,8 @@ final class PersonDetailViewModel {
         do {
             if person == nil {
                 let loaded = try await api.person(id: personId)
-                // A load that overtook this one may have answered first.
-                if person == nil { person = loaded }
+                // The newest load wins, whichever answers first.
+                if currentGeneration == generation || person == nil { person = loaded }
             }
             scheduleMetadataRefreshIfNeeded(for: person)
         } catch {
