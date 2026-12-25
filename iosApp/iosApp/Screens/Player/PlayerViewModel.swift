@@ -1024,9 +1024,7 @@ class PlayerViewModel {
     /// Resigning active keeps the plan's running summary; quitting ends it.
     @ObservationIgnored private var macBufferingSummaryObservers: [NSObjectProtocol] = []
     #endif
-    var selectedAudioId: Int64? {
-        didSet { refreshStreamBadges() }
-    }
+    var selectedAudioId: Int64?
     var selectedSubtitleId: Int64? {
         didSet {
             guard selectedSubtitleId != oldValue else { return }
@@ -1770,9 +1768,7 @@ class PlayerViewModel {
     private var deferredAutoSubtitlePick: SubtitleAutoSelection?
     private var resolvedServerUrl: String = ""
     private var currentWatchDetail: WatchDetail?
-    private var currentSelectedVersion: FileVersion? {
-        didSet { refreshStreamBadges() }
-    }
+    private var currentSelectedVersion: FileVersion?
     private var activePreparedProtocolV3: PreparedPlaybackV3? {
         didSet {
             if activePreparedProtocolV3?.route != oldValue?.route { directRouteChanged() }
@@ -11933,27 +11929,6 @@ class PlayerViewModel {
 
     private func audioSelectionIndex(for track: PlayerTrack) -> Int? {
         track.srcId ?? track.ffIndex
-    }
-
-    /// Rewrites the stream badges for the file and the audio track playing
-    /// now. Between items no file is loaded and the outgoing badges stand.
-    private func refreshStreamBadges() {
-        guard let version = currentSelectedVersion else { return }
-        let badges = PlayerMetadata.streamBadges(version: version, audioCodec: selectedAudioCodec(in: version))
-        if metadata.badges != badges { metadata.badges = badges }
-    }
-
-    /// The catalog's codec for the selected audio track: the engine names a
-    /// track by its decoder (`dca` for DTS). Nil when the published tracks do
-    /// not line up with the file's, so its own audio codec stands in.
-    private func selectedAudioCodec(in version: FileVersion) -> String? {
-        guard audioTracksFileId == version.fileId,
-              let catalogTracks = version.audioTracks, catalogTracks.count == audioTracks.count,
-              let ordinal = audioTracks.first(where: { $0.trackId == selectedAudioId })?.srcId,
-              catalogTracks.indices.contains(ordinal) else {
-            return nil
-        }
-        return catalogTracks[ordinal].codec
     }
 
     /// Re-registers session-created sidecars (finished AI jobs, downloaded

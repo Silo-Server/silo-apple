@@ -123,7 +123,6 @@ The Info tab shows:
 - series / title / episode tag
 - year and runtime
 - overview
-- stream badges
 - selected audio summary
 - selected subtitle summary
 - current chapter summary

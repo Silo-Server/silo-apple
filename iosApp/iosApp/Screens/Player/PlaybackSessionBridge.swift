@@ -80,8 +80,7 @@ struct PreparedPlayback {
             remoteEpisodeTag: AppLanguage.inEnglish(episodeTag),
             primaryTitle: watchDetail.title,
             year: isEpisode ? nil : watchDetail.year,
-            overview: watchDetail.overview,
-            badges: PlayerMetadata.streamBadges(version: selectedVersion, audioCodec: nil)
+            overview: watchDetail.overview
         )
     }
 }
@@ -143,8 +142,7 @@ struct PlaybackV3SubtitleRefusal: LocalizedError, Equatable {
 /// Populated from the playback session at load time via
 /// `PreparedPlayback.playerMetadata()` — everything here
 /// is already fetched as part of `/api/v2/watch/{id}`, so no extra API
-/// calls are needed. The player then keeps `badges` on the audio track and
-/// the file that are playing.
+/// calls are needed.
 struct PlayerMetadata: Equatable {
     /// For episodes: series title, e.g. "Foundation".
     var seriesTitle: String?
@@ -160,52 +158,14 @@ struct PlayerMetadata: Equatable {
     var year: Int?
     /// Short plot description. Surfaced as secondary text below the title.
     var overview: String?
-    /// Tagged media attributes rendered as pills in the hero strip:
-    /// "4K" / "HDR" / "DV" / "HEVC" / "5.1" etc.
-    var badges: [String]
 
     static let empty = PlayerMetadata(
         seriesTitle: nil,
         episodeTag: nil,
         primaryTitle: "",
         year: nil,
-        overview: nil,
-        badges: []
+        overview: nil
     )
-
-    /// The pills for `version`: resolution, HDR, video codec, then audio
-    /// codec. `audioCodec` names the audio track that is playing; without it
-    /// the file's own audio codec stands in.
-    static func streamBadges(version: FileVersion, audioCodec: String?) -> [String] {
-        var badges: [String] = []
-        if let resolution = version.resolution, !resolution.isEmpty {
-            badges.append(badgeLabel(forResolution: resolution))
-        }
-        if version.hdr == true {
-            badges.append("HDR")
-        }
-        if let codec = version.codecVideo?.uppercased(), !codec.isEmpty {
-            badges.append(codec)
-        }
-        if let audioCodec = audioCodec?.uppercased(), !audioCodec.isEmpty {
-            badges.append(audioCodec)
-        } else if let audioCodec = version.codecAudio?.uppercased(), !audioCodec.isEmpty {
-            badges.append(audioCodec)
-        }
-        return badges
-    }
-
-    /// Map raw resolution strings ("1920x1080", "1080p", "2160p") to the
-    /// short marketing label shown in the overlay ("4K" / "FHD" / "HD" / "SD").
-    static func badgeLabel(forResolution raw: String) -> String {
-        let lower = raw.lowercased()
-        if lower.contains("2160") || lower.contains("4k") { return "4K" }
-        if lower.contains("1440") { return "QHD" }
-        if lower.contains("1080") { return "FHD" }
-        if lower.contains("720") { return "HD" }
-        if lower.contains("480") { return "SD" }
-        return raw.uppercased()
-    }
 }
 
 /// One capability probe per server, shared by video and audiobook playback.
