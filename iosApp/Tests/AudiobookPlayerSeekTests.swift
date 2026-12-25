@@ -51,6 +51,12 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         """
     }
 
+    /// What the server keeps of a save: past 90% the book is finished.
+    private func save(_ position: Double, on server: APIv2TestStub) {
+        let finished = position > 1620
+        server.reply(path: bookPath, 200, bookJSON(savedAt: finished ? 0 : position, played: finished))
+    }
+
     /// A signed-in player whose server has that book.
     private func signedInPlayer(
         savedAt position: Double = 0
@@ -146,24 +152,59 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         let (player, owner, server) = try await signedInPlayer()
         let store = AudioPlaybackStore(player: player)
         player.onStarted = nil
-        var starts: [Double] = []
-        let working = stream("working", load: { [unowned player] in starts.append(player.currentTime) })
-        player.streamFixture = working
+        var saves: [Double] = []
+        let keep = { [unowned self] (position: Double) in
+            saves.append(position)
+            self.save(position, on: server)
+        }
+        player.streamFixture = stream("working", save: keep)
         let started = await store.start(contentId: "book-parts", restart: true, expectedOwner: owner)
         guard case .playing = started else { return XCTFail("The book did not start: \(started)") }
+        XCTAssertEqual(player.currentTime, 0)
 
+        player.commitPlayheadForTesting(at: 1710, isExplicitSeek: true)
+        player.streamFixture = stream("refused", load: { throw LoadFailed() }, save: keep)
+        player.seek(to: 700)
+        let failed = await eventually { player.error != nil }
+        XCTAssertTrue(failed)
+
+        player.streamFixture = stream("retried", save: keep)
+        store.retryLastRequest()
+        let retried = await eventually { player.streamedSessionIDForTesting == "retried" }
+        XCTAssertTrue(retried)
+        XCTAssertEqual(player.currentTime, 1710)
+        await store.close()
+        XCTAssertEqual(saves, [1710, 1710])
+    }
+
+    /// A book that failed or is paused in an open app stands still, while the
+    /// listener goes on with it on another device.
+    func testABookThatStandsStillLeavesANewerPlaceAlone() async throws {
+        let (player, owner, server) = try await signedInPlayer(savedAt: 300)
+        let store = AudioPlaybackStore(player: player)
+        player.onStarted = nil
+        var saves: [Double] = []
+        let keep = { [unowned self] (position: Double) in
+            saves.append(position)
+            self.save(position, on: server)
+        }
+        player.streamFixture = stream("working", save: keep)
+        _ = await store.start(contentId: "book-parts", expectedOwner: owner)
         player.commitPlayheadForTesting(at: 900, isExplicitSeek: true)
-        player.streamFixture = stream("refused", load: { throw LoadFailed() })
+        await player.syncNowForTesting()
+        player.streamFixture = stream("refused", load: { throw LoadFailed() }, save: keep)
         player.seek(to: 1300)
         let failed = await eventually { player.error != nil }
         XCTAssertTrue(failed)
 
-        player.streamFixture = working
-        server.reply(path: bookPath, 200, bookJSON(savedAt: 0, played: true))
+        save(1500, on: server)
+        await player.syncNowForTesting()
+        player.streamFixture = stream("retried", save: keep)
         store.retryLastRequest()
-        let retried = await eventually { starts.count == 2 }
+        let retried = await eventually { player.streamedSessionIDForTesting == "retried" }
         XCTAssertTrue(retried)
-        XCTAssertEqual(starts, [0, 900])
+        XCTAssertEqual(saves, [900], "Neither a periodic nor the final save repeats the old place")
+        XCTAssertEqual(player.currentTime, 1500)
         await store.close()
     }
 
@@ -173,27 +214,29 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         let (player, owner, server) = try await signedInPlayer(savedAt: 300)
         let store = AudioPlaybackStore(player: player)
         player.onStarted = nil
-        var starts: [Double] = []
-        let working = stream("working", load: { [unowned player] in starts.append(player.currentTime) })
-        player.streamFixture = working
+        var saves: [Double] = []
+        player.streamFixture = stream("working", save: { saves.append($0) })
         _ = await store.start(contentId: "book-parts", expectedOwner: owner)
+        XCTAssertEqual(player.currentTime, 300)
         player.commitPlayheadForTesting(at: 900, isExplicitSeek: true)
-        player.streamFixture = stream("refused", load: { throw LoadFailed() })
+        player.streamFixture = stream("refused", load: { throw LoadFailed() }, save: { saves.append($0) })
         player.seek(to: 1300)
         let failed = await eventually { player.error != nil }
         XCTAssertTrue(failed)
 
-        player.streamFixture = working
         server.reply(path: bookPath, 503, "{}")
         store.retryLastRequest()
         let failedAgain = await eventually { !player.isLoading && !player.hasActiveSession && player.error != nil }
         XCTAssertTrue(failedAgain)
-        server.reply(path: bookPath, 200, bookJSON(savedAt: 1700))
+        XCTAssertEqual(saves, [900])
+        save(1500, on: server)
+        player.streamFixture = stream("retried", save: { saves.append($0) })
         store.retryLastRequest()
-        let retried = await eventually { starts.count == 2 }
+        let retried = await eventually { player.streamedSessionIDForTesting == "retried" }
         XCTAssertTrue(retried)
-        XCTAssertEqual(starts, [300, 1700])
+        XCTAssertEqual(player.currentTime, 1500)
         await store.close()
+        XCTAssertEqual(saves, [900, 1500])
     }
 
     /// A seek whose source fails looks fine: the engine reports the target
@@ -210,6 +253,7 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         player.seek(to: 400)
         let ended = await eventually { player.error != nil && player.requestedTime < 400 }
         XCTAssertTrue(ended)
+        player.reportEngineEventForTesting(.time(400))
         XCTAssertEqual(player.currentTime, 100)
         XCTAssertNotNil(player.error, "The failure is what the listener has to see")
         XCTAssertEqual(saves, [])
@@ -219,6 +263,43 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         let reloaded = await eventually { player.streamedSessionIDForTesting == "part-1-again" }
         XCTAssertTrue(reloaded, "A failed source has to load again")
         await player.close()
+    }
+
+    /// Only the newest seek holds the playhead back.
+    func testASeekThatNeverReturnsDoesNotFreezeALaterOne() async throws {
+        let player = try await player(at: 100)
+        let stuck = expectation(description: "The first seek is under way")
+        let (answered, answer) = AsyncStream<Void>.makeStream()
+        player.streamFixture = stream("part-1", seek: {
+            stuck.fulfill()
+            for await _ in answered { break }
+        })
+        player.seek(to: 200)
+        await fulfillment(of: [stuck], timeout: 5)
+        player.streamFixture = stream("part-1", seek: {})
+        player.seek(to: 400)
+        let landed = await eventually { player.currentTime == 400 }
+        XCTAssertTrue(landed)
+        player.reportEngineEventForTesting(.time(410))
+        XCTAssertEqual(player.currentTime, 410)
+        answer.finish()
+        await player.close()
+    }
+
+    func testAServerThatNeverAnswersAStopDoesNotHoldTheNextBookBack() async throws {
+        let player = try await player(at: 100)
+        let (stopped, stop) = AsyncStream<Void>.makeStream()
+        var saves: [Double] = []
+        player.streamFixture = stream("part-1", stop: { _ in for await _ in stopped { break } }, save: { saves.append($0) })
+        let closed = expectation(description: "The book has closed")
+        let close = Task {
+            await player.close()
+            closed.fulfill()
+        }
+        await fulfillment(of: [closed], timeout: 10)
+        XCTAssertEqual(saves, [100])
+        stop.finish()
+        await close.value
     }
 
     func testAServerThatNeverAnswersAStopDoesNotHoldTheBookBack() async throws {
