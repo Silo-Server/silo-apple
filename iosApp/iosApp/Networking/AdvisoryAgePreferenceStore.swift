@@ -23,7 +23,11 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     }
     var canEdit: Bool { access == .editable && !isSaving && owner == requestIdentity() }
     @Published private(set) var isSaving = false
-    @Published private(set) var writeError: LocalizedStringResource?
+    /// Why the last save failed, until the next one starts.
+    @Published private var writeFailure: SettingsAPIError?
+    /// Built when it is read, so it and the switch's name in it follow a
+    /// language change.
+    var writeError: LocalizedStringResource? { writeFailure.map(Self.writeFailureMessage(for:)) }
 
     private let transport: ProfileScopedSettingTransport
     private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
@@ -144,7 +148,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     func setShowsAdvisoryAge(_ enabled: Bool) async {
         guard canEdit, let identity = owner else { return }
         let currentGeneration = generation
-        writeError = nil
+        writeFailure = nil
         showsAdvisoryAge = enabled
         isSaving = true
         defer {
@@ -163,7 +167,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
         } catch {
             guard canApply(generation: currentGeneration, identity: identity) else { return }
             showsAdvisoryAge = confirmedValue
-            writeError = Self.writeFailureMessage(for: error)
+            writeFailure = SettingsAPIError.from(error)
             // A save that timed out may still have landed; the next read
             // reconciles it.
             markStale()
@@ -179,7 +183,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
         access = .hidden
         owner = nil
         isSaving = false
-        writeError = nil
+        writeFailure = nil
         hasHydrated = false
     }
 
@@ -187,14 +191,15 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
         !Task.isCancelled && self.generation == generation && requestIdentity() == identity
     }
 
-    static func writeFailureMessage(for error: Error) -> LocalizedStringResource {
-        switch SettingsAPIError.from(error) {
+    private static func writeFailureMessage(for failure: SettingsAPIError) -> LocalizedStringResource {
+        let setting = AppLanguage.string(.settingsGeneralShowAdvisoryAge)
+        switch failure {
         case .transport:
-            return .settingsAdvisoryAgeSaveConnection
+            return .settingsAdvisoryAgeSaveConnection(setting)
         case .serverUpgradeRequired, .unknownSetting:
-            return .settingsAdvisoryAgeSaveUnsupported
+            return .settingsAdvisoryAgeSaveUnsupported(setting)
         default:
-            return .settingsAdvisoryAgeSaveRejected
+            return .settingsAdvisoryAgeSaveRejected(setting)
         }
     }
 }

@@ -59,7 +59,7 @@ struct CatalogBoxSet: Codable, Hashable, Identifiable {
     }
 
     func accessibilityLabel(locale: Locale = AppLanguage.formattingLocale) -> String {
-        var parts = [AppLanguage.string(.boxSetsAudio(title, filmCountText(locale: locale)), locale: locale)]
+        var parts = [title, AppLanguage.string(.boxSetsEyebrow, locale: locale), filmCountText(locale: locale)]
         if let yearsText { parts.append(yearsText) }
         if playedCount > 0 {
             parts.append(AppLanguage.string(
