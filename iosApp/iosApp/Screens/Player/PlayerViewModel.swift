@@ -1541,9 +1541,9 @@ class PlayerViewModel {
     /// failure twice — once through `handleAetherFailure` and again through
     /// the load's own catch.
     private var freshLoadOwnsFailureHandling = false
-    /// A load of another title has begun, and the position shown is still that
-    /// of the title it replaces.
-    private var showsReplacedTitle = false
+    /// Where the title now loading was asked to start, until the player shows
+    /// it. Meanwhile `currentTime` is that of the title it replaces, or 0.
+    private var unshownStart: (resumePosition: Double?, allowNearEndResume: Bool)?
     /// The most recent `audioTrackSwitchFailed` Aether published while a load
     /// owned failure handling. The engine kills the in-flight load as part of
     /// the same rebuild, so the load's own catch sees only a cancellation and
@@ -2477,7 +2477,7 @@ class PlayerViewModel {
         guard position.isFinite, position >= 0 else { return }
         // The bridge can adopt the next title's session before this player
         // shows that title.
-        let onlySession = showsReplacedTitle ? shownSession : nil
+        let onlySession = unshownStart == nil ? nil : shownSession
         let isPaused = !isPlaying
         Self.logger.debug("Flushing playback progress (\(reason, privacy: .public))")
         let report = Task { [sessionBridge] in
@@ -7243,7 +7243,9 @@ class PlayerViewModel {
         // again.
         let previousContentId = lastLoadRequest?.contentId
         let isSwitchingContent = previousContentId != nil && previousContentId != request.contentId
-        if isSwitchingContent { showsReplacedTitle = true }
+        if previousContentId != request.contentId || unshownStart != nil {
+            unshownStart = (resumePositionOverride, allowNearEndResume)
+        }
         if previousContentId != request.contentId {
             nowPlaying.setArtworkURL(nil)
             skipPrompts.forEach { $0.reset() }
@@ -7596,7 +7598,7 @@ class PlayerViewModel {
                 self.serverProvidedChapters = self.chapterInfoList(from: prepared.selectedVersion)
                 self.duration = session.durationSeconds ?? prepared.selectedVersion.duration ?? 0
                 self.currentTime = self.movieTime(for: session)
-                self.showsReplacedTitle = false
+                self.unshownStart = nil
                 self.applyMarkerTimeline(PlayerMarkerTimeline(version: prepared.selectedVersion))
                 self.onSiloControlStateChange?()
 
@@ -8687,11 +8689,14 @@ class PlayerViewModel {
             )
             return
         }
+        // A title that was never shown starts as it was first asked to. The
+        // position here is not its own, so nothing is saved from it either.
+        let start = unshownStart ?? (resumePosition: currentTime, allowNearEndResume: true)
         beginFreshLoad(
             request: last,
-            progressPosition: currentTime,
-            resumePositionOverride: currentTime,
-            allowNearEndResume: true
+            progressPosition: unshownStart == nil ? currentTime : nil,
+            resumePositionOverride: start.resumePosition,
+            allowNearEndResume: start.allowNearEndResume
         )
     }
 
