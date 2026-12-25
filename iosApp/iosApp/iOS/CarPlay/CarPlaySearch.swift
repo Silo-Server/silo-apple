@@ -77,7 +77,7 @@ final class CarPlaySearch: NSObject {
                 )
                 pending.finish(with: self.results.map(self.resultItem))
             case .failure(let error):
-                guard !CarPlayTemplates.isStaleOwnerError(error) else { return }
+                guard !(error is CancellationError) else { return }
                 self.failedQuery = query
                 pending.finish(with: [self.failureItem(for: query)])
             }

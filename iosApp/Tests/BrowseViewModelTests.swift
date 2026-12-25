@@ -124,6 +124,40 @@ final class BrowseViewModelTests: XCTestCase {
         XCTAssertEqual(jumped, "movie:t0")
     }
 
+    func testAJumpWithinTheLoadedTitlesOutlivesAReloadStillOnItsWay() async throws {
+        let stub = APIv2TestStub()
+        let api = try await stubbedAPI(stub)
+        let letters = #"{"total":130,"letters":[{"letter":"A","count":70,"position":0},{"letter":"X","count":30,"position":70},{"letter":"Y","count":30,"position":100}],"runs":[{"letter":"A","position":0},{"letter":"X","position":70},{"letter":"Y","position":100}]}"#
+        let titles = { (range: Range<Int>) in range.map { "movie:t\($0)" } }
+        stub.sequence([
+            .json(200, Self.page(titles(0..<60), nextCursor: "cursor-2")),
+            .json(200, letters),
+            .json(200, Self.page(titles(51..<129))),
+            .json(200, Self.page(titles(0..<60), nextCursor: "cursor-2")),
+        ])
+        let cacheKey = CacheKey.browse(libraryId: 815, filterKey: CatalogFilterState.none.cacheKeyFragment)
+        defer {
+            ResponseCache.shared.remove(cacheKey)
+            ResponseCache.shared.remove("browseletters:" + cacheKey)
+        }
+        let viewModel = makeGrid(api)
+        await viewModel.configure(libraryId: 815, libraryType: "movies")
+        await viewModel.loadItems(reset: true)
+        await viewModel.loadLetterIndex()
+        _ = await viewModel.jump(to: "X", columns: 3)
+
+        stub.hold()
+        let reload = Task { await viewModel.loadItems(reset: true) }
+        await stub.waitUntilHeld()
+        let landed = await viewModel.jump(to: "Y", columns: 3)
+        XCTAssertEqual(landed, "movie:t100")
+        stub.release()
+        await reload.value
+        XCTAssertTrue(viewModel.items.contains { $0.contentId == "movie:t100" })
+        XCTAssertEqual(viewModel.windowStart, 51)
+        XCTAssertFalse(viewModel.isLoading)
+    }
+
     func testTitleOrderReadsTheListByPositionOnceTheLetterIndexArrives() async throws {
         let stub = APIv2TestStub()
         let api = try await stubbedAPI(stub)

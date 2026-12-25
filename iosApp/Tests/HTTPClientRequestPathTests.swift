@@ -51,7 +51,9 @@ final class HTTPClientRequestPathTests: XCTestCase {
         let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
                                 defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.switchActiveServer(serverId: "plus-test")
-        await tokens.setServerUrl("https://plus.example")
+        // An address saved by an old version can carry a query of its own,
+        // which a request's query replaces.
+        await tokens.setServerUrl("https://plus.example?q=old")
         let stub = APIv2TestStub()
         _ = try await HTTPClient(session: stub.makeSession(), tokenStore: tokens).requestData(
             method: "GET", path: "/api/v2/catalog",

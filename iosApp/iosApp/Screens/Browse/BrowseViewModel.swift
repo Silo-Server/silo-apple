@@ -81,6 +81,8 @@ class BrowseViewModel {
     /// Bumped on every reset; a returning fetch from an older generation
     /// discards its results instead of appending stale data.
     private var generation = 0
+    /// The generation of a reload whose page 1 is still on its way.
+    private var reloadGeneration: Int?
 
     typealias FirstPageRead = @MainActor (
         _ libraryId: Int?, _ state: CatalogFilterState, _ mediaScope: LibraryVideoScope?
@@ -150,6 +152,7 @@ class BrowseViewModel {
     func loadItems(reset: Bool = false) async {
         if reset {
             generation += 1
+            reloadGeneration = generation
             isLoadingEarlier = false
             // Surface the cached page-1 snapshot instantly so the grid
             // doesn't blank out while the network call runs. Titles shown
@@ -406,6 +409,12 @@ class BrowseViewModel {
         guard let letterIndex, let position = letterIndex.position(of: letter) else { return nil }
         let loadedEnd = pagesByPosition ? windowEnd : items.count
         if position >= windowStart, position < loadedEnd, items.indices.contains(position - windowStart) {
+            // Page 1 would replace the titles this jump lands in.
+            if pagesByPosition, reloadGeneration == generation {
+                generation += 1
+                isLoading = false
+                hasLoaded = true
+            }
             return items[position - windowStart].id
         }
         let columns = max(columns, 1)
@@ -559,11 +568,13 @@ class BrowseViewModel {
     /// load-more stays blocked until the next reset.
     private func cancelLoading(for cancelledGeneration: Int) {
         guard cancelledGeneration == generation else { return }
+        reloadGeneration = nil
         isLoading = false
     }
 
     private func finishLoading(for completedGeneration: Int) {
         guard completedGeneration == generation else { return }
+        reloadGeneration = nil
         isLoading = false
         hasLoaded = true
     }

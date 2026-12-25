@@ -104,14 +104,15 @@ final class PersonDetailViewModel {
         error = nil
 
         isLoadingPerson = person == nil
-        defer { isLoadingPerson = false }
 
         // Credits need only `personId`, so they load alongside the person read.
         async let firstPage: Void = fetchPage(reset: true, generation: currentGeneration)
         async let availability: Void = refreshAvailableFilters(generation: currentGeneration)
         do {
             if person == nil {
-                person = try await api.person(id: personId)
+                let loaded = try await api.person(id: personId)
+                // A load that overtook this one may have answered first.
+                if person == nil { person = loaded }
             }
             scheduleMetadataRefreshIfNeeded(for: person)
         } catch {
@@ -119,6 +120,7 @@ final class PersonDetailViewModel {
                 self.error = ErrorState(error)
             }
         }
+        if currentGeneration == generation { isLoadingPerson = false }
         await firstPage
         await availability
     }

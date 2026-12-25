@@ -86,8 +86,11 @@ final class CarPlayBookPager {
             do {
                 page = try await nextFetch()
             } catch {
+                // While the scope is still the same, a changed owner only means
+                // that the profile's PIN was checked again. Retry then reads
+                // under the new proof.
                 guard !Task.isCancelled,
-                      !CarPlayTemplates.isStaleOwnerError(error),
+                      !(error is CancellationError),
                       controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
                     return
                 }

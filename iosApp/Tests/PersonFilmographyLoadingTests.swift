@@ -72,4 +72,29 @@ final class PersonFilmographyLoadingTests: XCTestCase {
         await model.loadInitial()
         XCTAssertEqual(model.items.map(\.contentId), ["movie-1"])
     }
+
+    /// Retry runs on after the viewer leaves, so its answer can come after
+    /// that of the load their return started.
+    func testAnOlderPersonReadDoesNotReplaceANewerOne() async throws {
+        let model = try await makeModel { _ in false }
+        let personPath = "/api/v2/catalog/people/42"
+        handler.reset()
+        handler.expect(StubURLProtocol.path(personPath)) { [gate] _ in
+            await gate.wait()
+            return .json(#"{"id":"42","name":"Older","bio":"b","birth_date":"1980-01-01","photo_url":"/p.jpg"}"#)
+        }
+        handler.route(StubURLProtocol.path(personPath)) { _ in
+            .json(#"{"id":"42","name":"Newer","bio":"b","birth_date":"1980-01-01","photo_url":"/p.jpg"}"#)
+        }
+        handler.route(StubURLProtocol.any) { Self.page($0) }
+        let retry = Task { await model.reload() }
+        try await handler.waitForRequest { $0.path == personPath }
+
+        await model.loadInitial()
+        XCTAssertEqual(model.person?.name, "Newer")
+        await gate.open()
+        await retry.value
+        XCTAssertEqual(model.person?.name, "Newer")
+        XCTAssertFalse(model.isLoadingPerson)
+    }
 }
