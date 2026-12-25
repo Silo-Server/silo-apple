@@ -45,7 +45,7 @@ enum TVAddToCollectionMenu {
             if let model { Task { await model.load() } }
         default:
             let collectionId = String(item.id.dropFirst(rowPrefix.count))
-            if let model { Task { await model.toggle(collectionId: collectionId) } }
+            if let model { Task { await model.startToggle(collectionId: collectionId).value } }
         }
         return true
     }

@@ -1013,28 +1013,25 @@ private struct TVArrangeRowCard: View {
             // Live 3-4 mini-poster filmstrip
             filmstrip
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 12) {
-                    Text(effectiveTitle)
-                        .font(.system(size: 25, weight: .semibold))
-                        .foregroundStyle(primaryTextColor)
-                        .lineLimit(1)
+            HStack(spacing: 12) {
+                Text(effectiveTitle)
+                    .font(.system(size: 25, weight: .semibold))
+                    .foregroundStyle(primaryTextColor)
+                    .lineLimit(1)
 
-                    Text(row.isCustom ? .homeCustomizeBadgeYours : .accountServer)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(badgeTextColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(badgeFillColor))
+                Text(row.isCustom ? .homeCustomizeBadgeYours : .accountServer)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(badgeTextColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(badgeFillColor))
 
-                    if let count = itemCountText {
-                        Text(verbatim: count)
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(secondaryTextColor)
-                            .monospacedDigit()
-                    }
+                if let count = itemCountText {
+                    Text(verbatim: count)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(secondaryTextColor)
+                        .monospacedDigit()
                 }
-
             }
 
             Spacer(minLength: 16)

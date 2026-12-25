@@ -393,7 +393,7 @@ struct TVPlaybackSettingsPane: View {
         case .audioLanguage:
             TVSettingsPickerRequest(
                 title: .settingsControlAudioLanguage,
-                options: TVSettingsOptions.deviceAudioLanguage(
+                options: [TVSettingsOptions.useProfileSetting] + TVSettingsOptions.audioLanguage(
                     viewModel.audioLanguageOptions,
                     language: AppLanguage.language(of: locale)
                 ),

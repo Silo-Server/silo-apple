@@ -89,7 +89,6 @@ private struct TVEpisodeGapCardLabel: View {
 
             TVEpisodeGapCaption(
                 title: title,
-                isItalic: gap.kind == .upcoming,
                 kind: gap.kind,
                 detail: gap.relativeText(locale: locale),
                 isFocused: isFocused,
@@ -239,7 +238,6 @@ private struct TVEpisodeGapStackLabel: View {
 
             TVEpisodeGapCaption(
                 title: stack.rangeCode(locale: locale),
-                isItalic: false,
                 kind: .missing,
                 detail: AppLanguage.string(.detailMissingShowAll, locale: locale),
                 isFocused: isFocused,
@@ -269,7 +267,6 @@ private struct TVEpisodeGapFoldLabel: View {
 
             TVEpisodeGapCaption(
                 title: stack.rangeCode(locale: locale),
-                isItalic: false,
                 kind: .missing,
                 detail: nil,
                 isFocused: isFocused,
@@ -335,7 +332,7 @@ private struct TVSeasonGapMarkerLabel: View {
             .animation(reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0), value: isFocused)
 
             TVEpisodeGapCaption(
-                title: title, isItalic: false, kind: .missing, detail: nil, isFocused: isFocused, cardWidth: cardWidth
+                title: title, kind: .missing, detail: nil, isFocused: isFocused, cardWidth: cardWidth
             )
         }
         .frame(width: cardWidth, alignment: .leading)
@@ -399,7 +396,6 @@ private enum TVEpisodeGapMetrics {
 /// The anchored card's two caption lines: a title, then the tag and a note.
 private struct TVEpisodeGapCaption: View {
     let title: String
-    let isItalic: Bool
     let kind: EpisodeGapKind
     let detail: String?
     let isFocused: Bool
@@ -409,7 +405,7 @@ private struct TVEpisodeGapCaption: View {
         VStack(alignment: .leading, spacing: TVEpisodeCardCaptionMetrics.lineSpacing) {
             Text(title)
                 .font(.system(size: 20, weight: .semibold))
-                .italic(isItalic)
+                .italic(kind == .upcoming)
                 .foregroundStyle(Color.siloOnSurface.opacity(isFocused ? 0.75 : 0.45))
                 .lineLimit(1)
                 .frame(width: cardWidth, height: TVEpisodeCardCaptionMetrics.anchoredTitleHeight, alignment: .topLeading)

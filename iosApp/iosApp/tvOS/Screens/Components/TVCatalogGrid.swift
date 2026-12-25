@@ -215,6 +215,9 @@ struct TVCatalogGridRows<Item: Identifiable, Card: View>: View {
     }
 }
 
+/// Hands Up at the first row to the host. `onMoveCommand` is attached only
+/// when there is a handler, so a row that should stay out of the focus path
+/// never intercepts the commands the focus engine needs.
 struct TVCatalogFirstRowBoundary: ViewModifier {
     let onMoveUp: (() -> Void)?
 
