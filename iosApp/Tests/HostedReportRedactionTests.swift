@@ -8,7 +8,7 @@ final class HostedReportRedactionTests: XCTestCase {
     func testHostedReportKeepsTheRouteOfAFailedRequest() throws {
         for (requested, kept) in [
             ("/api/v2/home/sections", "/api/v2/home/sections"),
-            ("/api/v1/health", "/api/v1/health"),
+            (ConnectionMonitor.healthPath, ConnectionMonitor.healthPath),
             ("/api/v2/profile-avatars/12345", "/api/v2/{id}/{id}"),
             ("/api/v2/catalog/items/12345/collections?token=abc", "/api/v2/catalog/items/{id}/collections"),
             ("/api/v2/settings/values/downloads.default_quality", "/api/v2/settings/values/{id}"),
