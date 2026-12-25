@@ -1190,14 +1190,16 @@ final class ServerRegistry {
     #if os(tvOS)
     /// The saved server of this person's selected account. Nil once somebody
     /// signed that account out: the server alone could open another person's
-    /// account there. An account that can't be read still counts, since
-    /// `TokenStore` opens none on its server then.
+    /// account there. An account that can't be read isn't known to be gone, so
+    /// it still counts.
     private func selectedAccountServerId() -> String? {
         guard let selected = accounts.selection(),
               entries.contains(where: { $0.id == selected.serverId }) else { return nil }
         do {
-            let account = try accounts.account(selected.localAccountId, onServer: selected.serverId)
-            return account?.serverId
+            // `selection` leaves a merged account's old ID when its own lookup
+            // can't be read; here a failed read throws.
+            let kept = try accounts.loadIndex()?.mergedAccountIds?[selected.localAccountId]
+            return try accounts.account(kept ?? selected.localAccountId, onServer: selected.serverId)?.serverId
         } catch {
             return selected.serverId
         }

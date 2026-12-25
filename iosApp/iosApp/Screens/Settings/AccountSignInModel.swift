@@ -42,6 +42,7 @@ final class AccountSignInModel {
     /// Whether the server serves the account's identities at all.
     private(set) var isSupported = false
     private(set) var isLoading = false
+    /// False until the first read ends, and again after a disconnect.
     private(set) var hasLoaded = false
     /// Counts reads; only the newest one publishes, so an older or cancelled
     /// one can't bring back what a later read or a change replaced.
@@ -67,10 +68,10 @@ final class AccountSignInModel {
 
     /// Whether Settings shows the Sign-in entry: the server serves identities
     /// and has a provider this app can connect, or the account already has an
-    /// identity. It stays during a change, and while a failed load leaves that
-    /// open, so the page can say so.
+    /// identity. It stays until the read after a disconnect ends, and while a
+    /// failed load leaves that open, so the page can say so.
     var showsEntry: Bool {
-        isSupported && (!connectable.isEmpty || !identities.isEmpty || errorMessage != nil || isBusy)
+        isSupported && (!connectable.isEmpty || !identities.isEmpty || errorMessage != nil || !hasLoaded)
     }
 
     var isBusy: Bool { busyID != nil }
@@ -294,9 +295,11 @@ final class AccountSignInModel {
             resultMessage = identity.providerName.isEmpty
                 ? .settingsSignInDisconnectedFromUnnamed
                 : .settingsSignInDisconnectedFrom(identity.providerName)
-            // Gone, whatever the read below can tell.
+            // Gone, whatever the read below can tell. What is left to connect
+            // is known once the newest read ends.
             identities.removeAll { $0.id == identity.id }
             canUnlink = nil
+            hasLoaded = false
             await read()
             return true
         } catch {

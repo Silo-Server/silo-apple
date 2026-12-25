@@ -36,8 +36,7 @@ struct AccountSignInView: View {
                 }
             }
 
-            if model.hasLoaded, !model.isBusy, model.identities.isEmpty, model.connectable.isEmpty,
-               model.errorMessage == nil {
+            if model.hasLoaded, model.identities.isEmpty, model.connectable.isEmpty, model.errorMessage == nil {
                 Section {
                     Text(.settingsSignInNoProviders)
                         .foregroundStyle(Color.siloSecondaryText)

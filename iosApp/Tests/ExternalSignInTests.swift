@@ -1259,6 +1259,7 @@ final class ExternalSignInTests: XCTestCase {
         stub.release()
         await earlier.value
         XCTAssertTrue(model.identities.isEmpty)
+        XCTAssertTrue(model.hasLoaded)
         XCTAssertNotNil(model.resultMessage)
 
         stub.reply(path: APIv2Client.externalSignInCapabilitiesPath, 500, serverError)
