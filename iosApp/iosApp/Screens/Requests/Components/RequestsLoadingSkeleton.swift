@@ -133,7 +133,7 @@ struct RequestDetailSkeleton: View {
         VStack(alignment: .leading, spacing: 0) {
             Rectangle()
                 .fill(Color.white.opacity(0.05))
-                .frame(height: RequestDetailLayout.heroHeight)
+                .frame(height: 330)
                 .overlay(alignment: .bottom) {
                     VStack(spacing: 10) {
                         RequestsSkeleton.bar(width: 220, height: 30, opacity: 0.14)

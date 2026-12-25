@@ -26,11 +26,7 @@ final class ShuffleLauncher {
     private(set) var isStarting = false
     var failureMessage: LocalizedStringResource?
 
-    private let api: SiloAPI
-
-    init(api: SiloAPI = .shared) {
-        self.api = api
-    }
+    private let api = SiloAPI.shared
 
     func start(_ scope: ShuffleScopeRequest, router: AppRouter) {
         guard !isStarting else { return }
@@ -39,14 +35,12 @@ final class ShuffleLauncher {
         Task { @MainActor in
             defer { isStarting = false }
             do {
-                if api === SiloAPI.shared {
-                    let feature = ShuffleFeatureStore.shared
-                    if feature.capability == nil { await feature.refresh() }
-                    guard token == api.ownerSnapshot else { return }
-                    guard feature.capability?.supports(scope.kind) == true else {
-                        failureMessage = .shuffleFailed
-                        return
-                    }
+                let feature = ShuffleFeatureStore.shared
+                if feature.capability == nil { await feature.refresh() }
+                guard token == api.ownerSnapshot else { return }
+                guard feature.capability?.supports(scope.kind) == true else {
+                    failureMessage = .shuffleFailed
+                    return
                 }
                 let shuffle = try await api.createShuffle(scope: scope)
                 router.presentShuffle(shuffle)
