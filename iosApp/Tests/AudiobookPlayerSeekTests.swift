@@ -36,7 +36,7 @@ final class AudiobookPlayerSeekTests: XCTestCase {
     private let bookPath = "/api/v2/catalog/items/book-parts"
 
     /// Three parts of ten minutes, one chapter each, heard up to `position`.
-    private func bookJSON(savedAt position: Double = 0) -> String {
+    private func bookJSON(savedAt position: Double = 0, played: Bool = false) -> String {
         let parts = (1...3).map { part in
             """
             {"file_id":"\(40 + part)","file_name":"Part \(part).mp3","resolution":"","codec_video":"","codec_audio":"mp3",
@@ -47,7 +47,7 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         }.joined(separator: ",")
         return """
         {"content_id":"book-parts","type":"audiobook","title":"Book","status":"available","genres":[],"keywords":[],
-         "cast":[],"crew":[],"subtitles":[],"user_data":{"played":false,"position_seconds":\(position)},"versions":[\(parts)]}
+         "cast":[],"crew":[],"subtitles":[],"user_data":{"played":\(played),"position_seconds":\(position)},"versions":[\(parts)]}
         """
     }
 
@@ -140,9 +140,10 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         await player.close()
     }
 
-    /// The book was begun with Start Over; its retry must not begin it again.
+    /// The book was begun with Start Over; its retry must not begin it again,
+    /// even when the server took the last save for the end of the book.
     func testTryAgainContinuesWhereTheBookStopped() async throws {
-        let (player, owner, _) = try await signedInPlayer()
+        let (player, owner, server) = try await signedInPlayer()
         let store = AudioPlaybackStore(player: player)
         player.onStarted = nil
         var starts: [Double] = []
@@ -158,6 +159,7 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         XCTAssertTrue(failed)
 
         player.streamFixture = working
+        server.reply(path: bookPath, 200, bookJSON(savedAt: 0, played: true))
         store.retryLastRequest()
         let retried = await eventually { starts.count == 2 }
         XCTAssertTrue(retried)
@@ -194,12 +196,13 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         await store.close()
     }
 
-    /// A seek that ends after its source failed looks fine: the engine
-    /// reports the target, and playing.
+    /// A seek whose source fails looks fine: the engine reports the target
+    /// at once and again at the end, and then playing.
     func testASeekWhoseSourceFailsMeanwhileKeepsThePlaceAndTheError() async throws {
         let player = try await player(at: 100)
         var saves: [Double] = []
         player.streamFixture = stream("part-1", seek: { [unowned player] in
+            player.reportEngineEventForTesting(.time(400))
             player.reportEngineEventForTesting(.failure(.init(kind: .audioSessionFailed, message: "gone")))
             player.reportEngineEventForTesting(.time(400))
             player.reportEngineEventForTesting(.state(.playing))
@@ -271,9 +274,10 @@ final class AudiobookPlayerSeekTests: XCTestCase {
             for await _ in answered { break }
         })
         let start = Task { await player.start(contentId: "book-parts", expectedOwner: owner) }
+        defer { answer.finish() }
         await fulfillment(of: [loading], timeout: 5)
         player.streamFixture = stream("part-2")
-        player.jumpToChapter(player.chapters[1])
+        player.jumpToChapter(try XCTUnwrap(player.chapters.dropFirst().first))
         let playing = await eventually { player.streamedSessionIDForTesting == "part-2" }
         XCTAssertTrue(playing)
         answer.finish()

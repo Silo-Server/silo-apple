@@ -204,6 +204,13 @@ struct AudiobookInterruption {
             else { return serverPosition }
             return position
         }
+
+        /// For Try Again, after this player's own last save. The server resets
+        /// a nearly finished book to zero and ignores a very short one, so
+        /// only a place this player doesn't know comes from another device.
+        func retryPosition(serverPosition: Double) -> Double {
+            serverPosition > 0 ? resumePosition(serverPosition: serverPosition, played: wasPlayed) : position
+        }
     }
 
     private let key: String

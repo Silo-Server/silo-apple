@@ -52,9 +52,12 @@ final class AudioPlayerViewModel {
     private var activeTimeline: PlaybackTimelineMapper?
     private var loadingEngineEpoch: AetherAudioPlaybackController.LoadEpoch?
     private var activeEngineEpoch: AetherAudioPlaybackController.LoadEpoch?
-    /// The load whose source failed. A seek that was under way still ends as
-    /// if it had worked: the engine reports its target, and playing.
+    /// The load whose source failed. The engine can report playing again after
+    /// that, when a seek was under way.
     private var failedEngineEpoch: AetherAudioPlaybackController.LoadEpoch?
+    /// The load of every seek the engine is carrying out. It reports the
+    /// target at once, so the playhead waits until the seek has worked.
+    @ObservationIgnored private var seekingEpochs: [AetherAudioPlaybackController.LoadEpoch] = []
     /// Invalidates an in-flight track load when the user seeks again or
     /// closes the player while `/playback/start` is still on the wire.
     private var loadGeneration = 0
@@ -462,9 +465,11 @@ final class AudioPlayerViewModel {
             let interruption = AudiobookInterruption(contentId: contentId, scope: lookupScope)
             let saved = interruption?.current
             var target = startPosition ?? (restart ? 0 : context.resumePositionSeconds)
+            if let stopped {
+                target = stopped.retryPosition(serverPosition: context.resumePositionSeconds)
             // Preserve explicit chapter choices, even a seek to zero.
-            if let sample = stop?.interruption ?? stopped ?? saved, !restart, download == nil,
-               startPosition == nil || stop?.position == sample.position {
+            } else if let sample = stop?.interruption ?? saved, !restart, download == nil,
+                      startPosition == nil || stop?.position == sample.position {
                 target = sample.resumePosition(serverPosition: context.resumePositionSeconds, played: context.wasPlayed)
             }
             setPlayhead(clampGlobal(target))
@@ -1246,6 +1251,10 @@ final class AudioPlayerViewModel {
     }
 
     private func seekSource(_ epoch: AetherAudioPlaybackController.LoadEpoch, to seconds: Double) async throws {
+        seekingEpochs.append(epoch)
+        defer {
+            if let ended = seekingEpochs.firstIndex(of: epoch) { seekingEpochs.remove(at: ended) }
+        }
         #if DEBUG
         if let seek = streamFixture?.seek {
             await seek()
@@ -1506,7 +1515,7 @@ final class AudioPlayerViewModel {
             }
             pushNowPlaying()
         case .time(let localTime):
-            if isActiveEpoch, scopedEvent.epoch != failedEngineEpoch {
+            if isActiveEpoch, !seekingEpochs.contains(scopedEvent.epoch) {
                 handleEngineTime(localTime)
             }
         case .failure(let failure):
