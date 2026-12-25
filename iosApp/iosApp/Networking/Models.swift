@@ -143,7 +143,7 @@ struct CatalogResponse: Codable {
     let hasMore: Bool?
     /// Without the books the apps can't open: a list can mix in books that
     /// are only ebooks.
-    let items: [BrowseItem]
+    private(set) var items: [BrowseItem]
     /// Whether the list has left out such a book, here or on an earlier page.
     private(set) var leavesOutBooks: Bool
 
@@ -168,6 +168,11 @@ struct CatalogResponse: Codable {
     mutating func leaveOutBooks() {
         leavesOutBooks = true
         dropTotal()
+    }
+
+    /// Adds what the pages read before this one show.
+    mutating func prepend(_ earlier: [BrowseItem]) {
+        items = earlier + items
     }
 
     /// For a list that may still turn out to have such books.
@@ -1841,12 +1846,18 @@ struct Library: Codable, Identifiable, Hashable {
 struct LibrariesResponse: Codable {
     let libraries: [Library]
     /// Whether any of the viewer's libraries has ebooks, also one the apps
-    /// don't show. Nil in a response stored before this was kept.
+    /// don't show. Nil when a books library doesn't say what it holds, and in
+    /// a response stored before this was kept.
     let hasEbooks: Bool?
 
     init(libraries: [Library]) {
         self.libraries = libraries.filter(\.isSupportedLibrary)
-        hasEbooks = libraries.contains { $0.bookFormats?.contains(.ebook) == true || SiloMediaType.isEbook($0.type) }
+        if libraries.contains(where: { $0.bookFormats?.contains(.ebook) == true || SiloMediaType.isEbook($0.type) }) {
+            hasEbooks = true
+        } else {
+            let isUnknown = libraries.contains { SiloMediaType.isBooksLibrary($0.type) && $0.bookFormats == nil }
+            hasEbooks = isUnknown ? nil : false
+        }
     }
 }
 

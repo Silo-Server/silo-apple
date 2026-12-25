@@ -10,6 +10,24 @@ final class CatalogPagingAPITests: XCTestCase {
     private let firstPage = #"{"items":[{"content_id":"movie:heat","type":"movie","title":"Heat"}],"page":{"has_more":true,"next_cursor":"cursor-2"},"total":2,"total_exact":true,"window_cursor":"w"}"#
     private let lastPage = #"{"items":[{"content_id":"movie:ronin","type":"movie","title":"Ronin"}],"page":{"has_more":false},"total":2,"total_exact":true,"window_cursor":"w"}"#
 
+    /// No library of this viewer has ebooks, so totals are exact.
+    override func setUp() async throws {
+        await know([])
+    }
+
+    override func tearDown() async throws {
+        await know(nil)
+    }
+
+    @MainActor
+    private func know(_ libraries: [Library]?) {
+        if let libraries {
+            ResponseCache.shared.set(LibrariesResponse(libraries: libraries), for: CacheKey.userLibraries)
+        } else {
+            ResponseCache.shared.remove(CacheKey.userLibraries)
+        }
+    }
+
     private func client(stub: APIv2TestStub) async throws -> (SiloAPI, TokenStore) {
         let name = "CatalogPagingAPITests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -231,6 +249,23 @@ final class CatalogPagingAPITests: XCTestCase {
         XCTAssertEqual(stub.requests.count, before + 2)
     }
 
+    /// A grid asks for more when a card near its end appears. Pages with one
+    /// title each, the rest left out, must not leave it with a last card that
+    /// is on screen already.
+    func testAPageWithFewTitlesBringsTheNextOnesAlong() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.sequence([page(["ebook", "movie"], next: "c1", total: 200), page(["movie", "ebook"], next: "c2", total: 200),
+                       page(["movie", "series", "season", "episode"], next: "c3", total: 200)])
+
+        let first = try await api.catalogPage(.history(limit: 60))
+
+        XCTAssertEqual(first.response.items.map(\.contentId),
+                       ["movie-c1", "movie-c2", "movie-c3", "series-c3", "season-c3", "episode-c3"])
+        XCTAssertEqual(first.response.items.count, catalogGridLoadMoreLead)
+        XCTAssertEqual(first.continuation?.cursor, "c3")
+    }
+
     /// The server counts the ebooks too, so no page of the list shows its
     /// number, the ones without ebooks included.
     @MainActor
@@ -239,23 +274,26 @@ final class CatalogPagingAPITests: XCTestCase {
         let (api, _) = try await client(stub: stub)
         stub.sequence([page(["movie", "ebook"], next: "c1", total: 5), page(["movie"], next: "c2", total: 5),
                        page(["movie"], total: 5)])
-        var listPage = try await api.catalogPage(.history(limit: 2))
+        var listPage = try await api.catalogPage(.history(limit: 1))
         for isLast in [false, false, true] {
             XCTAssertNil(listPage.response.total)
             XCTAssertEqual(listPage.response.totalExact, false)
             if !isLast { listPage = try await api.nextCatalogPage(XCTUnwrap(listPage.continuation)) }
         }
 
-        // Before the first ebook comes: a viewer with ebooks can't trust the
-        // number of a mixed list, only that of one type.
-        let library = Library(id: 1, name: "L", type: "books", sortOrder: nil, bookFormats: [.ebook])
+        // Before the first ebook comes: a viewer who has ebooks, or may have
+        // some, can't trust the number of a mixed list, only that of one type.
+        func books(_ formats: [BookFormat]?) -> Library {
+            Library(id: 1, name: "L", type: "books", sortOrder: nil, bookFormats: formats)
+        }
         for (libraries, query, total) in [
-            ([library], APIv2CatalogQuery.history(limit: 2), nil),
-            ([library], .search("t", type: "movie", limit: 2), 5),
-            ([], .history(limit: 2), 5),
-        ] as [([Library], APIv2CatalogQuery, Int?)] {
-            ResponseCache.shared.set(LibrariesResponse(libraries: libraries), for: CacheKey.userLibraries)
-            defer { ResponseCache.shared.remove(CacheKey.userLibraries) }
+            ([books([.ebook])], APIv2CatalogQuery.history(limit: 2), nil),
+            ([books([.ebook])], .search("t", type: "movie", limit: 2), 5),
+            ([books(nil)], .history(limit: 2), nil),
+            (nil, .history(limit: 2), nil),
+            ([books([.audiobook])], .history(limit: 2), 5),
+        ] as [([Library]?, APIv2CatalogQuery, Int?)] {
+            know(libraries)
             stub.sequence([page(["movie"], next: "c1", total: 5)])
             let first = try await api.catalogPage(query)
             XCTAssertEqual(first.response.total, total)

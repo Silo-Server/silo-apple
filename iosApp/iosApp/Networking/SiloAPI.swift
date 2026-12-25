@@ -258,37 +258,41 @@ actor SiloAPI {
         return try await leavingOutBooks(page, query: query)
     }
 
-    /// The page with what the list has left out so far. A page can hold
-    /// nothing but books that are only ebooks, which the apps leave out. A
-    /// screen asks for the next page when its last card appears, so an empty
-    /// one would end the list; this reads on until a page has a title or the
-    /// list ends. The client refuses a cursor the list already used, so a
-    /// list that goes in circles ends with an error.
+    /// The page with what the list has left out so far. The apps leave out
+    /// books that are only ebooks, so a page can hold a few titles or none. A
+    /// grid asks for the next page when one of its last cards appears, so too
+    /// few new ones would end the list; this reads on until there are enough
+    /// for that, or the list ends. The client refuses a cursor the list
+    /// already used, so a list that goes in circles ends with an error.
     private func leavingOutBooks(
         _ first: CatalogListPage, query: APIv2CatalogQuery, alreadyLeftOut: Bool = false
     ) async throws -> CatalogListPage {
         var page = first
-        var leavesOut = alreadyLeftOut || page.response.leavesOutBooks
-        while page.response.items.isEmpty, page.response.leavesOutBooks, query.seek == nil, let next = page.continuation {
+        let leftOutHere = first.response.leavesOutBooks
+        // A probe asks for fewer titles than a grid needs.
+        let enough = min(catalogGridLoadMoreLead, query.limit)
+        while leftOutHere, page.response.items.count < enough, query.seek == nil, let next = page.continuation {
+            let shown = page.response.items
             page = CatalogListPage(try await apiV2Client.nextCatalogPage(next), startsOver: first.startsOver)
             try await requireCurrentOwner(next.auth)
-            leavesOut = leavesOut || page.response.leavesOutBooks
+            page.response.prepend(shown)
         }
-        if leavesOut {
+        if alreadyLeftOut || leftOutHere {
             // A page that has some has already dropped its total, or has
             // the whole list and counted it.
             if !page.response.leavesOutBooks { page.response.leaveOutBooks() }
             page.continuation?.leavesOutBooks = true
-        } else if page.continuation != nil, query.mixesTypes, await viewerHasEbooks() {
+        } else if page.continuation != nil, query.mixesTypes, await viewerMayHaveEbooks() {
             // A later page can still have some.
             page.response.dropTotal()
         }
         return page
     }
 
-    private func viewerHasEbooks() async -> Bool {
+    /// Also when the libraries are not known yet.
+    private func viewerMayHaveEbooks() async -> Bool {
         await MainActor.run {
-            (ResponseCache.shared.get(CacheKey.userLibraries) as LibrariesResponse?)?.hasEbooks == true
+            (ResponseCache.shared.get(CacheKey.userLibraries) as LibrariesResponse?)?.hasEbooks != false
         }
     }
 
