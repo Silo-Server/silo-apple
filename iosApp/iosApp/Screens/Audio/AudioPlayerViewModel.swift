@@ -24,6 +24,9 @@ final class AudioPlayerViewModel {
     /// position. Keep the detail's baseline in the context independently.
     private var lastAcknowledgedPosition: Double?
     private var submittedPosition: Double?
+    /// The last place saved, once the server has confirmed it. Any other place
+    /// that is sent or queued ends it.
+    @ObservationIgnored private var confirmedPlace: (milliseconds: Int64, isInDownload: Bool)?
     private var activeTrackIndex: Int?
     /// Standard playback session for the file currently loaded in the
     /// engine. Audiobooks get one session per file; crossing a part
@@ -465,6 +468,7 @@ final class AudioPlayerViewModel {
             duration = context.totalDurationSeconds
             lastAcknowledgedPosition = nil
             submittedPosition = nil
+            confirmedPlace = nil
             let interruption = AudiobookInterruption(contentId: contentId, scope: lookupScope)
             let saved = interruption?.current
             var target = startPosition ?? (restart ? 0 : context.resumePositionSeconds)
@@ -773,7 +777,7 @@ final class AudioPlayerViewModel {
         var load: () async throws -> Void = {}
         var seek: (() async -> Void)?
         var stop: (String) async -> Void = { _ in }
-        var savePosition: ((Double) -> Void)?
+        var savePosition: ((Double) async -> Void)?
         var uploadSucceeded = true
         var loadLocal: (() -> Void)?
     }
@@ -1775,7 +1779,7 @@ final class AudioPlayerViewModel {
                                     auth: CapturedOrdinaryRequestAuth?, eventTime: Date?, label: String) async -> Bool {
         #if DEBUG
         if let fixture = streamFixture, let save = fixture.savePosition {
-            save(position)
+            await save(position)
             return fixture.uploadSucceeded
         }
         #endif
@@ -1963,15 +1967,17 @@ final class AudioPlayerViewModel {
             downloads.recordLocalProgress(mediaItemId: contentId, position: position, duration: duration,
                                           completed: completed, owner: owner, sampledAt: sampledAt,
                                           latchesCompleted: false)
+            confirmedPlace?.isInDownload = true
         }
         // The server already has this place. While the book stands still,
         // sending it again could only replace a newer one from another device.
-        if let lastAcknowledgedPosition,
-           SyncProgressItem.milliseconds(lastAcknowledgedPosition) == SyncProgressItem.milliseconds(position) {
+        let milliseconds = SyncProgressItem.milliseconds(position)
+        if let confirmedPlace, confirmedPlace.milliseconds == milliseconds {
             // A download that finished since then doesn't have it yet.
-            if let owner = downloadOwner, latestRecordedSample[contentId] == nil { recordLocally(owner) }
+            if let owner = downloadOwner, !confirmedPlace.isInDownload { recordLocally(owner) }
             return
         }
+        confirmedPlace = nil
         let canUploadOnline = ConnectionMonitor.shared.isServerReachable
             && auth != nil
             && auth.map(Self.isAwaitingSignIn) != true
@@ -1983,9 +1989,11 @@ final class AudioPlayerViewModel {
         // write cannot force an older position over a newer one elsewhere.
         let uploaded = await uploadBookPosition(contentId: contentId, position: position, duration: duration,
                                                 auth: auth, eventTime: directInterruption ? sampledAt : nil, label: label)
-        if uploaded, !directInterruption, let auth, context?.contentId == contentId,
-           playbackAuth?.sameCredentialIdentity(as: auth) == true {
-            lastAcknowledgedPosition = position
+        if uploaded, !directInterruption {
+            confirmedPlace = milliseconds.map { (milliseconds: $0, isInDownload: false) }
+            if let auth, context?.contentId == contentId, playbackAuth?.sameCredentialIdentity(as: auth) == true {
+                lastAcknowledgedPosition = position
+            }
         }
         guard let owner = downloadOwner else { return }
         if uploaded { recordLocally(owner) } else { queue(owner) }

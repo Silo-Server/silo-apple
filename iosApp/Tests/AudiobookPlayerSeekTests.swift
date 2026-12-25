@@ -24,7 +24,7 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         load: @escaping () async throws -> Void = {},
         seek: (() async -> Void)? = nil,
         stop: @escaping (String) async -> Void = { _ in },
-        save: @escaping (Double) -> Void = { _ in }
+        save: @escaping (Double) async -> Void = { _ in }
     ) -> AudioPlayerViewModel.StreamFixture {
         .init(session: PlaybackSessionResponse(
             sessionId: id, userId: nil, profileId: "p", mediaFileId: 41, playMethod: "direct",
@@ -286,20 +286,62 @@ final class AudiobookPlayerSeekTests: XCTestCase {
         await player.close()
     }
 
+    /// The place is saved first, however long the stop takes.
     func testAServerThatNeverAnswersAStopDoesNotHoldTheNextBookBack() async throws {
         let player = try await player(at: 100)
         let (stopped, stop) = AsyncStream<Void>.makeStream()
-        var saves: [Double] = []
-        player.streamFixture = stream("part-1", stop: { _ in for await _ in stopped { break } }, save: { saves.append($0) })
+        var events: [String] = []
+        player.streamFixture = stream("part-1", stop: { id in
+            events.append("stop \(id)")
+            for await _ in stopped { break }
+        }, save: { events.append("save \($0)") })
         let closed = expectation(description: "The book has closed")
         let close = Task {
             await player.close()
             closed.fulfill()
         }
         await fulfillment(of: [closed], timeout: 10)
-        XCTAssertEqual(saves, [100])
+        XCTAssertEqual(events, ["save 100.0", "stop part-1"])
         stop.finish()
         await close.value
+    }
+
+    /// Going to another place and back is a new place to save, also when the
+    /// book closes while the other one is still on its way.
+    func testAPlaceTheListenerReturnsToIsSavedAgain() async throws {
+        let player = try await player(at: 900)
+        var saves: [Double] = []
+        player.streamFixture = stream("part-1", save: { saves.append($0) })
+        await player.syncNowForTesting()
+        await player.syncNowForTesting()
+        XCTAssertEqual(saves, [900])
+        player.streamFixture?.uploadSucceeded = false
+        player.commitPlayheadForTesting(at: 1200, isExplicitSeek: true)
+        await player.syncNowForTesting()
+        player.streamFixture?.uploadSucceeded = true
+        player.commitPlayheadForTesting(at: 900, isExplicitSeek: true)
+        await player.syncNowForTesting()
+        XCTAssertEqual(saves, [900, 1200, 900], "The server may have kept 1200 without answering")
+
+        let sending = expectation(description: "1200 is on its way")
+        let (answered, answer) = AsyncStream<Void>.makeStream()
+        player.streamFixture = stream("part-1", save: { position in
+            saves.append(position)
+            guard position == 1200 else { return }
+            sending.fulfill()
+            for await _ in answered { break }
+        })
+        player.commitPlayheadForTesting(at: 1200, isExplicitSeek: true)
+        let sync = Task { await player.syncNowForTesting() }
+        await fulfillment(of: [sending], timeout: 5)
+        player.commitPlayheadForTesting(at: 900, isExplicitSeek: true)
+        let close = Task { await player.close() }
+        let closing = await eventually { player.context == nil }
+        XCTAssertTrue(closing)
+        answer.finish()
+        await close.value
+        await sync.value
+        XCTAssertEqual(saves, [900, 1200, 900, 1200, 900])
     }
 
     func testAServerThatNeverAnswersAStopDoesNotHoldTheBookBack() async throws {
