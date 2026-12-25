@@ -1451,16 +1451,11 @@ final class AppRouter {
             }
             pickerRequestedByPerson = true
             pickerStart = start
+            showProfileSelection()
             #if os(tvOS)
-            // From a pushed screen (Settings) the shell's stack would pop
-            // while fading out and leave the picker with nothing focused, so
-            // Back would reach the system instead of the picker.
-            withoutStackCrossfade { showProfileSelection() }
             if let closed = result.closed, authState == .needsProfile, foregroundSession == session {
                 profileSwitchReturn = ProfileSwitchReturn(closed: closed, returnPoint: returnPoint, place: place)
             }
-            #else
-            showProfileSelection()
             #endif
         }
     }
@@ -1821,6 +1816,17 @@ final class AppRouter {
     /// Records why the next `authState` assignment happens.
     func setAuthState(_ state: AuthState, reason: String) {
         pendingAuthStateReason = reason
+        #if os(tvOS)
+        // The signed-in shell never fades out into the profile flow. From a
+        // pushed screen (Settings) its stack would pop meanwhile and leave
+        // the picker with nothing focused, so Back would reach the system.
+        // And a profile opened before the fade ends would share `path` and
+        // the phone-remote receiver with the old shell.
+        if authState == .authenticated, state == .needsProfile {
+            withoutStackCrossfade { authState = state }
+            return
+        }
+        #endif
         authState = state
     }
 

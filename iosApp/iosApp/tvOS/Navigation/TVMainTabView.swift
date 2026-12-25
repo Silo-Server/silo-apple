@@ -579,6 +579,9 @@ struct TVMainTabView: View {
             reconcileVisibleRootsChange()
         }
         .onDisappear {
+            // Still signed in means another shell has replaced this one, as
+            // after a server change. The receiver is that one's now.
+            guard router.authState != .authenticated else { return }
             controlReceiver.stop()
         }
         .onChange(of: ServerRegistry.shared.activeServerId) {
