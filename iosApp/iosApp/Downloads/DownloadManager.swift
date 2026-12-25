@@ -1926,10 +1926,11 @@ final class DownloadManager {
     /// until then. A transfer that finishes during the race still completes
     /// normally: a finish completes a `.paused` record that has no media.
     func pauseDownload(id: String) {
-        guard var record = file.records[id], record.localStatus == .downloading,
+        guard var record = file.records[id], record.localStatus == .downloading || record.localStatus == .queued,
               let owner = ownedTag(recordId: id) else { return }
         guard let taskId = record.taskIdentifier else {
-            // No live task: the record is waiting out a retry back-off.
+            // No live task: the record is waiting out a retry back-off, or
+            // was queued again (`requeueTransfer`) as the user tapped.
             // Abort the timer and park the record so the pause control isn't
             // dead during the window; resume re-queues from scratch.
             cancelRetry(recordId: id)

@@ -160,6 +160,10 @@ final class DownloadRequeueTests: DownloadScopeTestCase {
             XCTAssertEqual(record(transfer)?.localStatus, .paused)
             downloads.resumeDownload(id: transfer.id)
             assertQueuedWithItsData(transfer)
+            // Tapped as it went back in the queue.
+            downloads.pauseDownload(id: transfer.id)
+            XCTAssertEqual(record(transfer)?.localStatus, .paused)
+            XCTAssertEqual(savedData(transfer), partial)
         }
         try await withRunningTransfer { transfer in
             downloads.pauseDownload(id: transfer.id)
