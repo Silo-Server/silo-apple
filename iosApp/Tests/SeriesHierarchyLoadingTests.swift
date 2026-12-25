@@ -390,6 +390,33 @@ final class SeriesHierarchyLoadingTests: XCTestCase {
     }
 #endif
 
+#if os(tvOS)
+    /// Season 2 failed on an earlier visit. A visit through season 5 whose
+    /// seasons fail must retry season 5.
+    func testRetryLoadsTheShownSeasonNotOneThatFailedEarlier() async throws {
+        let model = ItemDetailViewModel()
+        model.seasons = try seasons([2, 5]).seasons
+        model.selectedSeason = model.seasons[0]
+        defer { ResponseCache.shared.removeItemMetadata(contentId: seriesId) }
+        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 2, fetchEpisodes: { _, _ in
+            throw URLError(.timedOut)
+        })
+        model.prepareInitialSeriesSeason(5, seriesId: seriesId)
+        await model.loadSeasons(seriesId: seriesId, fetchSeasons: { _ in throw URLError(.timedOut) })
+        XCTAssertEqual(model.seasonsLoadState, .failed)
+
+        await model.retrySeriesHierarchy(
+            fetchSeasons: { _ in try self.seasons([2, 5]) },
+            fetchEpisodes: { _, number in
+                XCTAssertEqual(number, 5)
+                return try self.episodes([])
+            })
+
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 5)
+        XCTAssertEqual(model.episodesBySeason[5], [])
+    }
+#endif
+
     private func clearCache() {
         ResponseCache.shared.remove(CacheKey.itemSeasons(seriesId))
         ResponseCache.shared.remove(CacheKey.itemEpisodes(seriesId: seriesId, seasonNumber: 1))

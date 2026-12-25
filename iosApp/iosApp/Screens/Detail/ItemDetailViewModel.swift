@@ -119,11 +119,12 @@ class ItemDetailViewModel {
             guard hadSelection, !Task.isCancelled, seasonsLoadState == .loaded,
                   selectionGeneration == episodeLoadGeneration else { return }
         }
-        // An earlier refresh can also have dropped the page without a new one.
-        let lacksPage = selectedSeason.map { episodesBySeason[$0.seasonNumber] == nil } ?? false
-        if episodesLoadFailed || lacksPage,
-           let target = seasons.first(where: { $0.seasonNumber == failedEpisodeSeasonNumber })
-                    ?? selectedSeason {
+        // The seasons can also have failed before the selected page was read.
+        let lacksPage = selectedSeason.map { currentEpisodePage($0.seasonNumber) == nil } ?? false
+        // An earlier failure's number outlives its flag.
+        let failedSeason = episodesLoadFailed
+            ? seasons.first { $0.seasonNumber == failedEpisodeSeasonNumber } : nil
+        if episodesLoadFailed || lacksPage, let target = failedSeason ?? selectedSeason {
             await selectSeason(target, forceRefresh: true, fetchEpisodes: fetchEpisodes)
         }
     }
