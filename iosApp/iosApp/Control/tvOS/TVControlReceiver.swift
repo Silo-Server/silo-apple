@@ -1069,7 +1069,7 @@ final class TVControlReceiver {
             return current.controllerId == controller.id ? current.title : nil
         }()
         let resolvedTitle = offeredTitle
-            ?? Self.sanitizedOfferTitle(cachedDetail.flatMap(SiloControlOfferTitle.make(for:)))
+            ?? cachedDetail.flatMap(Self.cachedDisplayTitle(for:))
             ?? transitionTitleForThisLaunch
         let wasPlayingOrSwitching = isTitleOnScreen
             || isSwappingIdentityForHandoff
@@ -1304,6 +1304,14 @@ final class TVControlReceiver {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty else { return nil }
         return trimmed.count <= maxOfferTitleLength ? trimmed : String(trimmed.prefix(maxOfferTitleLength))
+    }
+
+    private static func cachedDisplayTitle(for detail: ItemDetail) -> String? {
+        sanitizedOfferTitle(SiloControlOfferTitle.make(
+            type: detail.type, title: detail.title, seriesTitle: sanitizedOfferTitle(detail.seriesTitle),
+            seasonNumber: detail.seasonNumber, episodeNumber: detail.episodeNumber,
+            episodeLabels: detail.episodeLabels, airDate: detail.airDate
+        ))
     }
 
     /// The standby screen shows while an authorized, non-passive controller
