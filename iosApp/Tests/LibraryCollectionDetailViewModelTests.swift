@@ -157,4 +157,31 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         XCTAssertFalse(model.hasMore)
         XCTAssertEqual(handler.requests.count, 3)
     }
+
+    func testComingBackKeepsEveryPageUnlessOnlyTheCachedOneWasShown() async throws {
+        let handler = StubURLProtocol.Handler()
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "second-page") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("second", type: "movie") }
+        handler.expect(StubURLProtocol.any) { _ in throw URLError(.networkConnectionLost) }
+        handler.route(StubURLProtocol.any) { _ in Self.page("fresh", type: "movie") }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(model)
+        await load(model, scope: .movie, reset: false)
+        await open(model)
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "second"])
+        XCTAssertEqual(handler.requests.count, 2)
+
+        // Opened offline, a page shows what was cached, and reads it again
+        // the next time it appears.
+        let offline = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(offline)
+        XCTAssertEqual(offline.items.map(\.contentId), ["first"])
+        await open(offline)
+        XCTAssertEqual(offline.items.map(\.contentId), ["fresh"])
+    }
+
+    private func open(_ model: LibraryCollectionDetailViewModel) async {
+        await model.open(libraryId: 7, collectionId: "mixed-review", kind: .regular, mediaScope: .movie)
+    }
 }

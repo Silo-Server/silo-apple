@@ -19,16 +19,29 @@ class HistoryViewModel {
     /// and after the last page. A cached first page has no continuation.
     private var continuation: APIv2CatalogContinuation?
     private let pageSize = 60
+    /// The cache's write token when the shown list was read; `nil` while only
+    /// a cached first page shows.
+    private var readToken: UInt64?
 
     /// "523 items" when the exact total is known, otherwise a lower bound such
     /// as "60+ items" while more pages remain.
     var countLabel: LocalizedStringResource {
         let count = totalItems ?? items.count
         let isLowerBound = totalItems == nil && hasMore
-        return isLowerBound ? .collectionsItemCountMore(count: count, LocaleFormat.integer(count)) : .collectionsItemCount(count: count, LocaleFormat.integer(count))
+        return isLowerBound ? .collectionsItemCountMore(count: count, LocaleFormat.groupedCount(count)) : .collectionsItemCount(count: count, LocaleFormat.groupedCount(count))
     }
 
-    func load(reset: Bool) async {
+    /// Loads the list unless it is already shown, as when the page comes back
+    /// from a title's page. A title watched meanwhile clears the cached
+    /// history and changes the order, so the list is read again as far down
+    /// as it was, which keeps the viewer's place.
+    func open() async {
+        guard let readToken, !items.isEmpty else { return await load(reset: true) }
+        guard ResponseCache.shared.wasInvalidated(CacheKey.history, after: readToken) else { return }
+        await load(reset: true, atLeast: items.count)
+    }
+
+    func load(reset: Bool, atLeast count: Int = 0) async {
         guard !isLoading else { return }
 
         // Cold start: surface the cached first page instantly so the grid
@@ -48,9 +61,10 @@ class HistoryViewModel {
         // load-more without a continuation (only a cached first page is on
         // screen) starts over from the first page instead of appending.
         let nextPage = reset ? nil : continuation
+        let token = ResponseCache.shared.writeToken
 
         do {
-            let page: CatalogListPage
+            var page: CatalogListPage
             if let nextPage {
                 page = try await SiloAPI.shared.nextCatalogPage(nextPage)
             } else {
@@ -60,10 +74,19 @@ class HistoryViewModel {
                 items.append(contentsOf: page.response.items)
                 advance(with: page)
             } else {
-                apply(firstPage: page.response)
+                let firstPage = page.response
+                var loaded = firstPage.items
+                while loaded.count < count, let next = page.continuation {
+                    page = try await SiloAPI.shared.nextCatalogPage(next)
+                    if page.startsOver { loaded = [] }
+                    loaded += page.response.items
+                }
+                apply(firstPage: firstPage)
+                items = loaded
                 continuation = page.continuation
                 hasMore = page.continuation != nil
-                ResponseCache.shared.set(page.response, for: CacheKey.history)
+                readToken = token
+                ResponseCache.shared.set(firstPage, for: CacheKey.history, fetchedAt: token)
             }
         } catch let err {
             // Only surface an error when there's nothing on screen; otherwise

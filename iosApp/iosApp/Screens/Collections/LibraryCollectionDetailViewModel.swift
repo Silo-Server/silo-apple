@@ -33,10 +33,23 @@ final class LibraryCollectionDetailViewModel {
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
+    /// False while only a cached first page shows, which has no cursor.
+    private var showsLivePage = false
 
     init(api: SiloAPI = .shared, tokens: TokenStore = .shared) {
         self.api = api
         self.tokens = tokens
+    }
+
+    /// Loads the collection unless its pages are already shown, as when the
+    /// page comes back from a card's detail page.
+    func open(libraryId: Int, collectionId: String, kind: LibraryCollectionKind,
+              mediaScope: LibraryVideoScope?) async {
+        let requested = Selection(libraryId: libraryId, collectionId: collectionId,
+                                  kind: kind, mediaScope: mediaScope)
+        if selection == requested, showsLivePage, !items.isEmpty { return }
+        await load(libraryId: libraryId, collectionId: collectionId, kind: kind,
+                   mediaScope: mediaScope, reset: true)
     }
 
     func load(libraryId: Int, collectionId: String, kind: LibraryCollectionKind,
@@ -104,6 +117,7 @@ final class LibraryCollectionDetailViewModel {
             totalItems = page.response.totalExact == false ? nil : page.response.total
             continuation = page.continuation
             hasMore = page.continuation != nil
+            showsLivePage = true
         } catch {
             guard requestGeneration == generation, !Task.isCancelled else { return }
             if case HTTPError.requestIdentityChanged = error { clearPage() }
@@ -117,5 +131,6 @@ final class LibraryCollectionDetailViewModel {
         continuation = nil
         totalItems = nil
         hasMore = true
+        showsLivePage = false
     }
 }
