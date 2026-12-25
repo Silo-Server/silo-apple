@@ -3139,9 +3139,11 @@ class PlayerViewModel {
               activePreparedProtocolV3?.plan.planId == protocolV3.plan.planId,
               aetherPlaybackController.activeSpec?.planID == failedSpec.planID,
               aetherPlaybackController.activeSpec?.sessionID == sessionId,
-              AetherAuthenticationRecoveryPolicy.shouldReload(
-                  failedHeaders: failedSpec.options.httpHeaders,
-                  refreshedHeaders: streamRequest.headers
+              AetherAuthenticationRecoveryPolicy.shouldReloadAfterProgress(
+                  result,
+                  activeHeaders: failedSpec.options.httpHeaders,
+                  currentHeaders: streamRequest.headers,
+                  hasRequestAuthorization: failedSpec.options.httpRequestAuthorization != nil
               ) else {
             return
         }

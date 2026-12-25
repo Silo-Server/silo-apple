@@ -840,7 +840,7 @@ final class BandwidthProbeScheduler {
         guard let lastPlaybackStart else { return }
         let remaining = lastPlaybackStart.addingTimeInterval(Self.playbackQuietPeriod).timeIntervalSince(clock.now)
         guard remaining > 0 else { return }
-        armRetestTimer(after: remaining)
+        armRetestTimer(after: max(remaining, 0.001))
     }
 
     /// Keeps the newer probe, the server's or this device's own, and the

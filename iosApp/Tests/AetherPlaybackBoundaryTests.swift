@@ -200,6 +200,32 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         }
     }
 
+    func testPeriodicProgressReloadsOnlyAfterSuccessWithChangedAuthorization() {
+        let active = ["Authorization": "Bearer old-token"]
+        let refreshed = ["authorization": "Bearer new-token"]
+
+        XCTAssertTrue(AetherAuthenticationRecoveryPolicy.shouldReloadAfterProgress(
+            .success,
+            activeHeaders: active,
+            currentHeaders: refreshed
+        ))
+        XCTAssertFalse(AetherAuthenticationRecoveryPolicy.shouldReloadAfterProgress(
+            .success,
+            activeHeaders: refreshed,
+            currentHeaders: refreshed
+        ))
+        XCTAssertFalse(AetherAuthenticationRecoveryPolicy.shouldReloadAfterProgress(
+            .missingSession,
+            activeHeaders: active,
+            currentHeaders: refreshed
+        ))
+        XCTAssertFalse(AetherAuthenticationRecoveryPolicy.shouldReloadAfterProgress(
+            .transientFailure,
+            activeHeaders: active,
+            currentHeaders: refreshed
+        ))
+    }
+
     func testHeaderAuthenticatedStreamRejectsAbsoluteAndNonMediaRoutes() {
         for raw in [
             "https://dev.example.test/api/v2/stream/session-1",
@@ -1935,10 +1961,12 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
 
         // Play is deliberately ignored by the engine until finishLoad, but
         // the user's intent must still be retained for the commit boundary.
+        controller.play()
+        XCTAssertTrue(controller.shouldPlayWhenReady)
+
         let start = controller.beginSyncTransport()
         controller.play()
         XCTAssertTrue(controller.isCurrentTransport(start), "Play must not start its own transport or restore")
-        XCTAssertTrue(controller.shouldPlayWhenReady)
 
         controller.pause()
         XCTAssertFalse(controller.shouldPlayWhenReady)

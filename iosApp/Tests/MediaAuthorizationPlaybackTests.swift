@@ -242,8 +242,14 @@ final class MediaAuthorizationPlaybackTests: XCTestCase {
             } else {
                 XCTAssertEqual(after.rejectedRequests, 0, "API rotation must authorize future media before its first attempt")
             }
-            XCTAssertTrue(engine.currentAVPlayer === player && player.currentItem === item,
-                "A rotation must not reload media that resolves request credentials")
+            let currentHeaders = try await auth.http.mediaRequestHeaders(expectedAuth: auth.owner, baseHeaders: [:])
+            XCTAssertFalse(AetherAuthenticationRecoveryPolicy.shouldReloadAfterProgress(
+                .success,
+                activeHeaders: options.httpHeaders,
+                currentHeaders: currentHeaders,
+                hasRequestAuthorization: options.httpRequestAuthorization != nil
+            ), "A progress-triggered rotation must not reload media that resolves request credentials")
+            XCTAssertTrue(engine.currentAVPlayer === player && player.currentItem === item)
         } else {
             XCTAssertEqual(after.rejectedRequests, 0)
             XCTAssertGreaterThan(after.acceptedLaterSegments, 0)
