@@ -4,8 +4,8 @@ extension EnvironmentValues {
     /// Set only by library browse surfaces; detail destinations carry a copy in their route.
     @Entry var browseLibraryId: Int? = nil
     /// What a collection opened from the library page around a row shows,
-    /// set with `browseLibraryId` (`LibraryVideoScope.ofCollections`).
-    @Entry var browseMediaScope: LibraryVideoScope? = nil
+    /// set with `browseLibraryId` (`LibraryMediaScope.ofCollections`).
+    @Entry var browseMediaScope: LibraryMediaScope? = nil
     /// False where picking a title must not start solo playback (the Watch
     /// Party picker). Cards keep Select but drop their Play/Pause action.
     @Entry var allowsDirectPlayback = true

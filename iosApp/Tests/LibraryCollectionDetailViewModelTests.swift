@@ -22,7 +22,7 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         super.tearDown()
     }
 
-    private func load(_ model: LibraryCollectionDetailViewModel, scope: LibraryVideoScope,
+    private func load(_ model: LibraryCollectionDetailViewModel, scope: LibraryMediaScope,
                       reset: Bool = true) async {
         await model.load(libraryId: 7, collectionId: "mixed-review", kind: .regular,
                          mediaScope: scope, reset: reset)

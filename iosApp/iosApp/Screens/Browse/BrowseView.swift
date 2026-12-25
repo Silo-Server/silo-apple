@@ -7,7 +7,7 @@ struct BrowseView: View {
     var title: LocalizedStringResource? = .libraryBrowse
     var showsSearchShortcut = true
     var libraryType: String? = nil
-    var mediaScope: LibraryVideoScope? = nil
+    var mediaScope: LibraryMediaScope? = nil
 
     @State private var viewModel = BrowseViewModel()
     @State private var showFilters = false
@@ -530,7 +530,7 @@ final class JumpedLetter {
 private struct BrowseConfigurationID: Hashable {
     let libraryId: Int?
     let libraryType: String?
-    let mediaScope: LibraryVideoScope?
+    let mediaScope: LibraryMediaScope?
 }
 
 enum LibraryPageTab: String, CaseIterable, Identifiable {
@@ -607,7 +607,7 @@ private class LibraryRecommendedViewModel {
     private var identity: String?
     private var generation = 0
 
-    func loadSections(libraryId: Int, mediaScope: LibraryVideoScope?) async {
+    func loadSections(libraryId: Int, mediaScope: LibraryMediaScope?) async {
         generation += 1
         let run = generation
         let key = CacheKey.librarySections(libraryId) + (mediaScope.map { ".type-\($0.rawValue)" } ?? "")
@@ -685,9 +685,9 @@ private class LibraryRecommendedViewModel {
 
 struct LibraryRecommendedView: View {
     let libraryId: Int
-    var mediaScope: LibraryVideoScope? = nil
+    var mediaScope: LibraryMediaScope? = nil
     /// For the collections its rows open.
-    var collectionScope: LibraryVideoScope? = nil
+    var collectionScope: LibraryMediaScope? = nil
 
     @State private var viewModel = LibraryRecommendedViewModel()
     #if !os(tvOS)

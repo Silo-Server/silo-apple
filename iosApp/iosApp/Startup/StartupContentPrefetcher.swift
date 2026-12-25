@@ -690,7 +690,7 @@ enum StartupContentPrefetcher {
     static func fetchBrowseFirstPage(
         libraryId: Int?,
         state: CatalogFilterState = .none,
-        mediaScope: LibraryVideoScope? = nil
+        mediaScope: LibraryMediaScope? = nil
     ) async throws -> CatalogListPage {
         let generation = profileScopedGeneration
         let key = CacheKey.browse(libraryId: libraryId, filterKey: state.cacheKeyFragment, mediaScope: mediaScope?.rawValue)

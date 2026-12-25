@@ -535,7 +535,7 @@ private class LibraryCollectionsViewModel {
 
 struct LibraryCollectionsView: View {
     let libraryId: Int
-    var mediaScope: LibraryVideoScope? = nil
+    var mediaScope: LibraryMediaScope? = nil
 
     @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
     @State private var viewModel = LibraryCollectionsViewModel()
@@ -774,7 +774,7 @@ struct LibraryCollectionDetailView: View {
     let collectionId: String
     let title: String?
     let kind: LibraryCollectionKind?
-    var mediaScope: LibraryVideoScope? = nil
+    var mediaScope: LibraryMediaScope? = nil
 
     @State private var viewModel = LibraryCollectionDetailViewModel()
     @State private var shuffleLauncher = ShuffleLauncher()

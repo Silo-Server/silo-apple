@@ -2,7 +2,7 @@ import Foundation
 
 /// A navigation constraint, independent of optional user-selected filter facets.
 /// The raw value is the `type` a list request sends with it.
-enum LibraryVideoScope: String, Hashable {
+enum LibraryMediaScope: String, Hashable {
     /// The Movies and Shows views of a mixed library.
     case movie, series
     /// The collections of a Books library, which can also hold ebooks and
@@ -11,7 +11,7 @@ enum LibraryVideoScope: String, Hashable {
 
     /// What a collection opened from `library` shows: its audiobooks in a
     /// Books library, else what the library's view is narrowed to.
-    static func ofCollections(in library: Library, view: LibraryVideoScope?) -> LibraryVideoScope? {
+    static func ofCollections(in library: Library, view: LibraryMediaScope?) -> LibraryMediaScope? {
         library.isAudiobookLibrary ? .audiobook : view
     }
 

@@ -104,17 +104,17 @@ func storedLibrarySelectionId(
 }
 
 /// A mixed library shows the Movies/Series selector's choice.
-func mixedLibraryVideoScope(libraryType: String, selection: LibraryVideoScope) -> LibraryVideoScope? {
+func mixedLibraryVideoScope(libraryType: String, selection: LibraryMediaScope) -> LibraryMediaScope? {
     SiloMediaType.isMixedLibrary(libraryType) ? selection : nil
 }
 
 struct LibraryVideoScopePicker: View {
-    @Binding var selection: LibraryVideoScope
+    @Binding var selection: LibraryMediaScope
 
     var body: some View {
         Picker(selection: $selection) {
-            Text(.filtersValueMovie).tag(LibraryVideoScope.movie)
-            Text(.filtersValueSeries).tag(LibraryVideoScope.series)
+            Text(.filtersValueMovie).tag(LibraryMediaScope.movie)
+            Text(.filtersValueSeries).tag(LibraryMediaScope.series)
         } label: {
             Text(.libraryMediaTypePicker)
         }
@@ -130,7 +130,7 @@ struct LibraryVideoScopePicker: View {
 struct LibrariesTabPresentationState: Equatable {
     let libraryId: Int
     let tab: LibraryPageTab
-    let videoScope: LibraryVideoScope
+    let videoScope: LibraryMediaScope
 }
 
 /// Root of the Libraries tab.
@@ -145,7 +145,7 @@ struct LibrariesTabView: View {
     @State private var libraries: [Library] = []
     @State private var selectedLibraryId: Int?
     @State private var selectedTab: LibraryPageTab = .recommended
-    @State private var selectedVideoScope: LibraryVideoScope = .movie
+    @State private var selectedVideoScope: LibraryMediaScope = .movie
     @State private var isLoading = true
     @State private var error: ErrorState?
     @State private var navPrefs = AppNavPreferences.shared
@@ -631,7 +631,7 @@ struct LibrariesTabView: View {
     }
     #endif
 
-    private func videoScope(for library: Library) -> LibraryVideoScope? {
+    private func videoScope(for library: Library) -> LibraryMediaScope? {
         mixedLibraryVideoScope(libraryType: library.type, selection: selectedVideoScope)
     }
 

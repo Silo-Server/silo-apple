@@ -650,7 +650,7 @@ struct SectionCollectionCard: Codable, Hashable, Identifiable {
     /// The collection's page, opened as the Collections tab opens a server
     /// collection, keeping the library page's Movies or Shows filter, and as
     /// the personal collections list opens one of its own.
-    func route(mediaScope: LibraryVideoScope? = nil) -> Route {
+    func route(mediaScope: LibraryMediaScope? = nil) -> Route {
         switch source {
         case .library(let libraryId):
             .libraryCollection(libraryId: libraryId, collectionId: id, title: title, kind: .regular, mediaScope: mediaScope)

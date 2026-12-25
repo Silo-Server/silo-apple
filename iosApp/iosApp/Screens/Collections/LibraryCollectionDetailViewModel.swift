@@ -14,7 +14,7 @@ final class LibraryCollectionDetailViewModel {
         let libraryId: Int
         let collectionId: String
         let kind: LibraryCollectionKind
-        let mediaScope: LibraryVideoScope?
+        let mediaScope: LibraryMediaScope?
 
         var cacheKey: String {
             CacheKey.catalogCollectionItems(collectionId)
@@ -40,7 +40,7 @@ final class LibraryCollectionDetailViewModel {
     }
 
     func load(libraryId: Int, collectionId: String, kind: LibraryCollectionKind,
-              mediaScope: LibraryVideoScope?, reset: Bool) async {
+              mediaScope: LibraryMediaScope?, reset: Bool) async {
         let requested = Selection(libraryId: libraryId, collectionId: collectionId,
                                   kind: kind, mediaScope: mediaScope)
         let selectionChanged = selection != requested

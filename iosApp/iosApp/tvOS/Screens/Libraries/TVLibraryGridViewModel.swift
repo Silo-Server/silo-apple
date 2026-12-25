@@ -74,7 +74,7 @@ final class TVLibraryGridViewModel {
     // MARK: - Private state
 
     private let libraryId: Int
-    private let mediaScope: LibraryVideoScope?
+    private let mediaScope: LibraryMediaScope?
     /// Media family — picks the sort/facet vocabulary in the panels.
     let mediaType: BrowseMediaType
     /// Whether to send the `type` media-scope param (video libraries only;
@@ -98,7 +98,7 @@ final class TVLibraryGridViewModel {
     init(
         libraryId: Int,
         libraryType: String,
-        mediaScope: LibraryVideoScope? = nil,
+        mediaScope: LibraryMediaScope? = nil,
         initialFilter: CatalogFilterState = .none,
         api: SiloAPI = .shared
     ) {
@@ -126,7 +126,7 @@ final class TVLibraryGridViewModel {
 
     /// The filter a grid opened without a deep-linked filter starts with.
     /// A mixed library's Movies and Series views keep separate filters.
-    static func savedFilter(libraryId: Int, mediaScope: LibraryVideoScope? = nil) -> CatalogFilterState {
+    static func savedFilter(libraryId: Int, mediaScope: LibraryMediaScope? = nil) -> CatalogFilterState {
         BrowsePrefsStore.shared.savedState(libraryId: libraryId, mediaScope: mediaScope?.rawValue) ?? .none
     }
 

@@ -6,7 +6,7 @@ import SwiftUI
 /// the existing collection detail screen.
 struct TVLibraryCollectionsView: View {
     let library: Library
-    var mediaScope: LibraryVideoScope? = nil
+    var mediaScope: LibraryMediaScope? = nil
     /// Focus hand-down token from the shell — claims the first card on
     /// tab entry when this pill is the restored destination.
     var focusRequest: Int = 0

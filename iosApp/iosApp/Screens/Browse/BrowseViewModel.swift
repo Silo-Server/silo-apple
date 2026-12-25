@@ -75,7 +75,7 @@ class BrowseViewModel {
     }
     @ObservationIgnored private var cursorIDs = Set<String>()
     private var libraryId: Int?
-    private var mediaScope: LibraryVideoScope?
+    private var mediaScope: LibraryMediaScope?
     private var hasConfigured = false
     private var configurationGeneration = 0
     /// Bumped on every reset; a returning fetch from an older generation
@@ -83,7 +83,7 @@ class BrowseViewModel {
     private var generation = 0
 
     typealias FirstPageRead = @MainActor (
-        _ libraryId: Int?, _ state: CatalogFilterState, _ mediaScope: LibraryVideoScope?
+        _ libraryId: Int?, _ state: CatalogFilterState, _ mediaScope: LibraryMediaScope?
     ) async throws -> CatalogListPage
     typealias PageRead = @MainActor (_ query: APIv2CatalogQuery) async throws -> CatalogListPage
     typealias LettersRead = @MainActor (_ query: APIv2CatalogQuery) async throws -> APIv2CatalogLetters?
@@ -111,7 +111,7 @@ class BrowseViewModel {
     }
 
     @discardableResult
-    func configure(libraryId: Int?, libraryType: String? = nil, mediaScope: LibraryVideoScope? = nil) async -> Bool {
+    func configure(libraryId: Int?, libraryType: String? = nil, mediaScope: LibraryMediaScope? = nil) async -> Bool {
         configurationGeneration += 1
         let myConfiguration = configurationGeneration
         let libraryChanged = !hasConfigured || self.libraryId != libraryId || self.mediaScope != mediaScope

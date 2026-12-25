@@ -42,7 +42,7 @@ struct TVCollectionsRow: View {
     /// A card can still be on screen when the library scope changes.
     private struct CardDestination: Equatable {
         let router: ObjectIdentifier
-        let scope: LibraryVideoScope?
+        let scope: LibraryMediaScope?
     }
 
     /// The focused card's `rowKey`.

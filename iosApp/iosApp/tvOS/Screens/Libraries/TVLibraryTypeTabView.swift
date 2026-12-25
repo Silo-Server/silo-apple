@@ -59,7 +59,7 @@ struct TVLibraryTypeTabView: View {
         .siloBackground()
     }
 
-    private var mediaScope: LibraryVideoScope? {
+    private var mediaScope: LibraryMediaScope? {
         Self.mediaScope(for: type, library: activeLibrary)
     }
 
@@ -77,7 +77,7 @@ struct TVLibraryTypeTabView: View {
     static func mediaScope(
         for type: TVLibraryTabType,
         library: Library?
-    ) -> LibraryVideoScope? {
+    ) -> LibraryMediaScope? {
         guard library?.isMixedLibrary == true else { return nil }
         switch type {
         case .movies: return .movie

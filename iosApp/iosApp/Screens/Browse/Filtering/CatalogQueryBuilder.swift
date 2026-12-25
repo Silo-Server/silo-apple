@@ -20,7 +20,7 @@ enum CatalogQueryBuilder {
         /// every item out. tvOS sends it (it knows the library type). A
         /// books library's own type is always sent.
         includeType: Bool = true,
-        enforcedScope: LibraryVideoScope? = nil
+        enforcedScope: LibraryMediaScope? = nil
     ) -> APIv2CatalogQuery {
         var state = state
         if enforcedScope != nil { state.mediaScope = nil }

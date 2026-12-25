@@ -11,7 +11,7 @@ import SwiftUI
 /// focus.
 struct TVLibraryBrowseView: View {
     let library: Library
-    var mediaScope: LibraryVideoScope? = nil
+    var mediaScope: LibraryMediaScope? = nil
     /// Focus hand-down token from the shell — claims the first card of row 1
     /// on tab entry.
     var focusRequest: Int = 0

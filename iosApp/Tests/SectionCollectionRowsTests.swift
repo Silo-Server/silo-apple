@@ -293,7 +293,7 @@ final class SectionCollectionRowsTests: XCTestCase {
         ]
         let pages = PageLog()
 
-        let results = try await LibraryVideoScope.series.refillSections(rows) { (row: ResolvedSection, _: Int?) -> LibraryScopedPage<Int> in
+        let results = try await LibraryMediaScope.series.refillSections(rows) { (row: ResolvedSection, _: Int?) -> LibraryScopedPage<Int> in
             await pages.record(row.id)
             return LibraryScopedPage(items: [show], next: nil)
         }

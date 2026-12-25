@@ -8,7 +8,7 @@ enum Route: Hashable {
 
     // Main tabs
     case search
-    case libraryCollection(libraryId: Int, collectionId: String, title: String?, kind: LibraryCollectionKind?, mediaScope: LibraryVideoScope? = nil)
+    case libraryCollection(libraryId: Int, collectionId: String, title: String?, kind: LibraryCollectionKind?, mediaScope: LibraryMediaScope? = nil)
     case itemDetail(
         contentId: String,
         tvSeed: TVItemDetailRouteSeed? = nil,
@@ -114,7 +114,7 @@ struct SectionCatalogTarget: Hashable {
     let sectionId: String
     let title: String
     /// A mixed library's Movies or Series view keeps that type on the page.
-    var mediaScope: LibraryVideoScope? = nil
+    var mediaScope: LibraryMediaScope? = nil
     /// The section's title key, so the page shows its title in the language
     /// on screen when it appears and after a switch.
     var titleKey: String? = nil
@@ -126,7 +126,7 @@ struct SectionCatalogTarget: Hashable {
 }
 
 extension SectionCatalogTarget {
-    init(_ section: ResolvedSection, scope: Scope, mediaScope: LibraryVideoScope? = nil) {
+    init(_ section: ResolvedSection, scope: Scope, mediaScope: LibraryMediaScope? = nil) {
         self.init(
             scope: scope, sectionId: section.id, title: section.title, mediaScope: mediaScope,
             titleKey: section.titleKey, titleArgs: section.titleArgs

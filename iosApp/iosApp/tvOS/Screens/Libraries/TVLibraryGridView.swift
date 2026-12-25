@@ -11,7 +11,7 @@ struct TVLibraryGridView: View {
     let libraryId: Int
     let libraryName: String
     let libraryType: String
-    let mediaScope: LibraryVideoScope?
+    let mediaScope: LibraryMediaScope?
     let initialFilter: CatalogFilterState
     let subtitle: String?
     /// Pushed full-screen entries render the big library header; Skyline
@@ -48,7 +48,7 @@ struct TVLibraryGridView: View {
         libraryId: Int,
         libraryName: String,
         libraryType: String,
-        mediaScope: LibraryVideoScope? = nil,
+        mediaScope: LibraryMediaScope? = nil,
         initialFilter: CatalogFilterState = .none,
         subtitle: String? = nil,
         showsHeader: Bool = true,

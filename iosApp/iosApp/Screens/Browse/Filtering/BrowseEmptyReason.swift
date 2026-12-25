@@ -13,7 +13,7 @@ enum BrowseEmptyReason: Equatable {
     /// non-empty grid never pays for it. A failed check keeps the filter
     /// message, whose Clear filters action is still a valid next step.
     static func classify(
-        filter: CatalogFilterState, libraryId: Int?, mediaType: BrowseMediaType, mediaScope: LibraryVideoScope?,
+        filter: CatalogFilterState, libraryId: Int?, mediaType: BrowseMediaType, mediaScope: LibraryMediaScope?,
         api: SiloAPI = .shared
     ) async -> BrowseEmptyReason {
         var probe = CatalogQueryBuilder.libraryProbe(libraryId: libraryId, mediaType: mediaType)
