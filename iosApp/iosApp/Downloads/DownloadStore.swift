@@ -265,6 +265,11 @@ actor DownloadStore {
         return freed
     }
 
+    /// Saves for the account count again: its removal was refused.
+    func readmitAccount(serverId: String, localAccountId: String) {
+        removedAccounts.remove(accountKey(serverId: serverId, localAccountId: localAccountId))
+    }
+
     // MARK: - Downloads saved by earlier versions
 
     func legacyStorageState() -> LegacyDownloadStorage.State {

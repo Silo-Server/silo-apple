@@ -1409,6 +1409,19 @@ final class DownloadManager {
         return freed
     }
 
+    /// The sign-out `deleteAllDownloads` ran for was refused, so the account
+    /// is still signed in and can download again.
+    func accountRemovalRefused(_ localAccountId: String, serverId: String) {
+        guard removedAccounts.remove(Self.accountKey(serverId, localAccountId)) != nil else { return }
+        // After every save queued for the account before its downloads went.
+        let previous = saveChain
+        saveChain = Task { @MainActor in
+            await previous?.value
+            await DownloadStore.shared.readmitAccount(serverId: serverId, localAccountId: localAccountId)
+        }
+        Task { await self.ensureCapability() }
+    }
+
     private func deactivate() {
         pollTask?.cancel()
         pollTask = nil

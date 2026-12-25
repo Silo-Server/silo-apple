@@ -248,6 +248,24 @@ final class DownloadSubscriptionsV2Tests: XCTestCase {
         XCTAssertEqual(stub.methods, ["DELETE", "GET"])
     }
 
+    /// The profile's PIN changed on another device: the server refuses the
+    /// stored proof before it reads the request, and takes the same one once
+    /// the PIN is entered. A permission refusal stays a refusal.
+    func testAStaleProfilePINKeepsTheDeleteForLater() async throws {
+        let (api, auth) = try await client()
+        for (type, expected) in [("profile_verification_required", DownloadRegistryFailure.notApplied),
+                                 ("permission_denied", .rejected)] {
+            stub.reset()
+            stub.reply(403, problem(403, type))
+            do {
+                try await api.deleteDownloadSubscription(id: "m1", etag: #""e1""#, auth: auth)
+                XCTFail("\(type) was accepted")
+            } catch {
+                XCTAssertEqual(APIv2Client.downloadRegistryFailure(error), expected, type)
+            }
+        }
+    }
+
     // MARK: Sync
 
     func testSyncPagesUnderTheCapturedValidator() async throws {

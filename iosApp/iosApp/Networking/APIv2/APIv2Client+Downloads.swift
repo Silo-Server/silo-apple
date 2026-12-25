@@ -293,6 +293,10 @@ extension APIv2Client {
         switch error {
         case APIv2Error.serverUpdateRequired:
             return .notApplied
+        // The stored PIN proof is stale: refused before any write, and taken
+        // once the viewer enters the PIN.
+        case APIv2Error.problem(let problem) where problem.identifier == HTTPClient.profileVerificationRequiredProblem:
+            return .notApplied
         case APIv2Error.problem(let problem):
             return downloadRegistryFailure(status: problem.status)
         case APIv2Error.httpStatus(let status):

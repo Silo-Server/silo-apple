@@ -174,6 +174,9 @@ enum AccountSessions {
     private static func finishRemoval(_ account: AccountScope, committed: Bool) {
         AccountLocalData.endRemoval(account, committed: committed)
         if !committed {
+            #if !os(tvOS)
+            DownloadManager.shared.accountRemovalRefused(account.localAccountId, serverId: account.serverId)
+            #endif
             Task { await RequestsFeatureStore.shared.recheckAfterRefusedRemoval(account) }
         }
     }
