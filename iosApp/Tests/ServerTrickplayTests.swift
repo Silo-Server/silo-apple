@@ -132,8 +132,8 @@ final class ServerTrickplaySheetsTests: XCTestCase {
     }
     #endif
 
-    /// The server's sheets are exact, the engine's keyframe is up to half a
-    /// minute off: it shows only until the sheet is there.
+    /// The server's sheets are exact, the engine's keyframe is up to a minute
+    /// off: it shows only until the sheet is there.
     @MainActor
     func testTheEnginesKeyframeStandsInOnlyUntilTheSheetArrives() async throws {
         let engine = FakeScrubPreviewEngine()

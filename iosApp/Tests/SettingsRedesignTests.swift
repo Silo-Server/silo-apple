@@ -223,7 +223,7 @@ final class SettingsRedesignTests: XCTestCase {
 
     // MARK: - Buffer Ahead Depth
 
-    /// Automatic stops at about three minutes. The engine's unit is a 4 s segment.
+    /// Automatic stops at about three minutes. The engine's unit is nominally 4 s.
     func testEveryBufferAheadChoiceKeepsItsDepthWithSeekCacheOnAndOff() throws {
         let harness = try PlayerSettingsHarness()
         XCTAssertEqual(harness.settings.bufferAhead, .automatic, "the default")

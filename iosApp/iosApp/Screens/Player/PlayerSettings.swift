@@ -62,9 +62,10 @@ enum BufferAheadMode: String, CaseIterable {
     /// Buffer until the session retention budget is full.
     case unlimited = "unlimited"
 
-    /// ~3 minutes, as deep as Android's `MAX_DEPTH_MS`, and more where keyframes
-    /// are over 4 s apart. Beyond that, a viewer who stops early or skips around
-    /// mostly downloads what they never watch.
+    /// 45 units of nominally 4 s: about 3 minutes, as deep as Android's
+    /// `MAX_DEPTH_MS`, and more where keyframes are further apart. Beyond that,
+    /// a viewer who stops early or skips around mostly downloads what they
+    /// never watch.
     static let automaticForwardBufferSegments = 45
 
     /// Whether a load limited to `segments` has read as far ahead as it may,

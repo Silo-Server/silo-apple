@@ -11,6 +11,7 @@ final class FakeScrubPreviewEngine: ScrubPreviewEngine {
     var cached: CGImage?
     var keyframe: @MainActor (Double) async -> CGImage? = { _ in nil }
     private(set) var keyframesAsked: [Double] = []
+    private(set) var latestIsCancelled: (@Sendable () -> Bool)?
 
     func scrubThumbnail(atSeconds seconds: Double, maxWidth: Int) async -> CGImage? { cached }
 
@@ -19,6 +20,7 @@ final class FakeScrubPreviewEngine: ScrubPreviewEngine {
         isCancelled: @escaping @Sendable () -> Bool
     ) async -> ScrubFrame? {
         keyframesAsked.append(seconds)
+        latestIsCancelled = isCancelled
         return await keyframe(seconds).map { ScrubFrame(image: $0, actualSeconds: seconds, refined: refined) }
     }
 

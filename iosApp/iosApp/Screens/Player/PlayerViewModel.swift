@@ -13553,7 +13553,7 @@ extension PlayerViewModel {
     private var bufferingPlanArrivalKbps: Int? {
         aetherPlaybackController.activeSpec?.options.nativeRemoteHLS == true
             ? relayMeter.throughputKbps
-            : upstreamMeter.throughputKbps
+            : upstreamMeter.planArrivalKbps
     }
 
     /// Holds the failure of the load whose missed start deadline the

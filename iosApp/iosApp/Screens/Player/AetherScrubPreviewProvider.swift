@@ -1,6 +1,7 @@
 import AetherEngine
 import CoreGraphics
 import Foundation
+import os
 
 /// What scrub previews ask of the engine.
 @MainActor
@@ -61,7 +62,11 @@ final class AetherScrubPreviewProvider {
     private var activeSpec: AetherLoadSpec?
     private var extractor: FrameExtractor?
     private var sessionGeneration: UInt64 = 0
-    private var requestGeneration: UInt64 = 0
+    private var requestGeneration: UInt64 = 0 {
+        didSet { latestRequest.withLock { [requestGeneration] in $0 = requestGeneration } }
+    }
+    /// `requestGeneration`, for the engine's queues.
+    private let latestRequest = OSAllocatedUnfairLock<UInt64>(initialState: 0)
     private var pendingRequest: PendingRequest?
     private var workerTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
@@ -234,10 +239,14 @@ final class AetherScrubPreviewProvider {
             var isStandIn = false
             if image == nil, engine.supportsCacheBackedStills, let playerTime = request.playerTime {
                 // While the link is idle, the engine reads one keyframe for
-                // every half minute of the title. This asks for the nearest
-                // it holds and reads nothing itself.
+                // every minute of the title and then every half minute. This
+                // asks for the last it holds before the target, else the
+                // next, and reads nothing itself. A newer request ends it.
                 image = await engine.scrubPreviewFrame(
-                    atSeconds: playerTime, refined: false, maxWidth: Self.thumbnailWidth, isCancelled: { false }
+                    atSeconds: playerTime, refined: false, maxWidth: Self.thumbnailWidth,
+                    isCancelled: { [latestRequest, generation = request.requestGeneration] in
+                        latestRequest.withLock { $0 } != generation
+                    }
                 )?.image
                 isStandIn = image != nil
             }

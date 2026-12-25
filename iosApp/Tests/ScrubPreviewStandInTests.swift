@@ -2,8 +2,8 @@ import CoreGraphics
 import XCTest
 @testable import Silo
 
-/// Past the buffer, and without previews from the server, a scrub shows the
-/// nearest keyframe the engine read ahead of time.
+/// Past the buffer, and without previews from the server, a scrub shows a
+/// keyframe the engine read ahead of time from around there.
 @MainActor
 final class ScrubPreviewStandInTests: XCTestCase {
     private var shown: [(width: Int, sourceTime: Double)] = []
@@ -55,7 +55,10 @@ final class ScrubPreviewStandInTests: XCTestCase {
         provider.request(atSourceTime: 600)
         var isWaiting = await eventually { held != nil }
         XCTAssertTrue(isWaiting)
+        let isCancelled = try XCTUnwrap(engine.latestIsCancelled)
+        XCTAssertFalse(isCancelled())
         provider.request(atSourceTime: 1_200)
+        XCTAssertTrue(isCancelled(), "a drag does not wait for a lookup it has left behind")
         held?.resume()
         let answered = await eventually { !self.shown.isEmpty }
         XCTAssertTrue(answered)
