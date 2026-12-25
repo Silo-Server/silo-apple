@@ -83,7 +83,7 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
             }
             return
         }
-        guard identifier == DownloadSessionDelegate.sessionIdentifier else {
+        guard [DownloadSessionDelegate.sessionIdentifier, DownloadSessionDelegate.wifiSessionIdentifier].contains(identifier) else {
             completionHandler()
             return
         }
@@ -93,7 +93,7 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
             // drains `allEventsDelivered`. Scope activation runs right
             // after so finished media can resolve its on-disk destination
             // even on a cold background relaunch.
-            DownloadManager.shared.setBackgroundCompletionHandler(completionHandler)
+            DownloadManager.shared.setBackgroundCompletionHandler(completionHandler, forSession: identifier)
             // A cold background relaunch lands here before
             // ContentView.checkInitialState() has pointed TokenStore at the
             // active registry server; activating against an unresolved

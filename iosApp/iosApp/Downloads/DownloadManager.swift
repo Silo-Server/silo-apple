@@ -91,9 +91,9 @@ final class DownloadManager {
     private var scopeLoadProfileId = ""
 
     private let sessionDelegate = DownloadSessionDelegate()
-    /// Set when iOS relaunches the app to deliver background events; called
-    /// once `allEventsDelivered` is processed.
-    @ObservationIgnored private var backgroundCompletionHandler: (() -> Void)?
+    /// Set when iOS relaunches the app to deliver a session's background
+    /// events; called once its `allEventsDelivered` is processed.
+    @ObservationIgnored private var backgroundCompletionHandlers: [String: () -> Void] = [:]
     /// Tasks this manager cancelled on purpose, whose failure events are
     /// ignored. Keyed by owner as well as identifier: identifiers repeat
     /// across session instances, so an identifier alone could swallow
@@ -246,6 +246,40 @@ final class DownloadManager {
         }
         observeConnectivity()
         observeServerReachability()
+        observeWifiOnly()
+    }
+
+    /// Applies Wi-Fi Only to the transfers already running, of every profile,
+    /// whenever the setting changes.
+    private func observeWifiOnly() {
+        withObservationTracking {
+            _ = DownloadSettings.shared.wifiOnly
+        } onChange: {
+            Task { @MainActor in
+                self.observeWifiOnly()
+                await self.moveTransfersToAllowedNetwork()
+            }
+        }
+    }
+
+    private func moveTransfersToAllowedNetwork() async {
+        let wifiOnly = DownloadSettings.shared.wifiOnly
+        for ref in await sessionDelegate.transfers(notMatchingWifiOnly: wifiOnly) {
+            guard let tag = resolveTag(ref) else { continue }
+            if let scope = loadedScope,
+               tag.isOwned(byServerId: scope.serverId, localAccountId: scope.localAccountId, profileId: scope.profileId) {
+                // Not one being paused, deleted or replaced.
+                guard let record = file.records[tag.downloadId], record.localStatus == .downloading,
+                      record.taskIdentifier == ref.taskId else { continue }
+                // A pause whose resume was already requested continues from
+                // its data in the session the setting asks for now.
+                pendingResumeIds.insert(record.id)
+                pauseDownload(id: record.id)
+            } else {
+                // Its events reach its owner by tag, whatever task carries it.
+                await sessionDelegate.move(ref, tag: tag, wifiOnly: wifiOnly)
+            }
+        }
     }
 
     /// Starts the queue again whenever the device regains a network path.
@@ -1406,9 +1440,9 @@ final class DownloadManager {
     // MARK: - Background relaunch
 
     /// Store the system completion handler delivered when iOS relaunches
-    /// the app to finish background events.
-    func setBackgroundCompletionHandler(_ handler: @escaping () -> Void) {
-        backgroundCompletionHandler = handler
+    /// the app to finish a session's background events.
+    func setBackgroundCompletionHandler(_ handler: @escaping () -> Void, forSession identifier: String) {
+        backgroundCompletionHandlers[identifier] = handler
     }
 
     // MARK: - Capability
@@ -2085,7 +2119,7 @@ final class DownloadManager {
             try? FileManager.default.removeItem(at: url)
             record.resumeDataFilename = nil
             if let resumeData, let tag = ownedTag(recordId: record.id),
-               let taskId = sessionDelegate.resume(data: resumeData, tag: tag) {
+               let taskId = sessionDelegate.resume(data: resumeData, tag: tag, wifiOnly: DownloadSettings.shared.wifiOnly) {
                 record.taskIdentifier = taskId
                 record.localStatus = .downloading
                 file.records[record.id] = record
@@ -2184,14 +2218,10 @@ final class DownloadManager {
         guard let fileURL = APIv2Client.downloadFileURL(id: recordId, serverURL: auth.account.serverURL) else {
             return handlePipelineError(DownloadError.fileURLUnavailable, recordId: recordId) ? .parked : .stopped
         }
-        let request = DownloadAuthHeaders.authorizedRequest(
-            url: fileURL,
-            auth: auth,
-            allowsCellular: !DownloadSettings.shared.wifiOnly
-        )
+        let request = DownloadAuthHeaders.authorizedRequest(url: fileURL, auth: auth)
         let tag = DownloadTaskTag(serverId: owner.scope.serverId, localAccountId: owner.scope.localAccountId,
                                   profileId: owner.scope.profileId, downloadId: recordId)
-        let taskId = sessionDelegate.start(request: request, tag: tag)
+        let taskId = sessionDelegate.start(request: request, tag: tag, wifiOnly: DownloadSettings.shared.wifiOnly)
         record.taskIdentifier = taskId
         record.localStatus = .downloading
         record.pendingStatusEvent = Self.statusEvent(.downloading, for: record)
@@ -2757,7 +2787,7 @@ final class DownloadManager {
             // An inactive owner's file stays parked. Wake the visible queue too.
             if file.records.values.contains(where: { $0.localStatus == .queued }) { processQueue() }
 
-        case .allEventsDelivered:
+        case let .allEventsDelivered(session):
             // iOS can suspend the process as soon as the completion handler
             // runs. First let the parked-transfer settle of the store just
             // installed complete its records, or the next launch downloads
@@ -2766,8 +2796,7 @@ final class DownloadManager {
             // to the session, or they stop mid-pipeline until the app is next
             // opened. Then flush the store writes still on the async save
             // chain.
-            guard let handler = backgroundCompletionHandler else { return }
-            backgroundCompletionHandler = nil
+            guard let handler = backgroundCompletionHandlers.removeValue(forKey: session) else { return }
             Task {
                 await self.parkedSettle?.task.value
                 await self.waitForTransferHandoff(timeout: Self.backgroundHandoffTimeout)
