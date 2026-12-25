@@ -740,6 +740,7 @@ final class CatalogV2Tests: XCTestCase {
         stub.reply(200, #"{"revision":"one","state":"available","allowed":true}"#)
         let capabilities = try await api.catalogSearchCapabilities()
         XCTAssertTrue(capabilities.allowed)
+        XCTAssertEqual(capabilities.state, "available")
         let authValue = await tokens.captureOrdinaryRequestAuth()
         let auth = try XCTUnwrap(authValue)
         await tokens.setProfileToken("replacement")

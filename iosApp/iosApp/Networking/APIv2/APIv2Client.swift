@@ -616,6 +616,11 @@ struct APIv2Client: Sendable {
                     requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
             }
         }
+        // The continuation below is handed back to the caller; check the owner
+        // once more immediately before minting it.
+        guard await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
+            throw HTTPError.authorityChanged
+        }
         try Task.checkCancellation()
         guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
         let page = try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(APIv2CatalogPage.self, from: response.data)
