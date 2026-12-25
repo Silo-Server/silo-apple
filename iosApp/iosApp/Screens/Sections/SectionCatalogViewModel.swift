@@ -39,7 +39,8 @@ final class SectionCatalogViewModel {
     }
 
     /// Finds the collection the row lists, beside the page's first titles. A
-    /// failed read keeps the last answer; refreshing the page reads again.
+    /// failed read drops the last answer, since the row may list another
+    /// collection by now. Refreshing the page reads again.
     private func findShuffleScope(_ requested: SectionCatalogTarget, owner: CapturedOrdinaryRequestAuth) {
         // A shuffle has no media type, so a Movies or Series view of a mixed
         // library would shuffle titles the page leaves out.
@@ -54,9 +55,7 @@ final class SectionCatalogViewModel {
             let rows = try? await api.profileSectionSettings(scope: scope, auth: owner)
             // Cancelled when a reload or a cleared page supersedes it.
             guard !Task.isCancelled else { return }
-            if let rows {
-                shuffleScope = rows.first { $0.id == requested.sectionId }?.shuffleScope
-            }
+            shuffleScope = rows?.first { $0.id == requested.sectionId && !$0.hidden }?.shuffleScope
             isFindingShuffleScope = false
         }
     }

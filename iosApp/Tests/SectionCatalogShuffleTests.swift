@@ -95,6 +95,15 @@ final class SectionCatalogShuffleTests: XCTestCase {
         try await open(model, target("mine"))
         XCTAssertEqual(model.shuffleScope?.id, "c-holiday")
 
+        // The row may list another collection by now, so its old one goes too.
+        stub.reply(path: settingsPath, 500, "{}")
+        try await open(model, target("mine"))
+        XCTAssertNil(model.shuffleScope)
+
+        stub.reply(path: settingsPath, 200, layout(row("mine", config: #"{"user_collection_id":"c-holiday"}"#)))
+        try await open(model, target("mine"))
+        XCTAssertNotNil(model.shuffleScope)
+
         // The row was removed elsewhere: its page is gone, and so is Shuffle.
         stub.reply(404, "{}")
         try await open(model, target("mine"))
