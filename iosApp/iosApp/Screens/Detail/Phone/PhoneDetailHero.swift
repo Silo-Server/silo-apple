@@ -616,7 +616,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     let sourceTokens: [String]
     let ratingChip: String?
     let overview: String?
-    let factsLine: [DetailHeroFactToken]
+    let factsLine: [String]
     /// External ratings in server order, shown as a row under the facts: the
     /// first `DisplayRating.phoneLimit` on one line in the compact layout,
     /// all of them in the expanded one.
@@ -988,28 +988,19 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     @ViewBuilder
     private var duoCanvasMetadataBlock: some View {
         let hasFacts = !metadataTokens.isEmpty || !ratingChips.isEmpty
-        if hasFacts || !ratings.isEmpty {
-            if !dynamicTypeSize.isAccessibilitySize, hasFacts, !ratings.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 14) {
-                        HStack(spacing: 8) {
-                            metadataText(textAlignment: .leading)
-                                .lineLimit(1)
-                            ratingView
-                        }
-                        RatingsRow(ratings: ratings, size: ratingSize, alignment: .leading)
-                            .foregroundStyle(Color.siloOnSurface)
+        if !dynamicTypeSize.isAccessibilitySize, hasFacts, !ratings.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 14) {
+                    HStack(spacing: 8) {
+                        metadataText(textAlignment: .leading)
+                            .lineLimit(1)
+                        ratingView
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    metadataBlock(
-                        alignment: .leading,
-                        textAlignment: .leading,
-                        isCompact: false,
-                        includesPersonalRating: false
-                    )
+                    RatingsRow(ratings: ratings, size: ratingSize, alignment: .leading)
+                        .foregroundStyle(Color.siloOnSurface)
                 }
-            } else {
+                .frame(maxWidth: .infinity, alignment: .leading)
+
                 metadataBlock(
                     alignment: .leading,
                     textAlignment: .leading,
@@ -1017,6 +1008,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                     includesPersonalRating: false
                 )
             }
+        } else {
+            metadataBlock(
+                alignment: .leading,
+                textAlignment: .leading,
+                isCompact: false,
+                includesPersonalRating: false
+            )
         }
     }
 
@@ -1649,11 +1647,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     private var metadataTokens: [String] {
-        var values = factsLine.map { token -> String in
-            switch token {
-            case .text(let value): return value
-            }
-        }
+        var values = factsLine
         values.append(contentsOf: sourceTokens.filter { !values.contains($0) })
         return values
     }

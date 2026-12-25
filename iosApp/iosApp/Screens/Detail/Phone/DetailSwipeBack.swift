@@ -77,7 +77,7 @@ enum DetailSwipeBackPolicy {
         if canBegin(velocity: velocity, direction: direction) {
             return .horizontal
         }
-        if allowsVerticalPull, DetailDismissalPolicy.canBeginBack(isAtTop: true, velocity: velocity) {
+        if allowsVerticalPull, DetailDismissalPolicy.canBeginBack(velocity: velocity) {
             return .vertical
         }
         return nil

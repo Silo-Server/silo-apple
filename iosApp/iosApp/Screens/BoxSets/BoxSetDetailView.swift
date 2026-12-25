@@ -151,7 +151,7 @@ struct BoxSetDetailView: View {
             sourceTokens: [],
             ratingChip: AppLanguage.string(.boxSetsLabel, locale: locale),
             overview: detail.boxSet.overview,
-            factsLine: factTokens(detail).map { DetailHeroFactToken.text($0) },
+            factsLine: factTokens(detail),
             overlayData: nil,
             enablesArtworkParallax: true,
             pane: pane,
@@ -224,7 +224,7 @@ struct BoxSetDetailView: View {
                         sourceTokens: [],
                         ratingChip: nil,
                         overview: detail.boxSet.overview,
-                        factsLine: factTokens(detail).map { DetailHeroFactToken.text($0) },
+                        factsLine: factTokens(detail),
                         starringText: nil,
                         playbackSummary: TVPlaybackSelectionSummary(version: nil, audio: nil, subtitles: nil),
                         showsPlaybackSummary: false,
@@ -262,7 +262,6 @@ struct BoxSetDetailView: View {
                     icon: "play.fill",
                     title: AppLanguage.string(detail.isStarted ? .boxSetsContinueButton : .commonPlay, locale: locale),
                     subtitle: movie.title,
-                    stabilizesFocusMotion: true,
                     action: { play(movie) },
                     focused: $playFocused
                 )

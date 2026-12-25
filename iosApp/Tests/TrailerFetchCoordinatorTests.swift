@@ -287,65 +287,6 @@ final class TrailerFetchCoordinatorTests: XCTestCase {
         XCTAssertTrue(reached, "expected .nothingNew, got \(coordinator.phase)")
     }
 
-    // MARK: - Platform trailer visibility
-
-    func testRemoteOnlyGrowthIsNotAFindWhenRemoteCardsCannotBeShown() async {
-        // tvOS without the YouTube app: the rail drops every remote card, so
-        // reporting .found would clear the status over an unchanged rail.
-        let script = Script()
-        script.details = { _ in trailerTestDetail(videoKeys: ["k1"]) }
-
-        let coordinator = makeCoordinator(script, settledPollCount: 100)
-        coordinator.start(
-            baseline: trailerTestDetail(),
-            remoteVideosDisplayable: false
-        ) { found in
-            script.foundCallbackCount += 1
-            script.foundDetails.append(found)
-        }
-
-        let reached = await eventually { coordinator.phase == .foundUnplayable }
-        XCTAssertTrue(reached, "expected .foundUnplayable, got \(coordinator.phase)")
-        XCTAssertEqual(script.foundCallbackCount, 0, "nothing renderable arrived")
-        XCTAssertNotNil(coordinator.statusMessage)
-        XCTAssertFalse(coordinator.isFetching)
-    }
-
-    func testNewExtrasStillCountWhenRemoteCardsCannotBeShown() async {
-        // Local extras play natively on every platform, YouTube app or not.
-        let script = Script()
-        script.details = { _ in trailerTestDetail(videoKeys: ["k1"], extraIds: ["extra:1"]) }
-
-        let coordinator = makeCoordinator(script, settledPollCount: 100)
-        coordinator.start(
-            baseline: trailerTestDetail(),
-            remoteVideosDisplayable: false
-        ) { found in
-            script.foundCallbackCount += 1
-            script.foundDetails.append(found)
-        }
-
-        let reached = await eventually { coordinator.phase == .found }
-        XCTAssertTrue(reached, "expected .found, got \(coordinator.phase)")
-        XCTAssertEqual(script.foundCallbackCount, 1)
-    }
-
-    func testHiddenRemoteVideosDoNotBlockAQuietExhaustion() async {
-        // Nothing new at all, on a platform that hides remotes: still the
-        // ordinary "No trailers found" ending, not the unplayable one.
-        let script = Script()
-        script.details = { _ in trailerTestDetail(videoKeys: ["k1"]) }
-
-        let coordinator = makeCoordinator(script, settledPollCount: 2)
-        coordinator.start(
-            baseline: trailerTestDetail(videoKeys: ["k1"]),
-            remoteVideosDisplayable: false
-        )
-
-        let reached = await eventually { coordinator.phase == .exhausted }
-        XCTAssertTrue(reached, "expected .exhausted, got \(coordinator.phase)")
-    }
-
     // MARK: - Cooldown / disabled
 
     func testCooldownResolvesImmediatelyWithoutPolling() async {
