@@ -639,6 +639,11 @@ final class SettingsRedesignTests: XCTestCase {
         XCTAssertNil(editor.subtitleProfileOverrideMessage)
     }
 
+    /// Saved settings and the server hold the family name itself, not an object.
+    func testSubtitleFontFamilyIsStoredAsAPlainString() {
+        XCTAssertTrue(SubtitleAppearance.default.jsonString.contains(#""fontFamily":"sans-serif""#))
+    }
+
     func testOutlineBackgroundStylePreservesSelectionAndEnablesOutlineColor() {
         XCTAssertEqual(SubtitleBackgroundStylePreset.selectableCases, [.box, .shadow, .outline, .none])
 

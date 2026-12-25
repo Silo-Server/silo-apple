@@ -132,7 +132,7 @@ final class SystemCaptionAppearanceTests: XCTestCase {
 
     func testVideoOverridePrecedenceSurvivesMapping() {
         var snapshot = SystemCaptionAppearance.Snapshot()
-        snapshot.contentOverrides = [.font, .size, .colors, .edge, .window]
+        snapshot.contentOverrides = [.font, .size, .foregroundColor, .foregroundOpacity]
 
         let mapped = SystemCaptionAppearance.appearance(from: snapshot)
         XCTAssertEqual(mapped.systemContentOverrides, snapshot.contentOverrides)
@@ -140,21 +140,11 @@ final class SystemCaptionAppearanceTests: XCTestCase {
 
     func testColorOverridePrecedenceRemainsPerProperty() {
         var snapshot = SystemCaptionAppearance.Snapshot()
-        snapshot.contentOverrides = [.foregroundColor, .backgroundOpacity]
+        snapshot.contentOverrides = [.foregroundColor]
 
         let overrides = SystemCaptionAppearance.appearance(from: snapshot).systemContentOverrides
         XCTAssertTrue(overrides.contains(.foregroundColor))
         XCTAssertFalse(overrides.contains(.foregroundOpacity))
-        XCTAssertFalse(overrides.contains(.backgroundColor))
-        XCTAssertTrue(overrides.contains(.backgroundOpacity))
-    }
-
-    func testRelativeSizeAnchorsDefaultAtSiloDefaultPreset() {
-        XCTAssertEqual(SystemCaptionAppearance.fontSizePreset(forRelativeSize: 1.0), .large)
-        XCTAssertEqual(SystemCaptionAppearance.fontSizePreset(forRelativeSize: 0.5), .small)
-        XCTAssertEqual(SystemCaptionAppearance.fontSizePreset(forRelativeSize: 0.8), .medium)
-        XCTAssertEqual(SystemCaptionAppearance.fontSizePreset(forRelativeSize: 1.5), .xlarge)
-        XCTAssertEqual(SystemCaptionAppearance.fontSizePreset(forRelativeSize: 2.0), .xxlarge)
     }
 
     func testHexStringFromCGColor() {

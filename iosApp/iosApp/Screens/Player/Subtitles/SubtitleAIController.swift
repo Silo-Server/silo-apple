@@ -242,7 +242,6 @@ final class SubtitleAIController {
     /// register after a reset. Mirrors ``AICapabilities``'s `generation`.
     private var generation = 0
 
-    /// Main-actor isolated.
     init(
         api: SiloAI = .shared,
         poller: AIJobPoller = AIJobPoller(),
@@ -677,15 +676,6 @@ final class SubtitleAIController {
     /// the poller learning the socket already finished, tells the coordinator
     /// the authority closed out so a dropped socket never leaves a stuck live
     /// track.
-    ///
-    /// The listing (`GET /subtitles/{media_file_id}`) returns the server's
-    /// `DownloadedSubtitle` shape: a DB `id` plus metadata, **no** stream
-    /// `url` and **no** combined player index. We synthesize the descriptor
-    /// with the row's ordinal in the plan's combined space (see
-    /// ``DownloadedSubtitleOrdinals``) and a stream URL on the session-scoped
-    /// `/stream/{session}/subtitles/...` mount that pins the row with
-    /// `downloaded_subtitle_id` (see
-    /// ``DownloadedSubtitle/synthesizedDescriptor(sessionId:ordinal:resolveURL:)``).
     ///
     /// `generation` is the value captured at submit time; a reset mid-fetch
     /// invalidates the handoff so a stale completion can't land on the next

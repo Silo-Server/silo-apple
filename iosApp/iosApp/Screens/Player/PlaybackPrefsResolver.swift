@@ -4,15 +4,8 @@
 //
 //  Pure resolution logic that turns the server-provided
 //  `effective_subtitle_*` fields (carried on `WatchDetail`) into a
-//  concrete subtitle-track selection once FFmpeg has reported the
-//  available tracks. No I/O, no actor isolation — testable in
-//  isolation from the player.
-//
-//  Audio resolution is *not* done here: the server's `/playback/start`
-//  endpoint already picks an audio track based on per-series and
-//  per-library prefs and returns it as `session.audioTrackIndex`.
-//  PlayerViewModel feeds that index in as `pendingAudioFfIndex` and
-//  the existing pending-match path applies it.
+//  concrete subtitle-track selection. No I/O, no actor isolation —
+//  testable in isolation from the player.
 //
 
 import Foundation
@@ -37,27 +30,27 @@ struct SubtitleAutoResolver {
         let preferredLanguage: String?
         /// Additional ordered language fallbacks. Used by Apple's caption
         /// profile, which exposes a stack rather than one server value.
-        let additionalPreferredLanguages: [String]
+        var additionalPreferredLanguages: [String] = []
         /// `subtitle_mode` from the cascade. `nil` → fall back to "auto".
         let mode: SubtitleMode?
         /// Whether forced subs should be auto-selected when available.
         let showForced: Bool
         /// Apple's Forced Only display mode.
-        let forcedOnly: Bool
+        var forcedOnly = false
         /// Prefer CC/SDH over plain subtitles when Apple requests the
         /// accessibility media characteristics.
-        let preferAccessibilityTracks: Bool
+        var preferAccessibilityTracks = false
         /// An explicit device language stack is authoritative. If none of
         /// those languages exists, clear any server-selected subtitle rather
         /// than leaking the server profile back into device-settings mode.
-        let disableWhenNoLanguageMatch: Bool
+        var disableWhenNoLanguageMatch = false
         /// Per-series sticky pick. Highest priority signal — if a track
         /// matches the signature, select it regardless of language /
         /// mode.
         let trackSignature: SubtitleTrackSignature?
         /// Tracks we can choose from (already-discovered embedded +
         /// sidecar entries).
-        let availableSubtitles: [PlayerTrack]
+        var availableSubtitles: [PlayerTrack]
         /// Language of the audio track currently playing. Used by
         /// "auto" mode to skip subs when audio matches the user's
         /// preferred subtitle language (e.g. English audio + English
@@ -67,49 +60,7 @@ struct SubtitleAutoResolver {
         /// The file's container (`FileVersion.container`). Decides which
         /// embedded bitmap tracks this player renders without a burn-in; nil
         /// assumes MKV.
-        let sourceContainer: String?
-
-        init(
-            preferredLanguage: String?,
-            additionalPreferredLanguages: [String] = [],
-            mode: SubtitleMode?,
-            showForced: Bool,
-            forcedOnly: Bool = false,
-            preferAccessibilityTracks: Bool = false,
-            disableWhenNoLanguageMatch: Bool = false,
-            trackSignature: SubtitleTrackSignature?,
-            availableSubtitles: [PlayerTrack],
-            currentAudioLanguage: String?,
-            sourceContainer: String? = nil
-        ) {
-            self.preferredLanguage = preferredLanguage
-            self.additionalPreferredLanguages = additionalPreferredLanguages
-            self.mode = mode
-            self.showForced = showForced
-            self.forcedOnly = forcedOnly
-            self.preferAccessibilityTracks = preferAccessibilityTracks
-            self.disableWhenNoLanguageMatch = disableWhenNoLanguageMatch
-            self.trackSignature = trackSignature
-            self.availableSubtitles = availableSubtitles
-            self.currentAudioLanguage = currentAudioLanguage
-            self.sourceContainer = sourceContainer
-        }
-
-        func with(availableSubtitles: [PlayerTrack]) -> Inputs {
-            Inputs(
-                preferredLanguage: preferredLanguage,
-                additionalPreferredLanguages: additionalPreferredLanguages,
-                mode: mode,
-                showForced: showForced,
-                forcedOnly: forcedOnly,
-                preferAccessibilityTracks: preferAccessibilityTracks,
-                disableWhenNoLanguageMatch: disableWhenNoLanguageMatch,
-                trackSignature: trackSignature,
-                availableSubtitles: availableSubtitles,
-                currentAudioLanguage: currentAudioLanguage,
-                sourceContainer: sourceContainer
-            )
-        }
+        var sourceContainer: String?
     }
 
     /// Resolve a subtitle pick. Caller is expected to skip this when
@@ -117,9 +68,8 @@ struct SubtitleAutoResolver {
     /// arguments) — the resolver is for the "no override" case.
     static func resolve(_ inputs: Inputs) -> SubtitleAutoSelection {
         // A track the server refuses to deliver is never an automatic pick.
-        let inputs = inputs.availableSubtitles.contains(where: \.hasUnsupportedFormat)
-            ? inputs.with(availableSubtitles: inputs.availableSubtitles.filter { !$0.hasUnsupportedFormat })
-            : inputs
+        var inputs = inputs
+        inputs.availableSubtitles.removeAll(where: \.hasUnsupportedFormat)
         if inputs.availableSubtitles.isEmpty {
             return inputs.disableWhenNoLanguageMatch ? .disable : .noChange
         }
@@ -134,17 +84,8 @@ struct SubtitleAutoResolver {
             // silo-android#572). Nothing when the audio language is unknown or
             // no forced track matches.
             //
-            // Reached by every automatic start: the start request's intent
-            // (`initialProtocolV3SubtitleIntent`) when the load carries no
-            // subtitle index, which covers detail-page Play with the server
-            // mode Off, next episode, Up Next and on-deck starts; the
-            // post-load pass (`applyAutoSubtitlePreferencesIfNeeded`) until
-            // the viewer picks a track; and the detail page's Auto preview.
-            // Not reached for an Off the viewer chose: an Off tap in the
-            // player sets the playback's explicit choice and carries `-1`
-            // into its reloads, and an Off picked in the detail page's
-            // selector on this visit launches with `-1`, also after the
-            // viewer returns from the player.
+            // Only an automatic start gets here. An Off the viewer chose loads
+            // with `-1` and never reaches the resolver.
             guard inputs.showForced,
                   let audio = inputs.currentAudioLanguage, !audio.isEmpty,
                   let forced = bestLanguageMatch(
@@ -502,12 +443,11 @@ struct SubtitleAutoResolver {
         let plain: (PlayerTrack) -> Bool = {
             !$0.isForced && !$0.isHearingImpaired && !titleIndicatesHearingImpaired($0.title)
         }
-        let nonForced: (PlayerTrack) -> Bool = { !$0.isForced }
         let forced: (PlayerTrack) -> Bool = { $0.isForced }
 
-        if preferForced { return [forced, accessible, plain, nonForced, { _ in true }] }
-        if preferAccessibility { return [accessible, plain, nonForced, forced, { _ in true }] }
-        return [plain, nonForced, forced, { _ in true }]
+        if preferForced { return [forced, accessible, plain] }
+        if preferAccessibility { return [accessible, plain, forced] }
+        return [plain, accessible, forced]
     }
 
     private static func orderedLanguages(from inputs: Inputs) -> [String] {

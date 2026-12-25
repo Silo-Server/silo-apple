@@ -5,9 +5,7 @@ import SwiftLibass
 ///
 /// libass returns one alpha mask per glyph run, border, or drawing, each with a flat
 /// colour. Blending those masks straight into an 8-bit canvas costs time in
-/// proportion to the drawn area. The float pipeline it replaces allocated and
-/// converted the whole bounding box of every frame, which on a full-screen sign
-/// came to tens of megabytes per frame.
+/// proportion to the drawn area.
 enum ASSImageCompositor {
     /// Composites `images` in list order over `canvas` and returns the clipped
     /// area it touched, or nil when nothing was drawn.

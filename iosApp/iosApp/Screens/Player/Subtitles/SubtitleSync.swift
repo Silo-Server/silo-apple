@@ -771,20 +771,20 @@ struct SubtitleSyncFeedback {
             // stale read still describes it as running.
             if !announced.contains(job.id) {
                 if job.isInProgress {
-                    show(SubtitleSyncNotice(
+                    notice = SubtitleSyncNotice(
                         id: job.id, tone: .progress, title: AppLanguage.string(.playerSubtitleSyncNoticeSyncing(watched.name)),
                         detail: SubtitleSyncLabel.phase(job), percent: SubtitleSyncLabel.percent(job) ?? 0
-                    ))
+                    )
                 } else {
                     announced.insert(job.id)
                     if job.status == "synced", watched.key == input.activeKey {
                         applying = Applying(key: watched.key, jobId: job.id,
                                             detail: SubtitleSyncLabel.describe(watched.timing),
                                             startRevision: startRevision[job.id] ?? watched.revision)
-                        show(SubtitleSyncNotice(id: job.id, tone: .progress, title: AppLanguage.string(.playerSubtitleSyncNoticeApplying),
-                                                percent: 100))
+                        notice = SubtitleSyncNotice(id: job.id, tone: .progress, title: AppLanguage.string(.playerSubtitleSyncNoticeApplying),
+                                                    percent: 100)
                     } else {
-                        show(Self.outcome(of: watched))
+                        notice = Self.outcome(of: watched)
                     }
                 }
             }
@@ -814,8 +814,8 @@ struct SubtitleSyncFeedback {
                 if foreign.loaded, input.isActiveKnown {
                     self.foreign = nil
                     if !input.activeShowsAutomaticResult {
-                        show(SubtitleSyncNotice(id: "timing:\(foreign.key):\(input.activeRevision)", tone: .info,
-                                                title: AppLanguage.string(.playerSubtitleSyncNoticeTimingUpdated)))
+                        notice = SubtitleSyncNotice(id: "timing:\(foreign.key):\(input.activeRevision)", tone: .info,
+                                                    title: AppLanguage.string(.playerSubtitleSyncNoticeTimingUpdated))
                     }
                 } else {
                     self.foreign = foreign
@@ -826,10 +826,6 @@ struct SubtitleSyncFeedback {
 
     private func loaded(_ key: String, after revision: Int) -> Bool {
         (loadedRevision[key] ?? -1) > revision
-    }
-
-    private mutating func show(_ notice: SubtitleSyncNotice?) {
-        if self.notice != notice { self.notice = notice }
     }
 
     private static func outcome(of watched: Watched) -> SubtitleSyncNotice? {
@@ -878,10 +874,6 @@ enum SubtitleSyncLabel {
             break
         }
         return timing.isIdentity ? nil : AppLanguage.string(.playerSubtitleSyncStatusAdjusted(describe(timing)))
-    }
-
-    static func status(for subtitle: DownloadedSubtitle) -> String? {
-        status(timing: subtitle.timing, sync: subtitle.sync)
     }
 
     /// An active job's progress as a whole percentage, or nil once it ended.

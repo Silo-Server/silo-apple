@@ -16,15 +16,8 @@ final class ASSSubtitleRenderer {
         let end: Double
         let lines: [String]
 
-        /// Matroska event lines (`ReadOrder,Layer,Style,…,Text`) from a raw
-        /// text cue whose window libass can take.
-        static func lines(of cue: SubtitleCue) -> [String] {
-            guard case .text(let raw) = cue.body, hasUsableWindow(start: cue.startTime, end: cue.endTime) else {
-                return []
-            }
-            return lines(fromRaw: raw)
-        }
-
+        /// Matroska event lines (`ReadOrder,Layer,Style,…,Text`) from a cue's
+        /// raw text.
         static func lines(fromRaw raw: String) -> [String] {
             raw.split(separator: "\n").compactMap { line in
                 let fields = line.split(separator: ",", maxSplits: 8, omittingEmptySubsequences: false)

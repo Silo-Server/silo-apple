@@ -39,8 +39,8 @@
 //    - A monotonically-bumped generation + the active `track_key` guard against
 //      stale callbacks: events/cues/timeouts for a torn-down or superseded job
 //      are ignored, so a late websocket frame can't reanimate a finished job.
-//    - `@MainActor @Observable` so its `phase` binds to UI directly and all
-//      mutations stay on main; the sink/controls hop to the player's queues.
+//    - `@MainActor`, so all mutations stay on main; the sink/controls hop to
+//      the player's queues. Views read the owning controller, not this.
 //
 //  Everything the coordinator touches the player through is behind the
 //  ``LivePlaybackControls`` and ``LiveSubtitleSink`` seams, and the safety
@@ -162,7 +162,6 @@ final class RealLiveSubtitleClock: LiveSubtitleClock {
 /// The live AI-subtitle state machine. See the file header for the transition
 /// contract.
 @MainActor
-@Observable
 final class LiveSubtitleCoordinator {
 
     private static let logger = Logger(
@@ -249,16 +248,13 @@ final class LiveSubtitleCoordinator {
 
     /// Hook the adapter injects at construction so the coordinator can read the
     /// live `selectedSubtitleId` at `started` time (the snapshot it restores on
-    /// failure). A `let` (constructor injection), not a settable property:
-    /// infrastructure, not observable UI state.
-    @ObservationIgnored
+    /// failure).
     private let selectionSnapshotProvider: (@MainActor () -> Int64?)?
 
     /// Called after the safety timeout fails the live presentation out. The
     /// owning controller sets this so it can settle its own state when the
     /// websocket was the only driver left. A settable hook because the
     /// controller is built after the coordinator.
-    @ObservationIgnored
     var onSafetyTimeout: (@MainActor () -> Void)?
 
     // MARK: - Driver entry point
@@ -467,7 +463,6 @@ final class LiveSubtitleCoordinator {
     /// timeout, and a socket-lost-with-no-poll-completion give-up: close the live
     /// track, restore the prior selection, resume if we paused, soft notice.
     private func failOut(message: String) {
-        guard isActive || activeTrackKey != nil else { return }
         teardownActiveTrack(restoreSelection: true, resume: true)
         phase = .failed
         sink.showFailureNotice(message)

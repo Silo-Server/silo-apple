@@ -9,32 +9,17 @@
 //  from the spoken audio. No source-picking or transcribe-vs-translate step is
 //  shown; the routing is hidden behind the language choice.
 //
-//  Presented from ``TrackSelectionSheet`` (iOS) / ``TVPlayerInfoHUD`` (tvOS) and
-//  gated on the server's AI capabilities via ``hasActionableSource``.
+//  Presented from ``TrackSelectionSheet`` (iOS and macOS) / ``TVPlayerInfoHUD``
+//  (tvOS) and gated on the server's AI capabilities via ``hasActionableSource``.
 //
 //  Drives ``PlayerViewModel/subtitleAI`` (a ``SubtitleAIController``), which runs
 //  the job over polling plus live websocket cue streaming and hands the
 //  completed track back through the normal sidecar path so it appears in the
 //  picker and auto-selects.
 //
-//  Routing (`route(to:)`):
-//    - Translate: prefer an existing text subtitle track in a *different*
-//      language than the target. Its combined index is `track.srcId`
-//      (== `subtitle_urls[].index`); embedded-text translation is out of scope
-//      for v1, so only tracks with a resolvable `srcId` qualify. Bitmap subs
-//      (PGS / DVD / DVB / VobSub, detected via `track.codec`) are never a
-//      translation source.
-//    - Transcribe: when no translatable text source exists, transcribe the
-//      spoken audio track (selected, else default, else first). If the
-//      target equals its language it's a plain transcribe; otherwise
-//      transcribe-and-translate.
-//      With translation off only the spoken language is served; when that
-//      language is unknown, a "Spoken language" row runs a plain transcribe.
-//
-//  Two-platform split: iOS renders a sectioned `List`; tvOS renders a centered
-//  floating panel with `onExitCommand` / backdrop-tap dismissal. The routing
-//  and language list are shared; only the container and row view differ by
-//  platform. Not compiled for macOS, which has no entry point to it.
+//  Two-way split: iOS and macOS render a sectioned `List`; tvOS renders a
+//  centered floating panel with `onExitCommand` / backdrop-tap dismissal. The
+//  routing and language list are shared; only the container and row view differ.
 //
 
 import SwiftUI
@@ -65,14 +50,10 @@ struct SubtitleTranslateMenu: View {
     private var controller: SubtitleAIController { viewModel.subtitleAI }
     private var capabilities: AICapabilities { .shared }
 
-    static func isBitmap(_ track: PlayerTrack) -> Bool {
-        SubtitleCodecClassifier.isBitmap(track.codec)
-    }
-
     /// Text subtitle tracks with a resolvable combined index — the only ones
     /// that can be AI-translated in v1.
     static func translatableSubtitleTracks(_ viewModel: PlayerViewModel) -> [PlayerTrack] {
-        viewModel.subtitleTracks.filter { !isBitmap($0) && $0.srcId != nil }
+        viewModel.subtitleTracks.filter { !SubtitleCodecClassifier.isBitmap($0.codec) && $0.srcId != nil }
     }
 
     /// Whether the menu would show at least one serviceable language, so the
@@ -131,10 +112,6 @@ struct SubtitleTranslateMenu: View {
     private var isBusy: Bool { controller.isBusy }
 
     private var title: LocalizedStringResource { .playerAiTranslateAiSubtitles }
-
-    /// One-line explainer under the title / list — sets the expectation that the
-    /// single language tap does everything, without a wizard.
-    private var explainer: LocalizedStringResource { .playerAiTranslateExplainer }
 
     // MARK: - Language routing
 
@@ -232,12 +209,12 @@ struct SubtitleTranslateMenu: View {
     private func route(to target: String) {
         guard !isBusy else { return }
         if let source = bestTranslationSource(excluding: target) {
-            viewModel.startSubtitleTranslation(track: source, to: target)
+            controller.translateExisting(track: source, to: target)
         } else {
             guard canServe(target) else { return }
             let translateTo: String? = isSpokenLanguage(target) ? nil : target
             // Transcribe the track whose language decided the job kind.
-            viewModel.startSubtitleTranscription(
+            controller.transcribe(
                 audioIndex: Self.transcriptionSourceIndex(viewModel.audioTracks), translateTo: translateTo)
         }
         // The controller enters the player-surface preparing state on submit.
@@ -279,12 +256,6 @@ struct SubtitleTranslateMenu: View {
         guard !isBusy, controller.phase != .failed else { return }
         focusedLanguageID = firstServiceableLanguageID
     }
-
-    /// Keep the focused row visible as the user navigates the tall list.
-    private func scrollToFocusedLanguage(_ proxy: ScrollViewProxy, animated: Bool = true) {
-        guard let target = focusedLanguageID ?? firstServiceableLanguageID else { return }
-        SubtitleLanguageChoices.scroll(proxy, to: target, animated: animated)
-    }
     #endif
 
     // MARK: - tvOS
@@ -318,8 +289,8 @@ struct SubtitleTranslateMenu: View {
                         // Focus fell off the list (scrolled past an edge) —
                         // pull it back to a serviceable row instead of letting
                         // it vanish. Otherwise just keep the focused row visible.
-                        if value == nil { focusFirstServiceableLanguage() }
-                        else { scrollToFocusedLanguage(proxy) }
+                        if let value { SubtitleLanguageChoices.scroll(proxy, to: value, animated: true) }
+                        else { focusFirstServiceableLanguage() }
                     }
                 }
             }
@@ -409,7 +380,7 @@ struct SubtitleTranslateMenu: View {
                                  ? LocalizedStringResource.subtitleSearchLanguageHeader
                                  : .subtitleSearchAllLanguagesHeader)
                         } footer: {
-                            Text(explainer)
+                            Text(.playerAiTranslateExplainer)
                         }
                     }
                     .siloGroupedListStyle()

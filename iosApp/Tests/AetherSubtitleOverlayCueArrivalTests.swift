@@ -46,7 +46,6 @@ final class AetherSubtitleOverlayCueArrivalTests: XCTestCase {
                 primaryUsesMovieTimeline: true,
                 secondaryUsesMovieTimeline: true,
                 livePrimaryCues: [],
-                liveSecondaryCues: [],
                 appearance: .default,
                 subtitleSyncMs: 0
             )
