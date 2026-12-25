@@ -445,9 +445,11 @@ final class TVControlReceiver {
     private func endOverdueIdentity() async -> Bool {
         guard overdueGeneration != nil, !isTitleOnScreen else { return false }
         await playerCleanupTask?.value
-        await closingPlayer?.waitForCleanupCompletion()
-        // Meanwhile a phone may have come back, or another title opened.
-        guard let generation = overdueGeneration, !isTitleOnScreen else { return false }
+        let closing = closingPlayer
+        await closing?.waitForCleanupCompletion()
+        // Meanwhile a phone may have come back, or another title opened. If that
+        // one has closed too, its own exit hands the identity back.
+        guard let generation = overdueGeneration, !isTitleOnScreen, closingPlayer === closing else { return false }
         overdueGeneration = nil
         guard await RemotePlaybackIdentityManager.shared.end(expectedGenerationID: generation) else { return false }
         pendingPlayerHandoffGeneration = nil
