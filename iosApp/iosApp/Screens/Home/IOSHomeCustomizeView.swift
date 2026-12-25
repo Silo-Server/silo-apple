@@ -818,10 +818,7 @@ struct IOSHomeSectionsSettingsView: View {
     private func settleOtherEditors(excluding currentScope: ProfileSectionsScope) async -> Bool {
         let startScopeGen = scopeSelectionGeneration
         for (scope, otherEditor) in editors where scope != currentScope {
-            let settled = await otherEditor.waitForPendingSaves(
-                acknowledgeFailureIf: { scopeSelectionGeneration == startScopeGen }
-            )
-            if !settled {
+            if !(await otherEditor.waitForPendingSaves(acknowledgesFailure: false)) {
                 if scopeSelectionGeneration == startScopeGen {
                     selectedScope = scope
                 }

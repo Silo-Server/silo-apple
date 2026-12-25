@@ -1062,18 +1062,15 @@ final class HomeSectionsEditorModel {
     /// Returns `false` if any unacknowledged save failed (either right before
     /// Done or during the waited batch, even if a later save succeeded) so the
     /// editor stays open once to show the failure; a subsequent Done tap with no
-    /// new failure acknowledges it and closes cleanly. Pass `acknowledgeFailureIf`
-    /// to skip acknowledging when the caller will not display this editor's error.
-    func waitForPendingSaves(acknowledgeFailureIf shouldAcknowledge: (() -> Bool)? = nil) async -> Bool {
+    /// new failure acknowledges it and closes cleanly. Pass `acknowledgesFailure:
+    /// false` for an editor that isn't on screen, so its error is still there
+    /// when it is shown.
+    func waitForPendingSaves(acknowledgesFailure: Bool = true) async -> Bool {
         // Home reports the failures of its own quick actions.
         await quickActionChain?.value
-        // Edits made before a failed reload are still unsent, and loading the
-        // layout again saves them. A page the caller isn't showing does that
-        // when it is opened, where a refusal can be seen.
-        if phase != .loaded, !pendingEdits.isEmpty {
-            guard shouldAcknowledge == nil else { return false }
-            await load()
-        }
+        // Edits made before a failed reload are still unsent. Loading the
+        // layout again saves them.
+        if phase != .loaded, !pendingEdits.isEmpty { await load() }
         let failureCountAtTap = saveFailureCount
         var generation: Int
         repeat {
@@ -1081,9 +1078,7 @@ final class HomeSectionsEditorModel {
             await saveChain?.value
         } while generation != editGeneration || pendingSaveCount > 0
         if saveFailureCount > acknowledgedFailureCount || saveFailureCount > failureCountAtTap {
-            if shouldAcknowledge?() ?? true {
-                acknowledgedFailureCount = saveFailureCount
-            }
+            if acknowledgesFailure { acknowledgedFailureCount = saveFailureCount }
             return false
         }
         return true
