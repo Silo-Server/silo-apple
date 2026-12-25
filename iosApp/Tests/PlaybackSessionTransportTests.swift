@@ -1222,7 +1222,13 @@ final class PlaybackSessionTransportTests: XCTestCase {
             controller.play()
             try await waitUntil("plays before \(way.name)") { await MainActor.run { model.isPlaying && controller.engine.state == .playing } }
             say(command: "seek")
-            try await waitUntil("held before \(way.name)") { await MainActor.run { model.isHeldForOthers && controller.engine.state == .paused } }
+            // The server lists a command until it is answered, but `say` does
+            // not. The answer to this seek must be in before the next command.
+            try await waitUntil("held before \(way.name)") {
+                await MainActor.run {
+                    model.isHeldForOthers && controller.engine.state == .paused && devices.snapshot?.commands.isEmpty == true
+                }
+            }
             say()
             XCTAssertTrue(model.isPlaying, "standing still for others is no pause")
             try await way.happens()
