@@ -50,8 +50,8 @@ struct PhoneCatchMeUpSheet: View {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: recap.resume()
-            case .background: recap.stop()
+            case .active: model.resume()
+            case .background: model.suspend()
             default: break
             }
         }

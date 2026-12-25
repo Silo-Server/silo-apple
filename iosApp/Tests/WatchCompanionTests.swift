@@ -476,16 +476,20 @@ final class WatchCompanionTests: XCTestCase {
         model.textLimit = .seconds(5)
         model.open()
         await assertFocus(entersText: true, model)
-        model.select(.justSaid)
-        await assertFocus(entersText: true, model)
 
-        position = 800
-        model.textLimit = .milliseconds(200)
-        stub.hold(path: Self.companion)
-        model.select(.soFar)
-        XCTAssertEqual(model.recap?.sentences(.soFar).first?.text, "Before.")
-        await assertFocus(entersText: false, model)
-        stub.release()
+        // Paused, the position is the same. The recap may still be newer.
+        for next in [position, 800] {
+            model.select(.justSaid)
+            await assertFocus(entersText: true, model)
+            position = next
+            model.textLimit = .milliseconds(200)
+            stub.hold(path: Self.companion)
+            model.select(.soFar)
+            XCTAssertEqual(model.recap?.sentences(.soFar).first?.text, "Before.")
+            await assertFocus(entersText: false, model, "At \(next)")
+            stub.release()
+            model.textLimit = .seconds(5)
+        }
     }
 
     func testFocusGoesToLastSeasonOnASeasonsFirstEpisode() async throws {

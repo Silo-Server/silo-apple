@@ -22,6 +22,9 @@ struct CatchMeUpSubject: Equatable, Sendable {
     /// starts this one at 0, and a recap up to that point would tell more of
     /// it than the viewer has seen.
     var savedPositionApplies = true
+    /// False while the page still loads the files of the episode it shows, so
+    /// it doesn't know which one Play starts.
+    var isFileSettled = true
 
     var isMovie: Bool { episode == nil }
 }
@@ -98,7 +101,7 @@ struct CatchMeUpStop: Identifiable, Equatable {
 @MainActor
 @Observable
 final class CatchMeUpModel: Identifiable {
-    let subject: CatchMeUpSubject
+    private(set) var subject: CatchMeUpSubject
     let recap: RecapModel
     /// The stop whose longer read is open.
     private(set) var openStopId: String?
@@ -109,6 +112,10 @@ final class CatchMeUpModel: Identifiable {
     @ObservationIgnored private var episodesOriginal = false
     /// The opened episode whose translation is being written.
     @ObservationIgnored private var awaited: String?
+    /// How long the page may take to learn which file Play starts.
+    @ObservationIgnored var fileWaitLimit: Duration = .seconds(10)
+    @ObservationIgnored private var fileWait: Task<Void, Never>?
+    @ObservationIgnored private var isAway = false
     @ObservationIgnored private let api: APIv2Client
 
     nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
@@ -118,11 +125,52 @@ final class CatchMeUpModel: Identifiable {
         self.api = api
         recap = RecapModel(source: .titlePage(contentId: subject.contentId, fileId: subject.fileId), api: api)
         recap.afterRead = { [weak self] in try await self?.readEpisodes() }
+        recap.onOtherFile = { [weak self] in self?.forgetEpisodes() }
         recap.onLost = { [weak self] _ in self?.episodes = [] }
     }
 
     func open() {
-        recap.want(wanted)
+        isAway = false
+        guard !subject.isFileSettled, recap.wanted.isEmpty else { return recap.want(wanted) }
+        // The page still loads the file Play starts, so there is nothing to
+        // read for. If it never learns it, what the server stored for its own
+        // choice shows, and only Try again asks for more.
+        fileWait?.cancel()
+        fileWait = Task { [weak self, fileWaitLimit] in
+            try? await Task.sleep(for: fileWaitLimit)
+            guard !Task.isCancelled, let self else { return }
+            recap.want(wanted, mayAsk: false)
+        }
+    }
+
+    /// The app or the page left the screen: nothing asks while nobody looks.
+    func suspend() {
+        isAway = true
+        fileWait?.cancel()
+        recap.stop()
+    }
+
+    func resume() {
+        guard isAway else { return }
+        guard !recap.wanted.isEmpty else { return open() }
+        isAway = false
+        recap.want(wanted, mayAsk: false)
+        recap.resume()
+    }
+
+    /// The page learned the file of an episode it opened this for too early.
+    func playSettled(on title: CatchMeUpOffers.Title?) {
+        guard let title, title.contentId == subject.contentId, !subject.isFileSettled else { return }
+        subject.isFileSettled = true
+        subject.fileId = title.fileId
+        subject.savedPositionApplies = title.savedPositionApplies
+        fileWait?.cancel()
+        let readsAgain = if let file = title.fileId { recap.playsFile(file) } else { false }
+        guard !isAway else { return }
+        // Still waiting for it: what the viewer opened starts now.
+        guard !recap.wanted.isEmpty else { return open() }
+        recap.want(wanted, mayAsk: false)
+        if readsAgain { recap.refresh() }
     }
 
     private var wanted: Set<RecapModel.Kind> {
@@ -142,9 +190,7 @@ final class CatchMeUpModel: Identifiable {
         }
     }
 
-    func close() {
-        recap.stop()
-    }
+    func close() { suspend() }
 
     // MARK: The timeline
 
@@ -158,10 +204,29 @@ final class CatchMeUpModel: Identifiable {
 
     func openStop(_ id: String?) {
         openStopId = id
-        recap.want(wanted)
-        // An episode the viewer opens is translated then, not before.
-        let translation = episodes.first { $0.id == id }?.translation?.state
-        if translation == .notStarted || translation == .preparing { recap.refresh() }
+        recap.want(wanted, mayAsk: subject.isFileSettled)
+        // An episode the viewer opens is translated then, not before, and only
+        // once it was read again.
+        let isEpisode = id != nil && id != Self.lastSeasonId && id != Self.currentId
+        let known = episodes.first { $0.id == id }
+        let isTranslated = known != nil && [nil, .ready].contains(known?.translation?.state)
+        guard let id, isEpisode, recap.showsOriginal || !isTranslated else {
+            return recap.wantTranslation(ofEpisode: nil)
+        }
+        guard subject.isFileSettled else {
+            untranslated.insert(id)
+            return recap.wantTranslation(ofEpisode: nil)
+        }
+        untranslated.remove(id)
+        recap.wantTranslation(ofEpisode: id)
+    }
+
+    private func forgetEpisodes() {
+        episodes = []
+        hasEpisodes = false
+        untranslated = []
+        awaited = nil
+        if openStopId != Self.lastSeasonId { openStopId = nil }
     }
 
     /// Where an opened episode's translation stands, while it isn't on screen.
@@ -245,29 +310,38 @@ final class CatchMeUpModel: Identifiable {
     /// how long to wait before reading an opened one's translation.
     private func readEpisodes() async throws -> Double? {
         guard !subject.isMovie, recap.sections[.previously]?.state == .ready,
-              let fileId = recap.source.fileId ?? recap.target.flatMap({ Int($0.fileId) }) else { return nil }
+              let fileId = recap.source.fileId ?? recap.target.flatMap({ Int($0.fileId) }) else {
+            recap.leaveEpisodeAsRead()
+            return nil
+        }
         let original = recap.showsOriginal
-        if episodes.isEmpty || episodesOriginal != original || awaited != nil {
+        if episodes.isEmpty || episodesOriginal != original || awaited != nil || recap.episodeToTranslate != nil {
             try await loadEpisodes(fileId: fileId, original: original)
         }
-        guard !original, let open = episodes.first(where: { $0.id == openStopId }),
-              let translation = open.translation else {
+        guard !original else {
+            awaited = nil
+            return nil
+        }
+        // Only this read may say that the opened episode has no translation.
+        guard let open = episodes.first(where: { $0.id == openStopId }), let translation = open.translation else {
+            recap.leaveEpisodeAsRead()
             awaited = nil
             return nil
         }
         switch translation.state {
         case .preparing:
+            recap.leaveEpisodeAsRead()
             awaited = open.id
             return 3
         case .notStarted:
-            if let wait = try await recap.askForTranslation(ofEpisode: open.id, into: translation.language) {
+            if let wait = try await recap.askForTranslation(ofEpisode: open.id) {
                 awaited = open.id
                 return wait
             }
-            // Refused, or accepted before and its writer is gone.
+            // Refused, or its writer is gone. Opening it again asks again.
             untranslated.insert(open.id)
         default:
-            break
+            recap.leaveEpisodeAsRead()
         }
         awaited = nil
         return nil
@@ -279,6 +353,7 @@ final class CatchMeUpModel: Identifiable {
                 contentId: subject.contentId, fileId: fileId, recapped: true, original: original,
                 language: AppLanguage.displayedLanguage, auth: recap.owner()
             )
+            try Task.checkCancellation()
             episodes = page.items
             episodesOriginal = original
         } catch {

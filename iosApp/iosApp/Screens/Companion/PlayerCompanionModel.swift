@@ -139,12 +139,10 @@ final class PlayerCompanionModel {
                 return setOffer(answer.isOff ? .justSaid : .recaps(
                     hasEarlier: answer.previously.isOffered || answer.lastSeason.isOffered
                 ))
-            } catch WatchCompanionError.off {
-                return setOffer(.justSaid)
-            } catch WatchCompanionError.denied {
-                return setOffer(.none)
             } catch {
+                // Another video's answer by now, whatever it says.
                 guard !Task.isCancelled else { return }
+                if let loss = WatchCompanionError.loss(error) { return setOffer(loss == .off ? .justSaid : .none) }
                 if case WatchCompanionError.busy(let seconds) = error { wait = max(wait, seconds) }
             }
             try? await Task.sleep(for: .seconds(wait))
@@ -260,7 +258,7 @@ final class PlayerCompanionModel {
             await Task.yield()
             guard isOpen, opening == self.opening, textDeadline != nil, !Task.isCancelled else { return false }
             textDeadline = nil
-            return true
+            return ContinuousClock.now < deadline
         }
         if opening == self.opening { textDeadline = nil }
         return false

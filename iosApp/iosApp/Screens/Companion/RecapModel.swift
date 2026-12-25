@@ -5,12 +5,12 @@ import Observation
 /// Reads the recaps the viewer opened, asks for the ones the server doesn't
 /// have, and follows them until they are written.
 ///
-/// Asking spends the server's AI budget, so nothing here asks for a recap that
-/// is not in `wanted`, which only `want(_:)` fills: opening is the request.
-/// Every round reads first, and each recap is asked for once. However that
-/// request ends, only the viewer sends another, by opening the recap again or
-/// with Try again. One request runs at a time, and all of them stop with
-/// `stop()`.
+/// Asking spends the server's AI budget, so every request uses up a permission,
+/// and only the viewer gives one: by opening a recap or an episode, or with Try
+/// again. The next read ties it to the file and the point it finds, and drops
+/// it unless the recap is missing or being written then. What a later read
+/// finds missing waits for the viewer. One request runs at a time, and all of
+/// them stop with `stop()`.
 @MainActor
 @Observable
 final class RecapModel {
@@ -66,6 +66,23 @@ final class RecapModel {
         case original
     }
 
+    /// What a permission is for: one file, and for So far one point.
+    private struct Place: Equatable {
+        var fileId: String?
+        var point: Int?
+    }
+
+    /// What the app may still ask for since the viewer opened a recap.
+    private enum Permission {
+        /// Nothing was read since. `again` is Try again, which also asks for a
+        /// recap that failed.
+        case given(again: Bool)
+        /// The recap is missing.
+        case recap(Place, again: Bool)
+        /// The recap is there or on its way. Its translation comes with it.
+        case translation(Place)
+    }
+
     /// The least a video must have played for So far, and the step its points
     /// are rounded down to.
     static let earliestPoint = 120
@@ -87,9 +104,12 @@ final class RecapModel {
     private(set) var showsOriginal = false
     private(set) var originalFailed = false
     /// The position So far was asked for, in whole seconds.
-    private(set) var point: Int?
-    /// The position of the last read So far.
-    @ObservationIgnored private var readPoint: Int?
+    private(set) var point: Int? {
+        didSet { hasReadSoFar = false }
+    }
+    /// Whether the server has answered for `point`. Opened again, So far shows
+    /// what it had until then.
+    @ObservationIgnored private(set) var hasReadSoFar = false
 
     private(set) var wanted: Set<Kind> = []
     /// Reading ended without an answer: what was being written may be ready,
@@ -99,13 +119,17 @@ final class RecapModel {
     private var waitsForServer: Set<Kind> = []
     private var originals: [Kind: WatchRecapSection]?
     @ObservationIgnored private var reading: Set<Kind> = []
-    /// Requests sent since the viewer opened the recap. Each is sent once.
-    @ObservationIgnored private var asked: Set<String> = []
+    @ObservationIgnored private var permissions: [Kind: Permission] = [:]
+    /// The episode the viewer opened whose translation may be asked for.
+    @ObservationIgnored private(set) var episodeToTranslate: String?
+    /// A request for a recap is on its way, and cutting it off could lose it.
+    @ObservationIgnored private var isSending = false
+    /// The viewer opened something meanwhile, which the next round reads.
+    @ObservationIgnored private var startsOver = false
     /// The first moment to ask the server again, as it asked or after a failure.
     @ObservationIgnored private var nextRound: ContinuousClock.Instant?
     /// `nextRound` follows a failure, so something newly opened waits for it too.
     @ObservationIgnored private var isBackingOff = false
-    @ObservationIgnored private var retrying: Set<Kind> = []
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var cooldowns: [Kind: Task<Void, Never>] = [:]
     @ObservationIgnored private var auth: CapturedOrdinaryRequestAuth?
@@ -116,6 +140,8 @@ final class RecapModel {
     /// Runs after each read, as part of the same round. Returns how long to
     /// wait before reading again, or nil when it needs no more.
     @ObservationIgnored var afterRead: (@MainActor () async throws -> Double?)?
+    /// Runs when the title page's Play would start another file than before.
+    @ObservationIgnored var onOtherFile: (@MainActor () -> Void)?
     /// Runs when the server takes the title or its recaps away.
     @ObservationIgnored var onLost: (@MainActor (WatchCompanionError) -> Void)?
 
@@ -132,11 +158,16 @@ final class RecapModel {
 
     // MARK: What the viewer does
 
-    /// The viewer opened these recaps. Opening one again may ask again.
-    func want(_ kinds: Set<Kind>) {
+    /// The viewer opened these recaps. Opening one again may ask again. With
+    /// `mayAsk` off they are only read, and Try again asks.
+    func want(_ kinds: Set<Kind>, mayAsk: Bool = true) {
         guard kinds != wanted else { return }
         let opened = kinds.subtracting(wanted)
-        for kind in opened { forgetRequests(for: kind) }
+        for kind in opened {
+            permit(kind, again: false)
+            if !mayAsk { permissions[kind] = nil }
+        }
+        permissions = permissions.filter { kinds.contains($0.key) }
         if opened.contains(.soFar), isPlayer { point = nil }
         if opened.contains(.lastSeason) || opened.contains(.soFar) { originals = nil }
         wanted = kinds
@@ -147,11 +178,25 @@ final class RecapModel {
     /// The viewer pressed Try again.
     func retry(_ kind: Kind) {
         guard case .failed(canRetry: true) = status(kind) else { return }
-        forgetRequests(for: kind)
-        retrying.insert(kind)
+        permit(kind, again: true)
         isUnreachable = false
         if kind == .soFar, isPlayer { point = nil }
         run()
+    }
+
+    /// The viewer opened an episode of the timeline that is not translated, or
+    /// closed it.
+    func wantTranslation(ofEpisode id: String?) {
+        episodeToTranslate = id
+        if id != nil { run() }
+    }
+
+    /// The opened episode was read, and needs no request.
+    func leaveEpisodeAsRead() { episodeToTranslate = nil }
+
+    private func permit(_ kind: Kind, again: Bool) {
+        permissions[kind] = .given(again: again)
+        refused.remove(kind)
     }
 
     func showOriginal(_ original: Bool) {
@@ -176,6 +221,8 @@ final class RecapModel {
     func stop() {
         task?.cancel()
         task = nil
+        isSending = false
+        startsOver = false
     }
 
     func resume() {
@@ -190,7 +237,18 @@ final class RecapModel {
         if task != nil { run() }
     }
 
-    /// Reads again now, as for an episode the viewer opened.
+    /// The page learned which file Play starts. Whatever was read or permitted
+    /// for another one goes. The caller reads again when this returns true.
+    func playsFile(_ fileId: Int) -> Bool {
+        source = .titlePage(contentId: source.contentId, fileId: fileId)
+        guard !wanted.isEmpty, target?.fileId != String(fileId) else { return false }
+        target = nil
+        permissions = [:]
+        forgetFile()
+        return true
+    }
+
+    /// Reads again now.
     func refresh() { run() }
 
     /// Playback moved back before the server had accepted the position So far
@@ -199,18 +257,28 @@ final class RecapModel {
         if wanted.contains(.soFar), point == nil, task != nil { run() }
     }
 
-    /// Drops So far when its text goes past `position`. True when it did.
+    /// Drops So far when its text goes past `position`. True when nothing is
+    /// left of it. What the viewer just opened is read for the new position.
     func dropSoFar(beyond position: Double) -> Bool {
         let covered = max(
             shown[.soFar]?.upToSeconds ?? 0, sections[.soFar]?.upToSeconds ?? 0, isPlayer ? roundedPoint ?? 0 : 0
         )
         // The clock of a paused player can settle a moment earlier.
         guard Double(covered) > position + 0.5 else { return false }
+        forgetSoFar()
+        point = nil
+        if case .given = permissions[.soFar] {
+            if task != nil { run() }
+            return false
+        }
+        permissions[.soFar] = nil
+        return true
+    }
+
+    private func forgetSoFar() {
         shown[.soFar] = nil
         sections[.soFar] = nil
         originals = nil
-        point = nil
-        return true
     }
 
     // MARK: What the screen shows
@@ -257,10 +325,6 @@ final class RecapModel {
         return section.state == .failed || refused.contains(.soFar) || isUnreachable
     }
 
-    /// Opened again, So far shows what it had until the server answers for the
-    /// position playback is at now.
-    var hasReadSoFar: Bool { point != nil && readPoint == point }
-
     /// So far's point rounded as the server rounds it.
     var roundedPoint: Int? {
         let seconds = point ?? target.map { Int($0.resumeSeconds) }
@@ -299,6 +363,10 @@ final class RecapModel {
 
     /// `isNews` is false when it only carries on, which keeps the server's wait.
     private func run(isNews: Bool = true) {
+        if isSending, !wanted.isEmpty {
+            startsOver = true
+            return
+        }
         stop()
         guard !wanted.isEmpty, !isDenied else { return }
         if isNews, !isBackingOff { nextRound = nil }
@@ -326,6 +394,8 @@ final class RecapModel {
                 hasAnswered = true
                 guard failures < 4 else {
                     isUnreachable = true
+                    permissions = [:]
+                    episodeToTranslate = nil
                     return
                 }
                 var wait = Double(failures) * 2
@@ -343,6 +413,8 @@ final class RecapModel {
         shown = [:]
         sections = [:]
         originals = nil
+        permissions = [:]
+        episodeToTranslate = nil
         hasAnswered = true
         onLost?(error)
     }
@@ -364,16 +436,24 @@ final class RecapModel {
         try Task.checkCancellation()
         isUnreachable = false
         apply(answer)
-        if wanted.contains(.soFar) { readPoint = point }
+        if wanted.contains(.soFar) { hasReadSoFar = true }
         let wait = try await askForMissing()
-        if showsOriginal, originals == nil { try await loadOriginals() }
+        if startsOver { return startOver() }
+        if showsOriginal, originals == nil, try await !loadOriginals() { return 1 }
         let followUp = try await afterRead?()
         hasAnswered = true
+        if startsOver { return startOver() }
         if wait != nil || followUp != nil { return max(wait ?? 0, followUp ?? 0) }
         let isWriting = wanted.contains { kind in
             sections[kind]?.state == .preparing || sections[kind]?.translation?.state == .preparing
         }
         return isWriting ? 3 : nil
+    }
+
+    /// Reads what the viewer opened while a request was on its way.
+    private func startOver() -> Double {
+        startsOver = false
+        return 0
     }
 
     private func read(original: Bool) async throws -> WatchCompanionRead {
@@ -393,11 +473,28 @@ final class RecapModel {
         return answer
     }
 
-    private func loadOriginals() async throws {
+    /// False when the original is of another recap than the one that shows, as
+    /// after the viewer watched on elsewhere. Then the usual read comes first.
+    private func loadOriginals() async throws -> Bool {
         do {
+            let before = place(of: .soFar)
             let answer = try await read(original: true)
-            originals = [.previously: answer.previously, .lastSeason: answer.lastSeason]
-            originals?[.soFar] = answer.soFar
+            try Task.checkCancellation()
+            takeTarget(answer.target)
+            // It gives no permission, but a failure it saw takes one away.
+            var asWritten = [Kind.previously: answer.previously, .lastSeason: answer.lastSeason]
+            asWritten[.soFar] = answer.soFar
+            for kind in wanted where asWritten[kind]?.isComing != true {
+                if case .given = permissions[kind] { continue }
+                permissions[kind] = nil
+            }
+            guard place(of: .soFar) == before,
+                  !wanted.contains(.soFar) || answer.soFar?.upToSeconds == sections[.soFar]?.upToSeconds else {
+                showsOriginal = false
+                originalFailed = true
+                return false
+            }
+            originals = asWritten
             for kind in Kind.allCases { updateShown(kind, viewerAsked: true) }
         } catch {
             guard !Task.isCancelled else { throw error }
@@ -405,19 +502,61 @@ final class RecapModel {
             showsOriginal = false
             originalFailed = true
         }
+        return true
+    }
+
+    /// What any read of a title page says of the file Play starts and of where
+    /// the viewer resumes. Text of another file, or from past a point that
+    /// moved back, goes even while it is read, and so does the permission to
+    /// ask for it, which doesn't return with the point.
+    private func takeTarget(_ new: WatchCompanionRead.Target?) {
+        guard let new else { return }
+        let old = target
+        target = new
+        if let old, old.fileId != new.fileId {
+            forgetFile()
+        }
+        let covered = max(
+            shown[.soFar]?.upToSeconds ?? 0, sections[.soFar]?.upToSeconds ?? 0, originals?[.soFar]?.upToSeconds ?? 0
+        )
+        if !isPlayer, Double(covered) > new.resumeSeconds + 0.5 { forgetSoFar() }
+        permissions = permissions.filter { kind, permission in
+            switch permission {
+            case .given: true
+            case .recap(let place, _), .translation(let place): place == self.place(of: kind)
+            }
+        }
     }
 
     private func apply(_ answer: WatchCompanionRead) {
-        if answer.target != nil { target = answer.target }
+        takeTarget(answer.target)
+        let before = outline
         hasEarlierEpisodes = answer.earlierAvailable == true
         sections[.previously] = answer.previously
         // A closed Last season answers without its text.
         sections[.lastSeason] = answer.lastSeason
         if wanted.contains(.soFar) { sections[.soFar] = answer.soFar }
+        // The original of a recap that has changed since is read again.
+        if outline != before { originals = nil }
+        for kind in wanted { settlePermission(kind) }
         for kind in Kind.allCases {
             if let section = sections[kind], section.state == .failed { startCooldown(kind, section.retryAfterSeconds) }
             updateShown(kind)
         }
+    }
+
+    private func forgetFile() {
+        shown = [:]
+        sections = [:]
+        originals = nil
+        episodeToTranslate = nil
+        onOtherFile?()
+    }
+
+    /// Which recaps were read, without their text.
+    private var outline: [Kind: [String]] {
+        sections.filter { wanted.contains($0.key) }
+            .mapValues { [$0.state.rawValue, $0.upToSeconds.map(String.init) ?? ""] }
     }
 
     private func updateShown(_ kind: Kind, viewerAsked: Bool = false) {
@@ -434,21 +573,64 @@ final class RecapModel {
 
     // MARK: Asking
 
+    private func place(of kind: Kind) -> Place {
+        Place(fileId: source.fileId.map(String.init) ?? target?.fileId, point: kind == .soFar ? roundedPoint : nil)
+    }
+
+    /// Follows a permission through the read that just came. A recap that is
+    /// missing without one waits for the viewer, whoever left it unwritten.
+    private func settlePermission(_ kind: Kind) {
+        let section = sections[kind]
+        permissions[kind] = section.flatMap { permission(for: kind, after: $0) }
+        let isMissing = section?.state == .notStarted
+            || (section?.state == .ready && section?.translation?.state == .notStarted)
+        if isMissing, permissions[kind] == nil {
+            refused.insert(kind)
+        } else {
+            refused.remove(kind)
+        }
+    }
+
+    private func permission(for kind: Kind, after section: WatchRecapSection) -> Permission? {
+        let here = place(of: kind)
+        var asksForRecap = false
+        var again = false
+        switch permissions[kind] {
+        case nil: return nil
+        case .given(let isAgain): (asksForRecap, again) = (true, isAgain)
+        case .recap(let place, let isAgain):
+            guard place == here else { return nil }
+            (asksForRecap, again) = (true, isAgain)
+        case .translation(let place):
+            guard place == here else { return nil }
+        }
+        switch section.state {
+        case .notStarted: return asksForRecap ? .recap(here, again: again) : nil
+        case .failed: return asksForRecap && again ? .recap(here, again: true) : nil
+        case .preparing: return .translation(here)
+        case .ready: return section.translation?.state == .notStarted ? .translation(here) : nil
+        case .empty, .off: return nil
+        }
+    }
+
     private func askForMissing() async throws -> Double? {
         var wait: Double?
         for kind in Kind.allCases where wanted.contains(kind) {
-            guard let request = missing(kind) else { continue }
-            guard !asked.contains(request) else {
-                // Accepted once and still not being written: its writer is gone.
-                refused.insert(kind)
-                continue
+            let next: Permission?
+            switch permissions[kind] {
+            case .recap(let place, _): next = .translation(place)
+            case .translation where sections[kind]?.state == .ready: next = nil
+            default: continue
             }
             let body = try await prepare(kind)
             // From here it may have been sent, so it is not sent again.
-            asked.insert(request)
-            retrying.remove(kind)
+            permissions[kind] = next
             do {
-                let answer = try await api.requestRecap(contentId: source.contentId, body, auth: owner())
+                let answer = try await send(body)
+                // An answer can say that it failed, like a read.
+                if next != nil, case .translation = permissions[kind] {
+                    permissions[kind] = permission(for: kind, after: answer.section)
+                }
                 let isWriting = answer.section.state == .preparing || answer.section.translation?.state == .preparing
                 wait = max(wait ?? 0, isWriting ? answer.retryAfter ?? 3 : 0)
             } catch {
@@ -457,17 +639,35 @@ final class RecapModel {
                 if case WatchCompanionError.busy(let seconds) = error {
                     startCooldown(kind, Int(seconds.rounded(.up)))
                 }
-                refused.insert(kind)
+                // Opened again meanwhile, it has a new permission.
+                if case .given = permissions[kind] {} else {
+                    permissions[kind] = nil
+                    refused.insert(kind)
+                }
             }
+            if startsOver { break }
         }
         return wait
+    }
+
+    /// The only call that spends. Whoever makes it has used up a permission.
+    private func send(_ body: APIv2WatchRecapRequest) async throws -> WatchRecapReceipt {
+        let auth = try await owner()
+        try Task.checkCancellation()
+        isSending = true
+        // `stop()` has cleared it for a task that was cancelled.
+        defer { if !Task.isCancelled { isSending = false } }
+        let answer = try await api.requestRecap(contentId: source.contentId, body, auth: auth)
+        try Task.checkCancellation()
+        return answer
     }
 
     /// The request for a recap. A player first reports where it is: the server
     /// writes only for a playback, and only up to a position, it has accepted.
     private func prepare(_ kind: Kind) async throws -> APIv2WatchRecapRequest {
         var request = APIv2WatchRecapRequest(kind: kind.request, appLanguage: language)
-        request.fileId = source.fileId.map(String.init)
+        // The file that was read, also when the server chose it.
+        request.fileId = source.fileId.map(String.init) ?? target?.fileId
         guard case .player(_, _, let attemptId) = source else { return request }
         guard let position = await reportProgress?() else { throw WatchCompanionError.busy(retryAfter: 2) }
         try Task.checkCancellation()
@@ -483,32 +683,16 @@ final class RecapModel {
         return request
     }
 
-    /// Names the request a recap still needs, or nil when it needs none.
-    private func missing(_ kind: Kind) -> String? {
-        guard let section = sections[kind] else { return nil }
-        let point = kind == .soFar ? roundedPoint ?? 0 : 0
-        switch section.state {
-        case .failed where !retrying.contains(kind):
-            return nil
-        case .notStarted, .failed:
-            return "\(kind) \(point)"
-        case .ready:
-            guard let translation = section.translation, translation.state == .notStarted else { return nil }
-            return "\(kind) \(translation.language) \(point)"
-        case .preparing, .empty, .off:
-            return nil
-        }
-    }
-
-    /// Asks once for the translation of an episode the viewer opened. Returns
+    /// Asks for the translation of the episode the viewer opened. Returns
     /// how long to wait before reading it, or nil when it won't be written.
-    func askForTranslation(ofEpisode episodeId: String, into language: String) async throws -> Double? {
-        guard asked.insert("\(episodeId) \(language)").inserted else { return nil }
-        var request = APIv2WatchRecapRequest(kind: .episode, appLanguage: self.language)
+    func askForTranslation(ofEpisode episodeId: String) async throws -> Double? {
+        guard episodeToTranslate == episodeId else { return nil }
+        episodeToTranslate = nil
+        var request = APIv2WatchRecapRequest(kind: .episode, appLanguage: language)
         request.fileId = source.fileId.map(String.init) ?? target?.fileId
         request.episodeId = episodeId
         do {
-            let answer = try await api.requestRecap(contentId: source.contentId, request, auth: owner())
+            let answer = try await send(request)
             return answer.section.translation?.state == .failed ? nil : answer.retryAfter ?? 1
         } catch {
             guard !Task.isCancelled else { throw error }
@@ -516,12 +700,6 @@ final class RecapModel {
             // The episode stays as written.
             return nil
         }
-    }
-
-    private func forgetRequests(for kind: Kind) {
-        asked = asked.filter { !$0.hasPrefix("\(kind) ") }
-        refused.remove(kind)
-        retrying.remove(kind)
     }
 
     private func startCooldown(_ kind: Kind, _ seconds: Int?) {
@@ -537,5 +715,10 @@ final class RecapModel {
             self?.waitsForServer.remove(kind)
         }
     }
+}
+
+private extension WatchRecapSection {
+    /// It is there, or being written.
+    var isComing: Bool { state == .ready || state == .preparing }
 }
 #endif

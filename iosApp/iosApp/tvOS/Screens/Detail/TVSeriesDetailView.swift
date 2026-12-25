@@ -1446,12 +1446,14 @@ struct TVSeriesDetailView: View {
     }
 
     private func catchMeUpSubject(for episode: EpisodeListItem) -> CatchMeUpSubject {
-        CatchMeUpSubject(
+        var subject = CatchMeUpSubject(
             episode: episode, episodeLabels: detail.episodeLabels,
             // Another episode's card doesn't know its files: the server takes Play's.
             version: matchingPlaybackDetail?.contentId == episode.contentId ? effectiveNextUpVersion : nil,
             versions: nextUpVersions
         )
+        subject.isFileSettled = episode.contentId != displayedEpisode?.contentId || matchingPlaybackDetail != nil
+        return subject
     }
 
     private func openCatchMeUp(for episode: EpisodeListItem) {

@@ -1,0 +1,525 @@
+#if !os(macOS)
+import Foundation
+import XCTest
+@testable import Silo
+
+/// A request for a recap or its translation can cost the server's owner money.
+/// These are the sequences in which none may be sent because the viewer chose
+/// nothing, and the text that may not outlive the point or file it was for.
+@MainActor
+final class WatchCompanionSpendingTests: XCTestCase {
+    private static let companion = "/api/v2/watch/episode:s1e4/companion"
+    private static let recaps = "/api/v2/watch/episode:s1e4/companion/recaps"
+    private static let earlier = "/api/v2/watch/episode:s1e4/companion/earlier"
+
+    private static let missing = #"{"state":"not_started"}"#
+    private static let preparing = #"{"state":"preparing"}"#
+    private static let failed = #"{"state":"failed"}"#
+    private static let empty = #"{"state":"empty"}"#
+
+    /// So far, stored up to a point, with its translation in some state.
+    private static func stored(_ upTo: Int = 750, _ text: String = "Stored.", translation: String? = nil) -> String {
+        let note = translation.map { #","translation":{"language":"de","state":"\#($0)"}"# } ?? ""
+        return #"{"state":"ready","language":"en","up_to_seconds":\#(upTo),"exact":true,"events":[{"text":"\#(text)"}]\#(note)}"#
+    }
+
+    private static let untranslated = stored(translation: "not_started")
+
+    /// A title page's read. Previously on is being written, so it is read again.
+    private static func page(
+        _ soFar: String?, at resume: Int = 766, file: Int = 48, previously: String = preparing, lastSeason: String = empty
+    ) -> String {
+        #"{"target":{"content_id":"episode:s1e4","file_id":"\#(file)","resume_seconds":\#(resume)},"#
+            + #""previously":\#(previously),"last_season":\#(lastSeason)"# + (soFar.map { #","so_far":\#($0)"# } ?? "") + "}"
+    }
+
+    /// One server and one app.
+    @MainActor
+    private final class Bench {
+        let stub = APIv2TestStub()
+        let api: APIv2Client
+
+        init(_ test: XCTestCase) async throws {
+            let name = "WatchCompanionSpendingTests.\(UUID().uuidString)"
+            let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+            test.addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+            let tokens = TokenStore(
+                keychain: SharedKeychain(service: name, accessGroup: nil), defaults: SharedDefaults(suite: suite, standard: suite)
+            )
+            await tokens.switchActiveServer(serverId: "test-server")
+            await tokens.setServerUrl("https://companion.example")
+            await tokens.setProfileId("profile-one")
+            let http = HTTPClient(session: stub.makeSession(), tokenStore: tokens)
+            api = APIv2Client(http: http, tokenStore: tokens, isUpdateRequired: { false })
+            stub.reply(path: WatchCompanionSpendingTests.recaps, 202, WatchCompanionSpendingTests.preparing)
+        }
+
+        /// Answers reads with these in turn, then with the last one.
+        func reads(_ answers: [String]) {
+            stub.sequence(path: WatchCompanionSpendingTests.companion, answers.dropLast().map { .json(200, $0) })
+            stub.reply(path: WatchCompanionSpendingTests.companion, 200, answers.last ?? "")
+        }
+
+        func recap(file: Int? = 48) -> RecapModel {
+            RecapModel(source: .titlePage(contentId: "episode:s1e4", fileId: file), api: api)
+        }
+
+        func count(_ path: String) -> Int { stub.requests.filter { $0.path == path }.count }
+
+        /// Reads of the recap as written.
+        var originalReads: Int { stub.requests.filter { $0.url?.query?.contains("original=true") == true }.count }
+
+        /// How often `path` was read before the first request for a recap.
+        func readsBeforeAsking(_ path: String) -> Int {
+            stub.requests.prefix { $0.method != "POST" }.filter { $0.path == path }.count
+        }
+
+        /// What each request asked for, in order.
+        var asked: [[String: Any]] {
+            stub.requests.filter { $0.method == "POST" }.map { request in
+                request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            }
+        }
+
+        var kinds: [String] { asked.map { $0["kind"] as? String ?? "unreadable" } }
+    }
+
+    // MARK: Requests nobody chose
+
+    private struct Sequence {
+        let name: String
+        let reads: [String]
+        var file: Int? = 48
+        var asks: [String] = []
+        var status: RecapModel.Status?
+    }
+
+    /// Only what the first read after opening finds missing is asked for, with
+    /// its translation. What a later read finds waits for the viewer.
+    func testOnlyWhatTheViewerOpenedIsAskedFor() async throws {
+        let sequences: [Sequence] = [
+            .init(name: "missing at first", reads: [Self.page(Self.missing), Self.page(Self.preparing)], asks: ["so_far"]),
+            .init(name: "written while the viewer waits, then translated",
+                  reads: [Self.page(Self.preparing), Self.page(Self.untranslated), Self.page(Self.stored(translation: "preparing"))],
+                  asks: ["so_far"]),
+            .init(name: "turns up later", reads: [Self.page(nil), Self.page(Self.missing)], status: .failed(canRetry: true)),
+            .init(name: "turns up later, untranslated", reads: [Self.page(nil), Self.page(Self.untranslated)]),
+            .init(name: "another client's writer went away", reads: [Self.page(Self.preparing), Self.page(Self.missing)],
+                  status: .failed(canRetry: true)),
+            .init(name: "its translation's writer went away",
+                  reads: [Self.page(Self.stored(translation: "preparing")), Self.page(Self.untranslated)]),
+            .init(name: "had failed", reads: [Self.page(Self.failed), Self.page(Self.missing)], status: .failed(canRetry: true)),
+            .init(name: "had failed, untranslated", reads: [Self.page(Self.failed), Self.page(Self.untranslated)]),
+            .init(name: "was stored a moment ago", reads: [Self.page(Self.stored()), Self.page(Self.missing)]),
+            .init(name: "another point", reads: [Self.page(Self.preparing), Self.page(Self.untranslated, at: 900)]),
+            .init(name: "a point it had left",
+                  reads: [Self.page(Self.preparing), Self.page(Self.preparing, at: 300), Self.page(Self.untranslated)]),
+            .init(name: "another file", reads: [Self.page(Self.preparing), Self.page(Self.untranslated, file: 49)], file: nil),
+            .init(name: "a file it had left",
+                  reads: [Self.page(Self.preparing), Self.page(Self.preparing, file: 49), Self.page(Self.untranslated)], file: nil),
+        ]
+        var running: [(Sequence, Bench, RecapModel)] = []
+        for sequence in sequences {
+            let bench = try await Bench(self)
+            bench.reads(sequence.reads)
+            let recap = bench.recap(file: sequence.file)
+            recap.want([.previously, .soFar])
+            running.append((sequence, bench, recap))
+        }
+        for (sequence, bench, recap) in running {
+            // Previously on keeps being read, so one more read means that the
+            // app is done with the answers before it.
+            try await waitUntil("the reads: \(sequence.name)", timeout: .seconds(20)) {
+                bench.count(Self.companion) > sequence.reads.count
+            }
+            XCTAssertEqual(bench.kinds, sequence.asks, sequence.name)
+            if let status = sequence.status { XCTAssertEqual(recap.status(.soFar), status, sequence.name) }
+            recap.stop()
+        }
+    }
+
+    /// The server can take a request and answer that the recap failed.
+    func testAFailedAnswerTakesTheTranslationsPermissionToo() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.missing), Self.page(Self.untranslated)])
+        bench.stub.reply(path: Self.recaps, 200, Self.failed)
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("two more reads", timeout: .seconds(12)) { bench.count(Self.companion) >= 3 }
+        XCTAssertEqual(bench.kinds, ["so_far"])
+        recap.stop()
+    }
+
+    func testAFailureOnlyTheOriginalsReadSawCounts() async throws {
+        let bench = try await Bench(self)
+        let waiting = Self.page(Self.preparing)
+        bench.reads([waiting, waiting, Self.page(Self.failed), Self.page(Self.untranslated)])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("the first read") { recap.status(.soFar) == .writing }
+        recap.showOriginal(true)
+        try await waitUntil("two reads after the original's", timeout: .seconds(12)) { bench.count(Self.companion) >= 5 }
+        XCTAssertGreaterThanOrEqual(bench.originalReads, 1)
+        XCTAssertEqual(bench.kinds, [])
+        recap.stop()
+    }
+
+    /// It counts even when the rest of that read can't be used.
+    func testAFailureInAnOriginalOfAnotherPointCounts() async throws {
+        let bench = try await Bench(self)
+        let waiting = Self.page(Self.stored(translation: "ready"))
+        let covered = #"{"state":"ready","language":"en","bullets":[{"text":"One."}],"translation":{"language":"de","state":"not_started"}}"#
+        bench.reads([
+            waiting, waiting, Self.page(Self.stored(900), at: 910, previously: Self.failed),
+            Self.page(Self.stored(900, translation: "preparing"), at: 910, previously: covered),
+        ])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("the recap") { !recap.sentences(.soFar).isEmpty }
+        recap.showOriginal(true)
+        try await waitUntil("two reads after the original's", timeout: .seconds(12)) { bench.count(Self.companion) >= 5 }
+        XCTAssertEqual(bench.originalReads, 1)
+        XCTAssertEqual(bench.kinds, [])
+        recap.stop()
+    }
+
+    /// Opening Last season gives a permission for Last season alone.
+    func testAFailureIsNotAskedForAgainWhenLastSeasonOpens() async throws {
+        let refused = try await Bench(self)
+        refused.reads([Self.page(Self.missing), Self.page(Self.untranslated, lastSeason: Self.missing)])
+        refused.stub.reply(path: Self.recaps, 500, #"{"type":"x","title":"T","status":500,"detail":"d"}"#)
+        let afterRequest = refused.recap()
+        afterRequest.want([.previously, .soFar])
+
+        let unreachable = try await Bench(self)
+        unreachable.stub.reply(path: Self.companion, .failure(URLError(.networkConnectionLost)))
+        let afterReads = unreachable.recap()
+        afterReads.want([.previously, .soFar])
+
+        try await waitUntil("the refusal") { refused.kinds == ["so_far"] }
+        try await waitUntil("reading to fail", timeout: .seconds(20)) { afterReads.isUnreachable }
+        unreachable.reads([Self.page(Self.missing, lastSeason: Self.missing)])
+        for recap in [afterRequest, afterReads] { recap.want([.previously, .soFar, .lastSeason]) }
+
+        try await waitUntil("Last season", timeout: .seconds(8)) {
+            refused.kinds.contains("last_season") && unreachable.kinds.contains("last_season")
+        }
+        XCTAssertEqual(refused.kinds, ["so_far", "last_season"])
+        XCTAssertEqual(unreachable.kinds, ["last_season"])
+        for recap in [afterRequest, afterReads] { recap.stop() }
+    }
+
+    func testTheOriginalsReadAsksForNothingAndItsPointCounts() async throws {
+        let bench = try await Bench(self)
+        let stored = Self.page(Self.stored(translation: "ready"), previously: Self.empty)
+        bench.reads([stored, stored, Self.page(Self.missing, at: 300, previously: Self.empty)])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("the recap") { !recap.sentences(.soFar).isEmpty }
+        recap.setReading(.soFar, true)
+
+        recap.showOriginal(true)
+
+        try await waitUntil("a usual read after the original's", timeout: .seconds(8)) { bench.count(Self.companion) >= 4 }
+        XCTAssertEqual(bench.originalReads, 1)
+        try await waitUntil("the new point's status") { recap.status(.soFar) == .failed(canRetry: true) }
+        XCTAssertTrue(recap.sentences(.soFar).isEmpty, "Text from past the point stayed")
+        XCTAssertFalse(recap.showsOriginal)
+        XCTAssertEqual(bench.kinds, [])
+        recap.stop()
+    }
+
+    func testTryAgainAsksOnlyOnAReadSentAfterIt() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.failed), Self.page(Self.missing)])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("the failure") { recap.status(.soFar) == .failed(canRetry: true) }
+        bench.stub.hold(path: Self.companion)
+        await bench.stub.waitUntilHeld()
+
+        recap.retry(.soFar)
+        bench.stub.release()
+
+        try await waitUntil("the request") { bench.kinds == ["so_far"] }
+        XCTAssertEqual(bench.readsBeforeAsking(Self.companion), 3)
+        recap.stop()
+    }
+
+    func testClosingWhileAnAnswerIsOnItsWayAsksForNothing() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.missing)])
+        bench.stub.hold(path: Self.companion)
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        await bench.stub.waitUntilHeld()
+        recap.stop()
+        bench.stub.release()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(bench.kinds, [])
+    }
+
+    /// Playback went on before the request could be sent.
+    func testAPointPlaybackHasLeftIsNotAskedFor() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.missing)])
+        var reports = [766.0, 900, 900, 900]
+        let recap = RecapModel(
+            source: .player(contentId: "episode:s1e4", fileId: 48, attemptId: "a"), api: bench.api,
+            reportProgress: { reports.count > 1 ? reports.removeFirst() : reports.first }
+        )
+        recap.want([.soFar])
+        try await waitUntil("Try again", timeout: .seconds(6)) { recap.status(.soFar) == .failed(canRetry: true) }
+        XCTAssertEqual(recap.point, 900)
+        XCTAssertEqual(bench.kinds, [])
+        recap.retry(.soFar)
+        try await waitUntil("the viewer's request") { bench.kinds == ["so_far"] }
+        recap.stop()
+    }
+
+    /// Moving back before the first answer changes the point, not the choice.
+    func testMovingBackBeforeTheFirstAnswerKeepsTheRequest() async throws {
+        let bench = try await Bench(self)
+        bench.stub.reply(path: Self.companion, 200, Self.page(nil))
+        var position = 766.0
+        let player = PlayerCompanionModel(
+            api: bench.api, moment: { .init(position: position, isPaused: true) }, reportProgress: { position }
+        )
+        player.playbackChanged(
+            to: .init(contentId: "episode:s1e4", fileId: 48, attemptId: "a", isMovie: false),
+            capability: .init(justSaid: true, recaps: true)
+        )
+        try await waitUntil("the library's answer") { player.offer != .none }
+        bench.reads([Self.page(Self.missing)])
+        bench.stub.hold(path: Self.companion)
+        player.open()
+        await bench.stub.waitUntilHeld()
+
+        position = 600
+        player.positionChanged(to: position)
+        bench.stub.release()
+
+        XCTAssertTrue(player.isOpen)
+        try await waitUntil("the request") { !bench.kinds.isEmpty }
+        XCTAssertEqual(bench.asked.first?["at_seconds"] as? Int, 600)
+        player.close()
+    }
+
+    func testARequestNamesTheFileThatWasRead() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.missing)])
+        let recap = bench.recap(file: nil)
+        recap.want([.soFar])
+        try await waitUntil("the request") { bench.kinds == ["so_far"] }
+        XCTAssertEqual(bench.asked.first?["file_id"] as? String, "48")
+        recap.stop()
+    }
+
+    // MARK: Episodes
+
+    private static let covered = #"{"state":"ready","bullets":[{"text":"One.","episode":{"id":"e1","season":1,"number":1}},{"text":"Two.","episode":{"id":"e2","season":1,"number":2}}]}"#
+
+    private static func episodes(_ first: String, _ second: String) -> String {
+        func item(_ number: Int, _ state: String) -> String {
+            #"{"episode":{"id":"e\#(number)","season":1,"number":\#(number)},"events":[{"text":"E."}],"translation":{"language":"de","state":"\#(state)"}}"#
+        }
+        return #"{"items":[\#(item(1, first)),\#(item(2, second))],"page":{"has_more":false}}"#
+    }
+
+    private func catchMeUp(_ bench: Bench) -> CatchMeUpModel {
+        bench.reads([Self.page(Self.stored(), previously: Self.covered)])
+        return CatchMeUpModel(
+            subject: .init(contentId: "episode:s1e4", fileId: 48, season: 1, episode: 4, code: "S01E04"), api: bench.api
+        )
+    }
+
+    func testAnEpisodeIsAskedForOnlyOnAReadSentAfterItOpened() async throws {
+        let bench = try await Bench(self)
+        let model = catchMeUp(bench)
+        bench.stub.reply(path: Self.earlier, 200, Self.episodes("not_started", "not_started"))
+        bench.stub.hold(path: Self.earlier)
+        model.open()
+        await bench.stub.waitUntilHeld()
+        model.openStop("e1")
+        model.openStop("e2")
+        bench.stub.release()
+
+        try await waitUntil("the request") { !bench.kinds.isEmpty }
+        XCTAssertGreaterThanOrEqual(bench.readsBeforeAsking(Self.earlier), 2)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(bench.asked.compactMap { $0["episode_id"] as? String }, ["e2"])
+        model.close()
+    }
+
+    func testAnEpisodeWhoseWriterWentAwayIsAskedForWhenItOpensAgain() async throws {
+        let bench = try await Bench(self)
+        let model = catchMeUp(bench)
+        bench.stub.sequence(path: Self.earlier, Array(repeating: .json(200, Self.episodes("preparing", "ready")), count: 2))
+        bench.stub.reply(path: Self.earlier, 200, Self.episodes("not_started", "ready"))
+        model.open()
+        try await waitUntil("the episodes") { !model.episodes.isEmpty }
+        model.openStop("e1")
+        try await waitUntil("the lost writer", timeout: .seconds(6)) { model.openStop.flatMap(model.translationState) == .failed }
+        XCTAssertEqual(bench.kinds, [])
+        model.openStop(nil)
+        model.openStop("e1")
+        try await waitUntil("the viewer's request") { bench.kinds == ["episode"] }
+        model.close()
+    }
+
+    func testAFailedEpisodeIsReadAgainWhenItOpens() async throws {
+        let bench = try await Bench(self)
+        let model = catchMeUp(bench)
+        bench.stub.sequence(path: Self.earlier, [.json(200, Self.episodes("failed", "ready"))])
+        bench.stub.reply(path: Self.earlier, 200, Self.episodes("not_started", "ready"))
+        model.open()
+        try await waitUntil("the episodes") { !model.episodes.isEmpty }
+        model.openStop("e1")
+        try await waitUntil("the viewer's request") { bench.kinds == ["episode"] }
+        XCTAssertEqual(bench.readsBeforeAsking(Self.earlier), 2)
+        model.close()
+    }
+
+    /// A card's menu can open before the page knows which file Play starts.
+    private func early(_ bench: Bench) -> CatchMeUpModel {
+        var subject = CatchMeUpSubject(contentId: "episode:s1e4", season: 1, episode: 4, code: "S01E04")
+        subject.isFileSettled = false
+        return CatchMeUpModel(subject: subject, api: bench.api)
+    }
+
+    func testAnEarlyOpeningStartsOnceThePageKnowsTheFile() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.missing, file: 49, previously: Self.missing)])
+        let model = early(bench)
+        model.open()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(bench.stub.requests.count, 0)
+        XCTAssertEqual(model.previouslyStatus, .loading)
+
+        // Nothing is sent while the app is away.
+        model.suspend()
+        model.playSettled(on: .init(contentId: "episode:s1e4", fileId: 49))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(bench.stub.requests.count, 0)
+        model.resume()
+
+        try await waitUntil("both requests") { bench.kinds.count == 2 }
+        XCTAssertEqual(Set(bench.kinds), ["so_far", "previously"])
+        XCTAssertEqual(bench.asked.map { $0["file_id"] as? String }, ["49", "49"])
+        model.close()
+    }
+
+    /// When the page takes too long, only Try again asks, and for one file.
+    func testAFileThePageNeverLearnsIsNotAskedForByItself() async throws {
+        let bench = try await Bench(self)
+        bench.stub.reply(path: Self.earlier, 200, Self.episodes("not_started", "ready"))
+        bench.reads([Self.page(Self.missing, previously: Self.covered, lastSeason: Self.missing)])
+        let model = early(bench)
+        model.fileWaitLimit = .milliseconds(100)
+        model.open()
+        try await waitUntil("Try again") { model.recap.status(.soFar) == .failed(canRetry: true) && !model.episodes.isEmpty }
+        model.openStop(CatchMeUpModel.lastSeasonId)
+        try await waitUntil("Last season") { model.recap.status(.lastSeason) == .failed(canRetry: true) }
+        model.openStop("e1")
+        XCTAssertEqual(model.openStop.flatMap(model.translationState), .failed)
+        let reads = bench.count(Self.companion)
+        model.openStop(nil)
+        try await waitUntil("the last read") { bench.count(Self.companion) > reads }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(bench.kinds, [])
+
+        // The page learns another file before Try again's read answers.
+        bench.stub.hold(path: Self.companion)
+        model.recap.retry(.soFar)
+        await bench.stub.waitUntilHeld()
+        bench.reads([Self.page(Self.missing, file: 49, previously: Self.empty)])
+        model.playSettled(on: .init(contentId: "episode:s1e4", fileId: 49))
+        bench.stub.release()
+        try await waitUntil("the page's file") { model.recap.target?.fileId == "49" }
+        try await waitUntil("its answer") { model.recap.status(.soFar) == .failed(canRetry: true) }
+        XCTAssertEqual(bench.kinds, [])
+
+        model.recap.retry(.soFar)
+        try await waitUntil("the viewer's request") { bench.kinds == ["so_far"] }
+        XCTAssertEqual(bench.asked.first?["file_id"] as? String, "49")
+        model.close()
+    }
+
+    // MARK: Requests the viewer chose
+
+    /// Cutting off a request that is on its way would lose it for good.
+    func testOpeningLastSeasonLosesNoRequestOnItsWay() async throws {
+        let bench = try await Bench(self)
+        bench.reads([
+            Self.page(nil, previously: Self.missing, lastSeason: Self.missing),
+            Self.page(nil, previously: Self.preparing, lastSeason: Self.missing),
+        ])
+        let recap = bench.recap()
+        bench.stub.hold(path: Self.recaps)
+        recap.want([.previously])
+        await bench.stub.waitUntilHeld()
+
+        recap.want([.previously, .lastSeason])
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(bench.count(Self.companion), 1, "The request was cut off")
+        bench.stub.release()
+
+        try await waitUntil("Last season") { bench.kinds == ["previously", "last_season"] }
+        XCTAssertEqual(recap.status(.previously), .writing)
+        recap.stop()
+    }
+
+    // MARK: Text that must not stay
+
+    func testTextPastThePointOrOfAnotherFileGoesEvenWhileItIsRead() async throws {
+        let first = Self.page(Self.stored(), previously: Self.preparing)
+        let movedBack = try await Bench(self), otherFile = try await Bench(self)
+        movedBack.reads([first, Self.page(Self.missing, at: 300)])
+        otherFile.reads([first, Self.page(Self.missing, file: 49)])
+        let recaps = [movedBack.recap(file: nil), otherFile.recap(file: nil)]
+        for recap in recaps {
+            recap.want([.previously, .soFar])
+            try await waitUntil("the recap") { !recap.sentences(.soFar).isEmpty }
+            recap.setReading(.soFar, true)
+        }
+        try await waitUntil("the next reads", timeout: .seconds(6)) {
+            movedBack.count(Self.companion) == 2 && otherFile.count(Self.companion) == 2
+        }
+        for recap in recaps {
+            try await waitUntil("the text to go") { recap.sentences(.soFar).isEmpty }
+            recap.stop()
+        }
+    }
+
+    func testTheOriginalIsReadAgainWhenTheRecapChanged() async throws {
+        let bench = try await Bench(self)
+        let old = Self.page(Self.stored(750, "Alt.", translation: "ready"))
+        let new = Self.page(Self.stored(900, "Neu.", translation: "ready"), at: 910)
+        bench.reads([old, old, Self.page(Self.stored(750, "Old.")), new, Self.page(Self.stored(900, "New."), at: 910)])
+        let recap = bench.recap()
+        recap.want([.previously, .soFar])
+        try await waitUntil("the translation") { recap.sentences(.soFar).first?.text == "Alt." }
+        recap.showOriginal(true)
+        try await waitUntil("the original") { recap.sentences(.soFar).first?.text == "Old." }
+        XCTAssertEqual(bench.originalReads, 1)
+        try await waitUntil("the newer original", timeout: .seconds(6)) { recap.sentences(.soFar).first?.text == "New." }
+        XCTAssertEqual(bench.originalReads, 2)
+        recap.stop()
+    }
+
+    func testAMovieOpensWithNothingEarlier() async throws {
+        let bench = try await Bench(self)
+        bench.reads([Self.page(Self.stored(), previously: Self.empty)])
+        let model = CatchMeUpModel(subject: .init(contentId: "episode:s1e4", fileId: 48, title: "The Kestrel"), api: bench.api)
+        model.open()
+        try await waitUntil("the recap") { model.hasText }
+        XCTAssertEqual(model.stops.map(\.kind), [.current])
+        model.openStop(CatchMeUpModel.currentId)
+        XCTAssertEqual(model.openStop?.sentences.map(\.text), ["Stored."])
+        XCTAssertNil(model.previouslyStatus)
+        XCTAssertEqual(bench.count(Self.earlier), 0)
+        XCTAssertEqual(bench.kinds, [])
+        model.close()
+    }
+}
+#endif

@@ -31,6 +31,10 @@ final class TVCatchMeUpPage {
         }
     }
 
+    fileprivate func playSettled(on title: CatchMeUpOffers.Title?) {
+        (model ?? pending)?.playSettled(on: title)
+    }
+
     private func cancelOpening() {
         opening?.cancel()
         pending?.close()
@@ -40,11 +44,11 @@ final class TVCatchMeUpPage {
     /// The page left the screen, or the app did. Nothing asks while nobody looks.
     fileprivate func suspend() {
         cancelOpening()
-        model?.recap.stop()
+        model?.suspend()
     }
 
     fileprivate func resume() {
-        model?.recap.resume()
+        model?.resume()
     }
 
     fileprivate func close(playing: Bool) {
@@ -77,6 +81,7 @@ private struct TVCatchMeUpModifier: ViewModifier {
         let reads = page.offers.titleToRead(title)
         content
             .task(id: reads) { await page.offers.read(reads) }
+            .onChange(of: title) { _, title in page.playSettled(on: title) }
             .tvFocusCover(item: page.model, onDismiss: { page.dismissed() }) { model in
                 TVCatchMeUpPanel(
                     model: model, onPlay: { page.close(playing: true) }, onClose: { page.close(playing: false) }
@@ -139,10 +144,10 @@ struct TVCatchMeUpPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.opacity(0.62))
         .ignoresSafeArea()
-        .defaultFocus($focus, firstTarget)
+        .defaultFocus($focus, openingTarget)
         .task {
             await Task.yield()
-            focus = firstTarget
+            focus = openingTarget
         }
         .onChange(of: focus) { _, target in focusMoved(to: target) }
         .onExitCommand(perform: back)
@@ -156,6 +161,11 @@ struct TVCatchMeUpPanel: View {
     private var firstTarget: Target {
         guard model.hasText, let first = model.stops.first else { return .play }
         return .stop(first.id)
+    }
+
+    /// Focus on text whose translation is on its way would hold it back.
+    private var openingTarget: Target {
+        RecapModel.Kind.allCases.contains { recap.translationNote($0) == .translating } ? .play : firstTarget
     }
 
     private func focusMoved(to target: Target?) {
