@@ -86,9 +86,9 @@ struct SectionCatalogView: View {
                         router.navigate(to: .itemDetail(browseItem: item, libraryId: libraryId))
                     },
                     onNearEnd: { _ in Task { await load(reset: false) } },
-                    // Shuffle above can be ready first; the page still opens
-                    // on its first card.
-                    prefersDefaultFocusOnFirstItem: target.isCollection
+                    // Shuffle above can be ready before or after the cards. The
+                    // page opens on its first card either way.
+                    focusRequest: target.isCollection ? 1 : 0
                 )
                 #else
                 CatalogGrid(
