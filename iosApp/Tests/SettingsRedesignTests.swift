@@ -591,7 +591,7 @@ final class SettingsRedesignTests: XCTestCase {
 
         // Park the read-back that finishAcceptedDelete starts after DELETE succeeds.
         await transport.hold(.reads)
-        preferences.useFamilySettings()
+        preferences.setPosterSize(.standard)
         await transport.waitForStarted(.read, count: 2)
 
         // While the stale read-back (which will return `.standard`) is parked,

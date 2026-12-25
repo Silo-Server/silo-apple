@@ -15,8 +15,6 @@ final class SettingsViewModel {
     /// The server lists the titles the profile marked Not interested.
     private(set) var offersNotInterested = false
     var activeProfile: UserProfile?
-    var isLoading = false
-    var error: String?
 
     /// Active server URL. Reads through the registry so a server switch
     /// reflects here without a reload. Used by the account-card subtitle
@@ -85,9 +83,8 @@ final class SettingsViewModel {
     /// `playback.buffering_quality_mode`; the player then plays `always`.
     var showsBufferingQualityMode: Bool { !PlayerSettings.shared.serverLacksBufferingQualityMode }
 
-    /// The manifest's label and description for `playback.buffering_quality_mode`.
+    /// The manifest's label for `playback.buffering_quality_mode`.
     static let bufferingQualityTitle: LocalizedStringResource = .settingsBufferingQualityTitle
-    static let bufferingQualityDescription: LocalizedStringResource = .settingsBufferingQualityDescription
 
     var preferredAudioLanguage: String {
         get { PlayerSettings.shared.audioLanguage }
@@ -208,11 +205,6 @@ final class SettingsViewModel {
     var dolbyVisionEnabled: Bool {
         get { playerSettings.hdrEnabled && playerSettings.dolbyVisionEnabled }
         set { playerSettings.setDolbyVisionEnabled(newValue) }
-    }
-
-    var seekCacheEnabled: Bool {
-        get { PlayerSettings.shared.seekCacheEnabled }
-        set { PlayerSettings.shared.setSeekCacheEnabled(newValue) }
     }
 
     /// Local — it describes this device's audio sink, not the profile.
@@ -663,7 +655,6 @@ final class SettingsViewModel {
     /// showing the server's reading rather than that one.
     @ObservationIgnored private var unsavedMeasurementAt: Date?
 
-    static let connectionSectionTitle: LocalizedStringResource = .settingsConnectionTitle
     static let connectionSpeedTitle: LocalizedStringResource = .settingsConnectionSpeed
     static let directSpeedTitle: LocalizedStringResource = .settingsConnectionDirectSpeed
     static let directSpeedUnavailableText: LocalizedStringResource = .settingsConnectionDirectUnavailable
@@ -1009,11 +1000,6 @@ final class SettingsViewModel {
     @MainActor
     func setSubtitleAppearance(_ appearance: SubtitleAppearance) async {
         await PlayerSettings.shared.setSubtitleAppearance(appearance)
-    }
-
-    @MainActor
-    func setSubtitleBrightness(_ brightness: SubtitleBrightness) async {
-        await PlayerSettings.shared.setSubtitleBrightness(brightness)
     }
 
     /// Stages a subtitle brightness edit synchronously so consecutive edits

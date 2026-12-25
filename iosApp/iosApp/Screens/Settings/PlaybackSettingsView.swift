@@ -524,9 +524,9 @@ struct PlaybackSettingsView: View {
 
     private var bufferingModeOptions: [TheatreGlassSegmentedOption<BufferingQualityMode>] {
         [
-            TheatreGlassSegmentedOption(id: .always, label: .optionsAuto, accessibilityLabel: .settingsBufferingQualityAlways),
-            TheatreGlassSegmentedOption(id: .ask, label: .settingsPlaybackNextEpisodeAsk, accessibilityLabel: .settingsBufferingQualityAsk),
-            TheatreGlassSegmentedOption(id: .never, label: .settingsBufferingQualityNever, accessibilityLabel: .settingsBufferingQualityNever),
+            TheatreGlassSegmentedOption(id: .always, label: .settingsBufferingQualityAlways),
+            TheatreGlassSegmentedOption(id: .ask, label: .settingsBufferingQualityAsk),
+            TheatreGlassSegmentedOption(id: .never, label: .settingsBufferingQualityNever),
         ]
     }
 
@@ -538,9 +538,9 @@ struct PlaybackSettingsView: View {
 
     private var introSkipOptions: [TheatreGlassSegmentedOption<IntroSkipMode>] {
         [
-            TheatreGlassSegmentedOption(id: .never, label: .settingsIntroSkipNever, accessibilityLabel: .settingsIntroSkipNever),
-            TheatreGlassSegmentedOption(id: .ask, label: .settingsPlaybackNextEpisodeAsk, accessibilityLabel: .settingsIntroSkipAsk),
-            TheatreGlassSegmentedOption(id: .always, label: .optionsAuto, accessibilityLabel: .settingsIntroSkipAlways),
+            TheatreGlassSegmentedOption(id: .never, label: .settingsIntroSkipNever),
+            TheatreGlassSegmentedOption(id: .ask, label: .settingsIntroSkipAsk),
+            TheatreGlassSegmentedOption(id: .always, label: .settingsIntroSkipAlways),
         ]
     }
 }
