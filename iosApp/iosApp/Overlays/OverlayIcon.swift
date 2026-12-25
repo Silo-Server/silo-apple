@@ -46,7 +46,6 @@ struct OverlayIcon: View {
         case .clock:     return "clock"
         case .tv:        return "tv"
         case .film:      return "film"
-        case .ribbon:    return "rosette"
         case .subtitles: return "captions.bubble"
         case .languages: return "translate"
         case .building:  return "building.2"

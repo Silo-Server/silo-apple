@@ -5,9 +5,9 @@ import Foundation
 /// entries here mirror `web/src/lib/overlays/registry/*.ts` and the
 /// contract's `card-overlays.json` id enum — adding/removing one here
 /// MUST be mirrored there, and in the `OverlayId` enum, or stored
-/// prefs from one platform will silently drop on another. (The two
-/// planned ribbon ids, `imdb_top_250` and `rt_certified_fresh`, are
-/// schema-legal but not yet in the web registry.)
+/// prefs from one platform will silently drop on another. The contract's
+/// `imdb_top_250` and `rt_certified_fresh` are left out here and on web:
+/// no API field carries their data.
 enum OverlayRegistry {
 
     static let all: [OverlayDef] = tech + ratings + metadata + ribbons
@@ -133,7 +133,6 @@ private extension OverlayRegistry {
             defaultPosition: .topLeft,
             defaultEnabled: true,
             iconId: .monitor,
-            iconCapable: true,
             // `MediaTextFormatting.resolution`, not raw uppercase: web renders
             // "4K" for a `2160p` payload and the standalone badge must match it.
             getValue: { MediaTextFormatting.resolution($0.resolution) },
@@ -143,7 +142,6 @@ private extension OverlayRegistry {
             id: .hdr,
             defaultPosition: .topLeft,
             defaultEnabled: true,
-            iconCapable: true,
             getValue: { $0.hdr },
             getIcon: { hdrIcon($0.hdr) },
             getValueKey: { nonEmpty($0.hdr) }
@@ -152,7 +150,6 @@ private extension OverlayRegistry {
             id: .resolutionHdr,
             defaultPosition: .topLeft,
             defaultEnabled: false,
-            iconCapable: true,
             getValue: { nonEmpty(formatLines(for: .resolutionHdr, data: $0).joined(separator: " ")) },
             getIcon: { resolutionHdrIcon($0.hdr) },
             // The resolution and dynamic range as the API returns them,
@@ -166,7 +163,6 @@ private extension OverlayRegistry {
             id: .resolutionHdrAudio,
             defaultPosition: .topLeft,
             defaultEnabled: false,
-            iconCapable: true,
             // The parts the file has, so a file without a known resolution
             // still shows its audio codec while the audio badge is hidden.
             getValue: { nonEmpty(formatLines(for: .resolutionHdrAudio, data: $0).joined(separator: " ")) },
@@ -180,7 +176,6 @@ private extension OverlayRegistry {
             id: .audio,
             defaultPosition: .topLeft,
             defaultEnabled: true,
-            iconCapable: true,
             getValue: { $0.audio },
             getIcon: { audioIcon($0.audio) },
             getValueKey: { nonEmpty($0.audio) }
@@ -190,7 +185,6 @@ private extension OverlayRegistry {
             defaultPosition: .topLeft,
             defaultEnabled: false,
             iconId: .volume,
-            iconCapable: true,
             getValue: { $0.audioChannels },
             getValueKey: { nonEmpty($0.audioChannels) }
         ),
@@ -199,7 +193,6 @@ private extension OverlayRegistry {
             defaultPosition: .topLeft,
             defaultEnabled: false,
             iconId: .film,
-            iconCapable: true,
             getValue: { $0.videoCodec },
             getIcon: { videoCodecIcon($0.videoCodec) },
             getValueKey: { nonEmpty($0.videoCodec) }
@@ -208,7 +201,6 @@ private extension OverlayRegistry {
             id: .container,
             defaultPosition: .bottomLeft,
             defaultEnabled: false,
-            iconCapable: false,
             getValue: { $0.container },
             getValueKey: { nonEmpty($0.container) }
         ),
@@ -217,7 +209,6 @@ private extension OverlayRegistry {
             defaultPosition: .bottomRight,
             defaultEnabled: false,
             iconId: .layout,
-            iconCapable: true,
             getValue: { $0.aspectRatio },
             getValueKey: { nonEmpty($0.aspectRatio) }
         ),
@@ -225,7 +216,6 @@ private extension OverlayRegistry {
             id: .releaseType,
             defaultPosition: .bottomLeft,
             defaultEnabled: true,
-            iconCapable: false,
             getValue: { $0.releaseType },
             getValueKey: { nonEmpty($0.releaseType) }
         ),
@@ -233,7 +223,6 @@ private extension OverlayRegistry {
             id: .edition,
             defaultPosition: .bottomLeft,
             defaultEnabled: false,
-            iconCapable: false,
             getValue: { $0.edition },
             getValueKey: { nonEmpty($0.edition) }
         ),
@@ -242,7 +231,6 @@ private extension OverlayRegistry {
             defaultPosition: .bottomRight,
             defaultEnabled: false,
             iconId: .languages,
-            iconCapable: true,
             getValue: { ($0.multiAudio == true) ? AppLanguage.string(.overlaysMultiAudio) : nil }
         ),
         OverlayDef(
@@ -250,7 +238,6 @@ private extension OverlayRegistry {
             defaultPosition: .bottomRight,
             defaultEnabled: false,
             iconId: .subtitles,
-            iconCapable: true,
             getValue: { ($0.multiSub == true) ? AppLanguage.string(.overlaysSubtitles) : nil }
         ),
     ]
@@ -262,9 +249,9 @@ private extension OverlayRegistry {
 
     // A rating badge carries its source's mark in the label ("IMDb 8.5",
     // "RT 93%"), the same plain-text mark title pages use, so a score never
-    // shows without its source. Badges draw no source artwork, so they are
-    // not icon-capable and the per-badge icon toggle does not apply. (TMDB's
-    // logo is too wide for a badge; title pages use it instead.)
+    // shows without its source. Badges draw no source artwork, so they have
+    // no icon and the per-badge icon toggle does not apply. (TMDB's logo is
+    // too wide for a badge; title pages use it instead.)
     static func ratingScore(_ value: Double?) -> String? {
         value.map(DisplayRating.oneDecimal)
     }
@@ -290,7 +277,6 @@ private extension OverlayRegistry {
             defaultPosition: .leftEdge,
             defaultEnabled: false,
             defaultAccent: accent,
-            iconCapable: false,
             getValue: { ratingLabel(mark, score($0)) },
             sourceMark: mark,
             getScore: score
@@ -307,7 +293,6 @@ private extension OverlayRegistry {
             defaultPosition: .bottomRight,
             defaultEnabled: false,
             iconId: .shield,
-            iconCapable: true,
             getValue: { $0.contentRating },
             getValueKey: { nonEmpty($0.contentRating) }
         ),
@@ -316,7 +301,6 @@ private extension OverlayRegistry {
             defaultPosition: .bottomRight,
             defaultEnabled: false,
             iconId: .users,
-            iconCapable: true,
             getValue: { data in
                 guard let age = data.advisoryAge, age > 0 else { return nil }
                 return "\(age)+"
@@ -345,7 +329,6 @@ private extension OverlayRegistry {
             id: .year,
             defaultPosition: .bottomLeft,
             defaultEnabled: false,
-            iconCapable: false,
             getValue: { data in
                 guard let year = data.year, year > 0 else { return nil }
                 return LocaleFormat.integer(year)
@@ -356,7 +339,6 @@ private extension OverlayRegistry {
             defaultPosition: .bottomLeft,
             defaultEnabled: false,
             iconId: .clock,
-            iconCapable: true,
             getValue: { MediaTextFormatting.runtime(minutes: $0.runtime) }
         ),
         OverlayDef(
@@ -364,7 +346,6 @@ private extension OverlayRegistry {
             defaultPosition: .bottomLeft,
             defaultEnabled: false,
             iconId: .globe,
-            iconCapable: true,
             getValue: { formatLanguageName($0.originalLanguage) },
             getValueKey: { nonEmpty($0.originalLanguage) }
         ),
@@ -373,7 +354,6 @@ private extension OverlayRegistry {
             defaultPosition: .bottomRight,
             defaultEnabled: false,
             iconId: .building,
-            iconCapable: true,
             getValue: { $0.studio },
             getValueKey: { nonEmpty($0.studio) }
         ),
@@ -382,7 +362,6 @@ private extension OverlayRegistry {
             defaultPosition: .bottomRight,
             defaultEnabled: false,
             iconId: .tv,
-            iconCapable: true,
             getValue: { $0.network },
             getValueKey: { nonEmpty($0.network) }
         ),
@@ -444,30 +423,8 @@ private extension OverlayRegistry {
             defaultPosition: .rightEdge,
             defaultEnabled: false,
             iconId: .tv,
-            iconCapable: true,
             getValue: { formatShowStatus($0.showStatus) },
             getValueKey: { showStatusKey($0.showStatus) }
-        ),
-        OverlayDef(
-            id: .imdbTop250,
-            defaultPosition: .rightEdge,
-            defaultEnabled: false,
-            iconId: .ribbon,
-            defaultAccent: "#f5c518",
-            iconCapable: true,
-            getValue: { data in
-                guard let rank = data.imdbTop250 else { return nil }
-                return "#\(rank)"
-            }
-        ),
-        OverlayDef(
-            id: .rtCertifiedFresh,
-            defaultPosition: .rightEdge,
-            defaultEnabled: false,
-            defaultAccent: "#fa320a",
-            // Same rule as the rating badges: the source's text mark, no artwork.
-            iconCapable: false,
-            getValue: { $0.rtCertifiedFresh == true ? "RT Certified Fresh" : nil }
         ),
     ]
 }

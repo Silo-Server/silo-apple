@@ -37,8 +37,6 @@ enum OverlayId: String, Hashable {
     case network
     // ribbons
     case showStatus = "show_status"
-    case imdbTop250 = "imdb_top_250"
-    case rtCertifiedFresh = "rt_certified_fresh"
 }
 
 /// Where a badge sits on the card: three corners and a rail centred on each
@@ -128,9 +126,6 @@ struct OverlayStyle: Hashable {
 /// `ui.card_overlays`. Shared across web, iOS, and tvOS; `OverlaySchema`
 /// handles the JSON document and migration from older preferences.
 struct CardOverlayPrefs: Hashable {
-    static let currentVersion = 2
-
-    var version: Int
     var preset: PresetId
     /// Overrides on top of the preset; `nil` draws the preset as it is.
     var style: OverlayStyle?
@@ -175,10 +170,8 @@ struct OverlayData: Hashable {
     var originalLanguage: String?
     var studio: String?
     var network: String?
-    // ribbons (data sources pending)
+    // ribbons
     var showStatus: String?
-    var imdbTop250: Int?
-    var rtCertifiedFresh: Bool?
 }
 
 /// One overlay type, registered statically. `getValue` extracts the
@@ -190,46 +183,18 @@ struct OverlayDef {
     let defaultEnabled: Bool
     /// Static icon (e.g. "monitor" for resolution). When `getIcon` is set,
     /// the dynamic icon overrides this.
-    let iconId: OverlayIconId?
-    let defaultAccent: String?
-    /// Whether this badge can render an icon when preferences request one.
-    let iconCapable: Bool
+    var iconId: OverlayIconId?
+    var defaultAccent: String?
     let getValue: (OverlayData) -> String?
-    let getIcon: ((OverlayData) -> OverlayIconId?)?
+    var getIcon: ((OverlayData) -> OverlayIconId?)?
     /// A rating's source mark ("IMDb") and its bare score, for presets that
     /// draw the mark as a chip. Both are set together.
-    let sourceMark: String?
-    let getScore: ((OverlayData) -> String?)?
+    var sourceMark: String?
+    var getScore: ((OverlayData) -> String?)?
     /// The key a `valueImages` entry matches: the value as the API returns
     /// it, so every client matches the same keys. `nil` means the badge
     /// takes no per-value images (scores, runtimes).
-    let getValueKey: ((OverlayData) -> String?)?
-
-    init(
-        id: OverlayId,
-        defaultPosition: OverlayPosition,
-        defaultEnabled: Bool,
-        iconId: OverlayIconId? = nil,
-        defaultAccent: String? = nil,
-        iconCapable: Bool,
-        getValue: @escaping (OverlayData) -> String?,
-        getIcon: ((OverlayData) -> OverlayIconId?)? = nil,
-        sourceMark: String? = nil,
-        getScore: ((OverlayData) -> String?)? = nil,
-        getValueKey: ((OverlayData) -> String?)? = nil
-    ) {
-        self.id = id
-        self.defaultPosition = defaultPosition
-        self.defaultEnabled = defaultEnabled
-        self.iconId = iconId
-        self.defaultAccent = defaultAccent
-        self.iconCapable = iconCapable
-        self.getValue = getValue
-        self.getIcon = getIcon
-        self.sourceMark = sourceMark
-        self.getScore = getScore
-        self.getValueKey = getValueKey
-    }
+    var getValueKey: ((OverlayData) -> String?)?
 }
 
 /// Typed icon identifiers. Lucide icons map to SF Symbols in
@@ -239,7 +204,6 @@ enum OverlayIconId: String, Hashable {
     case clock
     case tv
     case film
-    case ribbon
     case subtitles
     case languages
     case building

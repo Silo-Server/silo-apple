@@ -30,7 +30,7 @@ final class TVCardBadgesTests: XCTestCase {
     private func key(_ posterSize: CardPosterSize, _ locale: Locale) -> TVCardBadges.Key {
         TVCardBadges.Key(
             data: nil, played: true, episodesLeft: nil,
-            prefs: CardOverlayPrefs(version: 2, preset: .vibrant, order: [], items: [:]),
+            prefs: CardOverlayPrefs(preset: .vibrant, order: [], items: [:]),
             variant: .wide, hasProgressBar: false, width: 360, height: 202,
             posterSize: posterSize, scale: 1, locale: locale
         )

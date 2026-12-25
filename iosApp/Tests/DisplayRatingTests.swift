@@ -143,7 +143,7 @@ final class DisplayRatingTests: XCTestCase {
             let def = try XCTUnwrap(OverlayRegistry.all.first { $0.id == id }, id.rawValue)
             XCTAssertEqual(def.getValue(data), label, id.rawValue)
             XCTAssertNil(def.iconId, id.rawValue)
-            XCTAssertFalse(def.iconCapable, id.rawValue)
+            XCTAssertNil(def.getIcon, id.rawValue)
             XCTAssertFalse(def.defaultEnabled, id.rawValue)
             XCTAssertNil(def.getValue(OverlayData()), "no score, no badge: \(id.rawValue)")
         }
