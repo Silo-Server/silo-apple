@@ -10,9 +10,14 @@ final class RecoveryRefresh {
     /// Changes when a refresh that had to wait may run. Whoever sees it
     /// decides with ``claim(for:if:)`` whether it still should.
     private(set) var due = 0
+    /// Counts the refreshes. Pages on screen load again on the same beat, and
+    /// so rest as long in between.
+    private(set) var count = 0
     @ObservationIgnored private(set) var isResting = false
     /// The session with a recovery during the rest.
     @ObservationIgnored private var owedTo: UInt64?
+    /// When the last refresh began, until a page has retried since.
+    @ObservationIgnored private var lastRefresh: ContinuousClock.Instant?
     @ObservationIgnored private let rest: () async -> Void
 
     init(rest: @escaping () async -> Void = { try? await Task.sleep(for: .seconds(30)) }) {
@@ -40,8 +45,20 @@ final class RecoveryRefresh {
         return true
     }
 
+    /// Whether an error that appears now can still come from the outage. A
+    /// request sent into it takes up to 15 seconds to fail, and the health
+    /// check that follows up to 5. Once a page has retried, the next error
+    /// may be what that retry got, so it waits for the next recovery.
+    func explainsNewError(at now: ContinuousClock.Instant = .now) -> Bool {
+        lastRefresh.map { now - $0 < .seconds(20) } ?? false
+    }
+
+    func notePageRetried() { lastRefresh = nil }
+
     private func beginRest() {
         isResting = true
+        lastRefresh = .now
+        count += 1
         Task {
             await rest()
             isResting = false

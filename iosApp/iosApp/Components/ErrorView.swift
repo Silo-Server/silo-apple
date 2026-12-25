@@ -7,6 +7,9 @@ import SwiftUI
 /// of the navigation stack; inside an open detail card it steps back in the
 /// card, or closes the card from its first page. Pass an explicit closure to
 /// override either.
+///
+/// When the server comes back after an outage that caused the error, the page
+/// on screen runs `onRetry` by itself (`RetryAfterOutage`).
 struct ErrorView: View {
     @Environment(\.locale) private var locale
     let state: ErrorState
@@ -14,7 +17,12 @@ struct ErrorView: View {
     var onGoBack: (() -> Void)? = nil
     var onSignOut: (() -> Void)? = nil
     var onManageServers: (() -> Void)? = nil
+    /// False where a retry does more than load a page, such as start sound.
+    var retriesAfterOutage = true
     #if os(tvOS)
+    /// For an `onRetry` that also moves focus from the button it removes: what
+    /// the page runs by itself while focus is somewhere else.
+    var onRetryInPlace: (() -> Void)? = nil
     /// Incremented by a parent shell when handing focus down into this error
     /// state so the primary recovery button claims focus cleanly.
     var primaryFocusRequest: Int = 0
@@ -30,6 +38,18 @@ struct ErrorView: View {
     @Environment(AppRouter.self) private var router
 
     var body: some View {
+        page.modifier(RetryAfterOutage(isWanted: retriesAfterOutage && state.endsWithOutage, retry: retryAfterOutage))
+    }
+
+    private var retryAfterOutage: (() -> Void)? {
+        #if os(tvOS)
+        if let onRetryInPlace { return { isPrimaryFocused ? onRetry?() : onRetryInPlace() } }
+        #endif
+        return onRetry
+    }
+
+    @ViewBuilder
+    private var page: some View {
         #if os(tvOS)
         VStack(spacing: SiloTheme.padding) {
             Image(systemName: "exclamationmark.triangle.fill")

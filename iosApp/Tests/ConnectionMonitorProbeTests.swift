@@ -248,6 +248,20 @@ final class ConnectionMonitorProbeTests: XCTestCase {
         XCTAssertEqual(status, .reachable)
     }
 
+    func testProbesSpaceOutToTheRateOfALongOutage() {
+        var probes = [Duration.zero]
+        while probes.last! < .seconds(720) { probes.append(probes.last! + ConnectionMonitor.reprobeDelay(after: probes.last!)) }
+        for (outage, late) in [(3, 1), (5, 2), (19, 5), (45, 12), (600, 15)] {
+            let noticed = probes.first { $0 >= .seconds(outage) }!
+            XCTAssertLessThanOrEqual(noticed - .seconds(outage), .seconds(late), "after \(outage) s")
+        }
+        XCTAssertLessThanOrEqual(probes.filter { $0 > .zero && $0 <= .seconds(60) }.count, 16)
+        XCTAssertEqual(probes.filter { $0 > .seconds(120) && $0 <= .seconds(720) }.count, 40, "every 15 s, as in any long outage")
+        XCTAssertFalse(ConnectionMonitor.isNewOutage(after: .seconds(2)), "a flapping link goes on spacing them out")
+        XCTAssertTrue(ConnectionMonitor.isNewOutage(after: .seconds(30)))
+        XCTAssertTrue(ConnectionMonitor.isNewOutage(after: nil))
+    }
+
     /// The periodic probe goes by the same rule as a failed request.
     @MainActor func testAnAnswerDuringTheProbeCounts() async throws {
         let stub = StubURLProtocol.Handler(), asked = StubURLProtocol.Gate()
@@ -293,10 +307,12 @@ final class RecoveryRefreshTests: XCTestCase {
     func testAFlappingServerIsRefreshedOnceAndThenSpacedOut() async throws {
         let now = (0..<40).filter { _ in recovery.serverIsBack(for: 1) }
         XCTAssertEqual(now, [0], "at once, and only once")
+        XCTAssertEqual(recovery.count, 1, "pages retry no more often")
         try await endRest()
         XCTAssertEqual(recovery.due, 1, "the last recovery is not lost")
         XCTAssertTrue(recovery.claim(for: 1, if: true))
         XCTAssertFalse(recovery.serverIsBack(for: 1), "that one starts a rest as well")
+        XCTAssertEqual(recovery.count, 2)
         try await endRest()
         XCTAssertTrue(recovery.claim(for: 1, if: true))
         try await endRest()
@@ -304,7 +320,7 @@ final class RecoveryRefreshTests: XCTestCase {
         XCTAssertTrue(recovery.serverIsBack(for: 1), "a later outage counts anew")
     }
 
-    /// The server is gone again, or the app is in the background.
+    /// The server is gone again.
     func testARefreshNobodyWantsIsDroppedAndHoldsUpNothing() async throws {
         XCTAssertTrue(recovery.serverIsBack(for: 1))
         XCTAssertFalse(recovery.serverIsBack(for: 1))
@@ -313,6 +329,16 @@ final class RecoveryRefreshTests: XCTestCase {
         XCTAssertFalse(recovery.isResting)
         XCTAssertFalse(recovery.claim(for: 1, if: true), "it is gone, not postponed")
         XCTAssertTrue(recovery.serverIsBack(for: 1), "the next recovery does not wait")
+    }
+
+    /// A request sent during the outage can still fail this long after it.
+    func testARecoveryExplainsErrorsUntilAPageRetriesOrTimePasses() {
+        XCTAssertFalse(recovery.explainsNewError())
+        _ = recovery.serverIsBack(for: 1)
+        XCTAssertTrue(recovery.explainsNewError(at: .now + .seconds(19)))
+        XCTAssertFalse(recovery.explainsNewError(at: .now + .seconds(21)))
+        recovery.notePageRetried()
+        XCTAssertFalse(recovery.explainsNewError())
     }
 
     /// Another profile or server loads what it needs by itself.

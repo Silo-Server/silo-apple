@@ -391,9 +391,8 @@ struct ProfileSelectionView: View {
     }
 
     private func errorView(_ error: ErrorState) -> some View {
-        ErrorView(state: error, onRetry: {
-            Task { await loadProfilesAndSettle() }
-        })
+        // Loading the list can also open the only profile.
+        ErrorView(state: error, onRetry: { Task { await loadProfilesAndSettle() } }, retriesAfterOutage: false)
     }
 
     private var content: some View {

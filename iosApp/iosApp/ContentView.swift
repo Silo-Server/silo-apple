@@ -17,6 +17,8 @@ struct ContentView: View {
     @State private var serverRegistry = ServerRegistry.shared
     @State private var configuration = SessionConfiguration.shared
     @State private var recovery = RecoveryRefresh()
+    /// The server came back while Control Center or another app was in front.
+    @State private var recoveredOutOfSight = false
     #if os(iOS)
     /// The app's one audiobook player, shared with CarPlay.
     @State private var audioStore = AudioPlaybackStore.shared
@@ -564,15 +566,23 @@ struct ContentView: View {
             await configuration.refresh(reason: "session_hydrate")
         }
         .onChange(of: ConnectionMonitor.shared.isServerReachable) { _, reachable in
+            recoveredOutOfSight = reachable && !isProfileInUse && router.authState == .authenticated
             guard isProfileInUse else { return }
             #if !os(tvOS)
             if !reachable { drainPendingDeepLinkIfReady() }
             #endif
             if reachable, recovery.serverIsBack(for: configuration.generation) { refreshAfterOutage() }
         }
+        .onChange(of: isProfileInUse) { _, isInUse in
+            guard isInUse, recoveredOutOfSight else { return }
+            recoveredOutOfSight = false
+            if recovery.serverIsBack(for: configuration.generation) { refreshAfterOutage() }
+        }
+        .environment(recovery)
         .onChange(of: recovery.due) {
-            let isWanted = isProfileInUse && ConnectionMonitor.shared.isServerReachable
-            if recovery.claim(for: configuration.generation, if: isWanted) { refreshAfterOutage() }
+            let isReachable = ConnectionMonitor.shared.isServerReachable
+            recoveredOutOfSight = isReachable && !isProfileInUse && router.authState == .authenticated
+            if recovery.claim(for: configuration.generation, if: isReachable && isProfileInUse) { refreshAfterOutage() }
         }
         .task(id: serverRegistry.activeServerId) {
             // ServerRegistry publishes the destination ID while its identity
@@ -735,6 +745,7 @@ struct ContentView: View {
     }
 
     private func refreshAfterOutage() {
+        HomeWatchStateRealtime.serverIsBack()
         Task { await configuration.refresh(reason: "reconnect", force: true) }
         #if !os(tvOS)
         Task { await DownloadManager.shared.ensureCapability(force: true) }

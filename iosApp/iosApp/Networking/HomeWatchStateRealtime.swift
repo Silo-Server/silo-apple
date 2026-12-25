@@ -7,6 +7,24 @@ enum HomeWatchStateRealtime {
     private nonisolated static let wireProtocol = "silo.events.v2"
     private static let changed = Notification.Name("silo.watchStateInvalidated")
 
+    /// The wait before the next connection attempt, while there is one.
+    private static var wait: Task<Void, Never>?
+
+    /// Reloads a Home on screen: once connected, if a connection waits its
+    /// turn, which it need not do any longer.
+    static func serverIsBack() {
+        if let wait { wait.cancel() } else { NotificationCenter.default.post(name: changed, object: nil) }
+    }
+
+    /// Returns whether the wait was cut short.
+    private static func waitToConnect(seconds: Int) async -> Bool {
+        let pause = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
+        wait = pause
+        await withTaskCancellationHandler { await pause.value } onCancel: { pause.cancel() }
+        if wait == pause { wait = nil }
+        return pause.isCancelled
+    }
+
     static func observe(onChange: () -> Void) async {
         for await _ in NotificationCenter.default.notifications(named: changed) {
             guard !Task.isCancelled else { break }
@@ -81,6 +99,7 @@ enum HomeWatchStateRealtime {
         let api = SiloAPI.shared.apiV2Client
         var channels = ["user_state"]
         var negotiationFailures = 0
+        var gap = false
         while !Task.isCancelled {
             do {
                 let capability: Capability = try await tokens.withOwnerFence(owner) {
@@ -94,9 +113,9 @@ enum HomeWatchStateRealtime {
                 break
             } catch {
                 guard tokens.ownerSnapshot.matches(owner), generation == configuration.generation else { return }
-                let delay = 1 << min(negotiationFailures, 5)
-                negotiationFailures += 1
-                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                gap = true
+                let wasCutShort = await waitToConnect(seconds: 1 << min(negotiationFailures, 5))
+                negotiationFailures = wasCutShort ? 0 : negotiationFailures + 1
             }
         }
         guard !channels.isEmpty, !Task.isCancelled, generation == configuration.generation else { return }
@@ -109,7 +128,6 @@ enum HomeWatchStateRealtime {
         var reads = [UUID: Task<Void, Never>]()
         var current: (id: UUID, channels: Set<String>)?
         var recent = [String]()
-        var gap = negotiationFailures > 0
         var failures = 0
         var lastAccessChange: ContinuousClock.Instant?
         defer {
@@ -120,7 +138,9 @@ enum HomeWatchStateRealtime {
         func connect(delay: Int = 0) {
             let id = UUID()
             reads[id] = Task {
-                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                // A request sent as the server comes back can still be lost. The
+                // next one must not wait as long as the outage had made it.
+                if delay > 0, await waitToConnect(seconds: delay) { failures = 0 }
                 guard !Task.isCancelled else { return }
                 await readSocket(session: session, owner: owner, profile: profile, channels: channels) {
                     output.yield((id, $0))
