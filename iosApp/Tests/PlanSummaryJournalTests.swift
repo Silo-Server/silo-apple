@@ -27,7 +27,7 @@ final class PlanSummaryJournalTests: XCTestCase {
 
     private var sent = Sent()
     private var journal: PlanSummaryJournal!
-    private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let now = Date()
 
     override func setUp() async throws {
         let name = "PlanSummaryJournalTests.\(UUID().uuidString)"
@@ -122,6 +122,25 @@ final class PlanSummaryJournalTests: XCTestCase {
             await journal.replay(as: owner(), now: now)
             XCTAssertEqual(journal.entries.map(\.eventId), kept ? ["a"] : [], "\(error)")
         }
+    }
+
+    /// A server that stays down while the app plays on takes no summary, and
+    /// no launch replays them: what is too old to send goes, then the oldest.
+    func testTheListStaysBoundedWhileTheServerIsDown() async {
+        journal.keep(entry("yesterday", startedHoursAgo: 25))
+        journal.keep(entry("first"))
+        XCTAssertEqual(journal.entries.map(\.eventId), ["first"])
+
+        sent.failure = APIv2Error.httpStatus(503)
+        let auth = owner()
+        let later = (1...100).map { "plan \($0)" }
+        for plan in later {
+            let final = entry(plan)
+            journal.record(sending: true) { (final, auth) }
+            await journal.waitForWork(upTo: .seconds(5))
+        }
+        XCTAssertEqual(sent.eventIds, later)
+        XCTAssertEqual(journal.entries.map(\.eventId), later)
     }
 
     /// A quitting Mac waits no longer than its limit, even for a send that

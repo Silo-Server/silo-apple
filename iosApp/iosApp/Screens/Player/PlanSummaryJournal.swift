@@ -69,6 +69,9 @@ final class PlanSummaryJournal {
 
     /// How long a playback attempt stays current.
     static let attemptLifetime: TimeInterval = 24 * 60 * 60
+    /// The most summaries kept. A replay sends them at once, and the server
+    /// takes 120 events a minute from one attempt.
+    static let entryLimit = 100
     /// How long a playback start or a connection read waits for the summaries
     /// on their way (``waitForSends()``).
     static let sendWait: Duration = .milliseconds(1000)
@@ -107,9 +110,12 @@ final class PlanSummaryJournal {
         return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
     }
 
-    /// Keeps `entry`, replacing an earlier summary of the same plan.
+    /// Keeps `entry`, replacing an earlier summary of the same plan. Forgets
+    /// what is too old to send, and the oldest past ``entryLimit``: a server
+    /// that stays down while the app plays on would grow the list without end.
     func keep(_ entry: Entry) {
-        store(entries.filter { $0.eventId != entry.eventId } + [entry])
+        let others = entries.filter { $0.eventId != entry.eventId && Self.isCurrent($0, at: Date()) }
+        store(others.suffix(Self.entryLimit - 1) + [entry])
     }
 
     func forget(eventId: String) {
@@ -149,7 +155,7 @@ final class PlanSummaryJournal {
     /// Sends what an earlier run kept for `owner`'s server and profile, and
     /// forgets what is too old to send. The rest waits for its own sign-in.
     func replay(as owner: CapturedOrdinaryRequestAuth, now: Date = Date()) async {
-        let current = entries.filter { now.timeIntervalSince($0.planStartedAt) < Self.attemptLifetime }
+        let current = entries.filter { Self.isCurrent($0, at: now) }
         if current.count != entries.count { store(current) }
         for entry in current
         where entry.serverId == owner.account.serverId && entry.profileId == owner.profileId
@@ -229,6 +235,10 @@ final class PlanSummaryJournal {
             defer { claimed = true }
             return !claimed
         }
+    }
+
+    private static func isCurrent(_ entry: Entry, at now: Date) -> Bool {
+        now.timeIntervalSince(entry.planStartedAt) < attemptLifetime
     }
 
     private func store(_ entries: [Entry]) {
