@@ -194,6 +194,31 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         XCTAssertEqual(model.items.map(\.contentId), ["first", "next"])
     }
 
+    func testThePageAskedForBeforeLeavingIsLoadedOnReturn() async throws {
+        let handler = StubURLProtocol.Handler()
+        let gate = StubURLProtocol.Gate()
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "second-page") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("second", type: "movie", cursor: "third-page") }
+        handler.expect(StubURLProtocol.any) { _ in
+            await gate.wait()
+            return Self.page("late", type: "movie")
+        }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("first", type: "movie", cursor: "second-page") }
+        handler.expect(StubURLProtocol.any) { _ in Self.page("third", type: "movie") }
+        let (api, tokens) = try await client(handler)
+        let model = LibraryCollectionDetailViewModel(api: api, tokens: tokens)
+        await open(model)
+        await load(model, scope: .movie, reset: false)
+        let scroll = Task { await load(model, scope: .movie, reset: false) }
+        try await waitUntil("the third page") { handler.requests.count == 3 }
+
+        await open(model)
+        await gate.open()
+        await scroll.value
+        XCTAssertEqual(model.items.map(\.contentId), ["first", "second", "third"])
+        XCTAssertFalse(model.isLoading)
+    }
+
     func testAPageOpenedOfflineShowsWhatWasCachedAndIsReadOnReturn() async throws {
         let handler = StubURLProtocol.Handler()
         handler.expect(StubURLProtocol.any) { _ in Self.page("cached", type: "movie") }

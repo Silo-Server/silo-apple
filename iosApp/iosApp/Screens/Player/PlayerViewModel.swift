@@ -2110,7 +2110,7 @@ class PlayerViewModel {
     private(set) var contentIdsNeedingDetailRefresh: Set<String> = []
     /// Those of them that showed a frame, so their cards may have changed.
     private var playedContentIds: Set<String> = []
-    /// The last reported position that counted as a change to them.
+    /// The last reported position that counted as a change to a card.
     private var notedPlaybackPosition: Double?
     /// Series of the last episode whose watch detail loaded. Covers the gap
     /// while a replacement episode loads and `currentWatchDetail` is empty.
@@ -5422,33 +5422,25 @@ class PlayerViewModel {
     /// before a replacement load or teardown clears `currentWatchDetail`.
     /// Series and synthetic season ids are included because tvOS keeps the
     /// combined Series page resident while its episode player is pushed.
-    private func recordCurrentPlaybackMutation() {
+    /// Returns the ids it affected.
+    @discardableResult
+    private func recordCurrentPlaybackMutation() -> Set<String> {
         var affected: Set<String> = []
-        defer {
-            contentIdsNeedingDetailRefresh.formUnion(affected)
-            if viewingHasPlayed { playedContentIds.formUnion(affected) }
-        }
         let currentContentId = currentWatchDetail?.contentId ?? lastLoadRequest?.contentId
         if let currentContentId, !currentContentId.isEmpty {
             affected.insert(currentContentId)
         }
-
-        guard let detail = currentWatchDetail,
-              let rawSeriesId = detail.seriesId else { return }
-        let seriesId = rawSeriesId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !seriesId.isEmpty else { return }
-        lastSeriesPlayback = (detail.contentId, seriesId, detail.seasonNumber)
-        affected.insert(seriesId)
-        if let seasonNumber = detail.seasonNumber {
-            affected.insert("\(seriesId)-S\(seasonNumber)")
+        if let detail = currentWatchDetail,
+           let seriesId = detail.seriesId?.trimmingCharacters(in: .whitespacesAndNewlines), !seriesId.isEmpty {
+            lastSeriesPlayback = (detail.contentId, seriesId, detail.seasonNumber)
+            affected.insert(seriesId)
+            if let seasonNumber = detail.seasonNumber {
+                affected.insert("\(seriesId)-S\(seasonNumber)")
+            }
         }
-    }
-
-    /// Has lists read the cards of the played titles again.
-    private func notePlayedTitlesChanged() {
-        for contentId in playedContentIds {
-            ResponseCache.shared.noteTitleChanged(contentId)
-        }
+        contentIdsNeedingDetailRefresh.formUnion(affected)
+        if viewingHasPlayed { playedContentIds.formUnion(affected) }
+        return affected
     }
 
     /// The Series episode on screen as the player closes, so its Series page
@@ -11324,7 +11316,9 @@ class PlayerViewModel {
             if stopServerSessionOnTeardown {
                 await sessionBridge.stopSession(position: finalPosition, isPaused: true)
             }
-            notePlayedTitlesChanged()
+            for contentId in playedContentIds {
+                ResponseCache.shared.noteTitleChanged(contentId)
+            }
             #if os(iOS) || os(macOS)
             refreshHomeAfterPlaybackWrite?()
             #endif
@@ -12965,8 +12959,9 @@ class PlayerViewModel {
                     // The server can count the title as watched while it still
                     // plays, as in Picture in Picture over a list.
                     self.notedPlaybackPosition = position
-                    self.recordCurrentPlaybackMutation()
-                    self.notePlayedTitlesChanged()
+                    for contentId in self.recordCurrentPlaybackMutation() {
+                        ResponseCache.shared.noteTitleChanged(contentId)
+                    }
                 }
                 if case .sessionEnded(let reason) = result {
                     // A new load or renewal cancels this loop when it moves

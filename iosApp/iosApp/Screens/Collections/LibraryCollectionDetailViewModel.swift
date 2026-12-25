@@ -33,6 +33,9 @@ final class LibraryCollectionDetailViewModel {
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
+    /// A card near the end asked for the next page and no page came of it yet.
+    /// The cards that stay on screen during a refresh don't ask again.
+    private var isNextPageDue = false
     /// The cache's write token when the first page was read, and the count that
     /// came with it; `nil` while only a cached page shows, which has no cursor.
     private var firstRead: (token: UInt64, total: Int?)?
@@ -58,15 +61,20 @@ final class LibraryCollectionDetailViewModel {
             // Refreshing the same selection keeps every visible page if the
             // network fails. A different selection cannot reuse those rows.
             if selectionChanged { clearPage() }
-        } else if isLoading || !hasMore {
-            return
+            if !keepsPlace { isNextPageDue = false }
+        } else {
+            isNextPageDue = hasMore
+            if isLoading || !hasMore { return }
         }
         let requestGeneration = generation
         isLoading = true
         error = nil
         let token = ResponseCache.shared.writeToken
         defer {
-            if requestGeneration == generation { isLoading = false }
+            if requestGeneration == generation {
+                isLoading = false
+                if !resetsPage { isNextPageDue = false }
+            }
         }
 
         do {
@@ -119,6 +127,11 @@ final class LibraryCollectionDetailViewModel {
                 ResponseCache.shared.set(CachedPage(owner: requestOwner, response: read.first.response),
                                          for: requested.cacheKey, fetchedAt: token)
             }
+            if resetsPage, isNextPageDue {
+                isLoading = false
+                await load(libraryId: libraryId, collectionId: collectionId, kind: kind,
+                           mediaScope: mediaScope, reset: false)
+            }
         } catch {
             guard requestGeneration == generation, !Task.isCancelled else { return }
             if case HTTPError.requestIdentityChanged = error { clearPage() }
@@ -129,6 +142,7 @@ final class LibraryCollectionDetailViewModel {
 
     private func clearPage() {
         items = []
+        isNextPageDue = false
         continuation = nil
         totalItems = nil
         hasMore = true

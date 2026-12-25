@@ -1817,8 +1817,9 @@ final class AudioPlayerViewModel {
             lastAcknowledgedPosition = position
         }
         // The server decides when a book counts as finished, which can be
-        // while it still plays. A paused book is uploaded again unchanged.
-        if uploaded, notedPositions.updateValue(position, forKey: contentId) != position {
+        // while it still plays. A paused book is uploaded again unchanged, and
+        // an upload that got no answer may have been taken.
+        if !uploaded || notedPositions.updateValue(position, forKey: contentId) != position {
             ResponseCache.shared.noteTitleChanged(contentId)
         }
         guard let owner = downloadOwner else { return }

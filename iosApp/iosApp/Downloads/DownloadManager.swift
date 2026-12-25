@@ -4506,6 +4506,8 @@ final class DownloadManager {
                     if let seriesId = record.seriesId { ResponseCache.shared.noteTitleChanged(seriesId) }
                 }
             }
+            // Without an answer the server may have applied any of them.
+            if case .uncertain = outcome { ResponseCache.shared.noteAllTitlesChanged() }
             if let failure = outcome.failureSummary {
                 Self.logger.warning("offline progress upload: \(failure, privacy: .public)")
             }

@@ -20,6 +20,9 @@ class HistoryViewModel {
     private var continuation: APIv2CatalogContinuation?
     private let pageSize = 60
     private var generation = 0
+    /// A card near the end asked for the next page and no page came of it yet.
+    /// The cards that stay on screen during a refresh don't ask again.
+    private var isNextPageDue = false
     /// The cache's write token when the first page was read, and the count that
     /// came with it; `nil` while only a cached first page shows.
     private var firstRead: (token: UInt64, total: Int?)?
@@ -44,8 +47,10 @@ class HistoryViewModel {
         if reset {
             // Supersede an in-flight page before checking its loading flag.
             generation += 1
-        } else if isLoading || !hasMore {
-            return
+            if !keepsPlace { isNextPageDue = false }
+        } else {
+            isNextPageDue = hasMore
+            if isLoading || !hasMore { return }
         }
         let requestGeneration = generation
 
@@ -59,7 +64,10 @@ class HistoryViewModel {
         isLoading = true
         error = nil
         defer {
-            if requestGeneration == generation { isLoading = false }
+            if requestGeneration == generation {
+                isLoading = false
+                if !reset { isNextPageDue = false }
+            }
         }
 
         // Leave the live continuation untouched until the call succeeds: if a
@@ -95,6 +103,10 @@ class HistoryViewModel {
             items = read.items
             firstRead = (token, read.first.exactTotal)
             ResponseCache.shared.set(read.first.response, for: CacheKey.history, fetchedAt: token)
+            if reset, isNextPageDue {
+                isLoading = false
+                await load(reset: false)
+            }
         } catch let err {
             // Only surface an error when there's nothing on screen; otherwise
             // keep the current page (and continuation) so the user can retry.
