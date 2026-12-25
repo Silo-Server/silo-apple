@@ -86,31 +86,12 @@ final class CarPlayLibraryModelTests: XCTestCase {
     func testLoadingSurvivesAnEarlierStartFinishingAndRestoresTheBookDetail() {
         let loading = CarPlayBookLoading()
         let item = CPListItem(text: "Book", detailText: "Author")
-        let first = loading.begin(.list(item))
-        let second = loading.begin(.list(item))
+        let first = loading.begin(item)
+        let second = loading.begin(item)
         first()
         XCTAssertEqual(item.detailText, AppLanguage.string(.commonLoading))
         second()
         XCTAssertEqual(item.detailText, "Author")
-    }
-
-    @MainActor
-    func testLoadingMovesToTheSelectedCoverAndPreservesNewArtwork() throws {
-        guard #available(iOS 26.0, *) else { throw XCTSkip("Cover strips require iOS 26") }
-        let loading = CarPlayBookLoading()
-        let first = CPListImageRowItemRowElement(image: UIImage(), title: "One", subtitle: nil)
-        let second = CPListImageRowItemRowElement(image: UIImage(), title: "Two", subtitle: "10 min")
-        let strip = CPListImageRowItem(text: "Books", elements: [first, second], allowsMultipleLines: false)
-        let done = loading.begin(.cover(strip, 0))
-        let finish = loading.begin(.cover(strip, 1))
-        done()
-        XCTAssertNil(first.subtitle)
-        XCTAssertEqual(second.subtitle, AppLanguage.string(.commonLoading))
-        let cover = try XCTUnwrap(UIImage(systemName: "book"))
-        second.image = cover
-        finish()
-        XCTAssertEqual(second.subtitle, "10 min")
-        XCTAssertTrue(second.image === cover)
     }
 
     // MARK: Home
@@ -190,9 +171,9 @@ final class CarPlayLibraryModelTests: XCTestCase {
         XCTAssertEqual(runs.flatMap(\.letters).count, 27, "every letter stays reachable")
     }
 
-    func testLetterRunsKeepTheFirstLettersPosition() {
-        let groups = CarPlayLibraryModel.letterGroups([("A", 3, 0), ("B", 0, 3), ("C", 4, 3)], maximumRows: 1)
-        XCTAssertEqual(groups, [CarPlayLetterGroup(label: "A–C", letters: ["A", "C"], count: 7, position: 0)])
+    func testLetterRunsDropLettersWithoutTitles() {
+        let groups = CarPlayLibraryModel.letterGroups([("A", 3), ("B", 0), ("C", 4)], maximumRows: 1)
+        XCTAssertEqual(groups, [CarPlayLetterGroup(label: "A–C", letters: ["A", "C"], count: 7)])
     }
 
     func testLetterRangesFollowSplitCollationRunsWithoutSpillingIntoNeighbors() throws {
@@ -223,14 +204,17 @@ final class CarPlayLibraryModelTests: XCTestCase {
         XCTAssertEqual(second.slices, [21..<23])
     }
 
-    func testLetterRangesHandlesOutOfRangeFallbackEntriesWithoutOverflow() throws {
+    func testLetterRangesHandlesOutOfRangeRunsWithoutOverflow() throws {
         let json = """
         {
           "letters": [
-            {"letter": "A", "count": \(Int.max), "position": 5},
+            {"letter": "A", "count": 5, "position": 5},
             {"letter": "B", "count": 4, "position": \(Int.max)}
           ],
-          "runs": [],
+          "runs": [
+            {"letter": "A", "position": 5},
+            {"letter": "B", "position": \(Int.max)}
+          ],
           "total": 10
         }
         """
@@ -285,9 +269,8 @@ final class CarPlayLibraryModelTests: XCTestCase {
     }
 
     func testPageSizeLeavesRoomForMoreRow() {
-        XCTAssertEqual(CarPlayLibraryModel.pageSize(maximumItemCount: 12, reservingMoreRow: true), 11)
-        XCTAssertEqual(CarPlayLibraryModel.pageSize(maximumItemCount: 12, reservingMoreRow: false), 12)
-        XCTAssertEqual(CarPlayLibraryModel.pageSize(maximumItemCount: 0, reservingMoreRow: true), 1)
+        XCTAssertEqual(CarPlayLibraryModel.pageSize(maximumItemCount: 12), 11)
+        XCTAssertEqual(CarPlayLibraryModel.pageSize(maximumItemCount: 0), 1)
     }
 
     // MARK: Chapters
@@ -330,8 +313,7 @@ final class CarPlayLibraryModelTests: XCTestCase {
             isKeychainLocked: {
                 probes += 1
                 return false
-            },
-            unlockNotifications: AsyncStream { _ in }
+            }
         )
         XCTAssertEqual(probes, 1)
     }
@@ -341,8 +323,6 @@ final class CarPlayLibraryModelTests: XCTestCase {
         var locked = true
         var probeCount = 0
         var finished = false
-        var continuation: AsyncStream<Void>.Continuation?
-        let stream = AsyncStream<Void> { continuation = $0 }
         var firstProbeContinuation: CheckedContinuation<Void, Never>?
         let waitTask = Task { @MainActor in
             await SessionBootstrap.waitForAfterFirstUnlockKeychain(
@@ -353,8 +333,7 @@ final class CarPlayLibraryModelTests: XCTestCase {
                         firstProbeContinuation = nil
                     }
                     return locked
-                },
-                unlockNotifications: stream
+                }
             )
             finished = true
         }
@@ -366,15 +345,17 @@ final class CarPlayLibraryModelTests: XCTestCase {
             }
         }
         await Task.yield()
-        XCTAssertEqual(probeCount, 1)
+        // Checked again once it listens, so an unlock in between is seen.
+        XCTAssertEqual(probeCount, 2)
         XCTAssertFalse(finished, "bootstrap must stay suspended while the keychain is locked")
 
         locked = false
-        continuation?.yield(())
-        continuation?.finish()
+        NotificationCenter.default.post(
+            name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil
+        )
         await waitTask.value
         XCTAssertTrue(finished)
-        XCTAssertEqual(probeCount, 2)
+        XCTAssertEqual(probeCount, 3)
     }
 
     // MARK: Last played

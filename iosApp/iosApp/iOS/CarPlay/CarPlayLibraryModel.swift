@@ -55,9 +55,6 @@ struct CarPlayLetterGroup: Equatable {
     let label: String
     let letters: [String]
     let count: Int
-    /// Where the group's first title sits in a title-ordered list, when the
-    /// server reported it.
-    let position: Int?
 }
 
 /// Builds the rows of each CarPlay list from what the server and the
@@ -136,10 +133,8 @@ enum CarPlayLibraryModel {
             return CarPlayBookRow(
                 contentId: record.contentId,
                 title: record.title ?? "",
-                detail: progress == nil
-                    ? record.subtitle
-                    : HomeFeedMeta.remaining(position: saved?.position, duration: saved?.duration, locale: locale)
-                        ?? record.subtitle,
+                detail: HomeFeedMeta.remaining(position: saved?.position, duration: saved?.duration, locale: locale)
+                    ?? record.subtitle,
                 progress: progress,
                 artworkURL: posterURL(record),
                 libraryId: nil
@@ -152,7 +147,7 @@ enum CarPlayLibraryModel {
     /// wraps to the first row after the last window.
     static func window(count: Int, offset: Int, maximumItemCount: Int) -> (range: Range<Int>, nextOffset: Int?) {
         guard count > max(1, maximumItemCount) else { return (0..<max(0, count), nil) }
-        let size = pageSize(maximumItemCount: maximumItemCount, reservingMoreRow: true)
+        let size = pageSize(maximumItemCount: maximumItemCount)
         let start = offset >= 0 && offset < count ? offset : 0
         let end = min(count, start + size)
         return (start..<end, end < count ? end : 0)
@@ -194,7 +189,7 @@ enum CarPlayLibraryModel {
     /// One row per letter, or runs of letters ("A–C") when there are more
     /// letters than `maximumRows`, so every letter stays reachable.
     static func letterGroups(
-        _ letters: [(letter: String, count: Int, position: Int?)],
+        _ letters: [(letter: String, count: Int)],
         maximumRows: Int
     ) -> [CarPlayLetterGroup] {
         let present = letters.filter { $0.count > 0 }
@@ -206,8 +201,7 @@ enum CarPlayLibraryModel {
             return CarPlayLetterGroup(
                 label: first == last ? first : "\(first)–\(last)",
                 letters: run.map(\.letter),
-                count: run.reduce(0) { $0 + $1.count },
-                position: run[0].position
+                count: run.reduce(0) { $0 + $1.count }
             )
         }
     }
@@ -215,28 +209,17 @@ enum CarPlayLibraryModel {
     /// Catalog position ranges belonging to `letters` inside `index`, in
     /// catalog order. Uses `index.runs` so collations that split a letter
     /// across non-contiguous runs never spill into neighboring letters; merges
-    /// adjacent runs belonging to the same group, and falls back to
-    /// `index.letters` when `runs` is empty.
+    /// adjacent runs belonging to the same group.
     static func letterRanges(for letters: [String], in index: APIv2CatalogLetters) -> [Range<Int>] {
         let wanted = Set(letters)
         guard !wanted.isEmpty, index.total > 0 else { return [] }
-        let raw: [Range<Int>]
-        if !index.runs.isEmpty {
-            raw = index.runs.indices.compactMap { i in
-                let run = index.runs[i]
-                guard wanted.contains(run.letter) else { return nil }
-                let start = max(0, min(run.position, index.total))
-                let nextPosition = i + 1 < index.runs.count ? index.runs[i + 1].position : index.total
-                let end = max(start, min(nextPosition, index.total))
-                return start < end ? start..<end : nil
-            }
-        } else {
-            raw = index.letters.compactMap { entry in
-                guard wanted.contains(entry.letter), entry.count > 0 else { return nil }
-                let start = max(0, min(entry.position, index.total))
-                let end = start + max(0, min(entry.count, index.total - start))
-                return start < end ? start..<end : nil
-            }
+        let raw: [Range<Int>] = index.runs.indices.compactMap { i in
+            let run = index.runs[i]
+            guard wanted.contains(run.letter) else { return nil }
+            let start = max(0, min(run.position, index.total))
+            let nextPosition = i + 1 < index.runs.count ? index.runs[i + 1].position : index.total
+            let end = max(start, min(nextPosition, index.total))
+            return start < end ? start..<end : nil
         }
         var merged: [Range<Int>] = []
         for range in raw.sorted(by: { $0.lowerBound < $1.lowerBound }) {
@@ -278,10 +261,9 @@ enum CarPlayLibraryModel {
     // MARK: - Paging
 
     /// How many book rows a list may hold: the car's limit, leaving room for
-    /// a "More" row where a list pages.
-    static func pageSize(maximumItemCount: Int, reservingMoreRow: Bool) -> Int {
-        let limit = max(1, maximumItemCount)
-        return reservingMoreRow ? max(1, limit - 1) : limit
+    /// a "More" row.
+    static func pageSize(maximumItemCount: Int) -> Int {
+        max(1, maximumItemCount - 1)
     }
 
     static func progress(position: Double?, duration: Double?) -> Double? {
@@ -330,18 +312,17 @@ enum CarPlayLibraryModel {
 enum CarPlayLibraryChoice {
     static let prefix = "silo.carplayLibrary"
 
-    static func current(in libraries: [Library], for identity: HTTPRequestIdentity?,
-                        defaults: SharedDefaults = .shared) -> Library? {
-        if let key = key(identity), let saved = defaults.string(forKey: key),
+    static func current(in libraries: [Library], for identity: HTTPRequestIdentity?) -> Library? {
+        if let key = key(identity), let saved = SharedDefaults.shared.string(forKey: key),
            let library = libraries.first(where: { String($0.id) == saved }) {
             return library
         }
         return libraries.first
     }
 
-    static func choose(_ library: Library, for identity: HTTPRequestIdentity?, defaults: SharedDefaults = .shared) {
+    static func choose(_ library: Library, for identity: HTTPRequestIdentity?) {
         guard let key = key(identity) else { return }
-        defaults.set(String(library.id), forKey: key)
+        SharedDefaults.shared.set(String(library.id), forKey: key)
     }
 
     static func key(_ identity: HTTPRequestIdentity?) -> String? {

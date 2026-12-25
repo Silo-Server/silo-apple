@@ -230,9 +230,6 @@ final class CarPlayNowPlaying: NSObject {
         owner: CapturedOrdinaryRequestAuth?,
         identity: HTTPRequestIdentity?
     ) {
-        guard player.activeSessionGeneration == generation, player.context?.contentId == contentId else {
-            return
-        }
         Task { [weak self] in
             let mutationOwner: CapturedOrdinaryRequestAuth?
             if let owner {
@@ -314,9 +311,6 @@ final class CarPlayNowPlaying: NSObject {
     }
 
     private func stopListening(contentId: String, generation: Int) {
-        guard player.activeSessionGeneration == generation, player.context?.contentId == contentId else {
-            return
-        }
         Task { [weak self] in
             guard let self,
                   self.player.activeSessionGeneration == generation,
