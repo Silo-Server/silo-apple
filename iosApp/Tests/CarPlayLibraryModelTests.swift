@@ -159,7 +159,7 @@ final class CarPlayLibraryModelTests: XCTestCase {
     }
 
     func testLettersBecomeRunsWhenTheCarShowsFewerRows() {
-        let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ#".map { (String($0), 2, Optional(0)) }
+        let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ#".map { (letter: String($0), count: 2) }
         let fits = CarPlayLibraryModel.letterGroups(letters, maximumRows: 100)
         XCTAssertEqual(fits.count, 27)
         XCTAssertEqual(fits.first?.label, "A")
