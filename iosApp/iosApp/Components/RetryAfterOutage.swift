@@ -28,7 +28,7 @@ struct RetryAfterOutage: ViewModifier {
             .task(id: isShown ? recovery?.count : nil) {
                 guard let recovery else { return }
                 let recoveries = recovery.count
-                if handled == nil { handled = recovery.explainsNewError() ? recoveries - 1 : recoveries }
+                if handled == nil { handled = recovery.explainsNewError(onShownPage: isShown) ? recoveries - 1 : recoveries }
                 guard isShown, isWanted, let retry, recoveries != handled else { return }
                 // A sheet or the player can cover the page, and nothing tells
                 // it when they close.

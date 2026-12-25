@@ -333,12 +333,18 @@ final class RecoveryRefreshTests: XCTestCase {
 
     /// A request sent during the outage can still fail this long after it.
     func testARecoveryExplainsErrorsUntilAPageRetriesOrTimePasses() {
-        XCTAssertFalse(recovery.explainsNewError())
+        for isShown in [true, false] {
+            XCTAssertFalse(recovery.explainsNewError(onShownPage: isShown))
+        }
         _ = recovery.serverIsBack(for: 1)
-        XCTAssertTrue(recovery.explainsNewError(at: .now + .seconds(19)))
-        XCTAssertFalse(recovery.explainsNewError(at: .now + .seconds(21)))
+        for isShown in [true, false] {
+            XCTAssertTrue(recovery.explainsNewError(onShownPage: isShown, at: .now + .seconds(19)))
+            XCTAssertFalse(recovery.explainsNewError(onShownPage: isShown, at: .now + .seconds(21)))
+        }
         recovery.notePageRetried()
-        XCTAssertFalse(recovery.explainsNewError())
+        XCTAssertFalse(recovery.explainsNewError(onShownPage: true))
+        XCTAssertTrue(recovery.explainsNewError(onShownPage: false), "a hidden page did not make that retry")
+        XCTAssertFalse(recovery.explainsNewError(onShownPage: false, at: .now + .seconds(21)))
     }
 
     /// Another profile or server loads what it needs by itself.

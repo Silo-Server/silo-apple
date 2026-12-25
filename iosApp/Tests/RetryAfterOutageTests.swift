@@ -15,7 +15,14 @@ final class RetryAfterOutageTests: XCTestCase {
         var tab = 0
         var path = [Int]()
         var retries = 0
+        /// Where the test wants focus, and which of Sort and Filter has it.
         var focus: Spot?
+        var focused: Spot?
+        /// Whether somebody sees the page.
+        var isOnScreen = false
+        /// A second page, whose request fails only after the recovery.
+        var hasLatePage = false
+        var lateRetries = 0
         let recovery = RecoveryRefresh(rest: {})
 
         func end() { _ = recovery.serverIsBack(for: 1) }
@@ -25,9 +32,13 @@ final class RetryAfterOutageTests: XCTestCase {
         let outage: Outage
         let error: ErrorState
         var retriesAfterOutage = true
+        @Environment(\.isPageShown) private var isShown
 
         var body: some View {
             ErrorView(state: error, onRetry: { outage.retries += 1 }, retriesAfterOutage: retriesAfterOutage)
+                .onAppear { outage.isOnScreen = isShown }
+                .onDisappear { outage.isOnScreen = false }
+                .onChange(of: isShown) { outage.isOnScreen = isShown }
                 .environment(outage.recovery)
                 .environment(AppRouter())
         }
@@ -57,6 +68,17 @@ final class RetryAfterOutageTests: XCTestCase {
 
     private func settle() async throws { try await Task.sleep(for: .milliseconds(400)) }
 
+    /// Waits for what must happen, however busy the machine is.
+    private func eventually(_ condition: @autoclosure () -> Bool, _ message: String = "",
+                            file: StaticString = #filePath, line: UInt = #line) async throws {
+        let end = ContinuousClock.now + .seconds(10)
+        while !condition(), .now < end { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(condition(), message, file: file, line: line)
+    }
+
+    /// Leaves time for what must not happen.
+    private func stayQuiet() async throws { try await Task.sleep(for: .milliseconds(1500)) }
+
     /// Also when the server is up again but answers 500.
     func testThePageOnScreenRetriesOncePerRecovery() async throws {
         for error in [Self.noAnswer, ErrorState(APIv2Error.httpStatus(500))] {
@@ -65,21 +87,19 @@ final class RetryAfterOutageTests: XCTestCase {
             XCTAssertEqual(outage.retries, 0)
 
             outage.end()
-            try await settle()
-            XCTAssertEqual(outage.retries, 1)
-            try await Task.sleep(for: .milliseconds(1500))
+            try await eventually(outage.retries == 1)
+            try await stayQuiet()
             XCTAssertEqual(outage.retries, 1, "a retry that fails waits for the next recovery")
 
             outage.end()
-            try await settle()
-            XCTAssertEqual(outage.retries, 2)
+            try await eventually(outage.retries == 2)
         }
     }
 
     func testAnErrorAnOutageDoesNotExplainStays() async throws {
         try await show(Page(outage: outage, error: ErrorState(APIv2Error.httpStatus(404))))
         outage.end()
-        try await settle()
+        try await stayQuiet()
         XCTAssertEqual(outage.retries, 0)
     }
 
@@ -94,19 +114,57 @@ final class RetryAfterOutageTests: XCTestCase {
     func testAnErrorRightAfterARecoveryRetriesOnce() async throws {
         outage.end()
         try await show(FailingPage(outage: outage))
-        try await Task.sleep(for: .milliseconds(1500))
+        try await eventually(outage.retries == 1)
+        try await stayQuiet()
         XCTAssertEqual(outage.retries, 1, "a retry that fails waits for the next recovery")
 
         outage.end()
-        try await Task.sleep(for: .milliseconds(1500))
+        try await eventually(outage.retries == 2)
+        try await stayQuiet()
         XCTAssertEqual(outage.retries, 2)
+    }
+
+    /// Two pages of the iPhone library, which keeps visited ones mounted. On
+    /// both every load fails.
+    private struct TwoPageDock: View {
+        let outage: Outage
+
+        var body: some View {
+            ZStack {
+                FailingPage(outage: outage).environment(\.isPageShown, outage.tab == 0)
+                if outage.hasLatePage {
+                    ErrorView(state: noAnswer, onRetry: { outage.lateRetries += 1 })
+                        .id(outage.lateRetries)
+                        .environment(outage.recovery)
+                        .environment(AppRouter())
+                        .environment(\.isPageShown, outage.tab == 1)
+                }
+            }
+        }
+    }
+
+    /// The page in front retried first, which says nothing about the other.
+    func testALateErrorOnAHiddenPageRetriesOnceItIsShown() async throws {
+        try await show(TwoPageDock(outage: outage))
+        outage.end()
+        try await eventually(outage.retries == 1)
+
+        outage.hasLatePage = true
+        try await stayQuiet()
+        XCTAssertEqual(outage.lateRetries, 0, "nobody sees it")
+        XCTAssertEqual(outage.retries, 1, "a retry that fails waits for the next recovery")
+
+        outage.tab = 1
+        try await eventually(outage.lateRetries == 1)
+        try await stayQuiet()
+        XCTAssertEqual(outage.lateRetries, 1, "a retry that fails waits for the next recovery")
     }
 
     /// The audio player does, where a retry starts sound.
     func testAPageCanOptOut() async throws {
         try await show(Page(outage: outage, error: Self.noAnswer, retriesAfterOutage: false))
         outage.end()
-        try await settle()
+        try await stayQuiet()
         XCTAssertEqual(outage.retries, 0)
     }
 
@@ -119,12 +177,11 @@ final class RetryAfterOutageTests: XCTestCase {
             root.present(cover, animated: false)
 
             outage.end()
-            try await Task.sleep(for: .milliseconds(1500))
+            try await stayQuiet()
             XCTAssertEqual(outage.retries, 0, "nobody sees the \(name)")
 
             root.dismiss(animated: false)
-            try await Task.sleep(for: .milliseconds(1500))
-            XCTAssertEqual(outage.retries, 1, name)
+            try await eventually(outage.retries == 1, name)
         }
     }
 
@@ -141,8 +198,7 @@ final class RetryAfterOutageTests: XCTestCase {
             try await settle()
 
             outage.end()
-            try await settle()
-            XCTAssertEqual(outage.retries, 1, inSearch ? "search" : "sheet")
+            try await eventually(outage.retries == 1, inSearch ? "search" : "sheet")
             window.isHidden = true
         }
     }
@@ -155,8 +211,7 @@ final class RetryAfterOutageTests: XCTestCase {
     func testASearchPageRetries() async throws {
         try await show(searchPage(outage))
         outage.end()
-        try await settle()
-        XCTAssertEqual(outage.retries, 1)
+        try await eventually(outage.retries == 1)
     }
 
     #if os(tvOS)
@@ -179,6 +234,7 @@ final class RetryAfterOutageTests: XCTestCase {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .onChange(of: outage.focus) { _, spot in if spot != .tryAgain { focus = spot } }
+            .onChange(of: focus) { _, spot in outage.focused = spot }
             .environment(outage.recovery)
             .environment(AppRouter())
         }
@@ -188,23 +244,25 @@ final class RetryAfterOutageTests: XCTestCase {
         let previousKeyWindow = TVFocusSystemProbe.keyWindow
         defer { previousKeyWindow?.makeKeyAndVisible() }
         func focusedRow() throws -> CGFloat { try XCTUnwrap(TVFocusSystemProbe.focusedItemFrame(), "Nothing has focus.").midY }
+        func isFocused(_ row: CGFloat) -> Bool { (try? focusedRow()).map { abs($0 - row) < 1 } ?? false }
         for start in [Spot.filter, .tryAgain] {
             let outage = Outage()
             try await show(Watchlist(outage: outage))
             window?.frame = UIScreen.main.bounds
             window?.makeKeyAndVisible()
             outage.focus = .sort
-            try await settle()
+            try await eventually(outage.focused == .sort)
             let sort = try focusedRow()
             outage.focus = start
-            try await settle()
+            try await eventually((try? focusedRow()).map { $0 > sort + 1 } ?? false, "focus is on \(start)")
             let before = try focusedRow()
-            XCTAssertGreaterThan(before, sort + 1)
 
             outage.end()
+            try await eventually(outage.retries == 1)
+            let expected = start == .filter ? before : sort
+            try await eventually(isFocused(expected), "started on \(start)")
             try await settle()
-            XCTAssertEqual(outage.retries, 1)
-            XCTAssertEqual(try focusedRow(), start == .filter ? before : sort, accuracy: 1, "started on \(start)")
+            XCTAssertTrue(isFocused(expected), "focus stays there, started on \(start)")
         }
     }
     #else
@@ -256,25 +314,29 @@ final class RetryAfterOutageTests: XCTestCase {
     }
 
     private func expectARetryOnlyOnceSeen(hide: () -> Void, show: () -> Void) async throws {
+        try await eventually(outage.isOnScreen)
         hide()
-        try await Task.sleep(for: .milliseconds(1500))
+        try await eventually(!outage.isOnScreen)
         outage.end()
-        try await Task.sleep(for: .milliseconds(1500))
+        try await stayQuiet()
         XCTAssertEqual(outage.retries, 0, "nobody sees it")
 
         show()
-        try await Task.sleep(for: .milliseconds(1500))
-        XCTAssertEqual(outage.retries, 1)
+        try await eventually(outage.retries == 1)
     }
 
     /// Home listens only while it is on screen.
     func testHomeIsToldWithoutTheSocket() async throws {
-        let outage = outage
-        let home = Task { await HomeWatchStateRealtime.observe { outage.retries += 1 } }
-        try await settle()
+        let outage = outage, started = expectation(description: "Home listens")
+        // Both run on the main actor, so this test goes on only when
+        // `observe` waits for its first change.
+        let home = Task {
+            started.fulfill()
+            await HomeWatchStateRealtime.observe { outage.retries += 1 }
+        }
+        await fulfillment(of: [started], timeout: 10)
         HomeWatchStateRealtime.serverIsBack()
-        try await settle()
+        try await eventually(outage.retries == 1)
         home.cancel()
-        XCTAssertEqual(outage.retries, 1)
     }
 }

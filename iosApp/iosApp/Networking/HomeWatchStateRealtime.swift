@@ -100,13 +100,15 @@ enum HomeWatchStateRealtime {
         var channels = ["user_state"]
         var negotiationFailures = 0
         var gap = false
+        // Whether serverIsBack() left the reload of Home to the connection.
+        var owesReload = false
         while !Task.isCancelled {
             do {
                 let capability: Capability = try await tokens.withOwnerFence(owner) {
                     try await api.requestGet("/api/v2/events/capabilities")
                 }
-                guard capability.state == "available", capability.allowed != false else { return }
-                channels = ["user_state", "user_settings"].filter(capability.channels.contains)
+                let isOffered = capability.state == "available" && capability.allowed != false
+                channels = isOffered ? ["user_state", "user_settings"].filter(capability.channels.contains) : []
                 channels = Array(channels.prefix(max(0, capability.maxRequestedChannels)))
                 break
             } catch let error as APIv2Error where error.indicatesMissingEndpoint {
@@ -116,9 +118,14 @@ enum HomeWatchStateRealtime {
                 gap = true
                 let wasCutShort = await waitToConnect(seconds: 1 << min(negotiationFailures, 5))
                 negotiationFailures = wasCutShort ? 0 : negotiationFailures + 1
+                owesReload = owesReload || wasCutShort
             }
         }
-        guard !channels.isEmpty, !Task.isCancelled, generation == configuration.generation else { return }
+        guard !Task.isCancelled, generation == configuration.generation else { return }
+        if owesReload, !channels.contains("user_state") {
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+        guard !channels.isEmpty else { return }
         let options = URLSessionConfiguration.ephemeral
         options.httpCookieStorage = nil
         options.httpShouldSetCookies = false
