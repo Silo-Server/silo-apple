@@ -150,12 +150,17 @@ class BrowseViewModel {
     func loadItems(reset: Bool = false) async {
         if reset {
             generation += 1
+            isLoadingEarlier = false
             // Surface the cached page-1 snapshot instantly so the grid
-            // doesn't blank out while the network call runs.
-            hydratePage1FromCache()
+            // doesn't blank out while the network call runs. Titles shown
+            // from further down keep their position until page 1 replaces
+            // them, so a failed read leaves the letter index right.
+            if items.isEmpty {
+                closeWindow()
+                hydratePage1FromCache()
+            }
             continuation = nil
             hasMore = true
-            closeWindow()
         } else if isLoading {
             return
         } else if pagesByPosition {
@@ -195,9 +200,10 @@ class BrowseViewModel {
                 }
                 let fresh = page.response.items.filter { cursorIDs.insert($0.id).inserted }
                 if replacesItems {
+                    closeWindow()
                     items = fresh
                     listTotal = Self.exactTotal(of: page.response)
-                    if windowStart == 0 { pager?.replaceFromTop(items) }
+                    pager?.replaceFromTop(items)
                     ResponseCache.shared.set(page.response, for: currentCacheKey, fetchedAt: writeToken)
                     refineMediaType(from: page.response)
                 } else {
@@ -244,6 +250,7 @@ class BrowseViewModel {
         filterState = scopedState
         BrowsePrefsStore.shared.saveState(scopedState, libraryId: libraryId, mediaScope: mediaScope?.rawValue)
         items = []
+        closeWindow()
         listTotal = nil
         // The old positions point into the old list.
         letterIndex = nil
@@ -435,13 +442,15 @@ class BrowseViewModel {
         guard windowStart > 0, !isLoadingEarlier else { return }
         let columns = max(columns, 1)
         let rows = max(1, Self.windowPageSize / columns)
-        let start = max(0, windowStart - rows * columns)
+        let shownStart = windowStart
+        let start = max(0, shownStart - rows * columns)
         isLoadingEarlier = true
         let myGeneration = generation
         var query = titleQuery(limit: min(100, windowStart - start))
         query.seek = start
         let read = try? await readPage(query)
-        guard myGeneration == generation else { return }
+        // Page 1 can replace the grid meanwhile, without another generation.
+        guard myGeneration == generation, windowStart == shownStart else { return }
         isLoadingEarlier = false
         guard let read else { return }
         let shown = Set(items.map(\.id))

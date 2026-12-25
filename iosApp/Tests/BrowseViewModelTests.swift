@@ -92,6 +92,38 @@ final class BrowseViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.hasMore)
     }
 
+    func testAFailedReloadAfterAJumpKeepsEachLetterInItsPlace() async throws {
+        let stub = APIv2TestStub()
+        let api = try await stubbedAPI(stub)
+        let letters = #"{"total":130,"letters":[{"letter":"A","count":70,"position":0},{"letter":"Y","count":60,"position":70}],"runs":[{"letter":"A","position":0},{"letter":"Y","position":70}]}"#
+        let titles = { (range: Range<Int>) in range.map { "movie:t\($0)" } }
+        stub.sequence([
+            .json(200, Self.page(["movie:t0", "movie:t1"], nextCursor: "cursor-2")),
+            .json(200, letters),
+            .json(200, Self.page(titles(51..<129))),
+            .failure(URLError(.networkConnectionLost)),
+            .json(200, Self.page(titles(0..<60))),
+        ])
+        let cacheKey = CacheKey.browse(libraryId: 814, filterKey: CatalogFilterState.none.cacheKeyFragment)
+        defer {
+            ResponseCache.shared.remove(cacheKey)
+            ResponseCache.shared.remove("browseletters:" + cacheKey)
+        }
+        let viewModel = makeGrid(api)
+        await viewModel.configure(libraryId: 814, libraryType: "movies")
+        await viewModel.loadItems(reset: true)
+        await viewModel.loadLetterIndex()
+        _ = await viewModel.jump(to: "Y", columns: 3)
+
+        // Coming back to the grid reloads it, and the server is out of reach.
+        await viewModel.loadItems(reset: true)
+        XCTAssertEqual(viewModel.items.first?.contentId, "movie:t51")
+        XCTAssertTrue(viewModel.hasEarlier, "the titles above Y are still a scroll away")
+
+        let jumped = await viewModel.jump(to: "A", columns: 3)
+        XCTAssertEqual(jumped, "movie:t0")
+    }
+
     func testTitleOrderReadsTheListByPositionOnceTheLetterIndexArrives() async throws {
         let stub = APIv2TestStub()
         let api = try await stubbedAPI(stub)
