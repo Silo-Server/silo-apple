@@ -725,7 +725,7 @@ actor HTTPClient {
         guard let url = request.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             throw HTTPError.invalidURL(request.url?.absoluteString ?? "")
         }
-        components.queryItems = (components.queryItems ?? []) + items
+        components.appendQueryItems(items)
         guard let updated = components.url else { throw HTTPError.invalidURL(url.absoluteString) }
         request.url = updated
     }
@@ -1283,9 +1283,9 @@ actor HTTPClient {
         components.percentEncodedPath = trimmedBase + normalizedPath
 
         if !query.isEmpty {
-            components.queryItems = query
+            components.appendQueryItems(query
                 .sorted(by: { $0.key < $1.key })
-                .map { URLQueryItem(name: $0.key, value: $0.value) }
+                .map { URLQueryItem(name: $0.key, value: $0.value) })
         }
 
         guard let url = components.url else {
@@ -3130,5 +3130,14 @@ enum ApproverBearer: Equatable, Sendable {
     var token: String? {
         if case .token(let token) = self, !token.isEmpty { return token }
         return nil
+    }
+}
+
+private extension URLComponents {
+    /// Adds `items` so the server reads the same values back. `queryItems`
+    /// leaves "+" as it is, and a server decodes that as a space.
+    mutating func appendQueryItems(_ items: [URLQueryItem]) {
+        queryItems = (queryItems ?? []) + items
+        percentEncodedQuery = percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     }
 }
