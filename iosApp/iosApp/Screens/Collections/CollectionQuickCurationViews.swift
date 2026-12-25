@@ -340,7 +340,10 @@ struct IOSAddToCollectionSheet: View {
                     }
                 }
 
-                let needsRetry = (!model.hasLoaded && !model.isLoading)
+                // A creation that overtakes the first load reads the list
+                // again when it is done, so until then nothing has failed.
+                let isWaitingForList = !model.hasLoaded && (model.isLoading || model.hasPendingMutations)
+                let needsRetry = (!model.hasLoaded && !isWaitingForList)
                     || model.hasUncertainCreation
                     || !model.unconfirmedCollectionIds.isEmpty
                 if model.errorMessage != nil || needsRetry {
@@ -373,9 +376,9 @@ struct IOSAddToCollectionSheet: View {
                     }
                 }
 
-                if model.isLoading || model.hasLoaded || !model.entries.isEmpty || model.errorMessage == nil {
+                if isWaitingForList || model.hasLoaded || !model.entries.isEmpty {
                     Section(.homeAddRowSectionYourCollections) {
-                        if model.isLoading && model.entries.isEmpty {
+                        if (model.isLoading || isWaitingForList) && model.entries.isEmpty {
                             HStack {
                                 Spacer()
                                 ProgressView()
@@ -383,16 +386,9 @@ struct IOSAddToCollectionSheet: View {
                             }
                             .padding(.vertical, 12)
                         } else if model.entries.isEmpty {
-                            if model.hasLoaded {
-                                Text(.collectionsAddToEmptyBody)
-                                    .font(.subheadline)
-                                    .foregroundStyle(Color.siloSecondaryText)
-                            } else {
-                                Button(.commonRetry) {
-                                    Task { await model.load() }
-                                }
-                                .disabled(isFinishing || model.hasPendingMutations || model.isLoading)
-                            }
+                            Text(.collectionsAddToEmptyBody)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.siloSecondaryText)
                         } else {
                             ForEach(model.entries) { entry in
                                 let isUnconfirmed = model.unconfirmedCollectionIds.contains(entry.id)
@@ -451,12 +447,6 @@ struct IOSAddToCollectionSheet: View {
                                             ?? Text(.collectionsAddToMenuAction))
                                 )
                                 .accessibilityAddTraits(!isUnconfirmed && entry.containsItem == true ? [.isSelected] : [])
-                            }
-                            if !model.hasLoaded && !model.isLoading && model.errorMessage == nil {
-                                Button(.commonRetry) {
-                                    Task { await model.load() }
-                                }
-                                .disabled(isFinishing || model.hasPendingMutations)
                             }
                         }
                     }
