@@ -728,6 +728,12 @@ private struct MobilePlayerTimeline: View {
                     // Losing seek permission can cancel a drag without onEnded.
                     if !allowed { cancelPreview() }
                 }
+                .onChange(of: scrubDrag == nil) { _, ended in
+                    // The system can take the touch (a call, the lock button)
+                    // without onEnded. After a finished drag there is no
+                    // preview left to cancel.
+                    if ended { cancelPreview() }
+                }
             ViewThatFits(in: .horizontal) {
                 actions(labeled: true)
                 actions(labeled: true, symbols: false)

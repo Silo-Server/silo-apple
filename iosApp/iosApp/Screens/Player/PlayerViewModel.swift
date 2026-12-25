@@ -10067,6 +10067,13 @@ class PlayerViewModel {
     // Aether's media-track id namespace.
 
     func selectAudio(_ track: PlayerTrack) {
+        // The menu opens on the playing track. Choosing it is still the
+        // viewer's pick to remember, but a switch would reload the stream.
+        if track.trackId == selectedAudioId, pendingAudioFfIndex == nil {
+            persistAudioSelection(track)
+            scheduleHideControls()
+            return
+        }
         if activePreparedProtocolV3 != nil {
             // The server owns the switch on this path, so the track must not
             // be applied locally before its plan arrives. The selection is

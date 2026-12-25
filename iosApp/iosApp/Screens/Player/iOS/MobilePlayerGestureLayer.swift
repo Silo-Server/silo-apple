@@ -147,6 +147,7 @@ struct MobilePlayerGestureLayer: View {
         // their end callbacks; release the touch so the next one starts clean.
         .onChange(of: viewModel.showControls) { _, showing in
             guard showing else { return }
+            if let activeAdjustment { scheduleGaugeHide(activeAdjustment) }
             gestureOwnership.reset()
             activeAdjustment = nil
             dragBaseline = nil
