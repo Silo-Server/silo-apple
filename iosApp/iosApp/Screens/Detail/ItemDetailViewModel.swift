@@ -274,7 +274,7 @@ class ItemDetailViewModel {
     ///
     /// The race this closes: an entry `loadDetail` on a cache hit fetches the
     /// pre-refresh catalog payload and then suspends inside
-    /// ``fetchWatchDetail`` (a whole `/watch` round
+    /// ``enrichPlaybackMetadata(for:contentId:)`` (a whole `/watch` round
     /// trip); the trailer poll publishes its newer, trailers-bearing payload
     /// meanwhile; the older load resumes and overwrites `detail` and the
     /// cache with the trailer-less item — the run reports `.found` and no
@@ -285,11 +285,6 @@ class ItemDetailViewModel {
     /// payload paints immediately; this task upgrades it in place afterward.
     @ObservationIgnored
     private var playbackEnrichmentTask: Task<Void, Never>?
-    /// The newest catalog payload, which a `/watch` read under way lands on.
-    @ObservationIgnored private var catalogDetail: ItemDetail?
-    /// The `/watch` answer the page shows. A favorite or watched change drops
-    /// the cached copy, but not what the page already knows.
-    @ObservationIgnored private var shownWatchDetail: WatchDetail?
 
     // User actions
     var isFavorite = false
@@ -383,8 +378,6 @@ class ItemDetailViewModel {
             itemCollectionsTask?.cancel()
             itemCollections = nil
             self.detail = nil
-            catalogDetail = nil
-            shownWatchDetail = nil
             seedArtwork = nil
             userRating = nil
             confirmedUserRating = nil
@@ -642,26 +635,14 @@ class ItemDetailViewModel {
     /// Publish a payload the caller re-fetched itself, taking the generation
     /// with it so an in-flight load can't land its older copy afterwards.
     /// Used by the description translator, which polls the catalog directly
-    /// and (deliberately) reads no `/watch` of its own. One under way goes on
-    /// and lands on this payload.
+    /// and (deliberately) skips playback enrichment. The page keeps its
+    /// subtitle preview, and a `/watch` read already under way goes on to
+    /// deliver a missing one.
     func publishRefetchedDetail(_ item: ItemDetail, contentId: String) {
         detailGeneration += 1
-        catalogDetail = item
-        shownWatchDetail = cachedWatchDetail(for: item, contentId: contentId) ?? shownWatchDetail
-        let watchDetail = shownWatchDetail.flatMap { listsEveryFile($0, of: item) ? $0 : nil }
-        let published = watchDetail.map(item.applyingPlaybackMetadata) ?? item
+        let published = item.keepingSubtitlePreview(of: detail)
         detail = published
         ResponseCache.shared.set(published, for: CacheKey.itemDetail(contentId, libraryId: libraryId))
-    }
-
-    /// A `/watch` answer from before a file was added would hide that file.
-    private func listsEveryFile(_ watchDetail: WatchDetail, of item: ItemDetail) -> Bool {
-        Set(watchDetail.versions.map(\.fileId)).isSuperset(of: (item.versions ?? []).map(\.fileId))
-    }
-
-    private func cachedWatchDetail(for item: ItemDetail, contentId: String) -> WatchDetail? {
-        guard item.supportsPlaybackMetadata else { return nil }
-        return ResponseCache.shared.get(CacheKey.itemWatchDetail(contentId, libraryId: libraryId))
     }
 
     /// Publish and cache the catalog payload immediately, then fill in
@@ -686,10 +667,15 @@ class ItemDetailViewModel {
         #endif
 
         let item = carryingPageRating(item)
-        catalogDetail = item
-        let cached = cachedWatchDetail(for: item, contentId: contentId)
-        shownWatchDetail = cached ?? shownWatchDetail
-        let initial = cached.map(item.applyingPlaybackMetadata) ?? item
+        let initial: ItemDetail
+        if item.supportsPlaybackMetadata,
+           let cachedWatchDetail: WatchDetail = ResponseCache.shared.get(
+               CacheKey.itemWatchDetail(contentId, libraryId: libraryId)
+           ), cachedWatchDetail.knowsTracks(of: item) {
+            initial = item.applyingPlaybackMetadata(cachedWatchDetail)
+        } else {
+            initial = item
+        }
 
         detail = initial
         #if DEBUG
@@ -704,17 +690,26 @@ class ItemDetailViewModel {
         // A newer load cancels this; see `beginDetailWrite`.
         playbackEnrichmentTask = Task { [weak self] in
             guard let self,
-                  let watchDetail = await self.fetchWatchDetail(
+                  let fetched = await self.enrichPlaybackMetadata(
+                      for: item,
                       contentId: contentId,
                       generation: generation,
                       coalescesMetadataRequest: coalescesMetadataRequest
                   ),
-                  !Task.isCancelled,
-                  let item = self.catalogDetail,
-                  generation == self.detailGeneration || self.listsEveryFile(watchDetail, of: item) else { return }
-            self.shownWatchDetail = watchDetail
+                  !Task.isCancelled else { return }
+            guard generation == self.detailGeneration else {
+                // A translated description replaced the payload this answer
+                // belongs to. It only settles the subtitle preview, also of
+                // the cached detail if no change dropped that.
+                let shown = self.detail?.keepingSubtitlePreview(of: fetched)
+                self.detail = shown
+                ResponseCache.shared.update(
+                    CacheKey.itemDetail(contentId, libraryId: self.libraryId), as: ItemDetail.self
+                ) { $0.hasWatchDetailSubtitlePolicy = shown?.hasWatchDetailSubtitlePolicy }
+                return
+            }
             // The rating may have changed while `/watch` was in flight.
-            let enriched = self.carryingPageRating(item.applyingPlaybackMetadata(watchDetail))
+            let enriched = self.carryingPageRating(fetched)
 
             self.detail = enriched
             #if DEBUG
@@ -917,10 +912,12 @@ class ItemDetailViewModel {
         }
     }
 
-    private func fetchWatchDetail(
+    private func enrichPlaybackMetadata(
+        for item: ItemDetail,
         contentId: String,
+        generation: Int,
         coalescesMetadataRequest: Bool
-    ) async -> WatchDetail? {
+    ) async -> ItemDetail? {
         do {
             let watchDetail: WatchDetail
             if coalescesMetadataRequest {
@@ -928,8 +925,12 @@ class ItemDetailViewModel {
             } else {
                 watchDetail = try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId)
             }
-            ResponseCache.shared.set(watchDetail, for: CacheKey.itemWatchDetail(contentId, libraryId: libraryId))
-            return watchDetail
+            // Read before a translated description arrived, it may be out of
+            // date by the next visit.
+            if generation == detailGeneration {
+                ResponseCache.shared.set(watchDetail, for: CacheKey.itemWatchDetail(contentId, libraryId: libraryId))
+            }
+            return item.applyingPlaybackMetadata(watchDetail)
         } catch {
             return nil
         }
@@ -2261,6 +2262,20 @@ private extension EpisodesResponse {
     }
 }
 
+private extension WatchDetail {
+    /// Whether this cached answer has every file the newer `item` lists, with
+    /// the same tracks. One from before a file or track was added would hide
+    /// it.
+    func knowsTracks(of item: ItemDetail) -> Bool {
+        (item.versions ?? []).allSatisfy { version in
+            versions.contains {
+                $0.fileId == version.fileId && $0.audioTracks == version.audioTracks
+                    && $0.subtitleTracks == version.subtitleTracks
+            }
+        }
+    }
+}
+
 extension ItemDetail {
     /// Whether `/watch` adds versions and tracks to this item's page. Series,
     /// seasons and episodes carry theirs on the episode rows instead.
@@ -2279,6 +2294,25 @@ extension ItemDetail {
         let listed = Set(versions.map(\.fileId))
         let scoped = watchVersions.filter { listed.contains($0.fileId) }
         return scoped.isEmpty ? versions : scoped
+    }
+
+    /// This catalog payload, marked as knowing which subtitle Auto plays only
+    /// if `/watch` settled that for `other` and everything it depends on is the
+    /// same: the subtitle settings and each file's audio language.
+    func keepingSubtitlePreview(of other: ItemDetail?) -> ItemDetail {
+        var item = self
+        item.hasWatchDetailSubtitlePolicy = false
+        guard let other, other.hasWatchDetailSubtitlePolicy == true,
+              effectiveSubtitleLanguage == other.effectiveSubtitleLanguage,
+              effectiveSubtitleMode == other.effectiveSubtitleMode,
+              effectiveShowForcedSubtitles == other.effectiveShowForcedSubtitles,
+              effectiveSubtitleTrackSignature == other.effectiveSubtitleTrackSignature,
+              (versions ?? []).allSatisfy({ version in
+                  guard let known = other.versions?.first(where: { $0.fileId == version.fileId }) else { return true }
+                  return known.effectiveAudioLanguage == version.effectiveAudioLanguage
+              }) else { return item }
+        item.hasWatchDetailSubtitlePolicy = true
+        return item
     }
 
     /// This catalog payload with the playback-only fields of `watchDetail`
