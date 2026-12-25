@@ -204,17 +204,14 @@ final class CarPlayLibraryModelTests: XCTestCase {
         XCTAssertEqual(second.slices, [21..<23])
     }
 
-    func testLetterRangesHandlesOutOfRangeRunsWithoutOverflow() throws {
+    func testLetterRangesHandlesOutOfRangeFallbackEntriesWithoutOverflow() throws {
         let json = """
         {
           "letters": [
-            {"letter": "A", "count": 5, "position": 5},
+            {"letter": "A", "count": \(Int.max), "position": 5},
             {"letter": "B", "count": 4, "position": \(Int.max)}
           ],
-          "runs": [
-            {"letter": "A", "position": 5},
-            {"letter": "B", "position": \(Int.max)}
-          ],
+          "runs": [],
           "total": 10
         }
         """

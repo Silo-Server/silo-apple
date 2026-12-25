@@ -209,17 +209,28 @@ enum CarPlayLibraryModel {
     /// Catalog position ranges belonging to `letters` inside `index`, in
     /// catalog order. Uses `index.runs` so collations that split a letter
     /// across non-contiguous runs never spill into neighboring letters; merges
-    /// adjacent runs belonging to the same group.
+    /// adjacent runs belonging to the same group, and falls back to
+    /// `index.letters` when `runs` is empty.
     static func letterRanges(for letters: [String], in index: APIv2CatalogLetters) -> [Range<Int>] {
         let wanted = Set(letters)
         guard !wanted.isEmpty, index.total > 0 else { return [] }
-        let raw: [Range<Int>] = index.runs.indices.compactMap { i in
-            let run = index.runs[i]
-            guard wanted.contains(run.letter) else { return nil }
-            let start = max(0, min(run.position, index.total))
-            let nextPosition = i + 1 < index.runs.count ? index.runs[i + 1].position : index.total
-            let end = max(start, min(nextPosition, index.total))
-            return start < end ? start..<end : nil
+        let raw: [Range<Int>]
+        if !index.runs.isEmpty {
+            raw = index.runs.indices.compactMap { i in
+                let run = index.runs[i]
+                guard wanted.contains(run.letter) else { return nil }
+                let start = max(0, min(run.position, index.total))
+                let nextPosition = i + 1 < index.runs.count ? index.runs[i + 1].position : index.total
+                let end = max(start, min(nextPosition, index.total))
+                return start < end ? start..<end : nil
+            }
+        } else {
+            raw = index.letters.compactMap { entry in
+                guard wanted.contains(entry.letter), entry.count > 0 else { return nil }
+                let start = max(0, min(entry.position, index.total))
+                let end = start + max(0, min(entry.count, index.total - start))
+                return start < end ? start..<end : nil
+            }
         }
         var merged: [Range<Int>] = []
         for range in raw.sorted(by: { $0.lowerBound < $1.lowerBound }) {
