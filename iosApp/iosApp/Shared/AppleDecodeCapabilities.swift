@@ -249,11 +249,7 @@ enum AppleDecodeCapabilities {
     /// and macOS. Online iOS and Apple TV 4K playback delegate
     /// these decisions to Aether's source probe, apart from the software
     /// envelopes `declaredOnlineVideo` sends from iPhone and iPad.
-    static func videoDecodeAttestation() -> [AppleVideoDecodeCapability] {
-        videoDecodeAttestationValue
-    }
-
-    private static let videoDecodeAttestationValue = makeVideoDecodeAttestation()
+    static let videoDecodeAttestation = makeVideoDecodeAttestation()
 
     /// Apple specifies H.264 High/Main through level 4.2 for Apple TV HD
     /// (support.apple.com/111928). Higher levels can start successfully and
@@ -333,11 +329,11 @@ enum AppleDecodeCapabilities {
         }
     }()
 
-    static let hardwareVideoCodecs = videoDecodeAttestationValue.filter(\.hardware).map(\.codec)
+    static let hardwareVideoCodecs = videoDecodeAttestation.filter(\.hardware).map(\.codec)
 
     static let attestedVideoCodecs: [String] = {
         var seen = Set<String>()
-        return videoDecodeAttestationValue.map(\.codec).filter {
+        return videoDecodeAttestation.map(\.codec).filter {
             seen.insert($0).inserted
         }
     }()

@@ -166,11 +166,6 @@ extension SettingJSONValue {
         return nil
     }
 
-    var isNull: Bool {
-        if case .null = self { return true }
-        return false
-    }
-
     /// Decode an object- or array-valued setting into a caller model.
     ///
     /// Goes through ``SettingsWireCoding`` so the value's own key casing is

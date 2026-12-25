@@ -93,8 +93,8 @@ final class SettingValuesAPITests: XCTestCase {
         // value and must not collapse into "nothing stored".
         let encoded = try SettingsWireCoding.makeEncoder().encode(SettingJSONValue.null)
         XCTAssertEqual(String(data: encoded, encoding: .utf8), "null")
-        XCTAssertTrue(try SettingsWireCoding.makeDecoder()
-            .decode(SettingJSONValue.self, from: encoded).isNull)
+        XCTAssertEqual(try SettingsWireCoding.makeDecoder()
+            .decode(SettingJSONValue.self, from: encoded), .null)
     }
 
     func testWriteRequestWrapsTheValueUnderValue() throws {

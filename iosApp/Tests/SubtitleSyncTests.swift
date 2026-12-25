@@ -13,15 +13,14 @@ final class SubtitleSyncTests: XCTestCase {
     nonisolated private static func job(
         _ id: String = "1",
         status: String,
-        subtitleId: String? = nil,
         result: SubtitleTiming? = nil,
         phase: String? = nil,
         progress: Double? = nil,
         failure: String? = nil,
         createdAt: String = createdAt
     ) -> SubtitleSyncJob {
-        SubtitleSyncJob(id: id, subtitleId: subtitleId, status: status, trigger: "manual", confidence: nil,
-                        result: result, createdAt: createdAt, finishedAt: nil,
+        SubtitleSyncJob(id: id, status: status, trigger: "manual",
+                        result: result, createdAt: createdAt,
                         phase: phase, progress: progress, failure: failure)
     }
 
@@ -34,8 +33,8 @@ final class SubtitleSyncTests: XCTestCase {
         DownloadedSubtitle(
             id: id, mediaFileId: 42, language: "en", timing: timing,
             sync: status.map {
-                SubtitleSyncJob(id: "1", subtitleId: id, status: $0, trigger: "auto", confidence: nil,
-                                result: result, createdAt: createdAt, finishedAt: nil)
+                SubtitleSyncJob(id: "1", status: $0, trigger: "auto",
+                                result: result, createdAt: createdAt)
             }
         )
     }
@@ -382,7 +381,7 @@ final class SubtitleSyncTests: XCTestCase {
         let model = model(calls, list: [])
         await model.reload()
         model.remember(DownloadedSubtitle(id: "9", mediaFileId: 42, language: "fr",
-            sync: Self.job("4", status: "pending", subtitleId: "9", phase: "queued")))
+            sync: Self.job("4", status: "pending", phase: "queued")))
         XCTAssertEqual(model.notice?.title, "Syncing French subtitles")
         model.syncUpdated(try Self.syncUpdate(key: "stored-9", jobId: "4", status: "no_match", offset: 0))
         XCTAssertEqual(model.notice?.tone, .warning)
@@ -576,8 +575,8 @@ final class SubtitleSyncTests: XCTestCase {
         let key = Self.sidecarKey
         let shifted = SubtitleTiming(offsetMs: -3010, scale: 1)
         var auto = Self.job("7", status: "synced", result: shifted)
-        auto = SubtitleSyncJob(id: auto.id, subtitleId: nil, status: "synced", trigger: "auto", confidence: 1,
-                               result: shifted, createdAt: Self.createdAt, finishedAt: Self.createdAt)
+        auto = SubtitleSyncJob(id: auto.id, status: "synced", trigger: "auto",
+                               result: shifted, createdAt: Self.createdAt)
         var feedback = SubtitleSyncFeedback()
         feedback.step(.init(activeKey: key, activeRevision: 0))
         // The cues reload before the track's state has been read: nothing yet.
@@ -691,7 +690,6 @@ final class SubtitleSyncTests: XCTestCase {
         XCTAssertEqual(update.timing, .identity)
         XCTAssertEqual(update.job.phase, "matching")
         XCTAssertEqual(update.job.progress, 0.75)
-        XCTAssertNil(update.job.confidence)
 
         let synced = try Self.syncUpdate(status: "synced", offset: -3010)
         XCTAssertEqual(synced.timing, SubtitleTiming(offsetMs: -3010, scale: 1))

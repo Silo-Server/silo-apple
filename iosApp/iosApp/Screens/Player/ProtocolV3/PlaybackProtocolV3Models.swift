@@ -211,7 +211,7 @@ extension AppleDecodeCapabilities {
     /// model. Keeping this adapter beside the model lets shared capability code
     /// compile in extensions that do not carry the playback protocol.
     static func playbackV3VideoDecodeAttestation() -> [PlaybackV3VideoDecodeCapability] {
-        playbackV3VideoDecode(videoDecodeAttestation())
+        playbackV3VideoDecode(videoDecodeAttestation)
     }
 
     static func playbackV3VideoDecode(

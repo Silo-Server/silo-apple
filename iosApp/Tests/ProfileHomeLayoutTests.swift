@@ -69,7 +69,6 @@ final class ProfileHomeLayoutTests: XCTestCase {
             itemLimit: itemLimit,
             hidden: hidden,
             isCustom: isCustom,
-            customized: isCustom || hidden,
             position: position,
             config: config
         )
@@ -1504,18 +1503,18 @@ final class ProfileHomeLayoutTests: XCTestCase {
         let adminA = APIv2ProfileSectionSetting(
             id: "sec-a", sectionType: "recently_added", title: "Recently Added",
             defaultTitle: "Recently Added", featured: false, itemLimit: 20,
-            hidden: false, isCustom: false, customized: false, position: 0
+            hidden: false, isCustom: false, position: 0
         )
         let custom1 = APIv2ProfileSectionSetting(
             id: "ov-custom-1", sectionType: "collection", title: "My Picks",
             defaultTitle: "My Picks", featured: false, itemLimit: 20,
-            hidden: false, isCustom: true, customized: true, position: 10,
+            hidden: false, isCustom: true, position: 10,
             config: ["user_collection_id": .string("col-1")]
         )
         let adminB = APIv2ProfileSectionSetting(
             id: "sec-b", sectionType: "trending", title: "Trending",
             defaultTitle: "Trending", featured: false, itemLimit: 20,
-            hidden: false, isCustom: false, customized: false, position: 20
+            hidden: false, isCustom: false, position: 20
         )
         let saved: [APIv2SectionOverride] = [
             APIv2SectionOverride(

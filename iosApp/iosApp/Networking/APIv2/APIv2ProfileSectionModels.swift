@@ -33,7 +33,6 @@ struct APIv2ProfileSectionSetting: Decodable, Hashable, Identifiable, Sendable {
     let itemLimit: Int
     var hidden: Bool
     let isCustom: Bool
-    let customized: Bool
     let position: Int
     let config: [String: SettingJSONValue]?
 
@@ -46,7 +45,6 @@ struct APIv2ProfileSectionSetting: Decodable, Hashable, Identifiable, Sendable {
         itemLimit: Int = 20,
         hidden: Bool = false,
         isCustom: Bool = false,
-        customized: Bool = false,
         position: Int = 0,
         config: [String: SettingJSONValue]? = nil
     ) {
@@ -58,7 +56,6 @@ struct APIv2ProfileSectionSetting: Decodable, Hashable, Identifiable, Sendable {
         self.itemLimit = itemLimit
         self.hidden = hidden
         self.isCustom = isCustom
-        self.customized = customized
         self.position = position
         self.config = config
     }
@@ -72,7 +69,6 @@ struct APIv2ProfileSectionSetting: Decodable, Hashable, Identifiable, Sendable {
         case itemLimit = "item_limit"
         case hidden
         case isCustom = "is_custom"
-        case customized
         case position
         case config
     }

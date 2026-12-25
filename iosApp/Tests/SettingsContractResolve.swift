@@ -440,12 +440,12 @@ private func narrowValue(
         // above, which is exactly what a ceiling exists to bring down. It has
         // no numeric rank, so a plain comparison reports 0 and the one value
         // that most needs capping would slip past.
-        if value.isNull && definition.isNumeric { return limit }
+        if value == .null && definition.isNumeric { return limit }
         return compareSettingValues(definition: definition, value, limit) <= 0 ? nil : limit
 
     case .floor:
         // The mirror rule: unbounded above already satisfies any floor.
-        if value.isNull && definition.isNumeric { return nil }
+        if value == .null && definition.isNumeric { return nil }
         return compareSettingValues(definition: definition, value, limit) >= 0 ? nil : limit
 
     case .allowlist:

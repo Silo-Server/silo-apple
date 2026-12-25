@@ -482,7 +482,7 @@ final class AppleDecodeCapabilitiesTests: XCTestCase {
     }
 
     func testDecodeEntriesNameTheDecoderTheyActuallyUse() {
-        for entry in AppleDecodeCapabilities.videoDecodeAttestation() {
+        for entry in AppleDecodeCapabilities.videoDecodeAttestation {
             XCTAssertEqual(entry.hardware ? "VideoToolbox" : (entry.codec == "av1" ? "dav1d" : "libavcodec"), entry.decoderName)
         }
     }
