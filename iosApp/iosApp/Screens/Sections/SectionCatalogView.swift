@@ -8,6 +8,7 @@ struct SectionCatalogView: View {
     var onClose: (() -> Void)? = nil
 
     @State private var viewModel = SectionCatalogViewModel()
+    @State private var shuffleLauncher = ShuffleLauncher()
     @Environment(AppRouter.self) private var router
     /// The app language, so a switch re-renders the title.
     @Environment(\.locale) private var locale
@@ -65,19 +66,21 @@ struct SectionCatalogView: View {
             // Coming back from a card's detail page keeps the pages read.
             await viewModel.open(target)
         }
-        .refreshable {
-            await load(reset: true)
+        .task(id: target) {
+            await viewModel.findShuffleScope(target)
         }
+        .refreshable {
+            async let scope: Void = viewModel.findShuffleScope(target, refresh: true)
+            await load(reset: true)
+            await scope
+        }
+        .shuffleFailureAlert(shuffleLauncher)
     }
 
     private var content: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: SiloTheme.padding) {
-                if let countLabel {
-                    Text(countLabel)
-                        .font(.siloCaption)
-                        .foregroundColor(.siloSecondaryText)
-                }
+                header
 
                 #if os(tvOS)
                 TVCatalogGrid(
@@ -109,6 +112,42 @@ struct SectionCatalogView: View {
             .padding(.top, SiloTheme.smallPadding)
             .padding(.bottom, SiloTheme.largePadding)
         }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        if showsShuffle || countLabel != nil {
+            HStack(spacing: 12) {
+                if showsShuffle {
+                    // Holds its place while the collection is looked up, so
+                    // the cards don't move when it appears.
+                    ShuffleButton(isStarting: shuffleLauncher.isStarting) {
+                        guard let scope = viewModel.shuffleScope else { return }
+                        shuffleLauncher.start(scope, router: router)
+                    }
+                    .disabled(viewModel.shuffleScope == nil)
+                    .opacity(viewModel.shuffleScope == nil ? 0 : 1)
+                    .accessibilityHidden(viewModel.shuffleScope == nil)
+                }
+                if let countLabel {
+                    Text(countLabel)
+                        .font(.siloCaption)
+                        .foregroundColor(.siloSecondaryText)
+                }
+                Spacer(minLength: 0)
+            }
+            #if os(tvOS)
+            // Up from any grid column reaches Shuffle.
+            .focusSection()
+            #endif
+        }
+    }
+
+    private var showsShuffle: Bool {
+        let shuffle = ShuffleFeatureStore.shared
+        if let scope = viewModel.shuffleScope { return shuffle.supports(scope.kind) }
+        return viewModel.isFindingShuffleScope
+            && (shuffle.supports(.userCollection) || shuffle.supports(.libraryCollection))
     }
 
     /// Shown once the whole row is loaded or the server knows its size.

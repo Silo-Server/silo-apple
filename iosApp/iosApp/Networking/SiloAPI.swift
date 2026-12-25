@@ -742,6 +742,14 @@ actor SiloAPI {
 
     // --- Profile Sections Layout ---
 
+    /// The page's rows with their configs, without the profile's saved overrides.
+    func profileSectionSettings(scope: ProfileSectionsScope) async throws -> [APIv2ProfileSectionSetting] {
+        let auth = try await detailReadAuth()
+        let rows = try await apiV2Client.profileSectionSettings(scope: scope, auth: auth)
+        try await requireCurrentOwner(auth)
+        return rows
+    }
+
     func profileLayout(scope: ProfileSectionsScope = .home) async throws -> APIv2ProfileLayoutRead {
         let auth = try await detailReadAuth()
         async let rows = apiV2Client.profileSectionSettings(scope: scope, auth: auth)

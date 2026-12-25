@@ -13,10 +13,15 @@ final class SectionCatalogViewModel {
     private(set) var isUnavailable = false
     private(set) var hasMore = true
     private(set) var totalItems: Int?
+    /// The collection behind a collection row, for Shuffle. Section reads
+    /// don't name it, so it comes from the profile's layout.
+    private(set) var shuffleScope: ShuffleScopeRequest?
+    private(set) var isFindingShuffleScope = false
 
     private let api: SiloAPI
     private let tokens: TokenStore
     private var target: SectionCatalogTarget?
+    private var shuffleTarget: SectionCatalogTarget?
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
@@ -31,6 +36,34 @@ final class SectionCatalogViewModel {
     func open(_ requested: SectionCatalogTarget) async {
         if target == requested, !items.isEmpty || isUnavailable { return }
         await load(requested, reset: true)
+    }
+
+    /// Finds the collection `requested` lists. A failed read keeps the last
+    /// answer and leaves the page's titles alone; opening the page again
+    /// retries one that found nothing, and `refresh` always reads again.
+    func findShuffleScope(_ requested: SectionCatalogTarget, refresh: Bool = false) async {
+        if shuffleTarget != requested {
+            shuffleTarget = requested
+            shuffleScope = nil
+        }
+        // A shuffle has no media type, so a Movies or Series view of a mixed
+        // library would shuffle titles the page leaves out.
+        guard ShuffleFeatureStore.isPlatformSupported, requested.isCollection,
+              requested.mediaScope == nil, refresh || shuffleScope == nil else {
+            isFindingShuffleScope = false
+            return
+        }
+        isFindingShuffleScope = true
+        let scope: ProfileSectionsScope = switch requested.scope {
+        case .home: .home
+        case .library(let id): .library(id)
+        }
+        let rows = try? await api.profileSectionSettings(scope: scope)
+        guard shuffleTarget == requested, !Task.isCancelled else { return }
+        if let rows {
+            shuffleScope = rows.first { $0.id == requested.sectionId }?.shuffleScope
+        }
+        isFindingShuffleScope = false
     }
 
     func load(_ requested: SectionCatalogTarget, reset: Bool) async {
