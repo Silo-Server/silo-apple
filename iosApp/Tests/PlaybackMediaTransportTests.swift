@@ -483,7 +483,9 @@ final class PlaybackMediaTransportTests: XCTestCase {
     /// title again: the server fixes how a session's media URLs sign in.
     @MainActor
     func testTheStreamFollowsAnAirPlayReceiverBothWays() throws {
-        func follows(playingOnReceiver: Bool, airPlayRoute: Bool, ended: Bool = false) throws -> Bool {
+        func follows(
+            playingOnReceiver: Bool, airPlayRoute: Bool, ended: Bool = false, stopped: Bool = false
+        ) throws -> Bool {
             let model = PlayerViewModel()
             defer { model.cleanup() }
             model.lastLoadRequest = .init(
@@ -491,6 +493,7 @@ final class PlaybackMediaTransportTests: XCTestCase {
                 preferredSubtitleTrackIndex: nil, preferredSidecarSubtitleTrackId: nil, startFromBeginning: false)
             try playPlan(on: model, gateway: !playingOnReceiver, accountSetTo: .automatic, forReceiver: playingOnReceiver)
             model.hasReachedEndOfFile = ended
+            if stopped { model.leaveServerEndedSession(reason: .administrator) }
             return model.followReceiver(airPlayRoute: airPlayRoute)
         }
         XCTAssertTrue(try follows(playingOnReceiver: false, airPlayRoute: true))
@@ -498,6 +501,8 @@ final class PlaybackMediaTransportTests: XCTestCase {
         XCTAssertFalse(try follows(playingOnReceiver: true, airPlayRoute: true))
         XCTAssertFalse(try follows(playingOnReceiver: false, airPlayRoute: false))
         XCTAssertFalse(try follows(playingOnReceiver: false, airPlayRoute: true, ended: true))
+        XCTAssertFalse(try follows(playingOnReceiver: false, airPlayRoute: true, stopped: true),
+                       "a session an administrator ended stays ended")
     }
 
     /// A receiver fetches the media itself: the account's credential stays

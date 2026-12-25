@@ -1568,12 +1568,26 @@ final class AetherPlaybackController {
             .store(in: &subscriptions)
         #endif
 
+        #if os(iOS)
+        // A display can come and go while the sound stays where it is.
+        NotificationCenter.default.publisher(for: UIScreen.didConnectNotification)
+            .merge(with: NotificationCenter.default.publisher(for: UIScreen.didDisconnectNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.externalPlaybackPolicyGuard.apply()
+                self?.refreshExternalPlaybackState()
+            }
+            .store(in: &subscriptions)
+        #endif
+
         #if os(iOS) || os(tvOS)
         NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
             .sink { [weak self] notification in
                 // It does not arrive on the main thread.
-                Task { @MainActor in self?.externalPlaybackPolicyGuard.apply() }
-                self?.refreshExternalPlaybackState()
+                Task { @MainActor in
+                    self?.externalPlaybackPolicyGuard.apply()
+                    self?.refreshExternalPlaybackState()
+                }
                 let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
                 let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
                 let gone = previous?.outputs.map(\.portType)
@@ -1749,6 +1763,16 @@ final class AetherPlaybackController {
         )
     }
 
+    #if os(iOS)
+    /// A display on a cable. Its sound may go elsewhere, such as to Bluetooth
+    /// headphones, so the audio route alone does not tell. Screen mirroring
+    /// over AirPlay also connects a screen, and takes the sound with it.
+    private static var hasCabledDisplay: Bool {
+        UIScreen.screens.count > 1
+            && !AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+    }
+    #endif
+
     /// An AirPlay receiver only ever gets media it fetches from the server
     /// itself: server HLS on a signed URL, without request headers, which
     /// stay on the sending device. Aether's own loopback stream may still go
@@ -1758,8 +1782,7 @@ final class AetherPlaybackController {
         switch engine.videoRoute {
         case .loopback:
             #if os(iOS)
-            return AVAudioSession.sharedInstance().currentRoute.outputs
-                .contains { $0.portType == .HDMI || $0.portType == .displayPort }
+            return Self.hasCabledDisplay
             #elseif os(macOS)
             return false
             #else

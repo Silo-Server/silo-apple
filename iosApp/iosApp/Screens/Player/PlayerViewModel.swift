@@ -12009,9 +12009,11 @@ class PlayerViewModel {
     }
 
     /// The same title from where it is, with the tracks chosen now, on a new
-    /// session.
+    /// session. Never for a session an administrator ended or a stop is
+    /// closing: the load would also cancel that stop's pending dismiss.
     private func startAgainInPlace() -> Bool {
-        guard let request = makeRecoveryLoadRequest() else { return false }
+        guard !serverEndedSessionHandled, !isClosingForRemoteStop,
+              let request = makeRecoveryLoadRequest() else { return false }
         beginFreshLoad(
             request: request,
             progressPosition: sourcePlayhead,
