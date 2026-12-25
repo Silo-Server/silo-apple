@@ -2363,12 +2363,8 @@ class PlayerViewModel {
         }
         #endif
         #if os(iOS) || os(tvOS)
-        let foregroundExitNotification = UIApplication.didEnterBackgroundNotification
-        #else
-        let foregroundExitNotification = NSApplication.willTerminateNotification
-        #endif
         foregroundExitObserverToken = NotificationCenter.default.addObserver(
-            forName: foregroundExitNotification,
+            forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
@@ -2379,14 +2375,15 @@ class PlayerViewModel {
             #endif
             Task { @MainActor [weak self] in
                 self?.flushPlaybackProgressNow(reason: "foreground_exit")
-                #if os(iOS) || os(tvOS)
                 self?.keepRunningBufferingPlanSummary()
-                #endif
             }
         }
+        #endif
         #if os(macOS)
         // A Mac app leaves the foreground when it resigns active; one that
-        // quits ends the plan, and the app waits briefly for its summary.
+        // quits sends its position and ends the plan, and the app waits
+        // briefly for both. `willTerminate` is too late: AppKit exits as soon
+        // as its observers return, before a request they start goes out.
         macBufferingSummaryObservers = [
             NotificationCenter.default.addObserver(
                 forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
@@ -2396,7 +2393,12 @@ class PlayerViewModel {
             NotificationCenter.default.addObserver(
                 forName: PlanSummaryJournal.appWillQuit, object: nil, queue: nil
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.endBufferingPlan() }
+                MainActor.assumeIsolated {
+                    if let flush = self?.flushPlaybackProgressNow(reason: "quit") {
+                        PlanSummaryJournal.shared.holdQuit { await flush.value }
+                    }
+                    self?.endBufferingPlan()
+                }
             },
         ]
         #endif
@@ -2462,18 +2464,20 @@ class PlayerViewModel {
     /// Best-effort, non-blocking write of the current resume point, outside
     /// the 10s reporting cadence. Used when the app loses the foreground and
     /// on terminal failure, where the next scheduled tick may never run.
-    private func flushPlaybackProgressNow(reason: String) {
-        guard !isDisposed else { return }
+    /// The task it returns ends once the write has.
+    @discardableResult
+    private func flushPlaybackProgressNow(reason: String) -> Task<Void, Never>? {
+        guard !isDisposed else { return nil }
         if let offline = offlinePlaybackContext {
             recordOfflineProgress(context: offline)
-            return
+            return Task { await DownloadManager.shared.waitForQueuedSaves() }
         }
-        guard activePlaybackSessionId != nil, watchPartyAdapter?.awaitsFirstFrame != true else { return }
+        guard activePlaybackSessionId != nil, watchPartyAdapter?.awaitsFirstFrame != true else { return nil }
         let position = progressReportPosition
-        guard position.isFinite, position >= 0 else { return }
+        guard position.isFinite, position >= 0 else { return nil }
         let isPaused = !isPlaying
         Self.logger.debug("Flushing playback progress (\(reason, privacy: .public))")
-        Task { [sessionBridge] in
+        return Task { [sessionBridge] in
             _ = await sessionBridge.reportProgress(position: position, isPaused: isPaused)
         }
     }
@@ -11349,6 +11353,13 @@ class PlayerViewModel {
         }
         cleanupCompletionTask = cleanupCompletion
         PlayerCleanupBarrier.record(cleanupCompletion, generation: cleanupBarrierGeneration)
+        #if os(macOS)
+        // Closing the window ends the player and then quits the app.
+        PlanSummaryJournal.shared.holdQuit {
+            await cleanupCompletion.value
+            await DownloadManager.shared.waitForQueuedSaves()
+        }
+        #endif
     }
 
     func waitForCleanupCompletion() async {

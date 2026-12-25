@@ -75,10 +75,13 @@ final class PlanSummaryJournal {
 
     #if os(macOS)
     /// Posted on the main thread as the Mac app is asked to quit, before it
-    /// waits for ``waitForWork(upTo:)``: players end their plans then.
+    /// waits in ``waitToQuit()``: players send their position and end their
+    /// plans then.
     static let appWillQuit = Notification.Name("SiloPlanSummaryAppWillQuit")
-    /// How long a quitting Mac waits for summaries on their way.
+    /// How long a quitting Mac waits for summaries and positions on their way.
     static let quitWait: Duration = .seconds(2)
+    /// Work from ``holdQuit(for:)`` that has not finished.
+    private var quitHolds: [UUID: Task<Void, Never>] = [:]
     #endif
 
     private let defaults: UserDefaults
@@ -158,11 +161,10 @@ final class PlanSummaryJournal {
         }
     }
 
-    /// Waits for the work in flight, at most `limit`: a Mac that quits holds
-    /// its termination this long. Work still running then goes on, and what
-    /// it kept is sent at the next launch.
-    func waitForWork(upTo limit: Duration) async {
-        let work = Array(inFlight.values)
+    /// Waits for the work in flight, and `others`, at most `limit`. Work still
+    /// running then goes on, and what it kept is sent at the next launch.
+    func waitForWork(upTo limit: Duration, and others: [Task<Void, Never>] = []) async {
+        let work = Array(inFlight.values) + others
         guard !work.isEmpty else { return }
         // Waiting on a task's value ignores cancellation, so the two waits
         // race to resume once rather than being joined.
@@ -190,6 +192,27 @@ final class PlanSummaryJournal {
     }
 
     var hasWorkInFlight: Bool { !inFlight.isEmpty }
+
+    #if os(macOS)
+    /// Makes a Mac that quits wait for `work`, a player's last position, as
+    /// for a summary on its way. A playback start does not wait for it.
+    func holdQuit(for work: @escaping @MainActor () async -> Void) {
+        let id = UUID()
+        quitHolds[id] = Task { [weak self] in
+            await work()
+            self?.quitHolds[id] = nil
+        }
+    }
+
+    /// Whether anything is on its way that a quit should wait for.
+    var holdsQuit: Bool { hasWorkInFlight || !quitHolds.isEmpty }
+
+    /// Waits for it, at most ``quitWait``: the app holds its termination this
+    /// long.
+    func waitToQuit() async {
+        await waitForWork(upTo: Self.quitWait, and: Array(quitHolds.values))
+    }
+    #endif
 
     private func deliver(_ entry: Entry, as owner: CapturedOrdinaryRequestAuth) async {
         do {
