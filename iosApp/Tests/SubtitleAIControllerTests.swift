@@ -376,7 +376,8 @@ final class SubtitleAIControllerTests: XCTestCase {
         let h = makeHarness(downloaded: [persisted(id: 555)], viewerPickedMeanwhile: { isPicked })
         h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
         h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
-        await h.waitForRegisterOnlyCount(1)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.registerSelectCount(), 0)
         isPicked = false
         h.controller.viewerPickWasRefused()
         h.controller.viewerPickWasRefused()

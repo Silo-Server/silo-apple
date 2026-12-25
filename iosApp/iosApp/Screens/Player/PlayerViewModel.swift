@@ -4037,7 +4037,16 @@ class PlayerViewModel {
                 self.activePreparedProtocolV3 = prepared.protocolV3
                 if targetsSubtitle || classification == "subtitle_track_changed" {
                     // A pick made while this report was out stays the selection.
-                    if !self.protocolV3LocalPickDuringReport { self.localProtocolV3SubtitleSelection = nil }
+                    if !self.protocolV3LocalPickDuringReport {
+                        self.localProtocolV3SubtitleSelection = nil
+                    } else if self.localProtocolV3SubtitleSelection == nil, let plan = prepared.protocolV3?.plan,
+                              let added = self.locallyRegisteredSidecarSubtitleTracks
+                                  .first(where: { $0.trackId == self.selectedSubtitleId }) {
+                        // A subtitle added in the meantime had no place in the
+                        // earlier plan. If this one lists it, it is a local
+                        // choice like any other.
+                        self.localProtocolV3SubtitleSelection = ProtocolV3SubtitleSelection(track: added, plan: plan)
+                    }
                 } else if priorPreparedProtocolV3?.plan.effectiveMediaFileId != prepared.protocolV3?.plan.effectiveMediaFileId,
                           case .track? = self.localProtocolV3SubtitleSelection {
                     // A non-seek replan can choose another edition. The server
@@ -4387,11 +4396,6 @@ class PlayerViewModel {
             if needsSubtitleTrackApplication(trackID) {
                 applySubtitleTrackSelection(trackID, reason: "same_transport_plan")
             }
-        } else if localProtocolV3SubtitleSelection == nil,
-                  let added = locallyRegisteredSidecarSubtitleTracks.first(where: { $0.trackId == selectedSubtitleId }) {
-            // A subtitle added in the meantime had no place in the earlier
-            // plan. If this one lists it, it is a local choice like any other.
-            localProtocolV3SubtitleSelection = ProtocolV3SubtitleSelection(track: added, plan: prepared.plan)
         }
         adoptAetherInventory()
         cmpLog("[CMP-SUB] phase=same_transport_plan plan=\(prepared.plan.planId) "
