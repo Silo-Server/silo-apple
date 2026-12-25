@@ -2704,9 +2704,13 @@ actor PlaybackSessionBridge {
     private var emittedOrphanedSessionWarning = false
     private static let orphanedSessionLogThreshold = 3
 
+    /// With `only`, nothing is sent once another session has taken over: its
+    /// title must not get this position.
     @discardableResult
-    func reportProgress(position: Double, isPaused: Bool) async -> PlaybackProgressReportResult {
-        guard let sid = sessionId, let authority else { return .transientFailure }
+    func reportProgress(
+        position: Double, isPaused: Bool, only: String? = nil
+    ) async -> PlaybackProgressReportResult {
+        guard let sid = sessionId, let authority, only == nil || only == sid else { return .transientFailure }
         guard position.isFinite, position >= 0 else { return .transientFailure }
 
         do {

@@ -92,36 +92,6 @@ final class BrowseViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.hasMore)
     }
 
-    /// The server returns at most 100 titles a read, which rows above the
-    /// letter can use up on a wide Mac grid.
-    func testAJumpOnAWideGridLandsOnTheLetter() async throws {
-        let letters = #"{"total":300,"letters":[{"letter":"A","count":200,"position":0},{"letter":"Y","count":100,"position":200}],"runs":[{"letter":"A","position":0},{"letter":"Y","position":200}]}"#
-        let cacheKey = CacheKey.browse(libraryId: 834, filterKey: CatalogFilterState.none.cacheKeyFragment)
-        defer {
-            ResponseCache.shared.remove(cacheKey)
-            ResponseCache.shared.remove("browseletters:" + cacheKey)
-        }
-        for columns in [6, 12, 15, 17, 24, 40] {
-            let stub = APIv2TestStub()
-            let api = try await stubbedAPI(stub)
-            stub.sequence([
-                .json(200, Self.page(["movie:alien"], nextCursor: "cursor-2")),
-                .json(200, letters),
-            ])
-            let viewModel = makeGrid(api, readPage: { query in
-                let start = query.seek ?? 0
-                let titles = (start..<min(300, start + query.limit)).map { "movie:t\($0)" }
-                stub.reply(200, Self.page(titles))
-                return try await api.catalogPage(query)
-            })
-            await viewModel.configure(libraryId: 834, libraryType: "movies")
-            await viewModel.loadItems(reset: true)
-            await viewModel.loadLetterIndex()
-            let landed = await viewModel.jump(to: "Y", columns: columns)
-            XCTAssertEqual(landed, "movie:t200", "\(columns) columns")
-        }
-    }
-
     func testTitleOrderReadsTheListByPositionOnceTheLetterIndexArrives() async throws {
         let stub = APIv2TestStub()
         let api = try await stubbedAPI(stub)
@@ -239,6 +209,36 @@ final class BrowseViewModelTests: XCTestCase {
         parked?.resume()
         await loadMore.value
         XCTAssertFalse(viewModel.isLoading)
+    }
+
+    /// The server returns at most 100 titles a read, which rows above the
+    /// letter can use up on a wide Mac grid.
+    func testAJumpOnAWideGridLandsOnTheLetter() async throws {
+        let letters = #"{"total":300,"letters":[{"letter":"A","count":200,"position":0},{"letter":"Y","count":100,"position":200}],"runs":[{"letter":"A","position":0},{"letter":"Y","position":200}]}"#
+        let cacheKey = CacheKey.browse(libraryId: 834, filterKey: CatalogFilterState.none.cacheKeyFragment)
+        defer {
+            ResponseCache.shared.remove(cacheKey)
+            ResponseCache.shared.remove("browseletters:" + cacheKey)
+        }
+        for columns in [6, 12, 15, 17, 24, 40, 51, 70] {
+            let stub = APIv2TestStub()
+            let api = try await stubbedAPI(stub)
+            stub.sequence([
+                .json(200, Self.page(["movie:alien"], nextCursor: "cursor-2")),
+                .json(200, letters),
+            ])
+            let viewModel = makeGrid(api, readPage: { query in
+                let start = query.seek ?? 0
+                let titles = (start..<min(300, start + query.limit)).map { "movie:t\($0)" }
+                stub.reply(200, Self.page(titles))
+                return try await api.catalogPage(query)
+            })
+            await viewModel.configure(libraryId: 834, libraryType: "movies")
+            await viewModel.loadItems(reset: true)
+            await viewModel.loadLetterIndex()
+            let landed = await viewModel.jump(to: "Y", columns: columns)
+            XCTAssertEqual(landed, "movie:t200", "\(columns) columns")
+        }
     }
 
     func testFiltersReportHowManyTitlesTheyLeave() async throws {

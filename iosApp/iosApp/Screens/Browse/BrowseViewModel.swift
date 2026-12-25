@@ -405,10 +405,10 @@ class BrowseViewModel {
         let rowStart = position - position % columns
         // One read holds 100 titles at most. A wide grid gets fewer rows above
         // the letter, so that its own row and the ones after it still fit.
-        let rows = min(Self.rowsBeforeJump, max(1, (100 - Self.windowPageSize) / columns))
+        let rows = min(Self.rowsBeforeJump, (100 - Self.windowPageSize) / columns)
         let before = min(rowStart, columns * rows)
         let start = rowStart - before
-        var query = titleQuery(limit: min(100, before + Self.windowPageSize))
+        var query = titleQuery(limit: min(100, before + max(Self.windowPageSize, columns)))
         query.seek = start
         // Supersedes any load in flight; its results would belong elsewhere,
         // and it won't clear the loading state it set, so clear it here.

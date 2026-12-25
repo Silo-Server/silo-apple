@@ -1541,6 +1541,9 @@ class PlayerViewModel {
     /// failure twice — once through `handleAetherFailure` and again through
     /// the load's own catch.
     private var freshLoadOwnsFailureHandling = false
+    /// A load of another title has begun, and the position shown is still that
+    /// of the title it replaces.
+    private var showsReplacedTitle = false
     /// The most recent `audioTrackSwitchFailed` Aether published while a load
     /// owned failure handling. The engine kills the in-flight load as part of
     /// the same rebuild, so the load's own catch sees only a cancellation and
@@ -2394,9 +2397,7 @@ class PlayerViewModel {
                 forName: PlanSummaryJournal.appWillQuit, object: nil, queue: nil
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    if let flush = self?.flushPlaybackProgressNow(reason: "quit") {
-                        PlanSummaryJournal.shared.holdQuit { await flush.value }
-                    }
+                    self?.flushPlaybackProgressNow(reason: "quit")
                     self?.endBufferingPlan()
                 }
             },
@@ -2464,22 +2465,27 @@ class PlayerViewModel {
     /// Best-effort, non-blocking write of the current resume point, outside
     /// the 10s reporting cadence. Used when the app loses the foreground and
     /// on terminal failure, where the next scheduled tick may never run.
-    /// The task it returns ends once the write has.
-    @discardableResult
-    private func flushPlaybackProgressNow(reason: String) -> Task<Void, Never>? {
-        guard !isDisposed else { return nil }
+    /// A Mac that quits meanwhile waits for it.
+    private func flushPlaybackProgressNow(reason: String) {
+        guard !isDisposed else { return }
         if let offline = offlinePlaybackContext {
             recordOfflineProgress(context: offline)
-            return Task { await DownloadManager.shared.waitForQueuedSaves() }
+            return
         }
-        guard activePlaybackSessionId != nil, watchPartyAdapter?.awaitsFirstFrame != true else { return nil }
+        guard let shownSession = activePlaybackSessionId, watchPartyAdapter?.awaitsFirstFrame != true else { return }
         let position = progressReportPosition
-        guard position.isFinite, position >= 0 else { return nil }
+        guard position.isFinite, position >= 0 else { return }
+        // The bridge can adopt the next title's session before this player
+        // shows that title.
+        let onlySession = showsReplacedTitle ? shownSession : nil
         let isPaused = !isPlaying
         Self.logger.debug("Flushing playback progress (\(reason, privacy: .public))")
-        return Task { [sessionBridge] in
-            _ = await sessionBridge.reportProgress(position: position, isPaused: isPaused)
+        let report = Task { [sessionBridge] in
+            _ = await sessionBridge.reportProgress(position: position, isPaused: isPaused, only: onlySession)
         }
+        #if os(macOS)
+        PlanSummaryJournal.shared.holdQuit { await report.value }
+        #endif
     }
 
     private func currentPhaseIsLoading() -> Bool {
@@ -7237,6 +7243,7 @@ class PlayerViewModel {
         // again.
         let previousContentId = lastLoadRequest?.contentId
         let isSwitchingContent = previousContentId != nil && previousContentId != request.contentId
+        if isSwitchingContent { showsReplacedTitle = true }
         if previousContentId != request.contentId {
             nowPlaying.setArtworkURL(nil)
             skipPrompts.forEach { $0.reset() }
@@ -7589,6 +7596,7 @@ class PlayerViewModel {
                 self.serverProvidedChapters = self.chapterInfoList(from: prepared.selectedVersion)
                 self.duration = session.durationSeconds ?? prepared.selectedVersion.duration ?? 0
                 self.currentTime = self.movieTime(for: session)
+                self.showsReplacedTitle = false
                 self.applyMarkerTimeline(PlayerMarkerTimeline(version: prepared.selectedVersion))
                 self.onSiloControlStateChange?()
 
@@ -13041,6 +13049,9 @@ class PlayerViewModel {
             completed: sample.completed,
             queuedPosition: sample.queuedPosition
         )
+        #if os(macOS)
+        PlanSummaryJournal.shared.holdQuit { await DownloadManager.shared.waitForQueuedSaves() }
+        #endif
     }
 
     /// How one offline sample is recorded: whether the item counts as
