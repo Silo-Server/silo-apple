@@ -385,8 +385,8 @@ class BrowseViewModel {
     /// partway down the list.
     var hasEarlier: Bool { windowStart > 0 }
 
-    /// Rows read above a jumped-to letter, so the titles just before it are
-    /// already there and the read of earlier titles starts off screen.
+    /// The most rows read above a jumped-to letter, so the titles just before
+    /// it are already there and the read of earlier titles starts off screen.
     static let rowsBeforeJump = 6
 
     /// Get `letter`'s first title into the grid and return its ID to scroll
@@ -403,7 +403,10 @@ class BrowseViewModel {
         }
         let columns = max(columns, 1)
         let rowStart = position - position % columns
-        let before = min(rowStart, columns * Self.rowsBeforeJump)
+        // One read holds 100 titles at most. A wide grid gets fewer rows above
+        // the letter, so that its own row and the ones after it still fit.
+        let rows = min(Self.rowsBeforeJump, max(1, (100 - Self.windowPageSize) / columns))
+        let before = min(rowStart, columns * rows)
         let start = rowStart - before
         var query = titleQuery(limit: min(100, before + Self.windowPageSize))
         query.seek = start
