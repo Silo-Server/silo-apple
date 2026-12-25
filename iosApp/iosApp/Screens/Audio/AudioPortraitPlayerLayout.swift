@@ -115,7 +115,7 @@ struct PortraitPlayerLayout: View {
                 .mediaLayoutDirection()
                 .padding(.horizontal, isFoldedColumn ? 4 : 8)
 
-            AudioTransportControls(player: player, compact: isFoldedColumn)
+            AudioTransportControls(player: player, density: isFoldedColumn ? .compact : .regular)
                 .mediaLayoutDirection()
                 .padding(.top, isFoldedColumn ? 12 : 20)
 

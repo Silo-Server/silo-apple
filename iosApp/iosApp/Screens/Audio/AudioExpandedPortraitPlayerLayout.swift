@@ -88,7 +88,7 @@ struct ExpandedPortraitAudioPlayerLayout: View {
                     .mediaLayoutDirection()
                     .frame(maxWidth: 540)
 
-                AudioTransportControls(player: player, compact: false)
+                AudioTransportControls(player: player, density: .regular)
                     .mediaLayoutDirection()
             }
             .padding(.horizontal, 28)

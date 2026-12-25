@@ -43,8 +43,6 @@ final class AudioPlaybackStore {
         if tracksBackgroundAwayInterval {
             observePlaybackForAwayInterval()
         }
-        #else
-        _ = tracksBackgroundAwayInterval
         #endif
     }
 

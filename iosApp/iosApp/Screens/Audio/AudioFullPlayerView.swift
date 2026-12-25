@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 #endif
 
-#if !os(tvOS)
+#if os(iOS)
 /// Pure layout selector for `AudioFullPlayerView` across standard phones,
 /// folded iPhone Duo (`466 x 678`), Tent Mode (`678 x 466`), Open iPhone Duo /
 /// iPad portrait (`669 x 951` and `834-1032 x 1194-1376`), Open iPhone Duo /
@@ -52,20 +52,9 @@ enum AudioFullPlayerLayout {
     static let tentLandscapeMinimumWidth: CGFloat = 480
     static let tentLandscapeMaximumHeight: CGFloat = 520
 
-    #if os(iOS)
     static let foldedControlsButtonSize: CGFloat = 44
     static let foldedControlsSpacing: CGFloat = 4
     static let foldedControlsVerticalPadding: CGFloat = 4
-
-    /// Vertical footprint measured up from the bottom edge of the folded
-    /// iPhone Duo status column (`126pt`), keeping Minimize and Stop well
-    /// below any active Now Playing Live Activity in the Dynamic Island.
-    static var foldedControlsOccupiedBottomHeight: CGFloat {
-        foldedControlsButtonSize * 2
-            + foldedControlsSpacing
-            + foldedControlsVerticalPadding * 2
-            + StatusColumnLayout.bottomMargin
-    }
 
     /// True on unfolded iPhone Duo landscape, where top-level player controls
     /// (Minimize, Chapters, dynamic Sleep/Speed menus, Stop) move into iOS
@@ -78,7 +67,6 @@ enum AudioFullPlayerLayout {
         guard mode == .splitLandscape else { return false }
         return verticalToolbarEdge != nil || hasStatusColumn
     }
-    #endif
 
     static func mode(
         size: CGSize,
@@ -108,7 +96,6 @@ enum AudioFullPlayerLayout {
     }
 }
 
-#if os(iOS)
 /// Pure geometry solver for `SplitAudioPlayerLayout` across Open iPhone Duo
 /// flat landscape (`951 x 669`), Open Duo Book Mode (vertical fold), and iPad
 /// 11"/13" landscape. Caps inspector width so iPad panes stay well-proportioned
@@ -183,7 +170,6 @@ struct AudioBookSplitGeometry: Equatable {
         )
     }
 }
-#endif
 #endif
 
 /// Full-screen Now Playing surface for audiobooks. PlexAmp-inspired:
@@ -290,9 +276,7 @@ struct AudioFullPlayerView: View {
         .onGeometryChange(for: AudioPlayerGeometrySnapshot.self) { proxy in
             AudioPlayerGeometrySnapshot.from(proxy)
         } action: { newSnapshot in
-            if geometry != newSnapshot {
-                geometry = newSnapshot
-            }
+            geometry = newSnapshot
         }
         .sheet(isPresented: $showChapters) {
             AudioChaptersSheet(player: player)

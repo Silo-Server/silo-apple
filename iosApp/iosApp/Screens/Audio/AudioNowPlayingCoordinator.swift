@@ -294,11 +294,7 @@ final class AudioNowPlayingCoordinator {
             artworkFetchTask = nil
             lastArtwork = (key, image)
             showArtwork(image)
-        } catch is CancellationError {
-            if artworkFetchGeneration == generation { artworkFetchTask = nil }
-            return
-        } catch ImagePipeline.Error.cancelled {
-            if artworkFetchGeneration == generation { artworkFetchTask = nil }
+        } catch is CancellationError, ImagePipeline.Error.cancelled {
             return
         } catch {
             if artworkFetchGeneration == generation, artworkKey == key {
@@ -405,7 +401,7 @@ final class AudioNowPlayingCoordinator {
     }
 
     private func publishNowPlayingInfo() {
-        guard drivesBoundCenters, infoCenter != nil else { return }
+        guard drivesBoundCenters, let infoCenter else { return }
         if let lastPublishedAt {
             let elapsed = now() - lastPublishedAt
             if elapsed < Self.minimumPublishSpacing {
@@ -422,7 +418,6 @@ final class AudioNowPlayingCoordinator {
         }
         deferredPublish?.cancel()
         deferredPublish = nil
-        guard let infoCenter else { return }
         infoCenter.nowPlayingInfo = nowPlayingInfo.isEmpty ? nil : nowPlayingInfo
         lastPublishedAt = now()
         // A new `MPNowPlayingSession` emits its own initial info as it

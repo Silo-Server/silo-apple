@@ -700,9 +700,7 @@ final class AudioPlayerViewModel {
     func installPreviewSession(
         context: AudiobookPlaybackContext,
         currentTime: Double,
-        isPlaying: Bool = true,
-        playbackRate: Double = 1.0,
-        palette: AudioCoverPalette = .fallback
+        isPlaying: Bool = true
     ) {
         self.context = context
         self.duration = context.totalDurationSeconds
@@ -710,8 +708,6 @@ final class AudioPlayerViewModel {
         self.currentChapterIndex = AudioPlaybackTimeline.chapterIndex(at: self.currentTime, in: context.chapters)
         self.engineState = isPlaying ? .playing : .paused
         self.requestedPlayback = isPlaying
-        self.playbackRate = playbackRate
-        self.palette = palette
         self.isLoading = false
         self.error = nil
     }
@@ -1288,8 +1284,7 @@ final class AudioPlayerViewModel {
             let session = ApplePlaybackV3PlanAdapter.playbackSession(
                 plan: plan,
                 sessionId: sessionId,
-                selectedVersion: effectiveVersion,
-                serverFeatures: response.serverFeatures
+                selectedVersion: effectiveVersion
             )
             return StartedAudioSession(
                 session: session,
