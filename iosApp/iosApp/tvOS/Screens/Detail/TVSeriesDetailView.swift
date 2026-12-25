@@ -460,7 +460,8 @@ struct TVSeriesDetailView: View {
                 guard let episode = playbackEpisode else { return }
                 onPlayEpisode(episode.contentId, selectedFileId(for: episode), false)
             },
-            onStartOver: heroGap == nil && playbackEpisode?.userData?.isInProgress == true
+            // Beside a Play that already starts at 0 it would do the same.
+            onStartOver: heroGap == nil && playbackEpisode.map(resumes) == true
                 ? {
                     userNavigated = true
                     guard let episode = playbackEpisode else { return }
