@@ -74,7 +74,13 @@ private struct PhoneCastCard: View {
         ZStack {
             Color.siloSurfaceElevated
             if let url = member.photoUrl, !url.isEmpty {
-                AsyncImageView(url: url, contentMode: .fill)
+                AsyncImageView(
+                    url: url,
+                    thumbhash: member.photoThumbhash,
+                    targetSize: CGSize(width: photoSize, height: photoSize),
+                    contentMode: .fill,
+                    placeholderSymbol: ArtworkPlaceholderSymbol.person
+                )
             } else {
                 Image(systemName: "person.fill")
                     .font(.system(size: photoSize * 0.4))

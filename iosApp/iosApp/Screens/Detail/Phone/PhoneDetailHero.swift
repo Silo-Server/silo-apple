@@ -2070,7 +2070,7 @@ private struct PhoneHeroTitle: View {
 
     var body: some View {
         let parts = DetailHeroMetadata.splitTitle(title)
-        VStack(spacing: 4) {
+        VStack(alignment: textAlignment == .leading ? .leading : .center, spacing: 4) {
             Text(parts.primary)
                 .siloScaledFont(size: 32, weight: .heavy, relativeTo: .largeTitle)
                 .foregroundStyle(Color.siloOnSurface)

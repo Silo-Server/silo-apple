@@ -327,6 +327,7 @@ enum ArtworkPlaceholderSymbol {
     static let television = "tv"
     static let audiobook = "headphones"
     static let book = "book.closed"
+    static let person = "person.fill"
 
     static func forMediaType(_ type: String?) -> String {
         guard let type else { return fallback }
