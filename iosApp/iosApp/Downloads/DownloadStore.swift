@@ -358,7 +358,7 @@ actor DownloadStore {
         kept.records.merge(added) { current, _ in current }
         let queued = Set(kept.progressQueue.map(\.id))
         kept.progressQueue += incoming.progressQueue.filter { !queued.contains($0.id) }
-        kept.localProgress.merge(incoming.localProgress) { current, _ in current }
+        kept.localProgress.merge(incoming.localProgress) { $1.updatedAt > $0.updatedAt ? $1 : $0 }
         let monitors = Set(kept.subscriptions.map(\.id))
         kept.subscriptions += incoming.subscriptions.filter { !monitors.contains($0.id) }
         if let deletes = incoming.pendingServerDeletes {

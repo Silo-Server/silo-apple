@@ -6,10 +6,12 @@ import Synchronization
 /// A detail page's item and episode list are snapshots from when the page
 /// loaded. Another device can move the position while the page stays open,
 /// so a Play tap re-reads the server's watch state and both the resume
-/// prompt and the player start use that answer. The page's snapshot is only
-/// the fallback when the server can't answer (offline, error, or slow).
+/// prompt and the player start use that answer. When the server can't answer
+/// (offline, error, or slow), a downloaded copy's own newer position does,
+/// then the page's snapshot.
 enum DetailResumeState: Equatable {
-    /// The server's current watch state; nil means it has none for the item.
+    /// The current watch state: the server's, or one this device made that the
+    /// server has not received. Nil means there is none for the item.
     case refreshed(LeafItemUserData?)
     /// The server read was skipped, failed, or timed out.
     case unavailable
@@ -40,14 +42,36 @@ enum DetailResumeState: Equatable {
 
     /// The server's current watch state for a Play tap on either detail
     /// page. Skipped when the server is known unreachable, so a downloaded
-    /// copy still plays at once from the page's snapshot.
+    /// copy still plays at once, from where this device last stopped it or
+    /// else from the page's snapshot.
     @MainActor
     static func current(contentId: String, libraryId: Int?) async -> DetailResumeState {
-        guard ConnectionMonitor.shared.isServerReachable else { return .unavailable }
-        return await load {
-            try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId).userData
+        if ConnectionMonitor.shared.isServerReachable {
+            let answer = await load {
+                try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId).userData
+            }
+            if answer != .unavailable { return answer }
         }
+        #if os(tvOS)
+        return .unavailable
+        #else
+        return watchedOffline(contentId: contentId)
+        #endif
     }
+
+    #if !os(tvOS)
+    /// Progress a downloaded copy made here that the server has not received
+    /// is newer than any page loaded from the server.
+    @MainActor
+    private static func watchedOffline(contentId: String) -> DetailResumeState {
+        let downloads = DownloadManager.shared
+        guard downloads.hasUnsentProgress(forMediaItemId: contentId),
+              let progress = downloads.localProgress(forMediaItemId: contentId, in: AccountScope.current) else {
+            return .unavailable
+        }
+        return .refreshed(LeafItemUserData(offline: progress))
+    }
+    #endif
 
     /// Runs `fetch`, mapping a thrown error, a fetch slower than `timeout`,
     /// or the caller's cancellation to `.unavailable`.
@@ -82,6 +106,22 @@ enum DetailResumeState: Equatable {
         return state
     }
 }
+
+#if !os(tvOS)
+private extension LeafItemUserData {
+    /// Names no file: without the server only the downloaded copy plays, and
+    /// the position is its own whichever version the page shows.
+    init(offline progress: LocalProgressEntry) {
+        played = progress.completed
+        isInProgress = !progress.completed
+        positionSeconds = progress.position
+        durationSeconds = progress.duration
+        lastFileId = nil
+        lastResolution = nil
+        lastEditionKey = nil
+    }
+}
+#endif
 
 /// The first of the fetch, the timeout, and cancellation to settle decides
 /// `DetailResumeState.load`'s answer; later ones are ignored.

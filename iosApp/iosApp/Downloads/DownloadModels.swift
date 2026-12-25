@@ -1006,6 +1006,15 @@ struct LocalProgressEntry: Codable, Equatable, Sendable {
     /// started after it replaces it, and one already in flight leaves it.
     /// Cleared by any write of this device's own playback.
     var seededAt: Date? = nil
+
+    /// Where Resume continues, or nil when playing starts from the beginning.
+    var resumePosition: Double? { PlaybackResumePoint.position(position, duration: duration) }
+
+    /// `resumePosition` as a share of the whole, when the length is known.
+    var resumeFraction: Double? {
+        guard let resumePosition, duration.isFinite, duration > 0 else { return nil }
+        return resumePosition / duration
+    }
 }
 
 /// The entire on-disk store blob for one `(server, profile)` scope.

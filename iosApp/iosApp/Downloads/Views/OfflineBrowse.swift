@@ -77,7 +77,7 @@ struct OfflineSeriesBrowseView: View {
         let season = currentSeason(group)
         let target = playTarget(season)
         let progress = target.flatMap { manager.localProgress(forMediaItemId: $0.leafMediaItemId) }
-        let resumes = (progress?.position ?? 0) > 30
+        let resumes = progress?.resumePosition != nil
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 OfflineBrowseHero(
@@ -90,7 +90,7 @@ struct OfflineSeriesBrowseView: View {
                     ), locale: locale),
                     isMonitored: group.isMonitored,
                     playTitle: playTitle(target, resumes: resumes),
-                    playProgress: resumes ? progress.flatMap { $0.duration > 0 ? $0.position / $0.duration : nil } : nil,
+                    playProgress: progress?.resumeFraction,
                     onPlay: { if let target { router.playOffline(target) } }
                 )
 
@@ -318,17 +318,18 @@ struct OfflineDownloadDetailView: View {
     }
 
     private func actions(_ record: DownloadRecord) -> some View {
-        VStack(spacing: 14) {
+        let progress = manager.localProgress(forMediaItemId: record.leafMediaItemId)
+        return VStack(spacing: 14) {
             PhonePrimaryPillButton(
                 icon: "play.fill",
-                title: playLabel(record),
+                title: playLabel(progress),
                 action: { play(record) },
                 fullWidth: true,
-                progress: resumeFraction(record)
+                progress: progress?.resumeFraction
             )
 
             PhoneLabeledActionRow {
-                if resumeFraction(record) != nil {
+                if progress?.resumePosition != nil {
                     PhoneLabeledAction(icon: "gobackward", label: AppLanguage.string(.detailStartOver, locale: locale), isToggle: false) {
                         play(record, fromStart: true)
                     }
@@ -477,21 +478,9 @@ struct OfflineDownloadDetailView: View {
         }
     }
 
-    private func playLabel(_ record: DownloadRecord) -> String {
-        // Within 5 s of the end a book starts over, so it isn't offered as a resume.
-        guard let progress = manager.localProgress(forMediaItemId: record.leafMediaItemId),
-              progress.position > 30,
-              !record.isAudiobook || AudiobookProgress.playerStartPosition(progress.position, totalDuration: progress.duration) > 0
-        else { return AppLanguage.string(.commonPlay, locale: locale) }
-        return AppLanguage.string(.downloadsOfflinePlayResumeAt(PlayerTimeFormatter.formatHMS(progress.position)), locale: locale)
-    }
-
-    private func resumeFraction(_ record: DownloadRecord) -> Double? {
-        guard let progress = manager.localProgress(forMediaItemId: record.leafMediaItemId),
-              progress.position > 30, progress.duration > 0 else { return nil }
-        let fraction = progress.position / progress.duration
-        guard fraction < 0.98 else { return nil }
-        return min(max(fraction, 0), 1)
+    private func playLabel(_ progress: LocalProgressEntry?) -> String {
+        guard let position = progress?.resumePosition else { return AppLanguage.string(.commonPlay, locale: locale) }
+        return AppLanguage.string(.downloadsOfflinePlayResumeAt(PlayerTimeFormatter.formatHMS(position)), locale: locale)
     }
 }
 
