@@ -36,9 +36,6 @@ final class LibraryCollectionDetailViewModel {
     /// The cache's write token when the first page was read, and the count that
     /// came with it; `nil` while only a cached page shows, which has no cursor.
     private var firstRead: (token: UInt64, total: Int?)?
-    /// The title whose page was opened last. Playback there clears the cached
-    /// list without saying which title it changed.
-    @ObservationIgnored var openedTitle: String?
 
     init(api: SiloAPI = .shared, tokens: TokenStore = .shared) {
         self.api = api
@@ -103,16 +100,9 @@ final class LibraryCollectionDetailViewModel {
             let appends = nextPage != nil && !page.startsOver
             var read = (first: page, items: items + page.response.items, last: Optional(page))
             if !appends {
-                let shown = keepsPlace ? firstRead : nil
                 read = try await page.refreshing(
-                    shown == nil ? [] : items, total: shown?.total, next: continuation, api: api
-                ) { item in
-                    guard let shown else { return true }
-                    let cache = ResponseCache.shared
-                    return cache.wasInvalidated(requested.cacheKey, after: shown.token)
-                        && (item.contentId == openedTitle
-                            || cache.wasInvalidated(CacheKey.itemDetail(item.contentId), after: shown.token))
-                }
+                    items, since: keepsPlace ? firstRead : nil, next: continuation, api: api
+                )
             }
             let stillOwnsRequest = await api.isCurrentOwner(requestOwner)
             guard requestGeneration == generation, !Task.isCancelled else { return }

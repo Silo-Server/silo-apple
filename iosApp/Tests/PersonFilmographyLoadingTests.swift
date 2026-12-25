@@ -79,7 +79,7 @@ final class PersonFilmographyLoadingTests: XCTestCase {
     /// Retry runs on after the viewer leaves, so its answer can come before or
     /// after that of the load their return started. The newer one counts.
     func testTheNewestPersonReadWinsWhicheverAnswersFirst() async throws {
-        for olderFirst in [true, false] {
+        for (olderFirst, changesFilter) in [(true, false), (false, false), (true, true)] {
             let handler = StubURLProtocol.Handler()
             let older = StubURLProtocol.Gate(), newer = StubURLProtocol.Gate()
             for (name, gate) in [("Older", older), ("Newer", newer)] {
@@ -97,9 +97,11 @@ final class PersonFilmographyLoadingTests: XCTestCase {
 
             await (olderFirst ? older : newer).open()
             await (olderFirst ? retry : visit).value
+            // Another filter starts new credits, not a new read of the person.
+            if changesFilter { await model.applyFilter(.movies) }
             await (olderFirst ? newer : older).open()
             await (olderFirst ? visit : retry).value
-            XCTAssertEqual(model.person?.name, "Newer", "older first: \(olderFirst)")
+            XCTAssertEqual(model.person?.name, "Newer", "older first: \(olderFirst), filter: \(changesFilter)")
             XCTAssertFalse(model.isLoadingPerson)
         }
     }

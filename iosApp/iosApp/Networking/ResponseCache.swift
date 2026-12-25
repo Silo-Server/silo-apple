@@ -88,8 +88,27 @@ final class ResponseCache {
         }
     }
 
+    // MARK: Changed titles
+
+    private var titleChanges: [String: UInt64] = [:]
+    private var allTitlesChange: UInt64 = 0
+
+    /// Records that this device changed what a card shows for `contentId`, such
+    /// as its check mark. A list that keeps later pages when it comes back
+    /// reads them again for such a title. Unlike an invalidation, this says
+    /// nothing about cached reads, which memory warnings clear too.
+    func noteTitleChanged(_ contentId: String) {
+        writeToken &+= 1
+        titleChanges[contentId] = writeToken
+    }
+
+    func titleChanged(_ contentId: String, after token: UInt64) -> Bool {
+        max(titleChanges[contentId] ?? 0, allTitlesChange) > token
+    }
+
     /// Personal mutations affect every library presentation of the same item.
     func removeItemMetadata(contentId: String) {
+        noteTitleChanged(contentId)
         let key = CacheKey.itemDetail(contentId)
         remove(key)
         removeAll(withPrefix: key + ":")
@@ -150,6 +169,7 @@ final class ResponseCache {
     /// at the same call site.
     func invalidateAllItemMetadata() {
         removeAll(withPrefix: "item:")
+        allTitlesChange = writeToken
         remove(CacheKey.homeSections)
         remove(CacheKey.recommendations)
         if let scope = snapshotScope {

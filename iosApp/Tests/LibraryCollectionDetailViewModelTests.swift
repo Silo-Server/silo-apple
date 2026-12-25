@@ -189,8 +189,7 @@ final class LibraryCollectionDetailViewModelTests: XCTestCase {
         await load(model, scope: .movie, reset: false)
         XCTAssertEqual(model.items.map(\.contentId), ["first", "watched"])
 
-        model.openedTitle = "watched"
-        PersonalStateSync.invalidateDerivedLists()
+        ResponseCache.shared.noteTitleChanged("watched")
         await open(model)
         XCTAssertEqual(model.items.map(\.contentId), ["first", "next"])
     }

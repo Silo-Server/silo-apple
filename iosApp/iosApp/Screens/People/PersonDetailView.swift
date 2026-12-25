@@ -54,6 +54,8 @@ final class PersonDetailViewModel {
     /// after the last one.
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
+    /// Counts the reads of the person, which a changed filter leaves running.
+    private var personRead = 0
     /// The first credits page for the selected filter has arrived.
     private var hasLoadedItems = false
     private var metadataRefreshTask: Task<Void, Never>?
@@ -104,6 +106,8 @@ final class PersonDetailViewModel {
         error = nil
 
         isLoadingPerson = person == nil
+        personRead += 1
+        let currentRead = personRead
 
         // Credits need only `personId`, so they load alongside the person read.
         async let firstPage: Void = fetchPage(reset: true, generation: currentGeneration)
@@ -112,7 +116,7 @@ final class PersonDetailViewModel {
             if person == nil {
                 let loaded = try await api.person(id: personId)
                 // The newest load wins, whichever answers first.
-                if currentGeneration == generation || person == nil { person = loaded }
+                if currentRead == personRead || person == nil { person = loaded }
             }
             scheduleMetadataRefreshIfNeeded(for: person)
         } catch {
@@ -120,7 +124,7 @@ final class PersonDetailViewModel {
                 self.error = ErrorState(error)
             }
         }
-        if currentGeneration == generation { isLoadingPerson = false }
+        if currentRead == personRead { isLoadingPerson = false }
         await firstPage
         await availability
     }

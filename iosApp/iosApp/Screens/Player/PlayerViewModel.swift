@@ -11308,6 +11308,9 @@ class PlayerViewModel {
             if stopServerSessionOnTeardown {
                 await sessionBridge.stopSession(position: finalPosition, isPaused: true)
             }
+            for contentId in contentIdsNeedingDetailRefresh {
+                ResponseCache.shared.noteTitleChanged(contentId)
+            }
             #if os(iOS) || os(macOS)
             refreshHomeAfterPlaybackWrite?()
             #endif

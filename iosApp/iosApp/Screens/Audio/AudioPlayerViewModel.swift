@@ -866,6 +866,7 @@ final class AudioPlayerViewModel {
                     directInterruption: directInterruption,
                     label: "final audiobook sync" // i18n-ignore: log label
                 )
+                ResponseCache.shared.noteTitleChanged(closedContext.contentId)
                 self.completedBookCloseCount &+= 1
             }
             if let closedSession, let closedAuthority {

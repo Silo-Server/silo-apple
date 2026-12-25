@@ -83,15 +83,9 @@ class HistoryViewModel {
                 return
             }
 
-            let shown = keepsPlace ? firstRead : nil
             let read = try await page.refreshing(
-                shown == nil ? [] : items, total: shown?.total, next: continuation, api: api
-            ) { item in
-                guard let shown else { return true }
-                let cache = ResponseCache.shared
-                return cache.wasInvalidated(CacheKey.history, after: shown.token)
-                    && cache.wasInvalidated(CacheKey.itemDetail(item.contentId), after: shown.token)
-            }
+                items, since: keepsPlace ? firstRead : nil, next: continuation, api: api
+            )
             guard requestGeneration == generation, !Task.isCancelled else { return }
             if let last = read.last {
                 apply(firstPage: read.first.response)
