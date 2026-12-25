@@ -4493,7 +4493,9 @@ final class DownloadManager {
             file.progressQueue = queue
             persist()
             if case .answered(let results) = outcome {
-                appliedProgressItemIds.formUnion(results.filter(\.succeeded).map(\.mediaItemId))
+                let applied = results.filter(\.succeeded).map(\.mediaItemId)
+                appliedProgressItemIds.formUnion(applied)
+                for contentId in applied { ResponseCache.shared.noteTitleChanged(contentId) }
             }
             if let failure = outcome.failureSummary {
                 Self.logger.warning("offline progress upload: \(failure, privacy: .public)")
