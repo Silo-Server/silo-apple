@@ -1,9 +1,6 @@
 #if !os(macOS)
 import SwiftUI
 
-private let playerNextUpMainScrollTarget = "player-next-up-main"
-private let playerNextUpOnDeckScrollTarget = "player-next-up-on-deck"
-
 private enum PlayerNextUpFocusTarget: Hashable {
     case playNow
     case pickAnother
@@ -146,14 +143,12 @@ struct PlayerNextUpScreen: View {
     private func screenContent(columnWidth: CGFloat) -> some View {
         VStack(spacing: sectionSpacing) {
             mainContent(columnWidth: columnWidth)
-                .id(playerNextUpMainScrollTarget)
 
             if !viewModel.nextUpCarouselItems.isEmpty {
                 // MediaRow insets its header and cards by the safe padding,
                 // so widen its frame by that inset to share the hero's edges.
                 onDeckSection
                     .frame(width: columnWidth + SiloTheme.safePadding * 2)
-                    .id(playerNextUpOnDeckScrollTarget)
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
@@ -205,7 +200,7 @@ struct PlayerNextUpScreen: View {
                     .font(.callout)
                     .foregroundStyle(.white)
             } else {
-                Text(finishedHeadline)
+                Text(viewModel.nextUpFinishedHeadline)
                     .font(.headline)
                     .foregroundStyle(.white)
                     .lineLimit(2)
@@ -252,7 +247,7 @@ struct PlayerNextUpScreen: View {
     }
 
     private var eyebrow: some View {
-        Text(statusLabel)
+        Text(viewModel.nextUpHeading)
             .font(.system(size: eyebrowSize, weight: .semibold))
             .textCase(.uppercase)
             .foregroundStyle(.white.opacity(0.52))
@@ -341,7 +336,7 @@ struct PlayerNextUpScreen: View {
 
     private var finishedContent: some View {
         VStack(alignment: isTV ? .leading : .center, spacing: panelSpacing) {
-            Text(finishedHeadline)
+            Text(viewModel.nextUpFinishedHeadline)
                 .font(.system(size: titleSize, weight: .bold))
                 .foregroundStyle(.white)
                 .lineLimit(2)
@@ -670,7 +665,6 @@ struct PlayerNextUpScreen: View {
             showProgress: true,
             icon: "play.circle.fill",
             layout: .thumbnail,
-            usesProvidedThumbnailTapAction: onDeckUsesProvidedThumbnailTapAction,
             // The panel sits above the third card, so a geometric Down entry
             // would skip the first. Let the focus engine enter the row and
             // land on its first card instead of redirecting the move, and
@@ -681,21 +675,9 @@ struct PlayerNextUpScreen: View {
         )
     }
 
-    private var onDeckUsesProvidedThumbnailTapAction: Bool {
-        #if os(iOS)
-        return true
-        #else
-        return false
-        #endif
-    }
-
-    private var statusLabel: LocalizedStringResource { viewModel.nextUpHeading }
-
     private var loadingLabel: LocalizedStringResource {
         viewModel.shuffleState != nil ? .upNextPicking : .upNextFinding
     }
-
-    private var finishedHeadline: LocalizedStringResource { viewModel.nextUpFinishedHeadline }
 
     private var finishedMessage: LocalizedStringResource? {
         if viewModel.shuffleState != nil {
@@ -739,17 +721,11 @@ struct PlayerNextUpScreen: View {
         focusedTarget = preferredActionFocusTarget
     }
 
-    private func focusBelowActions() {
-        // Without the Auto-play toggle, Down enters On Deck natively.
-        guard showsAutoPlayToggle else { return }
-        focusedTarget = .autoPlay
-    }
-
     #if os(tvOS)
     private func focusBelowActions(on direction: MoveCommandDirection) {
-        if direction == .down {
-            focusBelowActions()
-        }
+        // Without the Auto-play toggle, Down enters On Deck natively.
+        guard direction == .down, showsAutoPlayToggle else { return }
+        focusedTarget = .autoPlay
     }
     #endif
 
@@ -805,18 +781,13 @@ struct PlayerNextUpScreen: View {
         // A date-labeled series (sports) already names the episode by its
         // air date in the label above.
         if !EpisodeLabel.labelsByAirDate(episode.episodeLabels),
-           let airDate = episode.airDate, !airDate.isEmpty {
-            parts.append(formatAirDate(airDate))
+           let airDate = DetailDateFormatting.abbreviatedDate(episode.airDate) {
+            parts.append(airDate)
         }
         if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) {
             parts.append(runtime)
         }
         return parts.joined(separator: " · ")
-    }
-
-    /// A calendar date, the same day in every time zone.
-    private func formatAirDate(_ airDate: String) -> String {
-        DetailDateFormatting.abbreviatedDate(airDate) ?? airDate
     }
 
     /// One centered column shared by the hero and On Deck, as wide as four

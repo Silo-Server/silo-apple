@@ -5,9 +5,9 @@ struct PlaybackStatsPanel: View {
     /// `PlaybackStats`, so the platforms can't drift on *what* is reported —
     /// only on how much chrome is drawn around it.
     enum Layout {
-        /// tvOS Stats pane and the Mac options panel: uppercase section
-        /// headers, trailing-aligned label column, monospaced values. Reads
-        /// as a panel, and shows every section.
+        /// tvOS Stats pane: two columns, uppercase section headers,
+        /// trailing-aligned labels, monospaced values. Reads as a panel, and
+        /// shows every section.
         case sectioned
         /// iOS overlay: one flat `Label:  value` list, no section headers,
         /// drawn straight onto the picture. Reads as annotation, and leaves
@@ -17,8 +17,6 @@ struct PlaybackStatsPanel: View {
 
     let stats: PlaybackStats
     var layout: Layout = .sectioned
-    var usesTVTypography = false
-    var usesTwoColumnLayout = false
 
     static let playbackSectionID = "stats-playback"
     static let streamSectionID = "stats-stream"
@@ -29,14 +27,12 @@ struct PlaybackStatsPanel: View {
             switch layout {
             case .plain:
                 plainList
-            case .sectioned where usesTwoColumnLayout:
+            case .sectioned:
                 HStack(alignment: .top, spacing: 34) {
                     column(leftSections)
                     divider
                     column(rightSections)
                 }
-            case .sectioned:
-                column(allSections)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -85,10 +81,6 @@ struct PlaybackStatsPanel: View {
         ]
     }
 
-    private var allSections: [StatsSection] {
-        leftSections + rightSections
-    }
-
     private var divider: some View {
         Rectangle()
             .fill(Color.white.opacity(0.12))
@@ -111,7 +103,7 @@ struct PlaybackStatsPanel: View {
             GridRow {
                 Text(section.title)
                     .textCase(.uppercase)
-                    .font(headerFont)
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.52))
                     .gridColumnAlignment(.trailing)
                     .id(section.id)
@@ -121,10 +113,10 @@ struct PlaybackStatsPanel: View {
             ForEach(section.rows) { row in
                 GridRow {
                     Text(row.label)
-                        .font(labelFont)
+                        .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(.white.opacity(0.74))
                     Text(row.value)
-                        .font(valueFont)
+                        .font(.system(size: 20, weight: .regular))
                         .foregroundStyle(.white)
                         .monospacedDigit()
                         // A line of several words may take a second line. A
@@ -136,24 +128,6 @@ struct PlaybackStatsPanel: View {
                 }
             }
         }
-    }
-
-    private var headerFont: Font {
-        usesTVTypography
-            ? .system(size: 13, weight: .semibold)
-            : .caption.weight(.semibold)
-    }
-
-    private var labelFont: Font {
-        usesTVTypography
-            ? .system(size: 20, weight: .medium)
-            : .callout.weight(.medium)
-    }
-
-    private var valueFont: Font {
-        usesTVTypography
-            ? .system(size: 20, weight: .regular)
-            : .callout.monospacedDigit()
     }
 
     private struct StatsSection: Identifiable {

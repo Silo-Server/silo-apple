@@ -121,14 +121,14 @@ struct HUDSubtitlesPane: View {
         .onChange(of: viewModel.subtitleTracks.isEmpty) { _, empty in
             if empty && (trackPicker != nil || focusedOption == .primary) {
                 trackPicker = nil
-                restoreFocus(initialOption)
+                restoreInitialFocus()
             }
         }
         .onChange(of: offersSecondary) { _, available in
             guard !available else { return }
             if trackPicker == .secondary || focusedOption == .secondary {
                 trackPicker = nil
-                restoreFocus(initialOption)
+                restoreInitialFocus()
             }
         }
         // A refusal (403) swaps the Sync row for its unfocusable variant, and
@@ -146,16 +146,10 @@ struct HUDSubtitlesPane: View {
         }
     }
 
-    private func restoreFocus(_ option: Option) {
+    private func restoreInitialFocus() {
         DispatchQueue.main.async {
             guard !hasPresentedOverlay else { return }
-            switch option {
-            case .primary where viewModel.subtitleTracks.isEmpty,
-                 .secondary where !offersSecondary:
-                focusedOption = initialOption
-            default:
-                focusedOption = option
-            }
+            focusedOption = initialOption
         }
     }
 
@@ -253,7 +247,6 @@ struct HUDSubtitlesPane: View {
                 )
                 .disabled(true)
                 .opacity(0.35)
-                .id(Option.syncTiming)
             } else {
                 // An unsupported format keeps its explanation in the note
                 // below, but no action that could never run.
@@ -268,7 +261,6 @@ struct HUDSubtitlesPane: View {
                         Task { await sync.requestSync(key: timing.key) }
                     }
                     .focused($focusedOption, equals: .syncTiming)
-                    .id(Option.syncTiming)
                 }
                 if let job = entry.job, job.isInProgress {
                     VStack(alignment: .leading, spacing: 6) {
@@ -294,7 +286,6 @@ struct HUDSubtitlesPane: View {
                         Task { await sync.resetTiming(key: timing.key) }
                     }
                     .focused($focusedOption, equals: .resetTiming)
-                    .id(Option.resetTiming)
                 }
                 if let note = timingNote(entry, canSync: timing.canSync) {
                     Text(note.text)
@@ -355,7 +346,6 @@ struct HUDSubtitlesPane: View {
                 showAITranslateMenu = true
             }
             .focused($focusedOption, equals: .translate)
-            .id(Option.translate)
         }
         if viewModel.subtitleSearchEnabled {
             HUDSettingRow(
@@ -366,7 +356,6 @@ struct HUDSubtitlesPane: View {
                 showSubtitleSearchMenu = true
             }
             .focused($focusedOption, equals: .search)
-            .id(Option.search)
         }
     }
 
@@ -374,7 +363,7 @@ struct HUDSubtitlesPane: View {
     @ViewBuilder
     private var delayRow: some View {
         if viewModel.backendCapabilities.supportsSubtitleDelay {
-            HUDSettingRow(label: .playerHudDelay, value: delayText) {
+            HUDSettingRow(label: .playerHudDelay, value: HUDPickerOptions.delayLabel(viewModel.settings.subtitleSyncMs)) {
                 activePicker = HUDPickerPresentation(
                     returnField: .delay,
                     title: .playerSettingsSubtitleDelayTitle,
@@ -387,13 +376,12 @@ struct HUDSubtitlesPane: View {
                     selection: String(viewModel.settings.subtitleSyncMs),
                     onSelect: { value in
                         if let ms = Int(value) {
-                            viewModel.setSubtitleSyncMilliseconds(ms)
+                            viewModel.settings.setSubtitleSyncMs(ms)
                         }
                     }
                 )
             }
             .focused($focusedOption, equals: .delay)
-            .id(Option.delay)
         }
     }
 
@@ -414,17 +402,15 @@ struct HUDSubtitlesPane: View {
                 showAppearanceDialog = true
             }
             .focused($focusedOption, equals: .appearance)
-            .id(Option.appearance)
             HUDToggleRow(
                 label: .playerHudOnlyOnThisAppleTv,
                 isOn: viewModel.settings.subtitleUsesDeviceOverride
             ) { enabled in
                 Task {
-                    await viewModel.setSubtitleDeviceOverrideEnabled(enabled)
+                    await viewModel.settings.setUnifiedSubtitleDeviceOverrideEnabled(enabled)
                 }
             }
             .focused($focusedOption, equals: .save)
-            .id(Option.save)
         }
         if showsSubtitleBrightness {
             HUDSettingRow(
@@ -436,13 +422,9 @@ struct HUDSubtitlesPane: View {
                 showBrightnessDialog = true
             }
             .focused($focusedOption, equals: .brightness)
-            .id(Option.brightness)
         }
     }
 
-    private var delayText: String {
-        HUDPickerOptions.delayLabel(viewModel.settings.subtitleSyncMs)
-    }
 }
 
 /// Only the track picker grows with the number of languages. Opening it

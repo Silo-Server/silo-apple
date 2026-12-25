@@ -318,12 +318,6 @@ final class PressCaptureUIView: UIView {
 
     override var canBecomeFocused: Bool { true }
 
-    deinit {
-        for entry in pending.values {
-            entry.holdTimer?.cancel()
-        }
-    }
-
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window == nil else { return }

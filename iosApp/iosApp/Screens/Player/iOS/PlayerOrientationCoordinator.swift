@@ -196,7 +196,7 @@ final class PlayerOrientationCoordinator {
         // This app supports iPad multitasking. Leave the scene free to follow
         // iPadOS without changing the viewer's saved phone preference.
         let lockLandscape = UIDevice.current.userInterfaceIdiom == .phone
-            && PlayerSettings.shared.playerOrientationMode.isLandscapeLocked
+            && PlayerSettings.shared.playerOrientationMode == .landscapeLocked
         let landscapeSide = lockLandscape ? preferredLandscapeMask() : nil
         rotationState.activate(lockedOrientation: landscapeSide.map(lockMask))
         updateOrientationPolicy(preferredOrientation: landscapeSide ?? deviceOrientationMask())
@@ -312,12 +312,6 @@ final class PlayerOrientationCoordinator {
 
     private func notifyOrientationChange(for viewController: UIViewController) {
         viewController.setNeedsUpdateOfSupportedInterfaceOrientations()
-        if let navigationController = viewController as? UINavigationController {
-            navigationController.visibleViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-        }
-        if let tabBarController = viewController as? UITabBarController {
-            tabBarController.selectedViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-        }
         if let presentedViewController = viewController.presentedViewController {
             notifyOrientationChange(for: presentedViewController)
         }

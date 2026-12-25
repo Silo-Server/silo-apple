@@ -49,8 +49,6 @@ enum AetherDisplayContext {
         #elseif canImport(AppKit)
         guard let screen = NSScreen.main else { return false }
         return screen.maximumExtendedDynamicRangeColorComponentValue > hdrHeadroomFloor
-        #else
-        return false
         #endif
     }
 

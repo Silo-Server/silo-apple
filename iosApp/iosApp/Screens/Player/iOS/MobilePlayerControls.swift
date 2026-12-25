@@ -669,8 +669,6 @@ struct MobilePlayerControls: View {
         .buttonStyle(MobilePlayerGlassButtonStyle(tint: tint))
     }
 
-    // MARK: - Sheet identifier
-
     /// A full-height sheet covers the top of the player, where the buffering
     /// pill and notices show; the tracks sheet at half height does not. In
     /// a compact height every sheet is full height, and a sheet the tracks

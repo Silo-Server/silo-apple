@@ -12,45 +12,43 @@ struct HUDInfoPane: View {
         HUDScrollablePane(
             accessibilityLabel: .playerHudInfoDetails
         ) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 48) {
-                    HUDPaneColumn(.playerHudTitle, containsRows: false) {
-                        if let series = viewModel.metadata.seriesTitle, !series.isEmpty {
-                            Text(series.uppercased())
-                                .font(.system(size: 16, weight: .semibold))
-                                .tracking(1.8)
-                                .foregroundStyle(.white.opacity(0.6))
-                        }
-                        Text(displayTitle)
-                            .font(.system(size: 34, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                        if let episode = viewModel.metadata.episodeTag {
-                            Text(episode)
-                                .font(.system(size: 22, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.75))
-                        }
-                        if !metaBits.isEmpty {
-                            Text(metaBits.joined(separator: "  ·  "))
-                                .font(.system(size: 20))
-                                .foregroundStyle(.white.opacity(0.65))
-                                .monospacedDigit()
-                        }
-                        if let overview = viewModel.metadata.overview, !overview.isEmpty {
-                            Text(overview)
-                                .font(.system(size: 20))
-                                .foregroundStyle(.white.opacity(0.75))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.top, 4)
-                        }
+            HStack(alignment: .top, spacing: 48) {
+                HUDPaneColumn(.playerHudTitle, containsRows: false) {
+                    if let series = viewModel.metadata.seriesTitle, !series.isEmpty {
+                        Text(series.uppercased())
+                            .font(.system(size: 16, weight: .semibold))
+                            .tracking(1.8)
+                            .foregroundStyle(.white.opacity(0.6))
                     }
+                    Text(displayTitle)
+                        .font(.system(size: 34, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    if let episode = viewModel.metadata.episodeTag {
+                        Text(episode)
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    if !metaBits.isEmpty {
+                        Text(metaBits.joined(separator: "  ·  "))
+                            .font(.system(size: 20))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .monospacedDigit()
+                    }
+                    if let overview = viewModel.metadata.overview, !overview.isEmpty {
+                        Text(overview)
+                            .font(.system(size: 20))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 4)
+                    }
+                }
 
-                    // What is reaching the screen, in a row each. The exact
-                    // figures are in Stats.
-                    HUDPaneColumn(.playerHudNowPlayingHeading, containsRows: false) {
-                        HUDInfoNowPlayingRows(viewModel: viewModel)
-                        HUDInfoCurrentChapterRow(viewModel: viewModel)
-                    }
+                // What is reaching the screen, in a row each. The exact
+                // figures are in Stats.
+                HUDPaneColumn(.playerHudNowPlayingHeading, containsRows: false) {
+                    HUDInfoNowPlayingRows(viewModel: viewModel)
+                    HUDInfoCurrentChapterRow(viewModel: viewModel)
                 }
             }
         }
@@ -150,11 +148,7 @@ struct HUDStatsPane: View {
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear.frame(height: 0).id(Self.topAnchor)
-                PlaybackStatsPanel(
-                    stats: stats,
-                    usesTVTypography: true,
-                    usesTwoColumnLayout: true
-                )
+                PlaybackStatsPanel(stats: stats)
                 Color.clear.frame(height: 0).id(Self.bottomAnchor)
             }
         }
