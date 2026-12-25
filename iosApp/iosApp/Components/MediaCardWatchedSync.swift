@@ -12,10 +12,7 @@ enum MediaCardWatchedSync {
             try await PersonalStateSync.set(.watched, contentId: contentId, to: played)
         }
         if outcome == .applied {
-            PersonalStateSync.invalidateItemState(contentId: contentId, seriesId: seriesId)
-            #if os(tvOS)
-            ItemDetailCache.shared.cardWatchedDidChange(seriesId: seriesId ?? contentId)
-            #endif
+            PersonalStateSync.invalidateItemState(contentId: contentId, seriesId: seriesId, cardWatched: true)
         }
         return outcome
     }

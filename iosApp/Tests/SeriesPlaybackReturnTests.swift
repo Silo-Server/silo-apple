@@ -283,6 +283,89 @@ final class SeriesPlaybackReturnTests: XCTestCase {
         }
     }
 
+    // MARK: - Watched changes
+
+    #if os(tvOS)
+    /// Every page may be out of date after a card marks the series watched.
+    /// The row keeps its cards until their replacements arrive, and each
+    /// season is read again, even if an answer from before the change arrives
+    /// in between.
+    func testAWatchedChangeKeepsTheRowAndReadsEachSeasonAgain() async throws {
+        let model = try seriesModel(showing: 1)
+        model.episodesBySeason[2] = try page(2, count: 2).episodes
+        defer { clearCache() }
+
+        let seriesId = self.seriesId
+        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, season in
+            await model.invalidateEpisodePages(seriesId: seriesId, keeping: nil)
+            return try self.page(season, count: 1)
+        })
+        XCTAssertEqual(model.seriesEpisodeWindow.episodes.map(\.contentId), ["s1e1", "s1e2", "s2e1", "s2e2"])
+
+        for season in [2, 1] {
+            let read = expectation(description: "season \(season) read again")
+            await model.selectSeason(model.seasons[season - 1], fetchEpisodes: { _, number in
+                XCTAssertEqual(number, season)
+                read.fulfill()
+                return try self.page(number, count: 3)
+            })
+            XCTAssertEqual(model.episodes.count, 2, "the old cards stay meanwhile")
+            await fulfillment(of: [read], timeout: 5)
+            for _ in 0..<250 where model.episodes.count == 2 { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(model.episodes.count, 3)
+        }
+    }
+
+    /// A season whose first answer left the server before the change shows it
+    /// rather than an empty row, but Retry must still read the season again.
+    func testRetryReplacesAnAnswerFromBeforeAWatchedChange() async throws {
+        let model = try seriesModel(showing: 1)
+        model.episodesBySeason = [:]
+        model.episodes = []
+        defer { clearCache() }
+
+        let seriesId = self.seriesId
+        await model.loadEpisodes(seriesId: seriesId, seasonNumber: 1, fetchEpisodes: { _, season in
+            await model.invalidateEpisodePages(seriesId: seriesId, keeping: nil)
+            return try self.page(season, count: 2)
+        })
+        XCTAssertEqual(model.episodes.count, 2)
+        await model.loadSeasons(seriesId: seriesId, autoSelectInitial: false, fetchSeasons: { _ in
+            throw URLError(.timedOut)
+        })
+
+        let seasons = SeasonsResponse(seasons: model.seasons)
+        await model.retrySeriesHierarchy(
+            fetchSeasons: { _ in seasons },
+            fetchEpisodes: { _, season in try self.page(season, count: 3) }
+        )
+        XCTAssertEqual(model.episodes.count, 3)
+    }
+    #endif
+
+    /// The dispatcher skips a second tap while the first is unanswered. That
+    /// tap must not keep a refused first one from being undone.
+    func testASecondWatchedTapDoesNotKeepARefusedFirstOne() async throws {
+        let model = try seriesModel(showing: 1)
+        defer { clearCache() }
+        let sent = expectation(description: "first change sent")
+        let (answers, server) = AsyncStream.makeStream(of: PersonalStateOutcome.self)
+        let first = Task {
+            await model.toggleWatched { _, _ in
+                sent.fulfill()
+                return await answers.first { _ in true } ?? .applied
+            }
+        }
+        await fulfillment(of: [sent], timeout: 5)
+
+        await model.toggleWatched { _, _ in .skipped }
+        server.yield(.failed(nil))
+        server.finish()
+        await first.value
+
+        XCTAssertFalse(model.isWatched)
+    }
+
     // MARK: - Fixtures
 
     /// A Series page showing `season`. Regular seasons have two episodes each.

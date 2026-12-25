@@ -184,6 +184,51 @@ class ItemDetailViewModel {
             #endif
         }
     }
+    /// Counts the watched changes that outdated season pages, so the Apple TV
+    /// rail reloads its neighbours and a read can tell which it came after.
+    private(set) var episodePagesRevision = 0
+    /// Apple TV seasons whose page a watched change outdated, with that
+    /// change's revision. The rail shows several pages side by side, so each
+    /// stays until its new one arrives; whatever loads it next reads it again.
+    @ObservationIgnored private var outdatedEpisodePages: [Int: Int] = [:]
+
+    /// The season's page in memory, unless it needs another read.
+    func currentEpisodePage(_ seasonNumber: Int) -> [EpisodeListItem]? {
+        outdatedEpisodePages[seasonNumber] == nil ? episodesBySeason[seasonNumber] : nil
+    }
+
+    /// Keeps the answer to a read that began at `revision`. One from before
+    /// the season's watched change can only fill an empty row until it is
+    /// read again.
+    func storeEpisodePage(_ response: EpisodesResponse, seriesId: String, seasonNumber: Int, readAt revision: Int) {
+        let page = response.sortedEpisodes
+        if let change = outdatedEpisodePages[seasonNumber], revision < change {
+            if episodesBySeason[seasonNumber] == nil { episodesBySeason[seasonNumber] = page }
+            return
+        }
+        outdatedEpisodePages[seasonNumber] = nil
+        if episodesBySeason[seasonNumber] != page { episodesBySeason[seasonNumber] = page }
+        ResponseCache.shared.set(
+            response,
+            for: CacheKey.itemEpisodes(seriesId: seriesId, seasonNumber: seasonNumber, libraryId: libraryId)
+        )
+    }
+
+    /// Reads the season just selected again when its page is outdated. The
+    /// read runs on its own: focusing a card cancels the chip tap that
+    /// selected the season. Any newer selection or load takes its place.
+    private func refreshOutdatedPage(
+        seasonNumber: Int,
+        fetchEpisodes: (@Sendable (String, Int) async throws -> EpisodesResponse)? = nil
+    ) {
+        guard outdatedEpisodePages[seasonNumber] != nil, let seriesId = seriesContentId else { return }
+        let generation = episodeLoadGeneration
+        Task {
+            guard generation == episodeLoadGeneration else { return }
+            await loadEpisodes(seriesId: seriesId, seasonNumber: seasonNumber, fetchEpisodes: fetchEpisodes)
+        }
+    }
+
     var episodeFavoriteStates: [String: Bool] = [:]
     var episodeWatchlistStates: [String: Bool] = [:]
     var isLoadingEpisodes = false
@@ -442,7 +487,15 @@ class ItemDetailViewModel {
             // watched state or the season/episode structure from this older
             // copy would undo parts of it (and re-run the season auto-select
             // under the user).
-            guard let enriched else { return }
+            guard let enriched else {
+                // Its seasons are still wanted when a translated description,
+                // rather than a newer load, took its place. Returning would
+                // cancel them.
+                if earlySeriesDetail != nil, loadGeneration == detailLoadGeneration {
+                    await earlySeriesStructure
+                }
+                return
+            }
 
             // A Watched tap or rating change made while this request was in
             // flight wins.
@@ -513,6 +566,7 @@ class ItemDetailViewModel {
         openingSeasonNumber = nil
         episodes = []
         episodesBySeason = [:]
+        outdatedEpisodePages = [:]
         loadedSeasonNumber = nil
         seasonsLoadState = .idle
         episodesLoadFailed = false
@@ -651,6 +705,7 @@ class ItemDetailViewModel {
             guard let self,
                   let watchDetail = await self.fetchWatchDetail(
                       contentId: contentId,
+                      generation: generation,
                       coalescesMetadataRequest: coalescesMetadataRequest
                   ),
                   !Task.isCancelled,
@@ -1006,6 +1061,7 @@ class ItemDetailViewModel {
     ) async -> Bool {
         guard let seasonNumber, !Task.isCancelled else { return false }
         let translationPublications = translatedEpisodePublications[seasonNumber, default: 0]
+        let revision = episodePagesRevision
         seriesContentId = contentId
         seasonsLoadGeneration += 1
         let hierarchyGeneration = seasonsLoadGeneration
@@ -1072,13 +1128,8 @@ class ItemDetailViewModel {
               hierarchyGeneration == seasonsLoadGeneration,
               selectionGeneration == episodeLoadGeneration else { return false }
         if let response, translatedEpisodePublications[seasonNumber, default: 0] == translationPublications {
-            ResponseCache.shared.set(response, for: CacheKey.itemEpisodes(
-                seriesId: contentId, seasonNumber: seasonNumber,
-                libraryId: libraryId
-            ))
-            let sorted = response.sortedEpisodes
-            if episodesBySeason[seasonNumber] != sorted { episodesBySeason[seasonNumber] = sorted }
-            if episodes != sorted { episodes = sorted }
+            storeEpisodePage(response, seriesId: contentId, seasonNumber: seasonNumber, readAt: revision)
+            if let page = episodesBySeason[seasonNumber], episodes != page { episodes = page }
             loadedSeasonNumber = seasonNumber
         }
         episodesLoadFailed = response == nil
@@ -1339,6 +1390,7 @@ class ItemDetailViewModel {
             loadedSeasonNumber = season.seasonNumber
             isLoadingEpisodes = false
             episodesLoadFailed = false
+            refreshOutdatedPage(seasonNumber: season.seasonNumber, fetchEpisodes: fetchEpisodes)
             return
         }
 
@@ -1415,7 +1467,8 @@ class ItemDetailViewModel {
     ) async -> Bool {
         guard let seriesId = seriesContentId else { return false }
         let choiceGeneration = seasonChoiceGeneration
-        if episodesBySeason[season.seasonNumber] == nil {
+        if currentEpisodePage(season.seasonNumber) == nil {
+            let revision = episodePagesRevision
             let response: EpisodesResponse
             do {
                 if let fetchEpisodes {
@@ -1429,12 +1482,8 @@ class ItemDetailViewModel {
                 return false
             }
             guard !Task.isCancelled, seriesContentId == seriesId else { return false }
-            ResponseCache.shared.set(
-                response,
-                for: CacheKey.itemEpisodes(seriesId: seriesId, seasonNumber: season.seasonNumber, libraryId: libraryId)
-            )
-            if episodesBySeason[season.seasonNumber] == nil {
-                episodesBySeason[season.seasonNumber] = response.sortedEpisodes
+            if currentEpisodePage(season.seasonNumber) == nil {
+                storeEpisodePage(response, seriesId: seriesId, seasonNumber: season.seasonNumber, readAt: revision)
             }
             // The user chose a season while this page loaded; keep their choice.
             guard choiceGeneration == seasonChoiceGeneration else { return false }
@@ -1480,10 +1529,6 @@ class ItemDetailViewModel {
         episodes: [], previousSeason: nil, nextSeason: nil
     )
 
-    /// Bumped when watched changes drop neighbouring pages, so the Series rail
-    /// reloads them.
-    private(set) var episodePagesRevision = 0
-
     private func updateSeriesEpisodeWindow() {
         seriesEpisodeWindow = SeriesEpisodeWindow.snapshot(
             seasons: seasons, selected: selectedSeason?.seasonNumber, pages: episodesBySeason
@@ -1513,6 +1558,7 @@ class ItemDetailViewModel {
         isLoadingEpisodes = false
         episodesLoadFailed = false
         failedEpisodeSeasonNumber = nil
+        refreshOutdatedPage(seasonNumber: seasonNumber)
     }
     #endif
 
@@ -1531,6 +1577,7 @@ class ItemDetailViewModel {
         episodeLoadGeneration += 1
         let generation = episodeLoadGeneration
         let translationPublications = translatedEpisodePublications[seasonNumber, default: 0]
+        let revision = episodePagesRevision
         episodesLoadFailed = false
         failedEpisodeSeasonNumber = nil
         defer {
@@ -1579,13 +1626,11 @@ class ItemDetailViewModel {
             guard !Task.isCancelled, generation == episodeLoadGeneration else { return }
             // A translated read of this page published meanwhile is newer.
             let isSuperseded = translatedEpisodePublications[seasonNumber, default: 0] != translationPublications
-            let sorted = response.sortedEpisodes
             if !isSuperseded {
-                ResponseCache.shared.set(response, for: key)
-                episodesBySeason[seasonNumber] = sorted
+                storeEpisodePage(response, seriesId: seriesId, seasonNumber: seasonNumber, readAt: revision)
             }
             if selectedSeason == nil || selectedSeason?.seasonNumber == seasonNumber {
-                if !isSuperseded { episodes = sorted }
+                if !isSuperseded, let page = episodesBySeason[seasonNumber] { episodes = page }
                 loadedSeasonNumber = seasonNumber
                 isLoadingEpisodes = false
             }
@@ -1992,18 +2037,18 @@ class ItemDetailViewModel {
         return .applied
     }
 
-    /// A series change reaches every season. Drop the other seasons' pages and
-    /// cached reads so whichever loads them next (a chip tap, the iOS page
-    /// prefetch, the tvOS rail's neighbour load) fetches the new state, then
-    /// refresh the selected season like a season change.
-    func refreshWatchedSeries(seriesId: String) async {
+    /// A series change reaches every season. Outdate the other seasons' pages
+    /// and drop their cached reads so whichever loads them next (a chip tap,
+    /// the iOS page prefetch, the tvOS rail's neighbour load) fetches the new
+    /// state, then refresh the selected season like a season change.
+    private func refreshWatchedSeries(seriesId: String) async {
         guard seriesContentId == seriesId, !Task.isCancelled,
               let selectedNumber = selectedSeason?.seasonNumber else { return }
         invalidateEpisodePages(seriesId: seriesId, keeping: selectedNumber)
         await refreshWatchedSeason(seriesId: seriesId, seasonNumber: selectedNumber)
     }
 
-    private func invalidateEpisodePages(seriesId: String, keeping selectedNumber: Int?) {
+    func invalidateEpisodePages(seriesId: String, keeping selectedNumber: Int?) {
         #if !os(tvOS)
         // A page read before the write must not land after this refresh.
         stopEpisodePagePrefetch()
@@ -2013,12 +2058,22 @@ class ItemDetailViewModel {
                 seriesId: seriesId, seasonNumber: season.seasonNumber, libraryId: libraryId
             ))
         }
-        episodesBySeason = episodesBySeason.filter { $0.key == selectedNumber }
         #if os(tvOS)
-        // Restarts the rail's neighbour load, cancelling any read begun before the write.
-        episodePagesRevision &+= 1
+        // The rail shows these pages side by side. Without one, its cards
+        // vanish or move under the focused card.
+        outdateEpisodePages(seasons.map(\.seasonNumber))
+        #else
+        episodesBySeason = episodesBySeason.filter { $0.key == selectedNumber }
         #endif
     }
+
+    #if os(tvOS)
+    private func outdateEpisodePages(_ seasonNumbers: [Int]) {
+        // Restarts the rail's neighbour load, cancelling any read begun before the write.
+        episodePagesRevision &+= 1
+        for number in seasonNumbers { outdatedEpisodePages[number] = episodePagesRevision }
+    }
+    #endif
 
     #if os(iOS)
     func reloadAfterCuration(
@@ -2055,7 +2110,11 @@ class ItemDetailViewModel {
         if selectedSeason?.seasonNumber == seasonNumber {
             episodeLoadGeneration += 1
         }
+        #if os(tvOS)
+        outdateEpisodePages([seasonNumber])
+        #else
         episodesBySeason[seasonNumber] = nil
+        #endif
         await loadSeasons(
             seriesId: seriesId,
             autoSelectInitial: false,
@@ -2074,12 +2133,10 @@ class ItemDetailViewModel {
         // A season that left the library in this refresh has none to read.
         if selectedSeason?.seasonNumber == seasonNumber,
            !EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason) {
-            await loadEpisodes(
-                seriesId: seriesId,
-                seasonNumber: seasonNumber,
-                refreshFavoriteStates: false,
-                coalescesMetadataRequest: false
-            )
+            // The watched change dropped this page's cache entry, and the
+            // request pool keeps reads from before that apart. The Apple TV
+            // rail can share this read when focus crosses into another season.
+            await loadEpisodes(seriesId: seriesId, seasonNumber: seasonNumber, refreshFavoriteStates: false)
         }
     }
 
@@ -2089,7 +2146,7 @@ class ItemDetailViewModel {
     /// Taken before the description translator re-reads a season page, so
     /// ``publishTranslatedEpisodes(_:seriesId:seasonNumber:readGeneration:)``
     /// can tell whether a newer load started while the read was in flight.
-    var episodeReadGeneration: Int { episodeLoadGeneration }
+    var episodeReadGeneration: Int { episodeLoadGeneration &+ episodePagesRevision }
 
     /// Publish a season page the description translator re-read, without the
     /// loading or error states a visible refresh shows. Returns false, and
@@ -2103,16 +2160,11 @@ class ItemDetailViewModel {
         seasonNumber: Int,
         readGeneration: Int
     ) -> Bool {
-        guard seriesContentId == seriesId, episodeLoadGeneration == readGeneration else { return false }
+        guard seriesContentId == seriesId, episodeReadGeneration == readGeneration else { return false }
         translatedEpisodePublications[seasonNumber, default: 0] += 1
-        ResponseCache.shared.set(
-            response,
-            for: CacheKey.itemEpisodes(seriesId: seriesId, seasonNumber: seasonNumber, libraryId: libraryId)
-        )
-        let sorted = response.sortedEpisodes
-        episodesBySeason[seasonNumber] = sorted
+        storeEpisodePage(response, seriesId: seriesId, seasonNumber: seasonNumber, readAt: episodePagesRevision)
         guard selectedSeason?.seasonNumber == seasonNumber else { return true }
-        episodes = sorted
+        episodes = response.sortedEpisodes
         loadedSeasonNumber = seasonNumber
         isLoadingEpisodes = false
         episodesLoadFailed = false

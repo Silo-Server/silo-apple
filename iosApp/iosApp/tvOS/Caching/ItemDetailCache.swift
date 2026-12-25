@@ -70,8 +70,18 @@ final class ItemDetailCache {
     /// progress, etc.). "Invalidate" = trigger a fresh fetch if the
     /// entry is still resident — the cached data keeps painting so the
     /// user never sees a spinner.
-    func markStaleFamily(contentId: String) {
+    ///
+    /// `cardWatchedSeriesId` names the series when a card changed the watched
+    /// state of it or one of its episodes. Every season its page holds may
+    /// then be out of date, as after a change made on the page itself.
+    func markStaleFamily(contentId: String, cardWatchedSeriesId: String? = nil) {
         var targets: Set<String> = [contentId]
+        if let seriesId = cardWatchedSeriesId {
+            targets.insert(seriesId)
+            for (key, vm) in entries where key.contentId == seriesId {
+                vm.invalidateEpisodePages(seriesId: seriesId, keeping: nil)
+            }
+        }
         for (key, vm) in entries where key.contentId == contentId {
             guard let detail = vm.detail, let seriesId = detail.seriesId else { continue }
             targets.insert(seriesId)
@@ -80,15 +90,6 @@ final class ItemDetailCache {
             }
         }
         for target in targets { refresh(target) }
-    }
-
-    /// A card changed the watched state of a series or one of its episodes.
-    /// Every season its page holds may be out of date, as after a change made
-    /// on the page itself.
-    func cardWatchedDidChange(seriesId: String) {
-        for (key, vm) in entries where key.contentId == seriesId {
-            Task { await vm.refreshWatchedSeries(seriesId: seriesId) }
-        }
     }
 
     /// Refresh resident detail models only after the player's final progress

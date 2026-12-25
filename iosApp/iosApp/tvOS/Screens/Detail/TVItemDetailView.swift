@@ -831,6 +831,7 @@ struct TVItemDetailView: View {
         direction: Int, order: [Season], selectedIndex: Int, detail: ItemDetail
     ) async {
         let selected = order[selectedIndex].seasonNumber
+        let revision = viewModel.episodePagesRevision
         var index = selectedIndex + direction
         // Short seasons need several pages before the rail has a full row.
         // Count cards, not rows: the rail drops repeated episode ids.
@@ -839,7 +840,7 @@ struct TVItemDetailView: View {
         while order.indices.contains(index), loadedCount < SeriesEpisodeWindow.minimumEpisodesPerSide {
             guard !Task.isCancelled, viewModel.selectedSeason?.seasonNumber == selected else { return }
             let season = order[index]
-            if let page = viewModel.episodesBySeason[season.seasonNumber] {
+            if let page = viewModel.currentEpisodePage(season.seasonNumber) {
                 loadedCount += page.filter { seen.insert($0.contentId).inserted }.count
                 index += direction
                 continue
@@ -849,14 +850,6 @@ struct TVItemDetailView: View {
                 let response: EpisodesResponse
                 if let cached: EpisodesResponse = ResponseCache.shared.get(key) {
                     response = cached
-                } else if viewModel.episodePagesRevision != 0 {
-                    // A watched change dropped these pages. A shared request
-                    // sent before the write could still be in flight and would
-                    // hand back the old state, so read the server directly.
-                    response = try await SiloAPI.shared.episodes(
-                        seriesId: detail.contentId, seasonNumber: season.seasonNumber,
-                        libraryId: libraryId
-                    )
                 } else {
                     response = try await MetadataRequestPool.shared.episodes(
                         seriesId: detail.contentId, seasonNumber: season.seasonNumber,
@@ -864,12 +857,14 @@ struct TVItemDetailView: View {
                     )
                 }
                 guard !Task.isCancelled, viewModel.selectedSeason?.seasonNumber == selected,
+                      viewModel.episodePagesRevision == revision,
                       viewModel.detail?.contentId == detail.contentId else { return }
-                ResponseCache.shared.set(response, for: key)
                 let sorted = response.episodes.sorted { $0.episodeNumber < $1.episodeNumber }
                 // A foreground selection may already have published newer progress.
-                if viewModel.episodesBySeason[season.seasonNumber] == nil {
-                    viewModel.episodesBySeason[season.seasonNumber] = sorted
+                if viewModel.currentEpisodePage(season.seasonNumber) == nil {
+                    viewModel.storeEpisodePage(
+                        response, seriesId: detail.contentId, seasonNumber: season.seasonNumber, readAt: revision
+                    )
                 }
                 viewModel.episodesBySeason = SeriesEpisodeWindow.retainedPages(
                     seasons: viewModel.seasons, selected: selected, pages: viewModel.episodesBySeason
