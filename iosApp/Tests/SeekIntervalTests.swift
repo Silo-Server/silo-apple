@@ -357,6 +357,24 @@ final class SeekIntervalPreferencesTests: XCTestCase {
         XCTAssertTrue(store.allowsEditing)
     }
 
+    /// Closing the player or leaving the pane cancels the refresh it started,
+    /// and a cancelled probe is answered with `.unavailable`. That says nothing
+    /// about the server, so the rows another window shows stay usable.
+    func testACancelledRefreshKeepsTheLastAnswer() async {
+        let store = makeStore()
+        await store.refresh()
+        XCTAssertEqual(store.syncState, .supported)
+
+        var refresh: Task<Void, Never>?
+        transport.capabilities = .unavailable
+        transport.onCapabilityProbe = { refresh?.cancel() }
+        refresh = Task { await store.refresh() }
+        await refresh?.value
+
+        XCTAssertEqual(store.syncState, .supported)
+        XCTAssertTrue(store.allowsEditing)
+    }
+
     func testAChoiceMadeDuringTheProbeSurvivesAStaleRead() async {
         transport.effective = ["player.video_skip_forward_seconds": 45]
         let store = makeStore()

@@ -97,6 +97,27 @@ final class NowPlayingArtworkTests: XCTestCase {
         XCTAssertEqual(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Second")
     }
 
+    /// A retry or a reconnect of the same title hands over the same cover, and
+    /// that is the only chance to replace one that failed to load.
+    @MainActor
+    func testACoverThatFailedToLoadIsFetchedAgainOnTheNextLoad() async throws {
+        let server = try LoopbackHTTPListener(status: 503)
+        let port = try await server.start()
+        let player = attachedPlayer()
+        defer {
+            player.detach()
+            server.stop()
+        }
+        let cover = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/\(UUID().uuidString).jpg"))
+        player.setArtworkURL(cover)
+        try await waitUntil("the first request") { server.requestLines().count == 1 }
+
+        try await waitUntil("the reload to ask again") {
+            await MainActor.run { player.setArtworkURL(cover) }
+            return server.requestLines().count > 1
+        }
+    }
+
     #if os(iOS)
     @MainActor
     func testRemoteTitleClearsArtworkWhileItsDetailLoads() async throws {

@@ -193,6 +193,35 @@ final class LibraryDetailScopeTests: XCTestCase {
         XCTAssertTrue(stub.requests.allSatisfy { $0.query["library_id"] == "7" })
     }
 
+    /// The next season is read as well, for the end of this one. When that
+    /// read fails, an episode still left in this season plays next.
+    @MainActor
+    func testUpNextWithinTheSeasonSurvivesAFailedReadOfTheNextOne() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.reply(path: "/api/v2/catalog/series/series/seasons", 200,
+            #"{"items":[{"content_id":"season-1","season_number":1,"title":"One","episode_count":2},{"content_id":"season-2","season_number":2,"title":"Two","episode_count":1}]}"#)
+        stub.reply(path: "/api/v2/catalog/series/series/seasons/1/episodes", 200,
+            #"{"items":[{"content_id":"ep-1","season_number":1,"episode_number":1,"title":"One","runtime":40},{"content_id":"ep-2","season_number":1,"episode_number":2,"title":"Two","runtime":40}]}"#)
+        stub.reply(path: "/api/v2/catalog/series/series/seasons/2/episodes", 500,
+            #"{"type":"https://siloserver.org/docs/api/v2/problems/internal","title":"Internal error","status":500,"detail":"d"}"#)
+        let model = PlayerViewModel(libraryId: 7)
+        defer { model.cleanup() }
+        func next(after contentId: String, episode: Int) async throws -> String? {
+            try await model.resolveNextUpEpisode(contentId: contentId, seriesId: "series", seriesTitle: "Series",
+                                                 seasonNumber: 1, episodeNumber: episode, api: api)?.contentId
+        }
+        let within = try await next(after: "ep-1", episode: 1)
+        XCTAssertEqual(within, "ep-2")
+
+        // At the end of the season the answer is needed, so its failure still
+        // shows as one and not as "no next episode".
+        do {
+            _ = try await next(after: "ep-2", episode: 2)
+            XCTFail("the failed read must not look like the end of the series")
+        } catch {}
+    }
+
     @MainActor
     func testUpNextFromAFoldedEpisodeFollowsItsRow() async throws {
         let stub = APIv2TestStub()

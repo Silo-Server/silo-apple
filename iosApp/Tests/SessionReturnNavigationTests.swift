@@ -80,6 +80,20 @@ final class SessionReturnNavigationTests: XCTestCase {
         assertStartsAtHome(router)
     }
 
+    /// Left set, it would play again over the next sign-in, for whichever
+    /// profile that is.
+    func testAnExpiredSessionClosesItsPlayer() {
+        let router = AppRouter()
+        router.sessionOwner = { self.owner }
+        router.resetToHome()
+        router.presentPlayer(contentId: "movie:alien")
+        XCTAssertNotNil(router.presentedPlayer)
+
+        router.expiredSession()
+
+        XCTAssertNil(router.presentedPlayer)
+    }
+
     func testUnknownOwnerStartsAtHome() {
         assertStartsAtHome(expireAndSignBackIn(as: nil))
     }

@@ -1562,7 +1562,9 @@ final class AetherPlaybackController {
         #endif
 
         #if os(iOS) || os(tvOS)
+        // Posted on a secondary thread, and all of this is main-actor state.
         NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] notification in
                 self?.refreshExternalPlaybackState()
                 let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
@@ -1570,7 +1572,6 @@ final class AetherPlaybackController {
                 let gone = previous?.outputs.map(\.portType)
                 guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
                       gone.map(AetherSyncOutput.pauses(withoutPorts:)) ?? true else { return }
-                // It does not arrive on the main thread.
                 Task { @MainActor in
                     self?.isOutputGone = true
                     self?.onSoundLost?(true)

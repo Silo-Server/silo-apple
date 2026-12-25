@@ -165,6 +165,7 @@ final class NowPlayingController {
     private var preferredSkipIntervals = SkipIntervals()
     private var artworkURL: URL?
     private var artworkFetchTask: Task<Void, Never>?
+    private var artworkFetchFailed = false
 
     #if os(iOS)
     /// SiloControl claims the shared centers until the remote session ends.
@@ -290,6 +291,7 @@ final class NowPlayingController {
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
         artworkURL = nil
+        artworkFetchFailed = false
         nowPlayingInfo = [:]
     }
 
@@ -379,8 +381,10 @@ final class NowPlayingController {
     }
 
     func setArtworkURL(_ url: URL?) {
-        guard handlers != nil, artworkURL != url else { return }
+        // The same cover again is fetched again only after a failure.
+        guard handlers != nil, artworkURL != url || artworkFetchFailed else { return }
         artworkURL = url
+        artworkFetchFailed = false
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
 
@@ -414,6 +418,7 @@ final class NowPlayingController {
         } catch ImagePipeline.Error.cancelled {
             return
         } catch {
+            if artworkURL == url { artworkFetchFailed = true }
             Self.logger.warning(
                 "Artwork fetch failed: \(String(describing: error), privacy: .private)"
             )

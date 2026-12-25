@@ -4704,13 +4704,19 @@ class PlayerViewModel {
         let nextSeason = seasons.first { season in
             !(season.isSpecials ?? false) && season.seasonNumber > seasonNumber
         }
+        var nextSeasonError: Error?
         if let nextSeason {
-            let nextSeasonEpisodes = try await api.episodes(
-                seriesId: seriesId,
-                seasonNumber: nextSeason.seasonNumber,
-                libraryId: libraryId
-            )
-            episodes.append(contentsOf: nextSeasonEpisodes.episodes)
+            do {
+                let nextSeasonEpisodes = try await api.episodes(
+                    seriesId: seriesId,
+                    seasonNumber: nextSeason.seasonNumber,
+                    libraryId: libraryId
+                )
+                episodes.append(contentsOf: nextSeasonEpisodes.episodes)
+            } catch {
+                // Only the end of this season needs the next one.
+                nextSeasonError = error
+            }
         }
 
         let orderedEpisodes = episodes.sorted { lhs, rhs in
@@ -4731,6 +4737,7 @@ class PlayerViewModel {
                     && episodeNumber <= ($0.episodeNumberEnd ?? $0.episodeNumber)
             }
         guard let currentIndex, currentIndex < orderedEpisodes.index(before: orderedEpisodes.endIndex) else {
+            if let nextSeasonError { throw nextSeasonError }
             return nil
         }
 

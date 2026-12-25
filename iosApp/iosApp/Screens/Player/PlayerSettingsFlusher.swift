@@ -727,18 +727,15 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     ///
     /// On iOS a background-task assertion: without one the app can be suspended
     /// between the request leaving and its response arriving, and the write
-    /// would then only land on the next launch's replay. ``flushNow()`` cannot
-    /// throw and always returns once every op is acknowledged or has failed, so
-    /// the assertion is always ended — one left open is a watchdog termination.
+    /// would then only land on the next launch's replay. A server that hangs
+    /// holds each write for its own timeout, longer together than the system
+    /// allows, so the assertion also ends when that time is up: one left open
+    /// is a watchdog termination. The queue is on disk either way.
     private func flushHoldingTheProcessOpen() async {
-        #if canImport(UIKit)
-        let identifier = await MainActor.run {
-            UIApplication.shared.beginBackgroundTask(withName: "SiloSettingsFlush")
-        }
+        #if os(iOS) || os(tvOS)
+        let background = await BackgroundWork(name: "SiloSettingsFlush")
         await flushNow()
-        if identifier != .invalid {
-            await MainActor.run { UIApplication.shared.endBackgroundTask(identifier) }
-        }
+        await background.end()
         #else
         await flushNow()
         #endif

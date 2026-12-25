@@ -179,7 +179,7 @@ final class SeekIntervalPreferences {
         readErrorMessage = nil
 
         let capabilities = await transport.contractCapabilities(requestIdentity: identity)
-        guard refreshSequence == sequence, isCurrent(context) else { return }
+        guard !Task.isCancelled, refreshSequence == sequence, isCurrent(context) else { return }
         switch capabilities {
         case .available(let capabilities) where SeekIntervalContract.isSupported(by: capabilities):
             syncState = .supported
@@ -198,7 +198,7 @@ final class SeekIntervalPreferences {
                 keys: SeekIntervalContract.keys,
                 requestIdentity: identity
             )
-            guard refreshSequence == sequence, isCurrent(context) else { return }
+            guard !Task.isCancelled, refreshSequence == sequence, isCurrent(context) else { return }
             // A write made or settled while this refresh ran is newer than the
             // answer; keep it and let the next refresh reconcile.
             guard localMutationRevision == mutationRevision,
@@ -212,7 +212,7 @@ final class SeekIntervalPreferences {
             apply(resolved, cacheKey: context.cacheKey)
             persistConfirmed(cacheKey: context.cacheKey)
         } catch {
-            guard refreshSequence == sequence, isCurrent(context) else { return }
+            guard !Task.isCancelled, refreshSequence == sequence, isCurrent(context) else { return }
             if SettingsAPIError.from(error) == .serverUpgradeRequired {
                 syncState = .serverUpgradeRequired
                 clearServerValues(cacheKey: context.cacheKey)

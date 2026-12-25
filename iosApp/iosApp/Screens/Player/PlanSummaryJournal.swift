@@ -195,8 +195,8 @@ final class PlanSummaryJournal {
         do {
             try await send(entry, owner)
             forget(eventId: entry.eventId)
-        } catch where Self.serverAnswered(error) {
-            // Refused: sending it again would be refused the same way.
+        } catch where Self.isFinalRefusal(error) {
+            // Sending it again would be refused the same way.
             Self.logger.warning("plan summary refused: \(MediaLogRedactor.sanitize(error), privacy: .public)")
             forget(eventId: entry.eventId)
         } catch {
@@ -204,17 +204,20 @@ final class PlanSummaryJournal {
         }
     }
 
-    /// Whether `error` is the server's answer rather than a request that
-    /// never got one.
-    nonisolated static func serverAnswered(_ error: Error) -> Bool {
-        if error is CancellationError { return false }
-        guard let httpError = error as? HTTPError else { return true }
-        switch httpError {
-        case .network, .requestIdentityChanged, .authorityChanged:
+    /// Whether `error` is the server's last word on the event, rather than a
+    /// request that never got an answer or one that can pass on another try:
+    /// a 5xx from the server or its proxy, a 408, or a sign-in to renew. A 429
+    /// is final: the server's contract says to drop the event.
+    nonisolated static func isFinalRefusal(_ error: Error) -> Bool {
+        let status: Int
+        switch error {
+        case is CancellationError, HTTPError.network, HTTPError.requestIdentityChanged, HTTPError.authorityChanged:
             return false
-        default:
-            return true
+        case APIv2Error.problem(let problem): status = problem.status
+        case APIv2Error.httpStatus(let code), HTTPError.http(let code, _): status = code
+        default: return true
         }
+        return status < 500 && status != 401 && status != 408
     }
 
     /// Claimed once, by whichever caller gets there first.

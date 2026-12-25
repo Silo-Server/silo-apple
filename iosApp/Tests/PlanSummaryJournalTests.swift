@@ -100,6 +100,28 @@ final class PlanSummaryJournalTests: XCTestCase {
         XCTAssertEqual(sent.eventIds, ["a", "a"], "the same event_id both times")
     }
 
+    /// A server that is restarting answers through its proxy, or says itself
+    /// that it cannot take the event now. That passes, so the summary waits
+    /// for the next launch. A 429 means drop it, by the server's contract.
+    func testASummaryTheServerCouldNotTakeYetIsKept() async throws {
+        func problem(_ status: Int, _ type: String) throws -> Error {
+            APIv2Error.problem(try HTTPClient.makeJSONDecoder().decode(APIv2Problem.self, from: Data(
+                #"{"type":"https://siloserver.org/docs/api/v2/problems/\#(type)","title":"t","status":\#(status),"detail":"d"}"#.utf8)))
+        }
+        let cases: [(error: Error, kept: Bool)] = [
+            (APIv2Error.httpStatus(502), true),
+            (try problem(503, "dependency_unavailable"), true),
+            (try problem(429, "rate_limited"), false),
+            (try problem(422, "validation_failed"), false),
+        ]
+        for (error, kept) in cases {
+            journal.keep(entry("a"))
+            sent.failure = error
+            await journal.replay(as: owner(), now: now)
+            XCTAssertEqual(journal.entries.map(\.eventId), kept ? ["a"] : [], "\(error)")
+        }
+    }
+
     /// A quitting Mac waits no longer than its limit, even for a send that
     /// is still waiting on the server; that summary stays kept.
     func testTheQuitWaitEndsAtItsLimit() async {
