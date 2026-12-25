@@ -112,10 +112,13 @@ enum PersonalStateSync {
     /// held change, `HTTPError.requestIdentityChanged`/`.authorityChanged`
     /// when the owner is no longer current, and the transport or server error
     /// for a definite failure. Returning normally means the server applied it.
+    /// `bookLibraryId` goes with a book's Finished mark
+    /// (`TitleIdentity.finishedLibraryId`).
     static func set(
         _ target: PersonalStateTarget,
         contentId: String,
         to included: Bool,
+        bookLibraryId: Int? = nil,
         owner suppliedOwner: CapturedOrdinaryRequestAuth? = nil,
         api: APIv2Client = SiloAPI.shared.apiV2Client,
         tokens: TokenStore = .shared,
@@ -129,7 +132,7 @@ enum PersonalStateSync {
             case .watchlist:
                 try await api.setWatchlistMembership(id: contentId, included: included, auth: owner)
             case .watched:
-                try await api.setWatchedState(id: contentId, included: included, auth: owner)
+                try await api.setWatchedState(id: contentId, included: included, bookLibraryId: bookLibraryId, auth: owner)
             case .notInterested:
                 try await api.setNotInterested(id: contentId, included: included, auth: owner)
             case .rating:

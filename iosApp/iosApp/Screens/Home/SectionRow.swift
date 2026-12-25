@@ -93,8 +93,8 @@ struct SectionRow: View {
     /// Reports watched changes for rows without an owning model's handler.
     @State private var watchedFeedback = MediaActionFeedback()
 
+    @Environment(\.browseLibraryId) private var browseLibraryId
     #if os(tvOS)
-    @Environment(\.browseLibraryId) private var playbackLibraryId
     @Environment(AppRouter.self) private var router
     @Environment(AudioPlaybackStore.self) private var audioStore
     #endif
@@ -254,12 +254,12 @@ struct SectionRow: View {
     private func playItem(_ item: SectionItem) {
         #if os(tvOS)
         audioStore.play(
-            item.identity, named: item.title, posterUrl: item.posterUrl, libraryId: playbackLibraryId,
+            item.identity, named: item.title, posterUrl: item.posterUrl, libraryId: browseLibraryId,
             openPage: { selectItem(item.contentId) }
         ) {
             router.presentPlayer(
                 contentId: item.contentId,
-                libraryId: playbackLibraryId,
+                libraryId: browseLibraryId,
                 resumePosition: item.positionSeconds,
                 prefersLastUsedVersion: isContinueWatching,
                 posterURL: item.posterUrl,
@@ -291,7 +291,8 @@ struct SectionRow: View {
         }
 
         let outcome = await MediaCardWatchedSync.setWatched(
-            contentId: item.identity.finishedId, played: played, seriesId: item.workId ?? item.seriesId
+            contentId: item.identity.finishedId, played: played, seriesId: item.identity.workId ?? item.seriesId,
+            bookLibraryId: item.identity.finishedLibraryId(in: browseLibraryId)
         )
         // The card confirms an applied change itself; reporting it here too
         // would play the success haptic twice.

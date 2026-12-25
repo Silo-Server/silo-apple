@@ -160,7 +160,7 @@ final class CardWatchStatusTests: XCTestCase {
     func testAWatchedChangeFromTheCardHidesTheStaleCount() async {
         let base = MediaItemUserState(watchedCount: 4, unplayedCount: 6)
         let state = MediaCardPersonalState(writes: .init(
-            watched: { _, _, _ in .applied },
+            watched: { _, _, _, _ in .applied },
             favorite: { _, _, _ in .applied },
             watchlist: { _, _, _ in .applied }
         ))

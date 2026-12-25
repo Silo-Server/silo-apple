@@ -195,10 +195,10 @@ struct MediaCard: View {
 
     @State private var personalState = MediaCardPersonalState()
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
+    @Environment(\.browseLibraryId) private var browseLibraryId
     #if !os(tvOS)
     @State private var isShowingAddToCollection = false
     @Environment(AppRouter.self) private var router
-    @Environment(\.browseLibraryId) private var browseLibraryId
     #endif
     @Environment(\.locale) private var locale
 
@@ -375,6 +375,7 @@ struct MediaCard: View {
         }
         return personalState.menuItems(
             title: identity,
+            libraryId: browseLibraryId,
             userState: userState,
             seriesId: seriesId,
             onSetWatched: onSetWatched,

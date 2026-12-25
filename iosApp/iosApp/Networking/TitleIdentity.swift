@@ -19,6 +19,13 @@ struct TitleIdentity: Hashable {
     var playContentId: String? = nil
     var book: BookCard? = nil
 
+    /// The book in an answer's `work_id`. A server without books sends a
+    /// `work_title` with it: there it links editions and is no item, so
+    /// nothing may open it or put it in a list.
+    static func bookId(workId: String?, workTitle: String?) -> String? {
+        workTitle == nil ? workId : nil
+    }
+
     /// The page a card opens: an edition opens its book.
     var pageId: String { workId ?? contentId }
 
@@ -31,6 +38,13 @@ struct TitleIdentity: Hashable {
     /// Finished, from a card. On a book the server marks the edition its Play
     /// button opens; a Continue Listening card marks the edition it shows.
     var finishedId: String { contentId }
+
+    /// The library that goes with a book's Finished mark from a card in
+    /// `libraryId`, so the server marks the edition the book opens there.
+    /// Nothing else has one, and a server without books refuses it.
+    func finishedLibraryId(in libraryId: Int?) -> Int? {
+        SiloMediaType.isBook(type) ? libraryId : nil
+    }
 
     /// The download a card stands for: a book's is its audiobook's.
     var downloadId: String {
@@ -70,13 +84,17 @@ enum TitlePlayback: Hashable {
 
 extension SectionItem {
     var identity: TitleIdentity {
-        TitleIdentity(type: type, contentId: contentId, workId: workId, playContentId: playContentId, book: book)
+        TitleIdentity(type: type, contentId: contentId,
+                      workId: TitleIdentity.bookId(workId: workId, workTitle: workTitle),
+                      playContentId: playContentId, book: book)
     }
 }
 
 extension BrowseItem {
     var identity: TitleIdentity {
-        TitleIdentity(type: type, contentId: contentId, workId: workId, playContentId: playContentId, book: book)
+        TitleIdentity(type: type, contentId: contentId,
+                      workId: TitleIdentity.bookId(workId: workId, workTitle: workTitle),
+                      playContentId: playContentId, book: book)
     }
 }
 

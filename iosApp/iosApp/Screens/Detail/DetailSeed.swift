@@ -36,7 +36,7 @@ extension ItemDetail {
     /// ratings. Anything else, or a card without a title, seeds nothing.
     static func seed(from item: SectionItem, opening contentId: String) -> ItemDetail? {
         if item.identity.pageId == contentId {
-            guard let type = item.workId == nil ? pageType(ofCard: item.type) : "book",
+            guard let type = item.identity.workId == nil ? pageType(ofCard: item.type) : "book",
                   let title = nonEmpty(item.title) else { return nil }
             return provisional(
                 contentId: contentId,

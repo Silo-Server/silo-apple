@@ -94,8 +94,10 @@ enum APIv2CatalogRead {
         let userState: CatalogItemUserState?
         let versions: [FileVersion]
         let videos: [ItemVideoInfo]?
-        /// The book that an audiobook or ebook is an edition of.
+        /// The book that an audiobook or ebook is an edition of; see
+        /// `TitleIdentity.bookId(workId:workTitle:)`.
         let workId: String?
+        let workTitle: String?
         let year: Int64?
     }
 

@@ -104,7 +104,7 @@ extension ItemDetail {
         self.seriesBackdropThumbhash = value.seriesBackdropThumbhash
         self.seasonPosterUrl = value.seasonPosterUrl
         self.seasonPosterThumbhash = value.seasonPosterThumbhash
-        self.workId = value.workId
+        self.workId = TitleIdentity.bookId(workId: value.workId, workTitle: value.workTitle)
         self.playContentId = value.playContentId
         self.book = value.book
     }

@@ -63,6 +63,23 @@ final class BookIdentityTests: XCTestCase {
         XCTAssertEqual(title.finishedId, bookId)
     }
 
+    /// Only a book's mark names the library its card is in. A server without
+    /// books refuses the parameter, and the mark of a movie with it.
+    @MainActor
+    func testOnlyABooksFinishedMarkNamesItsLibrary() async throws {
+        let movie = try card(#"{"content_id":"m","type":"movie","title":"M"}"#)
+        for (item, query) in [(try XCTUnwrap(cards().first), ["library_id": "4"]), (movie, [:])] {
+            let stub = APIv2TestStub(fallback: .json(204, ""))
+            let (api, tokens) = try await client(stub)
+            let title = item.identity
+            try await PersonalStateSync.set(.watched, contentId: title.finishedId, to: true,
+                                            bookLibraryId: title.finishedLibraryId(in: 4),
+                                            api: api.apiV2Client, tokens: tokens)
+            XCTAssertEqual(marks(stub), ["POST \(item.contentId)"])
+            XCTAssertEqual(stub.requests.last?.query, query)
+        }
+    }
+
     /// A book read last as an ebook names the ebook, also in a list of
     /// audiobooks, and its audiobook beside it.
     func testACardThatNamesAnEbookPlaysAndDescribesTheAudiobookBesideIt() throws {
@@ -287,6 +304,27 @@ final class BookIdentityTests: XCTestCase {
         XCTAssertEqual(detail.audiobook?.series?.entries.first?.seriesIndex, 2.5)
         XCTAssertEqual(AudiobookDetailFormatting.bookNumber(2.5), "Book 2.5")
         XCTAssertEqual(AudiobookDetailFormatting.seriesLine(name: "S", index: 2.5, total: nil), "S · Book 2.5")
+    }
+
+    /// A server without books also sends a `work_id`, for editions linked by
+    /// hand or by match. No item has that ID, so nothing may open it or put
+    /// it in a list, from a card or from the page.
+    func testTheWorkOfAnOlderServerIsNotABook() throws {
+        let wire = try Support.decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(#"""
+        {"content_id":"edition-1","work_id":"work-1","work_title":"Emma","type":"audiobook","title":"Emma",
+         "work_formats":[{"type":"audiobook","content_id":"edition-1","library_id":"3"}],
+         "genres":[],"status":"","cast":[],"crew":[],"versions":[],"subtitles":[]}
+        """#.utf8))
+        let detail = try ItemDetail(catalog: wire)
+        XCTAssertNil(detail.workId)
+        XCTAssertNil(BookDetailContext(detail: detail))
+
+        let card = Data(#"{"content_id":"edition-1","work_id":"work-1","work_title":"Emma","type":"audiobook","title":"Emma"}"#.utf8)
+        for title in [try Support.decoder.decode(BrowseItem.self, from: card).identity,
+                      try Support.decoder.decode(SectionItem.self, from: card).identity] {
+            XCTAssertEqual(title.pageId, "edition-1")
+            XCTAssertEqual(title.personalId, "edition-1")
+        }
     }
 
     // MARK: - Finished

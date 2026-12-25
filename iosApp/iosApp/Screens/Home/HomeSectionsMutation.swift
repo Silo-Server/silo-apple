@@ -96,7 +96,7 @@ enum HomeSectionsMutation {
         from sections: [ResolvedSection]
     ) -> [ResolvedSection] {
         removingItems(from: sections, sectionTypes: playbackSectionTypes) {
-            $0.contentId == contentId || $0.workId == contentId
+            $0.contentId == contentId || $0.identity.workId == contentId
         }
     }
 

@@ -66,6 +66,7 @@ struct TVMediaCard: View {
     @State private var isMenuOpen = false
     @State private var personalState = MediaCardPersonalState()
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
+    @Environment(\.browseLibraryId) private var browseLibraryId
 
     private static let captionSpacing: CGFloat = 16
 
@@ -98,6 +99,7 @@ struct TVMediaCard: View {
                 .mediaCardMenu(isOpen: $isMenuOpen, locale: locale) {
                     personalState.menuItems(
                         title: identity ?? contentId.map { TitleIdentity(type: mediaType ?? "", contentId: $0) },
+                        libraryId: browseLibraryId,
                         userState: userState,
                         onApplied: onUserStateChanged
                     )

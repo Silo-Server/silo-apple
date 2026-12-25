@@ -65,9 +65,11 @@ struct BrowseItem: Codable, Identifiable, Hashable {
     /// (`BrowseItem(boxSet:)`): the box set the card stands for. Absent on
     /// every catalog card.
     var boxSet: CatalogBoxSet? = nil
-    /// On an audiobook or ebook that is an edition: its book. See
-    /// ``TitleIdentity`` for which ID a request names.
+    /// On an audiobook or ebook that is an edition: its book, unless a
+    /// `workTitle` comes with it. Read it through ``TitleIdentity``, which
+    /// also says which ID a request names.
     var workId: String? = nil
+    var workTitle: String? = nil
     /// On a book: the edition its Play button opens, and what that is.
     var playContentId: String? = nil
     var book: BookCard? = nil
@@ -252,9 +254,11 @@ struct SectionItem: Codable, Identifiable, Hashable {
     var machineTranslatedFields: [String]? = nil
     /// A series' last air date, "2023-05-28". Absent from older servers and caches.
     var lastAirDate: String? = nil
-    /// On an audiobook or ebook that is an edition: its book. See
-    /// ``TitleIdentity`` for which ID a request names.
+    /// On an audiobook or ebook that is an edition: its book, unless a
+    /// `workTitle` comes with it. Read it through ``TitleIdentity``, which
+    /// also says which ID a request names.
     var workId: String? = nil
+    var workTitle: String? = nil
     /// On a book: the edition its Play button opens, and what that is.
     var playContentId: String? = nil
     var book: BookCard? = nil
@@ -311,6 +315,7 @@ struct SectionItem: Codable, Identifiable, Hashable {
         overlaySummary = item.overlaySummary
         lastAirDate = item.lastAirDate
         workId = item.workId
+        workTitle = item.workTitle
         playContentId = item.playContentId
         book = item.book
         authors = item.authors
@@ -447,6 +452,7 @@ extension BrowseItem {
             userState: item.userState,
             overlaySummary: item.overlaySummary,
             workId: item.workId,
+            workTitle: item.workTitle,
             playContentId: item.playContentId,
             book: item.book,
             authors: item.authors
