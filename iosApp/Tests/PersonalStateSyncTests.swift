@@ -186,7 +186,10 @@ final class PersonalStateSyncTests: XCTestCase {
         XCTAssertEqual(stub.requests.count, 3)
 
         // Discarding is the only way to release it.
+        let beforeDiscard = ResponseCache.shared.writeToken
         holds.discard(change)
+        XCTAssertTrue(ResponseCache.shared.titleChanged("series:any", after: beforeDiscard),
+                      "an episode's series isn't known, so every title counts")
         let afterDiscard = await set(.watched, to: false, api: api, tokens: tokens, holds: holds)
         XCTAssertEqual(afterDiscard, .applied)
         XCTAssertEqual(stub.methods.last, "DELETE")

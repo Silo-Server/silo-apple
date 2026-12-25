@@ -2110,6 +2110,8 @@ class PlayerViewModel {
     private(set) var contentIdsNeedingDetailRefresh: Set<String> = []
     /// Those of them that showed a frame, so their cards may have changed.
     private var playedContentIds: Set<String> = []
+    /// The last reported position that counted as a change to them.
+    private var notedPlaybackPosition: Double?
     /// Series of the last episode whose watch detail loaded. Covers the gap
     /// while a replacement episode loads and `currentWatchDetail` is empty.
     private var lastSeriesPlayback: (episodeId: String, seriesId: String, seasonNumber: Int?)?
@@ -5439,6 +5441,13 @@ class PlayerViewModel {
         affected.insert(seriesId)
         if let seasonNumber = detail.seasonNumber {
             affected.insert("\(seriesId)-S\(seasonNumber)")
+        }
+    }
+
+    /// Has lists read the cards of the played titles again.
+    private func notePlayedTitlesChanged() {
+        for contentId in playedContentIds {
+            ResponseCache.shared.noteTitleChanged(contentId)
         }
     }
 
@@ -11315,9 +11324,7 @@ class PlayerViewModel {
             if stopServerSessionOnTeardown {
                 await sessionBridge.stopSession(position: finalPosition, isPaused: true)
             }
-            for contentId in playedContentIds {
-                ResponseCache.shared.noteTitleChanged(contentId)
-            }
+            notePlayedTitlesChanged()
             #if os(iOS) || os(macOS)
             refreshHomeAfterPlaybackWrite?()
             #endif
@@ -12952,10 +12959,15 @@ class PlayerViewModel {
                     continue
                 }
                 if self.watchPartyAdapter?.awaitsFirstFrame == true { continue }
-                let result = await self.sessionBridge.reportProgress(
-                    position: self.progressReportPosition,
-                    isPaused: !self.isPlaying
-                )
+                let position = self.progressReportPosition
+                let result = await self.sessionBridge.reportProgress(position: position, isPaused: !self.isPlaying)
+                if result == .success, position != self.notedPlaybackPosition {
+                    // The server can count the title as watched while it still
+                    // plays, as in Picture in Picture over a list.
+                    self.notedPlaybackPosition = position
+                    self.recordCurrentPlaybackMutation()
+                    self.notePlayedTitlesChanged()
+                }
                 if case .sessionEnded(let reason) = result {
                     // A new load or renewal cancels this loop when it moves
                     // to another session. A late answer about the old one
