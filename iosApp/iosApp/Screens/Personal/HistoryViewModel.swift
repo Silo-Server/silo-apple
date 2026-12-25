@@ -23,9 +23,9 @@ class HistoryViewModel {
     /// A card near the end asked for the next page, which hasn't arrived. Cards
     /// that stay on screen don't ask again, so the next refresh loads it.
     private var isNextPageDue = false
-    /// The cache's write token when the first page was read, and the count that
-    /// came with it; `nil` while only a cached first page shows.
-    private var firstRead: (token: UInt64, total: Int?)?
+    /// The first page, and the cache's write token when it was read; `nil`
+    /// while only a cached first page shows.
+    private var firstRead: (token: UInt64, page: CatalogListPage)?
     private let api: SiloAPI
 
     init(api: SiloAPI = .shared) {
@@ -90,7 +90,7 @@ class HistoryViewModel {
             }
 
             let read = try await page.refreshing(
-                items, since: keepsPlace || page.startsOver ? firstRead : nil, next: continuation, api: api
+                items, since: keepsPlace || page.startsOver ? firstRead : nil, api: api
             ) { requestGeneration == generation }
             guard requestGeneration == generation, !Task.isCancelled else { return }
             if let last = read.last {
@@ -99,7 +99,7 @@ class HistoryViewModel {
                 hasMore = last.continuation != nil
             }
             items = read.items
-            firstRead = (token, read.first.exactTotal)
+            firstRead = (token, read.first)
             ResponseCache.shared.set(read.first.response, for: CacheKey.history, fetchedAt: token)
             if !reset { isNextPageDue = false }
         } catch let err {

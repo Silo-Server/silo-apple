@@ -2111,8 +2111,6 @@ class PlayerViewModel {
     /// Those of them that showed a frame and whose last save isn't recorded yet,
     /// so their cards may still change.
     private var playedContentIds: Set<String> = []
-    /// The last reported position that counted as a change to a card.
-    private var notedPlaybackPosition: Double?
     /// Series of the last episode whose watch detail loaded. Covers the gap
     /// while a replacement episode loads and `currentWatchDetail` is empty.
     private var lastSeriesPlayback: (episodeId: String, seriesId: String, seasonNumber: Int?)?
@@ -12945,6 +12943,7 @@ class PlayerViewModel {
     private func startProgressReporting() {
         progressTask?.cancel()
         progressTask = Task { @MainActor [weak self] in
+            var notedPosition: Double?
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard !Task.isCancelled else { return }
@@ -12956,10 +12955,11 @@ class PlayerViewModel {
                 if self.watchPartyAdapter?.awaitsFirstFrame == true { continue }
                 let position = self.progressReportPosition
                 let result = await self.sessionBridge.reportProgress(position: position, isPaused: !self.isPlaying)
-                if result == .success, position != self.notedPlaybackPosition {
+                if result == .success, position != notedPosition, !Task.isCancelled {
                     // The server can count the title as watched while it still
-                    // plays, as in Picture in Picture over a list.
-                    self.notedPlaybackPosition = position
+                    // plays, as in Picture in Picture over a list. A late
+                    // answer may be about a title that was replaced since.
+                    notedPosition = position
                     ResponseCache.shared.noteTitlesChanged(self.recordCurrentPlaybackMutation())
                 }
                 if case .sessionEnded(let reason) = result {

@@ -332,9 +332,9 @@ struct CatalogListPage {
     var exactTotal: Int? { response.totalExact == false ? nil : response.total }
 
     /// The list to show once this first page was read again for one that shows
-    /// `shown`, as when its page comes back from a title's page. `read` is the
-    /// cache's write token when that list's first page was read and the count
-    /// that came with it, or nil to show only this page; `next` is its cursor.
+    /// `shown`, as when its page comes back from a title's page. `read` is that
+    /// list's first page and the cache's write token when it was read, or nil
+    /// to show only this page.
     ///
     /// `shown` keeps its later pages, and `last` is nil, while it still starts
     /// with these titles, counts as many and this device changed none of the
@@ -343,8 +343,8 @@ struct CatalogListPage {
     /// cursor of that page was rejected. It stops once `isWanted` is false.
     @MainActor
     func refreshing(
-        _ shown: [BrowseItem], since read: (token: UInt64, total: Int?)?,
-        next: APIv2CatalogContinuation?, api: SiloAPI, isWanted: () -> Bool
+        _ shown: [BrowseItem], since read: (token: UInt64, page: CatalogListPage)?,
+        api: SiloAPI, isWanted: () -> Bool
     ) async throws -> (first: CatalogListPage, items: [BrowseItem], last: CatalogListPage?) {
         var items = response.items
         guard let read else { return (self, items, self) }
@@ -355,10 +355,10 @@ struct CatalogListPage {
                 ResponseCache.shared.titleChanged($0, after: read.token)
             }
         }
-        if !startsOver, continuation != nil, !later.isEmpty, exactTotal == read.total,
+        if !startsOver, continuation != nil, !later.isEmpty, exactTotal == read.page.exactTotal,
            shown.prefix(items.count).map(\.id) == items.map(\.id),
            // A cursor from before the profile's PIN was checked again is dead.
-           next.map({ $0.auth.sameCredentialIdentity(as: auth) }) ?? true, !changed {
+           auth.sameCredentialIdentity(as: read.page.auth), !changed {
             return (self, items + later, nil)
         }
         var first = self

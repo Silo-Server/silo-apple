@@ -36,9 +36,9 @@ final class LibraryCollectionDetailViewModel {
     /// A card near the end asked for the next page, which hasn't arrived. Cards
     /// that stay on screen don't ask again, so the next refresh loads it.
     private var isNextPageDue = false
-    /// The cache's write token when the first page was read, and the count that
-    /// came with it; `nil` while only a cached page shows, which has no cursor.
-    private var firstRead: (token: UInt64, total: Int?)?
+    /// The first page, and the cache's write token when it was read; `nil`
+    /// while only a cached page shows, which has no cursor.
+    private var firstRead: (token: UInt64, page: CatalogListPage)?
 
     init(api: SiloAPI = .shared, tokens: TokenStore = .shared) {
         self.api = api
@@ -106,7 +106,7 @@ final class LibraryCollectionDetailViewModel {
             var read = (first: page, items: items + page.response.items, last: Optional(page))
             if !appends {
                 read = try await page.refreshing(
-                    items, since: keepsPlace || page.startsOver ? firstRead : nil, next: continuation, api: api
+                    items, since: keepsPlace || page.startsOver ? firstRead : nil, api: api
                 ) { requestGeneration == generation }
             }
             let stillOwnsRequest = await api.isCurrentOwner(requestOwner)
@@ -120,7 +120,7 @@ final class LibraryCollectionDetailViewModel {
                 hasMore = last.continuation != nil
             }
             if !appends {
-                firstRead = (token, read.first.exactTotal)
+                firstRead = (token, read.first)
                 ResponseCache.shared.set(CachedPage(owner: requestOwner, response: read.first.response),
                                          for: requested.cacheKey, fetchedAt: token)
             }
