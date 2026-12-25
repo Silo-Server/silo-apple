@@ -815,8 +815,7 @@ struct LibraryCollectionDetailView: View {
         .navigationTitle(title.map { Text($0) } ?? Text(.collectionsCollection))
         .siloNavigationTitleDisplayMode(.large)
         .task(id: "\(libraryId)-\(collectionId)-\(mediaScope?.rawValue ?? "all")-\(kind?.rawValue ?? "regular")") {
-            await viewModel.open(libraryId: libraryId, collectionId: collectionId,
-                                 kind: kind ?? .regular, mediaScope: mediaScope)
+            await loadItems(reset: true, keepsPlace: true)
         }
         .shuffleFailureAlert(shuffleLauncher)
         .refreshable {
@@ -901,8 +900,8 @@ struct LibraryCollectionDetailView: View {
         await loadItems(reset: false)
     }
 
-    private func loadItems(reset: Bool) async {
+    private func loadItems(reset: Bool, keepsPlace: Bool = false) async {
         await viewModel.load(libraryId: libraryId, collectionId: collectionId,
-                             kind: kind ?? .regular, mediaScope: mediaScope, reset: reset)
+                             kind: kind ?? .regular, mediaScope: mediaScope, reset: reset, keepsPlace: keepsPlace)
     }
 }

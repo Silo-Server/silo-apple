@@ -33,32 +33,20 @@ final class LibraryCollectionDetailViewModel {
     private var owner: CapturedOrdinaryRequestAuth?
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
-    /// False while only a cached first page shows, which has no cursor.
-    private var showsLivePage = false
+    /// The cache's write token when the shown list was read; `nil` while only
+    /// a cached first page shows, which has no cursor.
+    private var readToken: UInt64?
 
     init(api: SiloAPI = .shared, tokens: TokenStore = .shared) {
         self.api = api
         self.tokens = tokens
     }
 
-    /// Loads the collection unless its pages are already shown, as when the
-    /// page comes back from a card's detail page.
-    func open(libraryId: Int, collectionId: String, kind: LibraryCollectionKind,
-              mediaScope: LibraryVideoScope?) async {
-        let requested = Selection(libraryId: libraryId, collectionId: collectionId,
-                                  kind: kind, mediaScope: mediaScope)
-        if selection == requested, showsLivePage, !items.isEmpty, let owner {
-            let shown = generation
-            let stillOwnsPages = await api.isCurrentOwner(owner)
-            guard shown == generation, !Task.isCancelled else { return }
-            if stillOwnsPages { return }
-        }
-        await load(libraryId: libraryId, collectionId: collectionId, kind: kind,
-                   mediaScope: mediaScope, reset: true)
-    }
-
+    /// `keepsPlace` is for a page that comes back from a card's detail page:
+    /// a list that still starts the same keeps its later pages, and one that
+    /// changed is read again as far down as it was.
     func load(libraryId: Int, collectionId: String, kind: LibraryCollectionKind,
-              mediaScope: LibraryVideoScope?, reset: Bool) async {
+              mediaScope: LibraryVideoScope?, reset: Bool, keepsPlace: Bool = false) async {
         let requested = Selection(libraryId: libraryId, collectionId: collectionId,
                                   kind: kind, mediaScope: mediaScope)
         let selectionChanged = selection != requested
@@ -76,6 +64,7 @@ final class LibraryCollectionDetailViewModel {
         let requestGeneration = generation
         isLoading = true
         error = nil
+        let token = ResponseCache.shared.writeToken
         defer {
             if requestGeneration == generation { isLoading = false }
         }
@@ -108,21 +97,31 @@ final class LibraryCollectionDetailViewModel {
                 if mediaScope != nil { query.libraryId = String(libraryId) }
                 page = try await api.catalogPage(query)
             }
+            let appends = nextPage != nil && !page.startsOver
+            var read = (first: page, items: items + page.response.items, last: Optional(page))
+            if !appends {
+                let isStale = readToken.map {
+                    ResponseCache.shared.wasInvalidated(requested.cacheKey, after: $0)
+                } ?? false
+                read = try await page.refreshing(
+                    keepsPlace && readToken != nil ? items : [], total: totalItems, isStale: isStale, api: api
+                )
+            }
             let stillOwnsRequest = await api.isCurrentOwner(requestOwner)
             guard requestGeneration == generation, !Task.isCancelled else { return }
             guard stillOwnsRequest else { throw HTTPError.requestIdentityChanged }
 
-            if nextPage != nil, !page.startsOver {
-                items.append(contentsOf: page.response.items)
-            } else {
-                items = page.response.items
-                ResponseCache.shared.set(CachedPage(owner: requestOwner, response: page.response),
-                                         for: requested.cacheKey)
+            items = read.items
+            if let last = read.last {
+                totalItems = last.response.totalExact == false ? nil : last.response.total
+                continuation = last.continuation
+                hasMore = last.continuation != nil
             }
-            totalItems = page.response.totalExact == false ? nil : page.response.total
-            continuation = page.continuation
-            hasMore = page.continuation != nil
-            showsLivePage = true
+            if !appends {
+                readToken = token
+                ResponseCache.shared.set(CachedPage(owner: requestOwner, response: read.first.response),
+                                         for: requested.cacheKey, fetchedAt: token)
+            }
         } catch {
             guard requestGeneration == generation, !Task.isCancelled else { return }
             if case HTTPError.requestIdentityChanged = error { clearPage() }
@@ -136,6 +135,6 @@ final class LibraryCollectionDetailViewModel {
         continuation = nil
         totalItems = nil
         hasMore = true
-        showsLivePage = false
+        readToken = nil
     }
 }

@@ -19,6 +19,7 @@ class HistoryViewModel {
     /// and after the last page. A cached first page has no continuation.
     private var continuation: APIv2CatalogContinuation?
     private let pageSize = 60
+    private var generation = 0
     /// The cache's write token when the shown list was read; `nil` while only
     /// a cached first page shows.
     private var readToken: UInt64?
@@ -36,18 +37,17 @@ class HistoryViewModel {
         return isLowerBound ? .collectionsItemCountMore(count: count, LocaleFormat.groupedCount(count)) : .collectionsItemCount(count: count, LocaleFormat.groupedCount(count))
     }
 
-    /// Loads the list unless it is already shown, as when the page comes back
-    /// from a title's page. A title watched meanwhile clears the cached
-    /// history and changes the order, so the list is read again as far down
-    /// as it was, which keeps the viewer's place.
-    func open() async {
-        guard let readToken, !items.isEmpty else { return await load(reset: true) }
-        guard ResponseCache.shared.wasInvalidated(CacheKey.history, after: readToken) else { return }
-        await load(reset: true, atLeast: items.count)
-    }
-
-    func load(reset: Bool, atLeast count: Int = 0) async {
-        guard !isLoading else { return }
+    /// `keepsPlace` is for a page that comes back from a title's page: a list
+    /// that still starts the same keeps its later pages, and one that changed,
+    /// as after a title was watched, is read again as far down as it was.
+    func load(reset: Bool, keepsPlace: Bool = false) async {
+        if reset {
+            // Supersede an in-flight page before checking its loading flag.
+            generation += 1
+        } else if isLoading || !hasMore {
+            return
+        }
+        let requestGeneration = generation
 
         // Cold start: surface the cached first page instantly so the grid
         // doesn't blank while the network call runs.
@@ -56,10 +56,11 @@ class HistoryViewModel {
             apply(firstPage: cached)
         }
 
-        guard reset || hasMore else { return }
-
         isLoading = true
         error = nil
+        defer {
+            if requestGeneration == generation { isLoading = false }
+        }
 
         // Leave the live continuation untouched until the call succeeds: if a
         // reset fails we keep the current page and its continuation. A
@@ -69,46 +70,43 @@ class HistoryViewModel {
         let token = ResponseCache.shared.writeToken
 
         do {
-            var page: CatalogListPage
+            let page: CatalogListPage
             if let nextPage {
                 page = try await api.nextCatalogPage(nextPage)
             } else {
                 page = try await api.catalogPage(.history(limit: pageSize))
             }
+            guard requestGeneration == generation, !Task.isCancelled else { return }
             if nextPage != nil, !page.startsOver {
                 items.append(contentsOf: page.response.items)
                 advance(with: page)
-            } else {
-                var firstPage = page.response
-                var loaded = firstPage.items
-                var restarted = false
-                while loaded.count < count, let next = page.continuation {
-                    page = try await api.nextCatalogPage(next)
-                    if page.startsOver {
-                        // Don't loop forever if every fresh cursor is rejected.
-                        if restarted { throw APIv2Error.invalidCatalogContinuation }
-                        restarted = true
-                        firstPage = page.response
-                        loaded = []
-                    }
-                    loaded += page.response.items
-                }
-                apply(firstPage: firstPage)
-                items = loaded
-                continuation = page.continuation
-                hasMore = page.continuation != nil
-                readToken = token
-                ResponseCache.shared.set(firstPage, for: CacheKey.history, fetchedAt: token)
+                return
             }
+
+            let isStale = readToken.map {
+                ResponseCache.shared.wasInvalidated(CacheKey.history, after: $0)
+            } ?? false
+            let read = try await page.refreshing(
+                keepsPlace && readToken != nil ? items : [], total: totalItems, isStale: isStale, api: api
+            )
+            guard requestGeneration == generation, !Task.isCancelled else { return }
+            if let last = read.last {
+                apply(firstPage: read.first.response)
+                continuation = last.continuation
+                hasMore = last.continuation != nil
+            }
+            items = read.items
+            readToken = token
+            ResponseCache.shared.set(read.first.response, for: CacheKey.history, fetchedAt: token)
         } catch let err {
             // Only surface an error when there's nothing on screen; otherwise
             // keep the current page (and continuation) so the user can retry.
+            // Leaving the page while it loads is not a failure.
+            guard requestGeneration == generation, !Task.isCancelled else { return }
             if items.isEmpty {
                 error = ErrorState(err)
             }
         }
-
-        isLoading = false
     }
 
     /// Replaces the items and totals with a freshly-fetched (or cached) first

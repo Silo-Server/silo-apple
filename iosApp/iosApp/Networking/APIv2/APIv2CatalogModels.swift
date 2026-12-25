@@ -329,6 +329,38 @@ struct CatalogListPage {
         return (try await firstPage(), true)
     }
 
+    /// The list to show once this first page was read again for one that shows
+    /// `shown`, as when its page comes back from a title's page. `shown` keeps
+    /// its later pages while it still starts with these titles and nothing
+    /// says it is stale; `last` is nil then. Otherwise the list is read on
+    /// until it is as long as `shown`, which keeps the viewer's place.
+    @MainActor
+    func refreshing(
+        _ shown: [BrowseItem], total: Int?, isStale: Bool, api: SiloAPI
+    ) async throws -> (first: CatalogListPage, items: [BrowseItem], last: CatalogListPage?) {
+        var items = response.items
+        if !isStale, continuation != nil, shown.count > items.count,
+           (response.totalExact == false ? nil : response.total) == total,
+           shown.prefix(items.count).map(\.id) == items.map(\.id) {
+            return (self, items + shown.dropFirst(items.count), nil)
+        }
+        var first = self
+        var last = self
+        var restarted = false
+        while items.count < shown.count, let next = last.continuation {
+            last = try await api.nextCatalogPage(next)
+            if last.startsOver {
+                // Don't loop forever if every fresh cursor is rejected.
+                if restarted { throw APIv2Error.invalidCatalogContinuation }
+                restarted = true
+                first = last
+                items = []
+            }
+            items += last.response.items
+        }
+        return (first, items, last)
+    }
+
     init(_ result: APIv2CatalogResult, startsOver: Bool = false) {
         auth = result.auth
         response = CatalogResponse(catalogPage: result.value)
