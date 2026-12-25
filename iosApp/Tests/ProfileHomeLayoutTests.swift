@@ -624,10 +624,14 @@ final class ProfileHomeLayoutTests: XCTestCase {
         XCTAssertTrue(model.hasPendingMutations)
         await stub.waitUntilHeld()
 
-        // Test and model share the main actor, so the yield lets Done start waiting
-        // before the held request is answered.
-        let waitOnFailure = Task { await model.waitForPendingMutations() }
-        await Task.yield()
+        // Test and model share the main actor: once the flag is set, the task has run on
+        // to its first suspension, which is Done's wait for the held request.
+        var isWaiting = false
+        let waitOnFailure = Task {
+            isWaiting = true
+            return await model.waitForPendingMutations()
+        }
+        while !isWaiting { await Task.yield() }
         stub.release()
 
         await failedToggle.value
@@ -646,8 +650,12 @@ final class ProfileHomeLayoutTests: XCTestCase {
         let succeededToggle = model.startToggle(collectionId: "col-1")
         XCTAssertTrue(model.hasPendingMutations)
         await stub.waitUntilHeld()
-        let waitOnSuccess = Task { await model.waitForPendingMutations() }
-        await Task.yield()
+        isWaiting = false
+        let waitOnSuccess = Task {
+            isWaiting = true
+            return await model.waitForPendingMutations()
+        }
+        while !isWaiting { await Task.yield() }
         stub.release()
 
         await succeededToggle.value
@@ -679,10 +687,14 @@ final class ProfileHomeLayoutTests: XCTestCase {
         await stub.waitUntilHeld()
 
         // Opening Customize mode calls `load()` while the quick action's read is in flight.
-        // Both share the main actor, so the yield lets `load()` reach its quick-action
-        // barrier before the read is released.
-        let foregroundLoad = Task { await editor.load() }
-        await Task.yield()
+        // Both share the main actor: once the flag is set, `load()` has run on to its first
+        // suspension, the quick-action barrier.
+        var isLoading = false
+        let foregroundLoad = Task {
+            isLoading = true
+            return await editor.load()
+        }
+        while !isLoading { await Task.yield() }
         stub.release()
 
         let result = await quickAction.value
