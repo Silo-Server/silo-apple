@@ -93,10 +93,10 @@ final class ResponseCache {
     private var titleChanges: [String: UInt64] = [:]
     private var allTitlesChange: UInt64 = 0
 
-    /// Records that this device changed what a card shows for `contentId`, such
-    /// as its check mark. A list that keeps later pages when it comes back
-    /// reads them again for such a title. Unlike an invalidation, this says
-    /// nothing about cached reads, which memory warnings clear too.
+    /// Records that what a card shows for `contentId`, such as its check mark,
+    /// changed here or on another device. A list that keeps later pages when it
+    /// comes back reads them again for such a title. Unlike an invalidation,
+    /// this says nothing about cached reads, which memory warnings clear too.
     func noteTitleChanged(_ contentId: String) {
         writeToken &+= 1
         titleChanges[contentId] = writeToken

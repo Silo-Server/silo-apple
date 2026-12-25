@@ -2735,7 +2735,8 @@ actor PlaybackSessionBridge {
             )
             consecutiveProgressFailures = 0
             emittedOrphanedSessionWarning = false
-            if notedProgress?.session != sid || notedProgress?.position != position {
+            // The server saves nothing at position 0.
+            if position > 0, notedProgress?.session != sid || notedProgress?.position != position {
                 // The server can count the title as watched while it still
                 // plays, as in Picture in Picture over a list.
                 notedProgress = (sid, position)

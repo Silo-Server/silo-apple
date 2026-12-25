@@ -19,7 +19,11 @@ enum HomeWatchStateRealtime {
             let profileID: String?
             let key: String?
             let scope: String?
-            enum CodingKeys: String, CodingKey { case profileID = "profile_id", key, scope }
+            let contentID: String?
+            let seriesID: String?
+            enum CodingKeys: String, CodingKey {
+                case profileID = "profile_id", key, scope, contentID = "content_id", seriesID = "series_id"
+            }
         }
         let type: String
         let requiredAction: String?
@@ -38,6 +42,9 @@ enum HomeWatchStateRealtime {
             type == "event" && channel == "user_state" && event == "user_state.changed"
                 && data?.profileID == profileID
         }
+
+        /// The title whose cards a watch-state change is about, and its series.
+        var changedTitles: Set<String> { Set([data?.contentID, data?.seriesID].compactMap(\.self)) }
 
         func setting(profileID: String) -> SettingKey? {
             guard type == "event", channel == "user_settings", event == "user_settings.changed",
@@ -156,6 +163,7 @@ enum HomeWatchStateRealtime {
                     if recent.count > 256 { recent.removeFirst() }
                 }
                 if frame.isWatchStateChange(profileID: profile) {
+                    ResponseCache.shared.noteTitlesChanged(frame.changedTitles)
                     NotificationCenter.default.post(name: changed, object: nil)
                 } else if let key = frame.setting(profileID: profile) {
                     configuration.invalidateSettings(keys: [key])

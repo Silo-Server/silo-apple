@@ -23,9 +23,9 @@ class HistoryViewModel {
     /// A card near the end asked for the next page, which hasn't arrived. Cards
     /// that stay on screen don't ask again, so the next refresh loads it.
     private var isNextPageDue = false
-    /// The first page, and the cache's write token when it was read; `nil`
-    /// while only a cached first page shows.
-    private var firstRead: (token: UInt64, page: CatalogListPage)?
+    /// What the last refresh read, to tell what changed since; `nil` while only
+    /// a cached first page shows.
+    private var lastRefresh: (token: UInt64, page: CatalogListPage)?
     private let api: SiloAPI
 
     init(api: SiloAPI = .shared) {
@@ -89,18 +89,18 @@ class HistoryViewModel {
                 return
             }
 
-            let read = try await page.refreshing(
-                items, since: reset && !keepsPlace ? nil : firstRead, api: api
+            let refreshed = try await page.refreshing(
+                items, since: reset && !keepsPlace ? nil : lastRefresh, api: api
             ) { requestGeneration == generation }
             guard requestGeneration == generation, !Task.isCancelled else { return }
-            if let last = read.last {
-                apply(firstPage: read.first.response)
+            if let last = refreshed.last {
+                apply(firstPage: refreshed.read.page.response)
                 continuation = last.continuation
                 hasMore = last.continuation != nil
             }
-            items = read.items
-            firstRead = (token, read.first)
-            ResponseCache.shared.set(read.first.response, for: CacheKey.history, fetchedAt: token)
+            items = refreshed.items
+            lastRefresh = refreshed.read
+            ResponseCache.shared.set(refreshed.read.page.response, for: CacheKey.history, fetchedAt: token)
             if !reset { isNextPageDue = false }
         } catch let err {
             // Only surface an error when there's nothing on screen; otherwise

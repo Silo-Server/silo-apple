@@ -332,22 +332,23 @@ struct CatalogListPage {
     var exactTotal: Int? { response.totalExact == false ? nil : response.total }
 
     /// The list to show once this first page was read again for one that shows
-    /// `shown`, as when its page comes back from a title's page. `read` is that
-    /// list's first page and the cache's write token when it was read, or nil
-    /// to show only this page.
+    /// `shown`, as when its page comes back from a title's page. `read` is what
+    /// the last refresh of that list returned, or nil to show only this page:
+    /// its first page, and the cache's write token its later pages are as new as.
     ///
     /// `shown` keeps its later pages, and `last` is nil, while it still starts
-    /// with these titles, counts as many and this device changed none of the
-    /// later ones. Otherwise the list is read on until it is as long as
+    /// with these titles, counts as many and none of the later ones is known to
+    /// have changed. Otherwise the list is read on until it is as long as
     /// `shown`, which keeps the viewer's place, and one page further when the
     /// cursor of that page was rejected. It stops once `isWanted` is false.
     @MainActor
     func refreshing(
         _ shown: [BrowseItem], since read: (token: UInt64, page: CatalogListPage)?,
         api: SiloAPI, isWanted: () -> Bool
-    ) async throws -> (first: CatalogListPage, items: [BrowseItem], last: CatalogListPage?) {
+    ) async throws -> (read: (token: UInt64, page: CatalogListPage), items: [BrowseItem], last: CatalogListPage?) {
+        let token = ResponseCache.shared.writeToken
         var items = response.items
-        guard let read else { return (self, items, self) }
+        guard let read else { return ((token, self), items, self) }
         let later = shown.dropFirst(items.count)
         let changed = later.contains { item in
             // Marking a season or series changes its episodes too.
@@ -359,7 +360,7 @@ struct CatalogListPage {
            shown.prefix(items.count).map(\.id) == items.map(\.id),
            // A cursor from before the profile's PIN was checked again is dead.
            auth.sameCredentialIdentity(as: read.page.auth), !changed {
-            return (self, items + later, nil)
+            return ((token, self), items + later, nil)
         }
         var first = self
         var last = self
@@ -377,7 +378,7 @@ struct CatalogListPage {
             }
             items += last.response.items
         }
-        return (first, items, last)
+        return ((token, first), items, last)
     }
 
     init(_ result: APIv2CatalogResult, startsOver: Bool = false) {

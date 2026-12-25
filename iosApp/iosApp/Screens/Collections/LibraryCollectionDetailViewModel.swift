@@ -36,9 +36,9 @@ final class LibraryCollectionDetailViewModel {
     /// A card near the end asked for the next page, which hasn't arrived. Cards
     /// that stay on screen don't ask again, so the next refresh loads it.
     private var isNextPageDue = false
-    /// The first page, and the cache's write token when it was read; `nil`
-    /// while only a cached page shows, which has no cursor.
-    private var firstRead: (token: UInt64, page: CatalogListPage)?
+    /// What the last refresh read, to tell what changed since; `nil` while only
+    /// a cached page shows, which has no cursor.
+    private var lastRefresh: (token: UInt64, page: CatalogListPage)?
 
     init(api: SiloAPI = .shared, tokens: TokenStore = .shared) {
         self.api = api
@@ -103,25 +103,25 @@ final class LibraryCollectionDetailViewModel {
                 page = try await api.catalogPage(query)
             }
             let appends = nextPage != nil && !page.startsOver
-            var read = (first: page, items: items + page.response.items, last: Optional(page))
+            var refreshed = (read: (token: token, page: page), items: items + page.response.items, last: Optional(page))
             if !appends {
-                read = try await page.refreshing(
-                    items, since: keepsPlace || page.startsOver ? firstRead : nil, api: api
+                refreshed = try await page.refreshing(
+                    items, since: keepsPlace || page.startsOver ? lastRefresh : nil, api: api
                 ) { requestGeneration == generation }
             }
             let stillOwnsRequest = await api.isCurrentOwner(requestOwner)
             guard requestGeneration == generation, !Task.isCancelled else { return }
             guard stillOwnsRequest else { throw HTTPError.requestIdentityChanged }
 
-            items = read.items
-            if let last = read.last {
+            items = refreshed.items
+            if let last = refreshed.last {
                 totalItems = last.exactTotal
                 continuation = last.continuation
                 hasMore = last.continuation != nil
             }
             if !appends {
-                firstRead = (token, read.first)
-                ResponseCache.shared.set(CachedPage(owner: requestOwner, response: read.first.response),
+                lastRefresh = refreshed.read
+                ResponseCache.shared.set(CachedPage(owner: requestOwner, response: refreshed.read.page.response),
                                          for: requested.cacheKey, fetchedAt: token)
             }
             if !resetsPage { isNextPageDue = false }
@@ -144,6 +144,6 @@ final class LibraryCollectionDetailViewModel {
         continuation = nil
         totalItems = nil
         hasMore = true
-        firstRead = nil
+        lastRefresh = nil
     }
 }

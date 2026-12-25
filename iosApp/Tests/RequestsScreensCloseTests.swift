@@ -399,6 +399,9 @@ final class SessionConfigurationTests: XCTestCase {
         XCTAssertTrue(watch.isWatchStateChange(profileID: "a"))
         XCTAssertFalse(watch.isWatchStateChange(profileID: "b"))
         XCTAssertNil(watch.setting(profileID: "a"))
+        XCTAssertEqual(watch.changedTitles, [])
+        let episode = try frame(#"{"type":"event","channel":"user_state","event":"user_state.changed","data":{"profile_id":"a","content_id":"episode","series_id":"series","change":"watched"}}"#)
+        XCTAssertEqual(episode.changedTitles, ["episode", "series"])
     }
 
     func testChangesInvalidateDependentDataWithoutRestartingUnrelatedWork() {
