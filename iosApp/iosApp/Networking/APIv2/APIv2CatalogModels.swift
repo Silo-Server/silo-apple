@@ -339,16 +339,17 @@ struct CatalogListPage {
     /// `shown` keeps its later pages, and `last` is nil, while it still starts
     /// with these titles, counts as many and this device changed none of the
     /// later ones. Otherwise the list is read on until it is as long as
-    /// `shown`, which keeps the viewer's place.
+    /// `shown`, which keeps the viewer's place, and one page further when the
+    /// cursor of that page was rejected. It stops once `isWanted` is false.
     @MainActor
     func refreshing(
         _ shown: [BrowseItem], since read: (token: UInt64, total: Int?)?,
-        next: APIv2CatalogContinuation?, api: SiloAPI
+        next: APIv2CatalogContinuation?, api: SiloAPI, isWanted: () -> Bool
     ) async throws -> (first: CatalogListPage, items: [BrowseItem], last: CatalogListPage?) {
         var items = response.items
         guard let read else { return (self, items, self) }
         let later = shown.dropFirst(items.count)
-        if continuation != nil, !later.isEmpty, exactTotal == read.total,
+        if !startsOver, continuation != nil, !later.isEmpty, exactTotal == read.total,
            shown.prefix(items.count).map(\.id) == items.map(\.id),
            // A cursor from before the profile's PIN was checked again is dead.
            next.map({ $0.auth.sameCredentialIdentity(as: auth) }) ?? true,
@@ -358,7 +359,9 @@ struct CatalogListPage {
         var first = self
         var last = self
         var restarted = false
-        while items.count < shown.count, let next = last.continuation {
+        let wantedCount = shown.count + (startsOver ? 1 : 0)
+        while items.count < wantedCount, let next = last.continuation {
+            guard isWanted() else { throw CancellationError() }
             last = try await api.nextCatalogPage(next)
             if last.startsOver {
                 // Don't loop forever if every fresh cursor is rejected.

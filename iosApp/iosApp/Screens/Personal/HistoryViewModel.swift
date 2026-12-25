@@ -84,8 +84,8 @@ class HistoryViewModel {
             }
 
             let read = try await page.refreshing(
-                items, since: keepsPlace ? firstRead : nil, next: continuation, api: api
-            )
+                items, since: keepsPlace || page.startsOver ? firstRead : nil, next: continuation, api: api
+            ) { requestGeneration == generation }
             guard requestGeneration == generation, !Task.isCancelled else { return }
             if let last = read.last {
                 apply(firstPage: read.first.response)

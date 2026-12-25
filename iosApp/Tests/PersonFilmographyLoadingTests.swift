@@ -79,7 +79,14 @@ final class PersonFilmographyLoadingTests: XCTestCase {
     /// Retry runs on after the viewer leaves, so its answer can come before or
     /// after that of the load their return started. The newer one counts.
     func testTheNewestPersonReadWinsWhicheverAnswersFirst() async throws {
-        for (olderFirst, changesFilter) in [(true, false), (false, false), (true, true)] {
+        let cases: [(name: String, olderFirst: Bool, between: @MainActor (PersonDetailViewModel) async -> Void)] = [
+            ("older first", true, { _ in }),
+            ("newer first", false, { _ in }),
+            // Neither of these reads the person again.
+            ("another filter in between", true, { await $0.applyFilter(.movies) }),
+            ("pulled to refresh in between", true, { await $0.reload() })
+        ]
+        for (name, olderFirst, between) in cases {
             let handler = StubURLProtocol.Handler()
             let older = StubURLProtocol.Gate(), newer = StubURLProtocol.Gate()
             for (name, gate) in [("Older", older), ("Newer", newer)] {
@@ -97,11 +104,10 @@ final class PersonFilmographyLoadingTests: XCTestCase {
 
             await (olderFirst ? older : newer).open()
             await (olderFirst ? retry : visit).value
-            // Another filter starts new credits, not a new read of the person.
-            if changesFilter { await model.applyFilter(.movies) }
+            await between(model)
             await (olderFirst ? newer : older).open()
             await (olderFirst ? visit : retry).value
-            XCTAssertEqual(model.person?.name, "Newer", "older first: \(olderFirst), filter: \(changesFilter)")
+            XCTAssertEqual(model.person?.name, "Newer", name)
             XCTAssertFalse(model.isLoadingPerson)
         }
     }

@@ -101,8 +101,8 @@ final class LibraryCollectionDetailViewModel {
             var read = (first: page, items: items + page.response.items, last: Optional(page))
             if !appends {
                 read = try await page.refreshing(
-                    items, since: keepsPlace ? firstRead : nil, next: continuation, api: api
-                )
+                    items, since: keepsPlace || page.startsOver ? firstRead : nil, next: continuation, api: api
+                ) { requestGeneration == generation }
             }
             let stillOwnsRequest = await api.isCurrentOwner(requestOwner)
             guard requestGeneration == generation, !Task.isCancelled else { return }

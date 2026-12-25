@@ -2108,6 +2108,8 @@ class PlayerViewModel {
     /// apply to the end-of-playback screen.
     private var nextUpPromptDismissed = false
     private(set) var contentIdsNeedingDetailRefresh: Set<String> = []
+    /// Those of them that showed a frame, so their cards may have changed.
+    private var playedContentIds: Set<String> = []
     /// Series of the last episode whose watch detail loaded. Covers the gap
     /// while a replacement episode loads and `currentWatchDetail` is empty.
     private var lastSeriesPlayback: (episodeId: String, seriesId: String, seasonNumber: Int?)?
@@ -5419,9 +5421,14 @@ class PlayerViewModel {
     /// Series and synthetic season ids are included because tvOS keeps the
     /// combined Series page resident while its episode player is pushed.
     private func recordCurrentPlaybackMutation() {
+        var affected: Set<String> = []
+        defer {
+            contentIdsNeedingDetailRefresh.formUnion(affected)
+            if viewingHasPlayed { playedContentIds.formUnion(affected) }
+        }
         let currentContentId = currentWatchDetail?.contentId ?? lastLoadRequest?.contentId
         if let currentContentId, !currentContentId.isEmpty {
-            contentIdsNeedingDetailRefresh.insert(currentContentId)
+            affected.insert(currentContentId)
         }
 
         guard let detail = currentWatchDetail,
@@ -5429,9 +5436,9 @@ class PlayerViewModel {
         let seriesId = rawSeriesId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !seriesId.isEmpty else { return }
         lastSeriesPlayback = (detail.contentId, seriesId, detail.seasonNumber)
-        contentIdsNeedingDetailRefresh.insert(seriesId)
+        affected.insert(seriesId)
         if let seasonNumber = detail.seasonNumber {
-            contentIdsNeedingDetailRefresh.insert("\(seriesId)-S\(seasonNumber)")
+            affected.insert("\(seriesId)-S\(seasonNumber)")
         }
     }
 
@@ -11308,7 +11315,7 @@ class PlayerViewModel {
             if stopServerSessionOnTeardown {
                 await sessionBridge.stopSession(position: finalPosition, isPaused: true)
             }
-            for contentId in contentIdsNeedingDetailRefresh {
+            for contentId in playedContentIds {
                 ResponseCache.shared.noteTitleChanged(contentId)
             }
             #if os(iOS) || os(macOS)

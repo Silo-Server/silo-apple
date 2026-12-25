@@ -4495,7 +4495,13 @@ final class DownloadManager {
             if case .answered(let results) = outcome {
                 let applied = results.filter(\.succeeded).map(\.mediaItemId)
                 appliedProgressItemIds.formUnion(applied)
-                for contentId in applied { ResponseCache.shared.noteTitleChanged(contentId) }
+                for contentId in applied {
+                    ResponseCache.shared.noteTitleChanged(contentId)
+                    // A list shows the series of an episode.
+                    if let seriesId = fileRecord(forContentId: contentId)?.seriesId {
+                        ResponseCache.shared.noteTitleChanged(seriesId)
+                    }
+                }
             }
             if let failure = outcome.failureSummary {
                 Self.logger.warning("offline progress upload: \(failure, privacy: .public)")

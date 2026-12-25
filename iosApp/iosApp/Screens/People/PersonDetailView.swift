@@ -54,7 +54,8 @@ final class PersonDetailViewModel {
     /// after the last one.
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
-    /// Counts the reads of the person, which a changed filter leaves running.
+    /// Counts the reads of the person, which a newer load of the credits
+    /// leaves running.
     private var personRead = 0
     /// The first credits page for the selected filter has arrived.
     private var hasLoadedItems = false
@@ -106,14 +107,15 @@ final class PersonDetailViewModel {
         error = nil
 
         isLoadingPerson = person == nil
-        personRead += 1
-        let currentRead = personRead
 
         // Credits need only `personId`, so they load alongside the person read.
         async let firstPage: Void = fetchPage(reset: true, generation: currentGeneration)
         async let availability: Void = refreshAvailableFilters(generation: currentGeneration)
         do {
             if person == nil {
+                personRead += 1
+                let currentRead = personRead
+                defer { if currentRead == personRead { isLoadingPerson = false } }
                 let loaded = try await api.person(id: personId)
                 // The newest load wins, whichever answers first.
                 if currentRead == personRead || person == nil { person = loaded }
@@ -124,7 +126,6 @@ final class PersonDetailViewModel {
                 self.error = ErrorState(error)
             }
         }
-        if currentRead == personRead { isLoadingPerson = false }
         await firstPage
         await availability
     }
