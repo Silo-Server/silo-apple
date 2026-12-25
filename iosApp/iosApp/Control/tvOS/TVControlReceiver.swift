@@ -146,11 +146,6 @@ final class TVControlReceiver {
     /// handoff, so a replacement handoff still waits for it.
     private var playerCleanupTask: Task<Void, Never>?
     private var readyTimeoutTask: Task<Void, Never>?
-    /// The identity no phone launched under in time, while a title someone
-    /// started on the TV plays under it. It ends with that title.
-    private var overdueGeneration: UUID?
-    /// The last player to leave the screen. It may still save its position.
-    private weak var closingPlayer: PlayerViewModel?
     private static let heartbeatInterval: Duration = .seconds(3)
     private static let maxMissedHeartbeats = 3      // ~9–12s of silence ⇒ dead
     private static let authGracePeriod: Duration = .seconds(5)
@@ -365,12 +360,8 @@ final class TVControlReceiver {
            ) {
             pendingPlayerHandoffGeneration = generation
         }
-        // A title someone starts on the TV is not the launch it waits for.
-        if pendingPlayerHandoffGeneration != nil {
-            readyTimeoutTask?.cancel()
-            readyTimeoutTask = nil
-            overdueGeneration = nil
-        }
+        readyTimeoutTask?.cancel()
+        readyTimeoutTask = nil
         playerViewModel?.onSiloControlStateChange = nil
         playerViewModel = viewModel
         playerContentId = contentId
@@ -396,7 +387,6 @@ final class TVControlReceiver {
         let endingGeneration = playerHandoffGeneration
         playerViewModel?.onSiloControlStateChange = nil
         playerViewModel = nil
-        closingPlayer = viewModel
         playerContentId = nil
         playerHandoffGeneration = nil
         stateTask?.cancel()
@@ -414,7 +404,7 @@ final class TVControlReceiver {
             presentationIsUp: router?.presentedPlayer != nil
         ) {
         case .keepIdentity:
-            Task { await endOverdueIdentity() }
+            break
         case .handToNextPlayer(let generation):
             pendingPlayerHandoffGeneration = generation
         case .endIdentity(let endingGeneration):
@@ -437,25 +427,6 @@ final class TVControlReceiver {
                 self.reconcileAuthorization()
             }
         }
-    }
-
-    /// Hands back an identity whose minute ran out, once no title is on screen
-    /// and the last one has closed its session.
-    @discardableResult
-    private func endOverdueIdentity() async -> Bool {
-        guard overdueGeneration != nil, !isTitleOnScreen else { return false }
-        await playerCleanupTask?.value
-        let closing = closingPlayer
-        await closing?.waitForCleanupCompletion()
-        // Meanwhile a phone may have come back, or another title opened. If that
-        // one has closed too, its own exit hands the identity back.
-        guard let generation = overdueGeneration, !isTitleOnScreen, closingPlayer === closing else { return false }
-        overdueGeneration = nil
-        guard await RemotePlaybackIdentityManager.shared.end(expectedGenerationID: generation) else { return false }
-        pendingPlayerHandoffGeneration = nil
-        refreshAdvertisement()
-        reconcileAuthorization()
-        return true
     }
 
     // MARK: - Connections
@@ -559,21 +530,19 @@ final class TVControlReceiver {
                 sendError(code: "unauthorized", message: "Connect with a matching Silo account first.", to: controller) // i18n-ignore: sent to the phone, English (D44)
                 return
             }
-            let manager = RemotePlaybackIdentityManager.shared
-            let ownServer = ServerRegistry.shared.activeServer
-            // A profile on its way out takes no launch, from an older phone
-            // either, which needs no handoff.
-            guard !manager.isEndingActiveIdentity,
-                  (controller.negotiatedVersion ?? 0) < 2 || SiloControlReceiverPolicy.canLaunch(
-                      readyGeneration: controller.readyGeneration,
-                      activeGeneration: manager.activeIdentity?.generationID,
-                      ownIdentityApproval: controller.ownIdentityApproval,
-                      currentOwnServerId: ownServer?.id,
-                      currentOwnServerIdentity: ownServer?.verifiedServerId,
-                      currentOwnProfileId: ServerRegistry.shared.activeProfileId
-                  ) else {
-                sendError(code: "handoff_required", message: "Prepare the phone profile before playing.", to: controller) // i18n-ignore: sent to the phone, English (D44)
-                return
+            if (controller.negotiatedVersion ?? 0) >= 2 {
+                let ownServer = ServerRegistry.shared.activeServer
+                guard SiloControlReceiverPolicy.canLaunch(
+                    readyGeneration: controller.readyGeneration,
+                    activeGeneration: RemotePlaybackIdentityManager.shared.activeIdentity?.generationID,
+                    ownIdentityApproval: controller.ownIdentityApproval,
+                    currentOwnServerId: ownServer?.id,
+                    currentOwnServerIdentity: ownServer?.verifiedServerId,
+                    currentOwnProfileId: ServerRegistry.shared.activeProfileId
+                ) else {
+                    sendError(code: "handoff_required", message: "Prepare the phone profile before playing.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+                    return
+                }
             }
             handleLaunch(launch, from: controller)
         case .control(let command):
@@ -989,17 +958,18 @@ final class TVControlReceiver {
     /// controller that asked for it is still connected: a phone that leaves
     /// after `handoff_ready` must not leave its profile on the TV.
     private func armReadyTimeout(generation: UUID, controllerId: UUID) {
-        overdueGeneration = nil
         readyTimeoutTask?.cancel()
         readyTimeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.readyTimeout)
             guard let self, !Task.isCancelled,
-                  RemotePlaybackIdentityManager.shared.activeIdentity?.generationID == generation else { return }
-            self.overdueGeneration = generation
-            // A phone that already offers its next title hears nothing of this.
-            guard await self.endOverdueIdentity(), !Task.isCancelled,
-                  self.pendingHandoff?.controllerId != controllerId,
-                  let controller = self.controllers[controllerId] else { return }
+                  RemotePlaybackIdentityManager.shared.activeIdentity?.generationID == generation,
+                  self.playerViewModel == nil,
+                  self.router?.presentedPlayer == nil else { return }
+            guard await RemotePlaybackIdentityManager.shared.end(expectedGenerationID: generation) else { return }
+            self.pendingPlayerHandoffGeneration = nil
+            self.refreshAdvertisement()
+            self.reconcileAuthorization()
+            guard let controller = self.controllers[controllerId] else { return }
             self.sendError(code: "launch_timeout",
                            message: "No content was launched, so the temporary profile was restored.", // i18n-ignore: sent to the phone, English (D44)
                            to: controller)

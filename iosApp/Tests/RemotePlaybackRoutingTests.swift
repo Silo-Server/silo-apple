@@ -122,8 +122,6 @@ final class RemotePlaybackRoutingTests: XCTestCase {
                        "the TV must not ask again after the user agreed here to replace Oak Street")
     }
 
-    /// Same title, so nothing asked here; the TV still asks when another
-    /// profile is the one watching it.
     /// They chose the TV, so the title neither starts here nor goes nowhere
     /// without a word.
     func testATVThatLeftWhileTheUserWasAskedIsReported() async {
@@ -143,6 +141,8 @@ final class RemotePlaybackRoutingTests: XCTestCase {
         XCTAssertNil(router.presentedPlayer)
     }
 
+    /// Same title, so nothing asked here; the TV still asks when another
+    /// profile is the one watching it.
     func testResumingTheSameTitleDoesNotAsk() async {
         let router = AppRouter()
         var sent: [String] = []
