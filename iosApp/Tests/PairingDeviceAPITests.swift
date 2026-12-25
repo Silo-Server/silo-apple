@@ -48,6 +48,33 @@ final class PairingDeviceAPITests: XCTestCase {
         XCTAssertEqual(try json(requests[1])["device_code"] as? String, "dev-1")
     }
 
+    /// A poll carries the device code and session secret, and its approved
+    /// answer the login tokens. A server or proxy that redirects it from
+    /// HTTPS onto plain HTTP gets a failure; one that stays on HTTPS is followed.
+    func testPairingFollowsARedirectOnlyWhileItStaysOnHTTPS() async throws {
+        let path = "/api/v2/auth/device/poll"
+        for (target, isFollowed) in [("http://pair.example/plain", false), ("https://pair.example/moved", true)] {
+            let stub = StubURLProtocol.Handler()
+            let redirect = try XCTUnwrap(URL(string: target))
+            stub.route(StubURLProtocol.path(path)) { _ in .init(status: 307, redirect: redirect) }
+            stub.route(StubURLProtocol.any) { _ in .json(Self.approvedPoll) }
+            // The delegate pairing uses in the app, over stubbed answers. The
+            // stub never finishes a refused redirect, so its timeout is short.
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 3
+            stub.install(into: configuration)
+            let session = URLSession(configuration: configuration, delegate: PairingDeviceAPI.defaultSession.delegate,
+                                     delegateQueue: nil)
+            defer { session.invalidateAndCancel() }
+
+            let poll = try? await PairingDeviceAPI(session: session)
+                .poll(serverURL: server, deviceCode: "dev-1", bindingSecret: "secret")
+
+            XCTAssertEqual(stub.requests.compactMap(\.url?.absoluteString), [server + path] + (isFollowed ? [target] : []))
+            XCTAssertEqual(poll?.tokens != nil, isFollowed)
+        }
+    }
+
     func testStartRequiresCreated() async {
         stub.route(StubURLProtocol.any) { _ in .json(Self.start, status: 200) }
         do {
