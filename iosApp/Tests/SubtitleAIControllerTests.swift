@@ -105,7 +105,10 @@ final class SubtitleAIControllerTests: XCTestCase {
         downloaded: [DownloadedSubtitle],
         isPlaying: Bool = true,
         priorSelection: Int64? = nil,
-        fetch: (@Sendable (Int) async throws -> [DownloadedSubtitle])? = nil
+        fetch: (@Sendable (Int) async throws -> [DownloadedSubtitle])? = nil,
+        servesNewRows: Bool = true,
+        viewerPickedMeanwhile: Bool = false,
+        replanOntoStoredSubtitle: @escaping @MainActor (DownloadedSubtitle, Int) -> Bool = { _, _ in false }
     ) -> Harness {
         let controls = FakeControls(isPlaying: isPlaying)
         let sink = FakeSink()
@@ -128,13 +131,15 @@ final class SubtitleAIControllerTests: XCTestCase {
                 SubtitleAIController.HandoffContext(
                     sessionId: "sess-1",
                     ordinals: DownloadedSubtitleOrdinals(published: [:], next: 3),
-                    resolveURL: { path in URL(string: "https://host\(path)") }
+                    resolveURL: { path in servesNewRows ? URL(string: "https://host\(path)") : nil }
                 )
             },
             registerAndSelectDescriptor: { _ in counters.recordSelect() },
             registerDescriptorWithoutSelecting: { descriptor in
                 counters.recordOnly(index: descriptor.index)
             },
+            replanOntoStoredSubtitle: replanOntoStoredSubtitle,
+            viewerPickedSubtitle: { _ in viewerPickedMeanwhile },
             downloadedSubtitlesFetch: fetch ?? { _ in downloaded }
         )
         return Harness(
@@ -300,6 +305,69 @@ final class SubtitleAIControllerTests: XCTestCase {
         XCTAssertEqual(h.coordinator.phase, .completed, "coordinator completed")
         XCTAssertEqual(h.controller.phase, .completed, "controller completed")
         XCTAssertFalse(h.controller.livePresentationActive)
+    }
+
+    /// A Silo Direct plan serves no row stored after it. The viewer's own job
+    /// then finishes through a new plan, asked for once.
+    func testOwnedJobReplansWhenThePlanCannotServeItsSubtitle() async {
+        var replanned: [String] = []
+        let h = makeHarness(downloaded: [persisted(id: 555)], servesNewRows: false) { row, ordinal in
+            replanned.append("\(row.id)@\(ordinal)")
+            return true
+        }
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42", resultSubtitleId: nil))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
+        h.controller.handle(completedEvent("ai-42", subtitleId: 555))
+        h.controller.completeLivePersistedHandoff(subtitleId: 555)
+        for _ in 0..<200 where replanned.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        try? await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(replanned, ["555@3"])
+        XCTAssertEqual(h.registerSelectCount(), 0)
+        XCTAssertEqual(h.controller.phase, .completed)
+    }
+
+    /// A plan that can't be asked for ends like any other subtitle that
+    /// can't be added.
+    func testAReplanThatCannotStartRestoresTheEarlierSubtitle() async throws {
+        let h = makeHarness(downloaded: [persisted(id: 555)], priorSelection: 7, servesNewRows: false)
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
+        h.controller.handle(completedEvent("ai-42", subtitleId: 555))
+        h.controller.completeLivePersistedHandoff(subtitleId: 555)
+        try await Task.sleep(for: .milliseconds(50))
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.sink.restored, [7])
+        XCTAssertEqual(h.sink.failureNotices.count, 1)
+        XCTAssertEqual(h.controller.phase, .failed)
+    }
+
+    /// Off, or another subtitle, picked while the job ran stays on: the
+    /// finished one is added without being selected, and on Silo Direct,
+    /// which would need a new plan for it, it waits for the next plan.
+    func testAFinishedJobLeavesTheViewersNewerPickOn() async throws {
+        for servesNewRows in [true, false] {
+            var replanned = false
+            let h = makeHarness(
+                downloaded: [persisted(id: 555)], priorSelection: 7,
+                servesNewRows: servesNewRows, viewerPickedMeanwhile: true
+            ) { _, _ in
+                replanned = true
+                return true
+            }
+            h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+            h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertFalse(replanned)
+            XCTAssertEqual(h.registerSelectCount(), 0)
+            XCTAssertEqual(h.registerOnlyCount(), servesNewRows ? 1 : 0)
+            XCTAssertEqual(h.controller.phase, .completed)
+            XCTAssertEqual(h.sink.failureNotices, [])
+        }
     }
 
     // MARK: - (b) poller-completed-then-websocket

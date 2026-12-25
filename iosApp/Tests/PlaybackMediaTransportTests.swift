@@ -614,6 +614,59 @@ final class PlaybackMediaTransportTests: XCTestCase {
         }
     }
 
+    /// The gateway has no URL for a subtitle stored after its plan, so adding
+    /// one asks for a new plan with that row selected. A regular stream takes
+    /// the row beside the running video and never replans for it.
+    @MainActor
+    func testALateDownloadOnTheGatewayAsksForAPlanThatSelectsIt() async throws {
+        let row = DownloadedSubtitle(id: "10", mediaFileId: 42, provider: "opensubtitles", language: "en", format: "srt")
+        for gateway in [true, false] {
+            let model = PlayerViewModel()
+            defer { model.cleanup() }
+            if gateway { _ = try playDirectPlan(on: model) } else { try playPlan(on: model, accountSetTo: .automatic) }
+            model.adoptReplannedVersion(try XCTUnwrap(watchDetail().versions.first))
+            var asked = false
+            model.replanWillAsk = {
+                asked = true
+                try await Task.sleep(for: .seconds(60))
+            }
+
+            XCTAssertEqual(model.replanOntoStoredSubtitle(row, ordinal: 5), gateway)
+            for _ in 0..<100 where !asked { try? await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(asked, gateway)
+            XCTAssertEqual(model.selectedSubtitleId, gateway ? SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: 5) : nil)
+        }
+    }
+
+    /// The plan that turns a finished AI subtitle on replaces the live track.
+    /// Refused after that track closed, it must not leave the picker on it.
+    @MainActor
+    func testARefusedPlanForAFinishedAISubtitleBringsTheEarlierOneBack() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        _ = try playDirectPlan(on: model)
+        model.adoptReplannedVersion(try XCTUnwrap(watchDetail().versions.first))
+        model.deferredLiveSubtitleCloseWait = .milliseconds(1)
+        let live = model.installLiveSubtitleTrackRow(ordinal: 0, label: "Spanish", language: "es")
+        model.selectLiveSubtitleTrack(trackId: live)
+        var requests = 0
+        model.replanWillAsk = {
+            requests += 1
+            guard requests == 1 else { return try await Task.sleep(for: .seconds(60)) }
+            try await Task.sleep(for: .milliseconds(100))
+            throw PlaybackV3SubtitleRefusal(reason: "subtitle_unavailable", message: "refused")
+        }
+
+        let row = DownloadedSubtitle(id: "10", mediaFileId: 42, provider: "ai", language: "es", format: "srt")
+        XCTAssertTrue(model.replanOntoStoredSubtitle(row, ordinal: 5))
+        model.armDeferredLiveSubtitleClose(trackId: live, restoring: nil)
+        for _ in 0..<200 where model.subtitleTracks.contains(where: { $0.trackId == live }) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(model.subtitleTracks.contains { $0.trackId == live })
+        XCTAssertNil(model.selectedSubtitleId, "subtitles were off before the job")
+    }
+
     func testThePathLabelComesFromThePlansOwnRoute() {
         XCTAssertEqual(PlaybackConnectionPathLabel(route: route(gateway: true, transport: .direct), usesLocalRoute: false), .direct)
         XCTAssertEqual(PlaybackConnectionPathLabel(route: route(gateway: false, transport: .regular), usesLocalRoute: true), .local)

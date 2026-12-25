@@ -63,6 +63,31 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         )
     }
 
+    /// A finished job turns its subtitle on unless the viewer has picked
+    /// another one since. Back on the live track, they have not.
+    func testOnlyAPickAwayFromTheLiveTrackCountsAsTheViewersChoice() throws {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        let english = subtitle(1, "en")
+        player.subtitleTracks = [english]
+        player.selectSubtitle(english)
+        let atSubmit = player.viewerSubtitlePickCount
+        player.subtitleAI.beginSubmitWindowForTesting()
+        accept(on: player)
+        streamFirstCues(on: player)
+        XCTAssertFalse(player.viewerPickedSubtitle(since: atSubmit))
+        let live = try XCTUnwrap(player.subtitleTracks.first { SubtitleTrackIdSpace.isAILive($0.trackId) })
+        player.disableSubtitles()
+        XCTAssertTrue(player.viewerPickedSubtitle(since: atSubmit))
+        player.selectSubtitle(live)
+        XCTAssertFalse(player.viewerPickedSubtitle(since: atSubmit))
+
+        let beforeTheDrop = player.viewerSubtitlePickCount
+        player.subtitleAI.realtimeDidBecomeUnavailable()
+        XCTAssertEqual(player.selectedSubtitleId, 1, "the player put English back")
+        XCTAssertFalse(player.viewerPickedSubtitle(since: beforeTheDrop))
+    }
+
     private func playsAfterFirstCues(viewer: (PlayerViewModel) -> Void) -> Bool {
         let player = PlayerViewModel()
         defer { player.cleanup() }

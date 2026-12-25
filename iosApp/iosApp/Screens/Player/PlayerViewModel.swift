@@ -351,6 +351,10 @@ class PlayerViewModel {
     /// can tell whether a newer one has replaced it.
     @ObservationIgnored
     private var subtitlePickGeneration = 0
+    /// Counts the subtitles, or Off, the viewer picked. A live AI track and
+    /// what the player puts back on its own are not picks.
+    @ObservationIgnored
+    private(set) var viewerSubtitlePickCount: UInt64 = 0
     private let scrubPreviewProvider: AetherScrubPreviewProvider
     /// Fetches the server's seek-bar previews for `serverTrickplayKey`, the
     /// item and file they belong to.
@@ -1428,7 +1432,12 @@ class PlayerViewModel {
             },
             registerDescriptorWithoutSelecting: { [weak self] descriptor in
                 self?.registerCompletedAISubtitle(descriptor, autoSelect: false)
-            }
+            },
+            replanOntoStoredSubtitle: { [weak self] subtitle, ordinal in
+                self?.replanOntoStoredSubtitle(subtitle, ordinal: ordinal) ?? false
+            },
+            viewerSubtitlePickCount: { [weak self] in self?.viewerSubtitlePickCount ?? 0 },
+            viewerPickedSubtitle: { [weak self] in self?.viewerPickedSubtitle(since: $0) ?? false }
         )
     }
 
@@ -1764,6 +1773,8 @@ class PlayerViewModel {
     /// selection never lands. Cancelled when the seamless close fires or on
     /// cleanup.
     private var deferredLiveSubtitleCloseTask: Task<Void, Never>?
+    /// How long that timer waits. Internal for tests.
+    @ObservationIgnored var deferredLiveSubtitleCloseWait: Duration = .seconds(5)
     /// Snapshot of the server-cascaded subtitle prefs for the currently
     /// loaded content. Captured from `WatchDetail.effective_*` at
     /// session-start time and consumed once the player reports its
@@ -10181,7 +10192,9 @@ class PlayerViewModel {
     private func choosePrimarySubtitle(_ track: PlayerTrack?, savesPreference: Bool) {
         defer { scheduleHideControls() }
         let prior = captureSubtitleSelection()
+        let isLive = track.map { SubtitleTrackIdSpace.isAILive($0.trackId) } ?? false
         subtitlePickGeneration &+= 1
+        if savesPreference, !isLive { viewerSubtitlePickCount &+= 1 }
         hasExplicitSubtitleChoice = true
         subtitlePickedDuringPlayback = true
         pendingSubtitleFfIndex = track == nil ? -1 : nil
@@ -10200,7 +10213,6 @@ class PlayerViewModel {
             Self.logger.info("[CMP-SUB] disable primary subtitles")
         }
 
-        let isLive = track.map { SubtitleTrackIdSpace.isAILive($0.trackId) } ?? false
         if activePreparedProtocolV3 != nil, !isLive {
             if applyLocalProtocolV3SubtitleSelection(track, reason: "user_selection") {
                 if savesPreference { persistSubtitleSelection(track) }
@@ -10258,6 +10270,13 @@ class PlayerViewModel {
         }
         if savesPreference { persistSubtitleSelection(track) }
         applySubtitleTrackSelection(track?.trackId, reason: "user_selection")
+    }
+
+    /// Whether a subtitle the viewer picked after `count` is still their
+    /// choice. Back on the live AI track, it no longer is.
+    func viewerPickedSubtitle(since count: UInt64) -> Bool {
+        viewerSubtitlePickCount != count
+            && selectedSubtitleId.map(SubtitleTrackIdSpace.isAILive) != true
     }
 
     /// Server pref key for remembering explicit track picks while
@@ -10474,7 +10493,8 @@ class PlayerViewModel {
 
     /// Download a chosen search result and hand it to the picker (register +
     /// auto-select) with **no session restart** — the same sidecar path the AI
-    /// completion uses.
+    /// completion uses. A Silo Direct stream cannot take a new sidecar, so
+    /// there it replans (see ``replanOntoStoredSubtitle(_:ordinal:)``).
     ///
     /// Mirrors `SubtitleAIController.completePersistedHandoff` minus the
     /// job/latch/websocket machinery: the download response carries the stored
@@ -10511,14 +10531,16 @@ class PlayerViewModel {
                 // it to the viewer who downloaded it.
                 self.subtitleSync.bind(mediaFileId: fileId)
                 self.subtitleSync.remember(listing[position])
-                guard let context = self.makeSubtitleHandoffContext(),
-                      let descriptor = listing[position].synthesizedDescriptor(
-                          sessionId: context.sessionId,
-                          ordinal: context.ordinals.ordinal(at: position, in: listing),
-                          resolveURL: context.resolveURL
-                      )
-                else { return false }
-                self.registerCompletedAISubtitle(descriptor, autoSelect: true)
+                guard let context = self.makeSubtitleHandoffContext() else { return false }
+                let ordinal = context.ordinals.ordinal(at: position, in: listing)
+                if let descriptor = listing[position].synthesizedDescriptor(
+                    sessionId: context.sessionId, ordinal: ordinal, resolveURL: context.resolveURL
+                ) {
+                    self.registerCompletedAISubtitle(descriptor, autoSelect: true)
+                } else if !self.replanOntoStoredSubtitle(listing[position], ordinal: ordinal) {
+                    return false
+                }
+                self.viewerSubtitlePickCount &+= 1
                 return true
             }
         )
@@ -10636,6 +10658,37 @@ class PlayerViewModel {
             ordinals: Self.protocolV3DownloadedSubtitleOrdinals(inventory),
             resolveURL: { [weak self] path in self?.resolveServerUrl(path, serverUrl: serverUrl) }
         )
+    }
+
+    /// Selects a subtitle stored after a Silo Direct plan was made. The
+    /// gateway serves only the URLs its plan published, so the row cannot be
+    /// registered beside the running stream; a new plan publishes it. False
+    /// when playback is not on the gateway or no replan could be asked for.
+    func replanOntoStoredSubtitle(_ subtitle: DownloadedSubtitle, ordinal: Int) -> Bool {
+        guard activePreparedProtocolV3?.route?.usesGateway == true
+                || aetherPlaybackController.holdsGatewayPlan else { return false }
+        let trackId = SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: ordinal)
+        Self.logger.info(
+            "[CMP-SUB] replan for stored subtitle id=\(subtitle.id, privacy: .public) index=\(ordinal, privacy: .public)"
+        )
+        choosePrimarySubtitle(PlayerTrack(
+            trackId: trackId,
+            kind: .sub,
+            title: subtitle.releaseName.isEmpty ? subtitle.provider : subtitle.releaseName,
+            lang: subtitle.language,
+            codec: subtitle.format,
+            audioChannelCount: nil,
+            bitrate: nil,
+            isDefault: false,
+            isForced: false,
+            isHearingImpaired: subtitle.hearingImpaired ?? false,
+            isExternal: true,
+            isSelected: false,
+            ffIndex: nil,
+            srcId: ordinal,
+            isDownloaded: true
+        ), savesPreference: false)
+        return selectedSubtitleId == trackId
     }
 
     /// Reads each published downloaded row's ordinal from the
@@ -10880,7 +10933,15 @@ class PlayerViewModel {
         pendingLiveSubtitleCloseTrackId = trackId
         deferredLiveSubtitleCloseTask?.cancel()
         deferredLiveSubtitleCloseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            guard let wait = self?.deferredLiveSubtitleCloseWait else { return }
+            try? await Task.sleep(for: wait)
+            // A new plan that selects the persisted track can take longer. If
+            // the server refuses it, the picker is back on the live track.
+            var awaited: Task<Void, Never>?
+            while let replan = self?.protocolV3ReplanTask, replan != awaited {
+                awaited = replan
+                await replan.value
+            }
             guard let self, !Task.isCancelled else { return }
             // Selection never landed — close the orphaned live row as a fallback
             // and replace any lingering live selection.
