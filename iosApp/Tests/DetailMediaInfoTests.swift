@@ -20,7 +20,7 @@ final class DetailMediaInfoTests: XCTestCase {
     ) -> VideoTrack {
         VideoTrack(
             codec: "hevc", interlaced: nil, frameRate: frameRate,
-            profile: profile, bitDepth: bitDepth, videoRange: nil, videoRangeType: videoRangeType,
+            profile: profile, bitDepth: bitDepth, colorTransfer: nil, videoRange: nil, videoRangeType: videoRangeType,
             dolbyVision: dolbyVision, hdr10Plus: hdr10Plus
         )
     }

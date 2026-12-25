@@ -1257,6 +1257,7 @@ struct VideoTrack: Codable, Hashable {
     let frameRate: String?
     let profile: String?
     let bitDepth: Int?
+    let colorTransfer: String?
     let videoRange: String?
     /// The server's finer class of the range ("HDR10", "HDR10Plus", "HLG",
     /// "DOVIWithHDR10", …); `videoRange` only tells HDR from Dolby Vision.

@@ -521,7 +521,7 @@ struct SharedKeychain {
         // have to try each candidate access group explicitly.
         guard accessGroup != nil else { return nil }
         for candidate in Self.legacyFallbackAccessGroups() {
-            guard let legacy = readResult(account: account, accessGroup: candidate).value else { continue }
+            guard let legacy = read(account: account, accessGroup: candidate) else { continue }
             // Only retire the legacy entry once the shared-access-group
             // write confirms. If the write fails, leave legacy in place.
             if set(legacy, for: account) {
@@ -666,6 +666,10 @@ struct SharedKeychain {
     }
 
     // MARK: - Private
+
+    private func read(account: String, accessGroup: String?) -> String? {
+        readResult(account: account, accessGroup: accessGroup).value
+    }
 
     /// `errSecDecode` is reported when the item exists but its payload is not
     /// UTF-8 text, so a strict reader can tell a corrupt record from an absent

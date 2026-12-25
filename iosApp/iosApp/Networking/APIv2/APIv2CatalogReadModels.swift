@@ -459,6 +459,7 @@ enum APIv2CatalogRead {
     struct VideoTrack: Decodable {
         let bitDepth: Int64?
         let codec: String?
+        let colorTransfer: String?
         let dolbyVision: String?
         let frameRate: String?
         let hdr10Plus: Bool?

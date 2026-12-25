@@ -411,6 +411,7 @@ extension VideoTrack {
         self.frameRate = value.frameRate
         self.profile = value.profile
         self.bitDepth = try value.bitDepth.map(catalogLegacyInt)
+        self.colorTransfer = value.colorTransfer
         self.videoRange = value.videoRange
         self.videoRangeType = value.videoRangeType
         self.dolbyVision = value.dolbyVision

@@ -32,7 +32,7 @@ final class ExpectedVideoPresentationTests: XCTestCase {
     ) -> ExpectedVideoPresentation? {
         let track = VideoTrack(
             codec: "hevc", interlaced: interlaced, frameRate: rate,
-            profile: nil, bitDepth: nil, videoRange: nil, videoRangeType: range,
+            profile: nil, bitDepth: nil, colorTransfer: nil, videoRange: nil, videoRangeType: range,
             dolbyVision: dolbyVision, hdr10Plus: nil
         )
         return ExpectedVideoPresentation(FileVersion(
