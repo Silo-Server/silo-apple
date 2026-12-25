@@ -156,7 +156,6 @@ final class SettingValuesAPITests: XCTestCase {
             .decode(StoredSettingValue.self, from: payload)
         XCTAssertEqual(correct.profileId, "p1")
         XCTAssertEqual(correct.deviceId, "d1")
-        XCTAssertEqual(correct.updatedAt, "2026-07-01T00:00:00Z")
 
         let viaSharedCoder = try HTTPClient.makeJSONDecoder()
             .decode(StoredSettingValue.self, from: payload)

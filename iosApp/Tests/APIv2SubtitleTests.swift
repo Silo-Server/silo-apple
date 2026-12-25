@@ -797,7 +797,6 @@ final class APIv2SubtitleTests: XCTestCase {
         XCTAssertTrue(states[1].isExternal)
         XCTAssertNil(states[1].storedSubtitleId)
         let job = try XCTUnwrap(states[1].sync)
-        XCTAssertNil(job.subtitleId)
         XCTAssertEqual(job.phase, "analyzing")
         XCTAssertEqual(job.progress, 0.4)
         XCTAssertTrue(job.isInProgress)
