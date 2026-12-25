@@ -32,6 +32,8 @@ struct DownloadCapability: Codable, Hashable, Sendable {
     /// A `revoked` entry was revoked by an administrator: delete the local
     /// copy, then the entry. Without it revoked files stay playable.
     let revokedRemovesLocal: Bool
+    /// The server can prepare again a file it has cleaned up.
+    let prepareAgain: Bool
 
     /// What the app offers for downloads.
     enum Access: String, Codable {
@@ -83,6 +85,7 @@ struct DownloadCapability: Codable, Hashable, Sendable {
         monitorQuality = wire.monitorQuality ?? false
         batchVersion = wire.batchVersion ?? false
         revokedRemovesLocal = wire.revokedRemovesLocal ?? false
+        prepareAgain = wire.prepareAgain ?? false
     }
 
     /// Reads the cached copy. A copy cached before `state` and `allowed`
@@ -104,6 +107,7 @@ struct DownloadCapability: Codable, Hashable, Sendable {
         monitorQuality = try container.decodeIfPresent(Bool.self, forKey: .monitorQuality) ?? false
         batchVersion = try container.decodeIfPresent(Bool.self, forKey: .batchVersion) ?? false
         revokedRemovesLocal = try container.decodeIfPresent(Bool.self, forKey: .revokedRemovesLocal) ?? false
+        prepareAgain = try container.decodeIfPresent(Bool.self, forKey: .prepareAgain) ?? false
     }
 }
 
@@ -540,8 +544,8 @@ enum LocalDownloadStatus: String, Codable, Sendable {
     case completed
     /// Unrecoverable failure; see `lastError`.
     case failed
-    /// Server revoked future serves (409). An already-downloaded file
-    /// stays playable.
+    /// The server revoked it after it was downloaded; the file stays
+    /// playable. One revoked before its file arrived has failed.
     case revoked
 
     /// `paused` counts as active so it stays in the in-progress UI, but the
@@ -671,8 +675,9 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
     /// from movies and series.
     var isAudiobook: Bool { type.map(SiloMediaType.isAudiobook) ?? false }
 
-    /// Completed or revoked: the media occupies storage and stays playable.
-    var isOnDevice: Bool { localStatus == .completed || localStatus == .revoked }
+    /// Completed, or revoked since: the media occupies storage and stays
+    /// playable.
+    var isOnDevice: Bool { localStatus == .completed || (localStatus == .revoked && mediaFilename != nil) }
 
     /// Resume data refers to a partial file outside the downloads directory.
     var retainedPartialBytes: Int64 {

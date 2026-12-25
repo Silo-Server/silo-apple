@@ -212,6 +212,6 @@ final class DownloadDeliveryV2Tests: XCTestCase {
             .fail("offline"))
         XCTAssertEqual(DownloadManager.mediaFailureAction(statusCode: 401, retryCount: 0, message: "HTTP"),
             .retry(keepResumeData: false, refreshToken: true))
-        XCTAssertEqual(DownloadManager.mediaFailureAction(statusCode: 409, retryCount: 0, message: "HTTP"), .revoke)
+        XCTAssertEqual(DownloadManager.mediaFailureAction(statusCode: 409, retryCount: 0, message: "HTTP"), .prepareAgain)
     }
 }

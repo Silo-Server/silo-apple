@@ -1021,11 +1021,13 @@ final class DownloadManager {
 
     /// Mid-pipeline, or waiting to restart a transfer, with nothing live.
     /// A record with a task identifier is left to `reconnectActiveTasks`,
-    /// which knows whether the task still runs.
+    /// which knows whether the task still runs. An earlier version marked a
+    /// download revoked for any 409, before it had a file; ask again.
     nonisolated static func isOrphaned(_ record: DownloadRecord) -> Bool {
         switch record.localStatus {
         case .fetchingAssets: return true
         case .downloading: return record.taskIdentifier == nil
+        case .revoked: return record.mediaFilename == nil
         default: return false
         }
     }
@@ -2518,8 +2520,9 @@ final class DownloadManager {
         if let statusCode = Self.pipelineStatus(error) {
             switch statusCode {
             case 409:
-                record.localStatus = .revoked
-                record.serverStatus = "revoked"
+                // Revoked before its file arrived.
+                record.localStatus = .failed
+                record.lastError = "removed_on_server"
             case 404:
                 record.localStatus = .failed
                 record.lastError = "not_found"
@@ -2537,6 +2540,7 @@ final class DownloadManager {
                     record.lastError = "http_\(statusCode)"
                     file.records[recordId] = record
                     persist()
+                    notifyTerminalFailure(record)
                     processQueue()
                 }
                 return false
@@ -2958,6 +2962,7 @@ final class DownloadManager {
             record.taskIdentifier = nil
             file.records[record.id] = record
             persist()
+            notifyTerminalFailure(record)
             processQueue()
             return
         }
@@ -3005,7 +3010,7 @@ final class DownloadManager {
         switch action {
         case let .retry(keepResumeData, _): keepsPartialFile = keepResumeData
         case .fail: keepsPartialFile = cause == .storageFull
-        case .revoke: keepsPartialFile = false
+        case .prepareAgain: keepsPartialFile = false
         }
         if keepsPartialFile, let resumeData,
            let url = absoluteFileURLForNewAsset(recordId: record.id, filename: "resume.bin"),
@@ -3014,12 +3019,13 @@ final class DownloadManager {
         }
 
         switch action {
-        case .revoke:
-            record.localStatus = .revoked
-            record.serverStatus = "revoked"
+        case .prepareAgain:
+            record.localStatus = .fetchingAssets
+            record.bytesDownloaded = 0
             file.records[record.id] = record
             persist()
-            processQueue()
+            let token = claimPipeline(recordId: record.id)
+            Task { await self.prepareAgain(recordId: record.id, token: token) }
         case let .fail(reason):
             record.localStatus = .failed
             record.lastError = reason
@@ -3044,9 +3050,51 @@ final class DownloadManager {
         }
     }
 
+    /// The server would not serve a file. It cleans up a prepared one some
+    /// time after a device finished with it, and makes it again when asked;
+    /// the download then waits for it like a new one. An entry it no longer
+    /// serves at all is refused here, which fails the record.
+    private func prepareAgain(recordId: String, token: UUID) async {
+        var parked = false
+        defer {
+            releasePipeline(recordId: recordId, token: token)
+            if !parked { processQueue() }
+        }
+        guard let owner = await captureScopeOwner() else {
+            if ownsPipeline(recordId, token), file.records[recordId]?.localStatus == .fetchingAssets {
+                setLocalStatus(.queued, id: recordId)
+                parked = true
+            }
+            return
+        }
+        // A capability cached by an earlier version doesn't name this.
+        if capability?.prepareAgain != true { await refreshCapability() }
+        do {
+            guard capability?.prepareAgain == true else { throw APIv2Error.httpStatus(409) }
+            let entry = try await SiloAPI.shared.apiV2Client.prepareDownloadAgain(id: recordId, auth: owner.auth)
+            guard pipelineIsCurrent(recordId, token, owner), var record = file.records[recordId],
+                  record.localStatus == .fetchingAssets else { return }
+            // Not preparing: the file may be back already. The next attempt,
+            // one of a bounded number, finds out.
+            guard entry.status == "preparing" else { throw APIv2Error.httpStatus(503) }
+            applyServerRow(entry, to: &record)
+            record.localStatus = .preparing
+            // The new file's size can differ from the one cleaned up.
+            record.expectedBytes = nil
+            file.records[recordId] = record
+            persist()
+            ensurePolling()
+        } catch {
+            guard pipelineIsCurrent(recordId, token, owner),
+                  file.records[recordId]?.localStatus == .fetchingAssets else { return }
+            parked = handlePipelineError(error, recordId: recordId)
+        }
+    }
+
     /// What a failed file transfer does next.
     enum MediaFailureAction: Equatable {
-        case revoke
+        /// The server has the entry but not its file: ask it to prepare one.
+        case prepareAgain
         case fail(String)
         /// Send the transfer again after a back-off. Without resume data the
         /// download restarts from its manifest and a fresh file URL.
@@ -3066,7 +3114,7 @@ final class DownloadManager {
         let canRetry = retryCount < maxRetries
         switch statusCode {
         case 409:
-            return .revoke
+            return .prepareAgain
         case 404:
             return .fail("not_found")
         case 403:
@@ -3307,7 +3355,8 @@ final class DownloadManager {
                         record.localStatus = .revoked
                     } else if record.localStatus.isActive {
                         stopActiveWork(on: &record)
-                        record.localStatus = .revoked
+                        record.localStatus = .failed
+                        record.lastError = "removed_on_server"
                     }
                 case "failed":
                     if record.localStatus != .completed {

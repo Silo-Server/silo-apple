@@ -93,6 +93,12 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
         XCTAssertFalse(DownloadManager.isOrphaned(record(.downloading, task: 4)))
         XCTAssertFalse(DownloadManager.isOrphaned(record(.queued)))
         XCTAssertFalse(DownloadManager.isOrphaned(record(.paused)))
+        // Marked by an earlier version for any 409, without ever having a file.
+        XCTAssertTrue(DownloadManager.isOrphaned(record(.revoked)))
+        var revokedSince = record(.revoked)
+        revokedSince.mediaFilename = "media.mp4"
+        XCTAssertFalse(DownloadManager.isOrphaned(revokedSince))
+        XCTAssertTrue(revokedSince.isOnDevice)
     }
 
     // MARK: Transfer failures
