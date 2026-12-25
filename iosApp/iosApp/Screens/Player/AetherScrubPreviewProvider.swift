@@ -2,6 +2,20 @@ import AetherEngine
 import CoreGraphics
 import Foundation
 
+/// What scrub previews ask of the engine.
+@MainActor
+protocol ScrubPreviewEngine: AnyObject {
+    var supportsCacheBackedStills: Bool { get }
+    func scrubThumbnail(atSeconds seconds: Double, maxWidth: Int) async -> CGImage?
+    func scrubPreviewFrame(
+        atSeconds seconds: Double, refined: Bool, maxWidth: Int,
+        isCancelled: @escaping @Sendable () -> Bool
+    ) async -> ScrubFrame?
+    func makeFrameExtractor(url: URL, httpHeaders: [String: String]) -> FrameExtractor
+}
+
+extension AetherEngine: ScrubPreviewEngine {}
+
 /// Owns disposable still extraction for the active Aether load generation.
 ///
 /// Silo's controls speak in source-media time while Aether's still APIs use
@@ -12,7 +26,8 @@ import Foundation
 /// session-coupled `FrameExtractor` over the exact load URL and headers.
 /// When the server published seek-bar previews for the file, they answer
 /// what the cache cannot, before any second reader: they cover the whole
-/// file, not only what has been buffered, and need no decode.
+/// file, not only what has been buffered, and need no decode. Without them,
+/// the engine's own keyframes stand in past the buffer.
 @MainActor
 final class AetherScrubPreviewProvider {
     struct Preview {
@@ -42,7 +57,7 @@ final class AetherScrubPreviewProvider {
         let isRetry: Bool
     }
 
-    private let engine: AetherEngine
+    private let engine: any ScrubPreviewEngine
     private var activeSpec: AetherLoadSpec?
     private var extractor: FrameExtractor?
     private var sessionGeneration: UInt64 = 0
@@ -52,7 +67,7 @@ final class AetherScrubPreviewProvider {
     private var prewarmTask: Task<Void, Never>?
     private var shutdownTasks: [UUID: Task<Void, Never>] = [:]
 
-    init(engine: AetherEngine) {
+    init(engine: any ScrubPreviewEngine) {
         self.engine = engine
     }
 
@@ -216,6 +231,16 @@ final class AetherScrubPreviewProvider {
                     waitingForDownload: !extractorAnswers
                 )
             }
+            var isStandIn = false
+            if image == nil, engine.supportsCacheBackedStills, let playerTime = request.playerTime {
+                // While the link is idle, the engine reads one keyframe for
+                // every half minute of the title. This asks for the nearest
+                // it holds and reads nothing itself.
+                image = await engine.scrubPreviewFrame(
+                    atSeconds: playerTime, refined: false, maxWidth: Self.thumbnailWidth, isCancelled: { false }
+                )?.image
+                isStandIn = image != nil
+            }
             if image == nil, !engine.supportsCacheBackedStills,
                let playerTime = request.playerTime, let extractor = request.extractor {
                 image = await extractor.thumbnail(
@@ -236,6 +261,8 @@ final class AetherScrubPreviewProvider {
                 continue
             }
             onPreview?(Preview(image: image, sourceTime: request.sourceTime))
+            // A sheet that arrives late still replaces the stand-in.
+            if isStandIn, !request.isRetry { retryWhenSheetArrives(request) }
         }
     }
 
