@@ -319,6 +319,7 @@ class ItemDetailViewModel {
     /// Bumped by every watched change to this page's item, so an older
     /// toggle's response cannot reassert or roll back over a newer one.
     private var watchedToggleGeneration = 0
+    private var watchedToggleInFlight: String?
     /// Owner captured when the detail load began. Membership reads and
     /// favorite/watchlist/watched writes from this page run under it, so a
     /// tap after a profile or server switch is refused instead of landing on
@@ -1965,7 +1966,10 @@ class ItemDetailViewModel {
     func toggleWatched(
         send: ((_ contentId: String, _ watched: Bool) async -> PersonalStateOutcome)? = nil
     ) async {
-        guard let contentId = detail?.contentId else { return }
+        // A second tap before the first is answered can't be sent, and would
+        // keep a refused first one from being undone.
+        guard let contentId = detail?.contentId, contentId != watchedToggleInFlight else { return }
+        watchedToggleInFlight = contentId
         userStateMutationGeneration += 1
         watchedToggleGeneration += 1
         let toggleGeneration = watchedToggleGeneration
@@ -1977,6 +1981,7 @@ class ItemDetailViewModel {
         } else {
             outcome = await dispatchPersonalState(.watched, contentId: contentId, to: requested)
         }
+        if watchedToggleInFlight == contentId { watchedToggleInFlight = nil }
         if outcome == .applied {
             if detail?.contentId == contentId, toggleGeneration == watchedToggleGeneration {
                 userStateMutationGeneration += 1
