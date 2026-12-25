@@ -89,11 +89,6 @@ enum TVSignInPresentation {
         return AppLanguage.string(.tvSignInAppleTvQrLabel(typedURL.replacingOccurrences(of: "/", with: slash), spokenCode))
     }
 
-    /// The QR code's VoiceOver label up to the code, as the English reads.
-    static func qrAccessibilityPrefix(typedURL: String) -> String {
-        qrAccessibilityLabel(typedURL: typedURL, spokenCode: "")
-    }
-
     /// Whether the code screen offers "Sign in with a password". Hidden when
     /// discovery says no listed provider takes a password (an OIDC-only
     /// server with local passwords off); the TV never runs browser sign-in,

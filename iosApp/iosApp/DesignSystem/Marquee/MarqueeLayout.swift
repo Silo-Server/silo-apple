@@ -201,15 +201,13 @@ private struct MarqueeDisplayCenteredModifier: ViewModifier {
 struct MarqueeStage<TopBar: View, Content: View>: View {
     var scrim: MarqueeScrimStyle = .bottom
     var frostStart: CGFloat? = 0.42
-    var maxWidth: CGFloat = 440
-    /// Screens without text fields keep their layout while another screen's
-    /// keyboard slides away.
-    var avoidsKeyboard: Bool = true
     /// What the back button does. When set, swiping right anywhere on the
     /// page does the same on iPhone and iPad.
     var onBack: (() -> Void)?
     @ViewBuilder var topBar: () -> TopBar
     @ViewBuilder var content: () -> Content
+
+    private let maxWidth: CGFloat = 440
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -361,7 +359,6 @@ struct MarqueeStage<TopBar: View, Content: View>: View {
     /// room only grows while the keyboard is up, and shrinks once the
     /// keyboard has stayed away briefly.
     private func keyboardChanged(fullSize: CGSize? = nil, roomSize: CGSize? = nil) {
-        guard avoidsKeyboard else { return }
         switch keyboardTracking.update(fullSize: fullSize, roomSize: roomSize) {
         case .none:
             break
@@ -526,15 +523,11 @@ extension MarqueeStage where TopBar == EmptyView {
     init(
         scrim: MarqueeScrimStyle = .bottom,
         frostStart: CGFloat? = 0.42,
-        maxWidth: CGFloat = 440,
-        avoidsKeyboard: Bool = true,
         onBack: (() -> Void)? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.scrim = scrim
         self.frostStart = frostStart
-        self.maxWidth = maxWidth
-        self.avoidsKeyboard = avoidsKeyboard
         self.onBack = onBack
         self.topBar = { EmptyView() }
         self.content = content
@@ -564,14 +557,13 @@ struct MarqueeTopBar<Leading: View, Trailing: View>: View {
 /// the left at 88 pt, and the action card on the right in glass. Each side is
 /// its own focus section.
 struct MarqueeTVScreen<Copy: View, Card: View, Accessory: View>: View {
-    var scrim: MarqueeScrimStyle = .leading
     @ViewBuilder var accessory: () -> Accessory
     @ViewBuilder var copy: () -> Copy
     @ViewBuilder var card: () -> Card
 
     var body: some View {
         ZStack {
-            MarqueeScrim(style: scrim)
+            MarqueeScrim(style: .leading)
             VStack(spacing: 0) {
                 HStack {
                     SiloWordmarkView(width: 150)
@@ -603,11 +595,9 @@ struct MarqueeTVScreen<Copy: View, Card: View, Accessory: View>: View {
 
 extension MarqueeTVScreen where Accessory == EmptyView {
     init(
-        scrim: MarqueeScrimStyle = .leading,
         @ViewBuilder copy: @escaping () -> Copy,
         @ViewBuilder card: @escaping () -> Card
     ) {
-        self.scrim = scrim
         self.accessory = { EmptyView() }
         self.copy = copy
         self.card = card
@@ -616,14 +606,13 @@ extension MarqueeTVScreen where Accessory == EmptyView {
 
 /// The right-hand glass card on TV screens.
 struct MarqueeTVCard<Content: View>: View {
-    var width: CGFloat = 640
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         VStack(spacing: 0) { content() }
             .multilineTextAlignment(.center)
             .padding(52)
-            .frame(width: width)
+            .frame(width: 640)
             .background {
                 RoundedRectangle(cornerRadius: 40, style: .continuous)
                     .fill(Color(white: 0.12).opacity(0.72))

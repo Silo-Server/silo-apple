@@ -113,13 +113,9 @@ final class AuthService: @unchecked Sendable {
     /// server). Nothing here throws: the verdict closes the v2 gate, and
     /// gated calls then report that the server needs an update.
     private func recordContractVerdict(serverId: String, serverURL: String) async {
-        let generation = await MainActor.run {
-            ConnectionMonitor.shared.beginContractProbe(serverId: serverId)
-        }
+        let generation = await ConnectionMonitor.shared.beginContractProbe(serverId: serverId)
         let result = await contractProbe.probe(serverURL: serverURL)
-        await MainActor.run {
-            ConnectionMonitor.shared.noteContractProbe(result, serverId: serverId, generation: generation)
-        }
+        await ConnectionMonitor.shared.noteContractProbe(result, serverId: serverId, generation: generation)
     }
 
     // MARK: - Stored State Accessors
@@ -613,7 +609,7 @@ final class AuthService: @unchecked Sendable {
                 .get(CacheKey.profiles, as: [UserProfile].self)
                 .map { Set($0.map(\.id)) }
         }
-        let resolution = launchPreferences.resolution(
+        let resolution = launchPreferences.state.resolution(
             forAccount: localAccountID,
             accountEpoch: accountEpoch,
             hasStoredProfileToken: profileToken != nil,
@@ -680,7 +676,6 @@ final class AuthService: @unchecked Sendable {
     ) async -> Bool {
         await PlayerSettings.shared.flushPendingDeviceSettings()
         return await deactivateProfile(
-            preserveRememberedProfile: true,
             markSelectionRequired: true,
             expectedProfileID: expectedProfileID,
             pickerAccount: pickerAccount
@@ -733,7 +728,6 @@ final class AuthService: @unchecked Sendable {
     /// This path owns the HTTP transition barrier for launch, explicit switch,
     /// and temporary profile-management cleanup.
     func deactivateProfile(
-        preserveRememberedProfile: Bool,
         markSelectionRequired: Bool = false,
         expectedProfileID: String? = nil,
         pickerAccount: RefreshAccountIdentity? = nil
@@ -743,24 +737,17 @@ final class AuthService: @unchecked Sendable {
         let expectedAccount = await TokenStore.shared.refreshAccountIdentity()
         if let pickerAccount, pickerAccount != expectedAccount { return false }
         let localAccountID = expectedAccount?.localAccountId
-        let removedRememberedProfile = preserveRememberedProfile
-            ? nil
-            : launchPreferences.rememberedProfile(forAccount: localAccountID)
 
         if markSelectionRequired, let localAccountID {
             guard launchPreferences.markSelectionRequired(forAccount: localAccountID) else {
                 return false
             }
         }
-        if !preserveRememberedProfile, let localAccountID {
-            launchPreferences.clearRememberedProfile(forAccount: localAccountID)
-        }
 
         guard let transitionLease = await HTTPClient.shared.beginIdentityTransition() else {
             if markSelectionRequired, let localAccountID {
                 launchPreferences.clearSelectionRequired(forAccount: localAccountID)
             }
-            restoreRememberedProfile(removedRememberedProfile, forAccount: localAccountID)
             return false
         }
         #if os(iOS) || os(tvOS)
@@ -775,9 +762,6 @@ final class AuthService: @unchecked Sendable {
             await clearPerProfileCaches()
         } else if markSelectionRequired, let localAccountID {
             launchPreferences.clearSelectionRequired(forAccount: localAccountID)
-        }
-        if !committed {
-            restoreRememberedProfile(removedRememberedProfile, forAccount: localAccountID)
         }
         await HTTPClient.shared.endIdentityTransition(transitionLease)
         #if os(iOS) || os(tvOS)
@@ -848,19 +832,6 @@ final class AuthService: @unchecked Sendable {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileDidChange()
         #endif
-    }
-
-    private func restoreRememberedProfile(
-        _ remembered: RememberedProfile?,
-        forAccount localAccountID: String?
-    ) {
-        guard let remembered, let localAccountID else { return }
-        launchPreferences.remember(
-            profileID: remembered.profileID,
-            requiresPIN: remembered.requiredPINAtSelection,
-            accountEpoch: remembered.accountEpoch,
-            forAccount: localAccountID
-        )
     }
 
     /// Reconcile a fresh account-level profile list with the current request
@@ -997,28 +968,6 @@ final class AuthService: @unchecked Sendable {
             TVTrailerReturnStore.shared.clear()
         }
         #endif
-    }
-
-    func createProfile(
-        name: String,
-        avatarEmoji: String?,
-        pin: String?,
-        isChild: Bool,
-        maxContentRating: String? = nil,
-        libraryRestrictionsEnabled: Bool = false,
-        allowedLibraryIds: [Int] = [],
-        requestsAllowed: Bool? = nil
-    ) async throws -> UserProfile {
-        try await SiloAPI.shared.createProfile(
-            name: name,
-            avatarEmoji: avatarEmoji,
-            pin: pin,
-            isChild: isChild,
-            maxContentRating: maxContentRating,
-            libraryRestrictionsEnabled: libraryRestrictionsEnabled,
-            allowedLibraryIds: allowedLibraryIds,
-            requestsAllowed: requestsAllowed
-        )
     }
 
     // MARK: - Device Login (QR sign-in)

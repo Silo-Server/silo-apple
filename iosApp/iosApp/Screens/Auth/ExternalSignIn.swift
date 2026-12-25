@@ -251,13 +251,11 @@ enum ExternalSignInError: LocalizedError, Equatable {
         case .serverIdentityUnavailable:
             return AppLanguage.string(.signInProviderServerIdentityUnavailable)
         case .stateMismatch: return Self.reasonText("state_invalid")
-        case .serverMismatch, .issuerMismatch: return Self.differentServerText
+        case .serverMismatch, .issuerMismatch: return AppLanguage.string(.signInProviderDifferentServer)
         case .incompleteCallback: return Self.reasonText("login_failed")
         case .provider(let reason): return Self.reasonText(reason)
         }
     }
-
-    static var differentServerText: String { AppLanguage.string(.signInProviderDifferentServer) }
 
     /// Copy for the server's failure reasons, the same codes the web login
     /// page maps. Unknown codes fall back to a generic line; the code itself

@@ -1330,21 +1330,10 @@ final class AppRouter {
         #endif
     }
 
-    /// Why the sign-in screen is showing, when it isn't the user's own
-    /// choice. The sign-in screen explains an expired session instead of
-    /// just appearing. Cleared once the user signs in or leaves sign-in.
-    enum LoginNotice: Equatable {
-        case sessionExpired
-
-        /// The line the sign-in screen shows for this notice.
-        func message(serverName: String) -> String {
-            switch self {
-            case .sessionExpired: AppLanguage.string(.signInExpired(serverName))
-            }
-        }
-    }
-
-    var loginNotice: LoginNotice?
+    /// The sign-in screen is showing because the session expired. It says so
+    /// instead of just appearing. Cleared once the user signs in or leaves
+    /// sign-in.
+    var showsSessionExpired = false
 
     /// An address to fill in on the next server-setup screen (adding the
     /// server a TV sign-in link names). Read once.
@@ -1355,16 +1344,6 @@ final class AppRouter {
     func consumeServerSetupPrefill() -> String? {
         defer { serverSetupPrefill = nil }
         return serverSetupPrefill
-    }
-
-    /// Return to the login screen (e.g., on sign-out).
-    func resetToLogin() {
-        loginNotice = nil
-        accountSignIn = nil
-        sessionReturnPoint = nil
-        recordScreenBreadcrumb(target: "login", action: "reset")
-        clearStack(before: .needsLogin)
-        setAuthState(.needsLogin, reason: "resetToLogin")
     }
 
     /// Transition to profile selection after successful login.
@@ -1382,7 +1361,7 @@ final class AppRouter {
             }
             passwordChangeAccount = nil
         }
-        loginNotice = nil
+        showsSessionExpired = false
         recordScreenBreadcrumb(target: "profileSelection", action: "reset")
         clearStack(before: .needsProfile)
         choosesAccountFirst = choosingAccountFirst
@@ -1392,7 +1371,7 @@ final class AppRouter {
     /// The account must replace a temporary password before it can pick a
     /// profile. Leaving it chooses a profile, or signs out.
     func showPasswordChange() {
-        loginNotice = nil
+        showsSessionExpired = false
         recordScreenBreadcrumb(target: "passwordChange", action: "reset")
         clearStack(before: .needsPasswordChange)
         setAuthState(.needsPasswordChange, reason: "showPasswordChange")
@@ -1550,7 +1529,7 @@ final class AppRouter {
 
     /// Return to server setup (e.g., to change servers).
     func resetToServerSetup() {
-        loginNotice = nil
+        showsSessionExpired = false
         accountSignIn = nil
         sessionReturnPoint = nil
         recordScreenBreadcrumb(target: "serverSetup", action: "reset")
@@ -1562,7 +1541,7 @@ final class AppRouter {
     /// Commit an auth state produced after validating a server selection.
     /// Every previous screen belongs to the old server/session boundary.
     func resetAfterServerResolution(to state: AuthState) {
-        loginNotice = nil
+        showsSessionExpired = false
         sessionReturnPoint = nil
         recordScreenBreadcrumb(target: state.diagnosticsState, action: "reset")
         PlayerIdentityBoundary.endEngagedVideoPictureInPicture()
@@ -1687,7 +1666,7 @@ final class AppRouter {
                 setAuthState(.needsProfile, reason: "sessionExpired")
             case .signIn:
                 recordScreenBreadcrumb(target: "login", action: "sessionExpired")
-                loginNotice = .sessionExpired
+                showsSessionExpired = true
                 setAuthState(.needsLogin, reason: "sessionExpired")
             }
         }

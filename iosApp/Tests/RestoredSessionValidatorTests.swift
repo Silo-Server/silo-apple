@@ -9,39 +9,9 @@ final class RestoredSessionValidatorTests: XCTestCase {
         credentialGenerationID: UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
     )
 
-    func testLocalStateRequiresServerThenTokenThenProfile() {
-        XCTAssertEqual(
-            RestoredSessionAuthResolver.localState(
-                hasServer: false,
-                hasAccessToken: false,
-                hasProfile: false
-            ),
-            .needsServerSetup
-        )
-        XCTAssertEqual(
-            RestoredSessionAuthResolver.localState(
-                hasServer: true,
-                hasAccessToken: false,
-                hasProfile: true
-            ),
-            .needsLogin
-        )
-        XCTAssertEqual(
-            RestoredSessionAuthResolver.localState(
-                hasServer: true,
-                hasAccessToken: true,
-                hasProfile: false
-            ),
-            .needsProfile
-        )
-        XCTAssertEqual(
-            RestoredSessionAuthResolver.localState(
-                hasServer: true,
-                hasAccessToken: true,
-                hasProfile: true
-            ),
-            .authenticated
-        )
+    func testASignedInSessionAsksForAProfileOnlyWithoutOne() {
+        XCTAssertEqual(RestoredSessionAuthResolver.signedInState(hasProfile: false), .needsProfile)
+        XCTAssertEqual(RestoredSessionAuthResolver.signedInState(hasProfile: true), .authenticated)
     }
 
     func testConfiguredServerAndSuccessfulAccountProbeAreValid() async {

@@ -25,8 +25,6 @@ struct ServerSetupView: View {
     }
 
     var body: some View {
-        // With a saved account to go back to ("Add a server" from the
-        // picker), setup can be left again.
         stage
         .animation(.easeInOut(duration: 0.2), value: viewModel.error)
         .animation(.easeInOut(duration: 0.2), value: viewModel.discoveryError)

@@ -106,9 +106,9 @@ struct LoginView: View {
         MarqueeHeadline(
             title: AppLanguage.string(.signInTitle),
             // An expired session says why sign-in is back on screen.
-            lead: router.loginNotice?.message(serverName: server.serverName)
-                ?? addingLead
-                ?? server.branding?.loginSubtitle ?? AppLanguage.string(.signInLead(server.serverName))
+            lead: router.showsSessionExpired
+                ? AppLanguage.string(.signInExpired(server.serverName))
+                : addingLead ?? server.branding?.loginSubtitle ?? AppLanguage.string(.signInLead(server.serverName))
         )
         options
             .padding(.top, 24)

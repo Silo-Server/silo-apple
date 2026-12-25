@@ -90,22 +90,6 @@ final class ProfileLaunchPreferences {
         return state.rememberedByAccountID[localAccountID]
     }
 
-    func resolution(
-        forAccount localAccountID: String,
-        accountEpoch: String?,
-        hasStoredProfileToken: Bool,
-        knownProfileIDs: Set<String>? = nil,
-        now: Date = .now
-    ) -> ProfileLaunchResolution {
-        state.resolution(
-            forAccount: localAccountID,
-            accountEpoch: accountEpoch,
-            hasStoredProfileToken: hasStoredProfileToken,
-            knownProfileIDs: knownProfileIDs,
-            now: now
-        )
-    }
-
     func requiresSelectionAfterBackground(at now: Date = .now) -> Bool {
         state.requiresSelectionAfterBackground(at: now)
     }

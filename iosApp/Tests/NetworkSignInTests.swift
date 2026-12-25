@@ -260,7 +260,7 @@ final class NetworkSignInTests: XCTestCase {
         stub.reply(path: sent, 200, fixture("sign_in_with_network_identity_ok"))
         stub.hold(path: sent)
         let router = AppRouter()
-        router.resetToLogin()
+        router.resetAfterServerResolution(to: .needsLogin)
         let model = LoginViewModel(auth: auth)
 
         let signIn = Task { await model.signInWithNetworkIdentity(Self.network(), router: router) }
