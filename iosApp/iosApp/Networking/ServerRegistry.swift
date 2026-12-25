@@ -1159,8 +1159,7 @@ final class ServerRegistry {
             // A launch that couldn't read the list cleared the active server
             // below. This person's selected account still names it; the last
             // one used may be another Apple TV user's.
-            let selected = accounts.selection()?.serverId
-            activeServerId = entries.first { $0.id == selected }?.id
+            activeServerId = selectedAccountServerId()
                 ?? entries.sorted { $0.lastUsedAt > $1.lastUsedAt }.first?.id
         }
         registerDiagnosticsSensitiveHosts(entries)
@@ -1187,6 +1186,23 @@ final class ServerRegistry {
         }
         #endif
     }
+
+    #if os(tvOS)
+    /// The saved server of this person's selected account. Nil once somebody
+    /// signed that account out: the server alone could open another person's
+    /// account there. An account that can't be read still counts, since
+    /// `TokenStore` opens none on its server then.
+    private func selectedAccountServerId() -> String? {
+        guard let selected = accounts.selection(),
+              entries.contains(where: { $0.id == selected.serverId }) else { return nil }
+        do {
+            let account = try accounts.account(selected.localAccountId, onServer: selected.serverId)
+            return account?.serverId
+        } catch {
+            return selected.serverId
+        }
+    }
+    #endif
 
     /// Registry transition line.
     ///
