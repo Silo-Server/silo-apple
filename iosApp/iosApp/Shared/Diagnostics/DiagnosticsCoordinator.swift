@@ -609,7 +609,7 @@ actor DiagnosticsCoordinator {
                                          destination: destination)
         // The capture gate falls back to this store before the first live
         // context of a launch resolves, so a new snapshot is a gate input.
-        captureGateCache.invalidate()
+        Self.captureGateCache.invalidate()
     }
 
     enum ProfileLookupResult: Equatable {
@@ -2399,7 +2399,7 @@ actor DiagnosticsCoordinator {
         Self.breadcrumbContextLock.unlock()
         // The gate's context input just changed (binding, notice version, or
         // availability). Drop the memo before anything below can read it.
-        captureGateCache.invalidate()
+        Self.captureGateCache.invalidate()
         // A server/account switch mid-run leaves the previous binding's trail in
         // the on-disk breadcrumb journal AND in the process-wide log ring.
         // MetricKit (and the tvOS abnormal-exit path) can later bundle either
