@@ -9898,6 +9898,11 @@ class PlayerViewModel {
         return "\(contentId):\(fileId):recap:\(range.start):\(range.end)"
     }
 
+    #if os(tvOS)
+    /// A chapter is a seek, which a party can leave to its host.
+    var offersChapterJumps: Bool { !chapters.isEmpty && canRequestSeek }
+    #endif
+
     /// Whether `beginScrub` would start a scrub now.
     var canBeginScrub: Bool {
         canRequestSeek && !refusesSeekAtEndOfFile && duration > 0

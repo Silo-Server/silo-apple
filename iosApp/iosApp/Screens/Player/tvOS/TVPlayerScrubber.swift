@@ -333,6 +333,8 @@ struct TVPlayerScrubber: View {
     }
 
     private func handleArrowHoldBegin(_ direction: TVPressCaptureView.ArrowDirection) {
+        // A party member who can't seek has no timeline to work.
+        guard isTimelineScrubbing || viewModel.canBeginScrub else { return }
         switch direction {
         case .left:
             beginTimelineAutoSeek(direction: -1)
@@ -427,7 +429,9 @@ struct TVPlayerScrubber: View {
             holdPausedPendingResume = false
             viewModel.endScrub(resumePlayback: resumesPlayback, shouldSeek: shouldSeek)
         } else {
-            guard viewModel.duration > 0 else { return }
+            // Before the pause, which a party member who can't seek would
+            // send to the whole room.
+            guard viewModel.canBeginScrub else { return }
             // A resume still landing its seek is held by this scrub and
             // given back on its commit, not left to cancel the scrub.
             resumePlaybackAfterTimelineSelection = viewModel.isPlaying || viewModel.isResumePending

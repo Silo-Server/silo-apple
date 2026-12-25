@@ -281,6 +281,7 @@ struct TVPlayerControls: View {
                 .padding(.horizontal, 80)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             TVScrubPreviewLayer(viewModel: viewModel)
+                .mediaLayoutDirection()
             transportStack
                 .padding(.horizontal, Self.transportHorizontalInset)
                 .padding(.bottom, 48)

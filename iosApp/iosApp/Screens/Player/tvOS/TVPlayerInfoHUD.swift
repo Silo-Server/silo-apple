@@ -137,8 +137,8 @@ struct TVPlayerInfoHUD: View {
                     .ignoresSafeArea()
                     .onExitCommand { viewModel.tvPlaybackDetail = nil }
                 }
-                .onChange(of: viewModel.chapters.isEmpty) { _, empty in
-                    if empty && viewModel.tvPlaybackDetail == .chapters {
+                .onChange(of: viewModel.offersChapterJumps) { _, offered in
+                    if !offered && viewModel.tvPlaybackDetail == .chapters {
                         viewModel.tvPlaybackDetail = nil
                     }
                 }

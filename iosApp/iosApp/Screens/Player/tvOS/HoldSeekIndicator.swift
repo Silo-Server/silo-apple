@@ -32,6 +32,7 @@ struct HoldSeekIndicator: View {
             chip
             if duration > 0 {
                 miniProgress
+                    .mediaLayoutDirection()
                     .frame(width: 520)
             }
             hint
