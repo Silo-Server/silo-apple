@@ -339,12 +339,13 @@ struct CatalogListPage {
     /// `shown` keeps its later pages, and `last` is nil, while it still starts
     /// with these titles, counts as many and none of the later ones is known to
     /// have changed. Otherwise the list is read on until it is as long as
-    /// `shown`, which keeps the viewer's place, and one page further when the
-    /// cursor of that page was rejected. It stops once `isWanted` is false.
+    /// `shown`, which keeps the viewer's place. With `wantsMore`, for a next
+    /// page whose cursor is no longer good, it is always read on, and one page
+    /// further. It stops once `isWanted` is false.
     @MainActor
     func refreshing(
         _ shown: [BrowseItem], since read: (token: UInt64, page: CatalogListPage)?,
-        api: SiloAPI, isWanted: () -> Bool
+        wantsMore: Bool, api: SiloAPI, isWanted: () -> Bool
     ) async throws -> (read: (token: UInt64, page: CatalogListPage), items: [BrowseItem], last: CatalogListPage?) {
         let token = ResponseCache.shared.writeToken
         var items = response.items
@@ -356,7 +357,7 @@ struct CatalogListPage {
                 ResponseCache.shared.titleChanged($0, after: read.token)
             }
         }
-        if !startsOver, continuation != nil, !later.isEmpty, exactTotal == read.page.exactTotal,
+        if !wantsMore, continuation != nil, !later.isEmpty, exactTotal == read.page.exactTotal,
            shown.prefix(items.count).map(\.id) == items.map(\.id),
            // A cursor from before the profile's PIN was checked again is dead.
            auth.sameCredentialIdentity(as: read.page.auth), !changed {
@@ -365,7 +366,7 @@ struct CatalogListPage {
         var first = self
         var last = self
         var restarted = false
-        let wantedCount = shown.count + (startsOver ? 1 : 0)
+        let wantedCount = shown.count + (wantsMore ? 1 : 0)
         while items.count < wantedCount, let next = last.continuation {
             guard isWanted() else { throw CancellationError() }
             last = try await api.nextCatalogPage(next)

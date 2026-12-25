@@ -21,8 +21,11 @@ enum HomeWatchStateRealtime {
             let scope: String?
             let contentID: String?
             let seriesID: String?
+            let change: String?
+            let playbackStopped: Bool?
             enum CodingKeys: String, CodingKey {
-                case profileID = "profile_id", key, scope, contentID = "content_id", seriesID = "series_id"
+                case profileID = "profile_id", key, scope, contentID = "content_id", seriesID = "series_id", change
+                case playbackStopped = "playback_stopped"
             }
         }
         let type: String
@@ -44,7 +47,12 @@ enum HomeWatchStateRealtime {
         }
 
         /// The title whose cards a watch-state change is about, and its series.
-        var changedTitles: Set<String> { Set([data?.contentID, data?.seriesID].compactMap(\.self)) }
+        /// Players save a position every few seconds, this device's own too, so
+        /// it only counts once the play ends.
+        var changedTitles: Set<String> {
+            guard let data, data.change != "progress" || data.playbackStopped == true else { return [] }
+            return Set([data.contentID, data.seriesID].compactMap(\.self))
+        }
 
         func setting(profileID: String) -> SettingKey? {
             guard type == "event", channel == "user_settings", event == "user_settings.changed",

@@ -106,7 +106,7 @@ final class LibraryCollectionDetailViewModel {
             var refreshed = (read: (token: token, page: page), items: items + page.response.items, last: Optional(page))
             if !appends {
                 refreshed = try await page.refreshing(
-                    items, since: keepsPlace || page.startsOver ? lastRefresh : nil, api: api
+                    items, since: keepsPlace || page.startsOver ? lastRefresh : nil, wantsMore: !resetsPage, api: api
                 ) { requestGeneration == generation }
             }
             let stillOwnsRequest = await api.isCurrentOwner(requestOwner)
