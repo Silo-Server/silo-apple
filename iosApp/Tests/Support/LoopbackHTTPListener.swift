@@ -18,9 +18,13 @@ final class LoopbackHTTPListener: @unchecked Sendable {
     private let headers: [String: String]
     private var connections: [NWConnection] = []
     private var lines: [String] = []
+    /// While true, requests are received and kept without an answer.
+    private var holds: Bool
+    private var held: [NWConnection] = []
     private var startContinuation: CheckedContinuation<Int, Error>?
 
-    init(status: Int, body: Data = Data(), headers: [String: String] = [:]) throws {
+    /// With `held`, no request is answered before ``release()``.
+    init(status: Int, body: Data = Data(), headers: [String: String] = [:], held: Bool = false) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -28,6 +32,7 @@ final class LoopbackHTTPListener: @unchecked Sendable {
         self.body = body
         cut = nil
         self.headers = headers
+        holds = held
     }
 
     /// Answers `200` and promises `declaredLength` bytes, sends `piece`
@@ -41,6 +46,7 @@ final class LoopbackHTTPListener: @unchecked Sendable {
         body = piece
         cut = (declaredLength, seconds)
         self.headers = headers
+        holds = false
     }
 
     /// Starts listening and returns the port.
@@ -77,6 +83,15 @@ final class LoopbackHTTPListener: @unchecked Sendable {
         queue.sync { lines }
     }
 
+    /// Answers the requests held so far, and every later one at once.
+    func release() {
+        queue.sync {
+            holds = false
+            held.forEach(answer)
+            held.removeAll()
+        }
+    }
+
     func stop() {
         queue.sync {
             listener.cancel()
@@ -93,21 +108,25 @@ final class LoopbackHTTPListener: @unchecked Sendable {
             if let headerEnd = accumulated.range(of: Data("\r\n\r\n".utf8)) {
                 let header = String(decoding: accumulated[..<headerEnd.lowerBound], as: UTF8.self)
                 self.lines.append(header.components(separatedBy: "\r\n").first ?? "")
-                let length = self.cut?.declaredLength ?? self.body.count
-                let extra = self.headers.map { "\($0.key): \($0.value)\r\n" }.joined()
-                let head = "HTTP/1.1 \(self.status) Status\r\nContent-Length: \(length)\r\n\(extra)Connection: close\r\n\r\n"
-                guard let cut = self.cut else {
-                    connection.send(content: Data(head.utf8) + self.body, completion: .contentProcessed { _ in connection.cancel() })
-                    return
-                }
-                connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
-                self.sendPieces(on: connection, until: .now() + cut.after)
+                if self.holds { self.held.append(connection) } else { self.answer(connection) }
             } else if error != nil || complete || accumulated.count > 65_536 {
                 connection.cancel()
             } else {
                 self.receive(connection, accumulated: accumulated)
             }
         }
+    }
+
+    private func answer(_ connection: NWConnection) {
+        let length = cut?.declaredLength ?? body.count
+        let extra = headers.map { "\($0.key): \($0.value)\r\n" }.joined()
+        let head = "HTTP/1.1 \(status) Status\r\nContent-Length: \(length)\r\n\(extra)Connection: close\r\n\r\n"
+        guard let cut else {
+            connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+            return
+        }
+        connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+        sendPieces(on: connection, until: .now() + cut.after)
     }
 
     private func sendPieces(on connection: NWConnection, until end: DispatchTime) {

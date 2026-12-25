@@ -106,6 +106,29 @@ struct HTTPIdentityTransitionLease: Hashable, Sendable {
 actor HTTPClient {
     static let shared = HTTPClient()
 
+    /// Called each time a request made under it is handed to the URL session.
+    @TaskLocal private static var onDispatch: (@Sendable () -> Void)?
+
+    /// Gives `work` a head start: returns once its first request has been
+    /// handed to the URL session, so requests made next usually queue behind
+    /// it. The app keeps only a few connections to a server. Best effort: that
+    /// request can be one `work` needs first, such as saving a settings change
+    /// still owed, and the wait ends after about 100 ms, as when a new access
+    /// token has to be fetched, or when `work` ends without asking.
+    @MainActor
+    static func startAhead(_ work: @escaping @MainActor () async -> Void) async {
+        let (left, signal) = AsyncStream.makeStream(of: Void.self)
+        Task {
+            await $onDispatch.withValue({ signal.finish() }, operation: work)
+            signal.finish()
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            signal.finish()
+        }
+        for await _ in left {}
+    }
+
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "org.siloserver.silo",
         category: "HTTPClient"
@@ -1489,6 +1512,7 @@ actor HTTPClient {
         // Nothing suspends between the dispatch check and the send, so a
         // record left unset means this request never left the device.
         dispatchRecord?.markDispatched()
+        Self.onDispatch?()
         let data: Data
         let response: URLResponse
         do {
