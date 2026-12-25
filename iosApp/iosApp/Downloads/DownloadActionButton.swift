@@ -184,8 +184,12 @@ final class DownloadActions {
     func download(_ target: DownloadTarget) {
         guard !isRegistering(target), record(for: target) == nil else { return }
         let fileId = target.displayedVersionFileId
-        let estimate = DownloadSizeEstimate.estimate(versions: target.versions, fileId: fileId)
-            ?? DownloadSizeEstimate.estimate(fileSizes: target.versions.compactMap(\.fileSize))
+        let quality = target.offersOptions ? defaultQuality : DownloadFormat.original.rawValue
+        var estimate = DownloadSizeEstimate.estimate(versions: target.versions, fileId: fileId, quality: quality,
+                                                     options: manager.capability?.qualityOptions ?? [])
+        if estimate == nil, quality == DownloadFormat.original.rawValue {
+            estimate = DownloadSizeEstimate.estimate(fileSizes: target.versions.compactMap(\.fileSize))
+        }
         if let warning = estimate?.warningMessage(availableBytes: DownloadFilePaths.availableCapacity()) {
             warnedFileId = fileId
             largeDownloadWarning = warning
@@ -197,12 +201,11 @@ final class DownloadActions {
     /// Starts `fileId` at the global Downloads quality preference, clamped
     /// to what the server currently offers.
     func startWithDefaults(_ target: DownloadTarget, fileId: Int?) {
-        start(target, options: DownloadRequestOptions(
-            fileId: fileId,
-            quality: DownloadSettings.shared.resolvedFormat(
-                allowedFormats: manager.capability?.qualityPresets ?? []
-            )
-        ))
+        start(target, options: DownloadRequestOptions(fileId: fileId, quality: defaultQuality))
+    }
+
+    private var defaultQuality: String {
+        DownloadSettings.shared.resolvedFormat(allowedFormats: manager.capability?.qualityPresets ?? [])
     }
 
     func start(_ target: DownloadTarget, options: DownloadRequestOptions) {

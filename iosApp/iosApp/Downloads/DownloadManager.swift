@@ -2286,7 +2286,7 @@ final class DownloadManager {
             record.seriesPosterThumbhash = manifest.seriesPosterThumbhash ?? record.seriesPosterThumbhash
         }
         record.stableIdentity = manifest.stableIdentity
-        if record.fileSize <= 0, let size = manifest.fileSize { record.fileSize = size }
+        if let size = manifest.fileSize, size > 0 { record.fileSize = size }
         record.expectedBytes = manifest.integrity?.expectedBytes
         file.records[recordId] = record
         persist()
@@ -2972,9 +2972,8 @@ final class DownloadManager {
         record.downloadedAt = Date()
         record.taskIdentifier = nil
         record.lastError = nil
-        if record.fileSize <= 0 {
-            record.fileSize = fileSizeOnDisk(destination)
-        }
+        let size = fileSizeOnDisk(destination)
+        if size > 0 { record.fileSize = size }
         record.bytesDownloaded = record.fileSize
         record.pendingStatusEvent = Self.statusEvent(.completed, for: record)
         file.records[record.id] = record
@@ -5009,6 +5008,7 @@ final class DownloadManager {
         record.resumeDataFilename = nil
         record.container = nil
         record.stableIdentity = nil
+        record.expectedBytes = nil
         record.bytesDownloaded = 0
         record.localStatus = Self.mapInitialStatus(status)
         record.downloadedAt = nil
@@ -5029,7 +5029,9 @@ final class DownloadManager {
         record.revision = row.revision
         record.serverStatus = row.status
         record.preparation = row.status == "preparing" ? row.preparation : nil
-        if row.fileSize > 0, record.fileSize <= 0 {
+        // An entry still being prepared is listed at the original's size, and
+        // at its own once it is ready, under the same revision.
+        if row.fileSize > 0, record.mediaFilename == nil {
             record.fileSize = row.fileSize
         }
         if let completedAt = row.completedAt {
