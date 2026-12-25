@@ -118,18 +118,10 @@ struct AetherPlaybackStatsSnapshot: Equatable {
     let activeVideoDecoder: String?
     let activeAudioDecoder: String?
     let sourceVideoFormat: VideoFormat
-    let outputVideoFormat: VideoFormat
-    /// Route-driven dynamic range state published by AetherEngine. Nil only in
-    /// synthetic snapshots that supply legacy format/display fields directly.
-    let dynamicRangeState: VideoDynamicRangeState?
+    /// Route-driven dynamic range state published by AetherEngine.
+    let dynamicRangeState: VideoDynamicRangeState
     let sourceDVProfile: Int?
     let dolbyVisionConversion: DolbyVisionConversion?
-    /// FFmpeg's name for the source's transfer, e.g. `arib-std-b67` for an
-    /// HLG Dolby Vision base layer.
-    let sourceVideoTransfer: String?
-    /// What the display can present. Sampled only on tvOS, where Aether
-    /// cannot confirm which mode the TV is in; nil everywhere else.
-    let tvDisplay: DisplayCapabilities?
     let sourceVideoWidth: Int32
     let sourceVideoHeight: Int32
     let sourceVideoPixelAspectRatio: Double
@@ -150,16 +142,9 @@ struct AetherPlaybackStatsSnapshot: Equatable {
         activeVideoDecoder = engine.activeVideoDecoder
         activeAudioDecoder = engine.activeAudioDecoder
         sourceVideoFormat = engine.sourceVideoFormat
-        outputVideoFormat = engine.videoFormat
         dynamicRangeState = engine.dynamicRangeState
         sourceDVProfile = engine.sourceDVProfile
         dolbyVisionConversion = engine.dolbyVisionConversion
-        sourceVideoTransfer = engine.sourceVideoStreamFormat?.transfer
-        #if os(tvOS)
-        tvDisplay = AetherEngine.displayCapabilities
-        #else
-        tvDisplay = nil
-        #endif
         sourceVideoWidth = engine.sourceVideoWidth
         sourceVideoHeight = engine.sourceVideoHeight
         sourceVideoPixelAspectRatio = engine.sourceVideoPixelAspectRatio
@@ -180,12 +165,9 @@ struct AetherPlaybackStatsSnapshot: Equatable {
         activeVideoDecoder: String? = nil,
         activeAudioDecoder: String? = nil,
         sourceVideoFormat: VideoFormat = .sdr,
-        outputVideoFormat: VideoFormat = .sdr,
-        dynamicRangeState: VideoDynamicRangeState? = nil,
+        dynamicRangeState: VideoDynamicRangeState = .confirmed(.sdr),
         sourceDVProfile: Int? = nil,
         dolbyVisionConversion: DolbyVisionConversion? = nil,
-        sourceVideoTransfer: String? = nil,
-        tvDisplay: DisplayCapabilities? = nil,
         sourceVideoWidth: Int32 = 0,
         sourceVideoHeight: Int32 = 0,
         sourceVideoPixelAspectRatio: Double = 1,
@@ -204,12 +186,9 @@ struct AetherPlaybackStatsSnapshot: Equatable {
         self.activeVideoDecoder = activeVideoDecoder
         self.activeAudioDecoder = activeAudioDecoder
         self.sourceVideoFormat = sourceVideoFormat
-        self.outputVideoFormat = outputVideoFormat
         self.dynamicRangeState = dynamicRangeState
         self.sourceDVProfile = sourceDVProfile
         self.dolbyVisionConversion = dolbyVisionConversion
-        self.sourceVideoTransfer = sourceVideoTransfer
-        self.tvDisplay = tvDisplay
         self.sourceVideoWidth = sourceVideoWidth
         self.sourceVideoHeight = sourceVideoHeight
         self.sourceVideoPixelAspectRatio = sourceVideoPixelAspectRatio
@@ -291,7 +270,7 @@ enum AetherPlaybackStatsProjection {
         let frameRate = snapshot.sourceVideoFrameRate.flatMap { fps in
             fps.isFinite && fps > 0 ? LocaleFormat.trimmed(fps, maxFractionDigits: 3) + " fps" : nil
         }
-        let range = presentedVideoFormat(snapshot)
+        let range = snapshot.dynamicRangeState.videoFormat
         return PlaybackStats.MediaStream(
             description: joined([hasPicture ? codec.map(videoCodecLabel) : nil, dimensions, frameRate]),
             bitrateBps: snapshot.sourceVideoBitrateBps > 0
@@ -424,8 +403,7 @@ enum AetherPlaybackStatsProjection {
         guard snapshot.sourceVideoWidth > 0, snapshot.sourceVideoHeight > 0 else { return nil }
         if let planned = plannedDynamicRangeLabel(metadata) { return planned }
         let source = videoFormatLabel(snapshot.sourceVideoFormat, dvProfile: snapshot.sourceDVProfile)
-        let unconfirmed = unconfirmedSentVideoFormat(snapshot)
-        let outputFormat = presentedVideoFormat(snapshot)
+        let outputFormat = snapshot.dynamicRangeState.videoFormat
         let label: String
         if outputFormat == .dolbyVision,
            snapshot.dolbyVisionConversion == .profile7ToProfile81 {
@@ -434,48 +412,11 @@ enum AetherPlaybackStatsProjection {
             let output = videoFormatLabel(outputFormat, dvProfile: nil)
             label = snapshot.sourceVideoFormat == outputFormat ? source : "\(source) → \(output)"
         }
-        return unconfirmed == nil ? label : AppLanguage.string(.playerStatsDynamicRangeUnconfirmed(label))
-    }
-
-    /// The range that reaches the display: Aether's route-driven state when
-    /// available, otherwise the legacy fallback from `outputVideoFormat` and
-    /// tvOS display capabilities.
-    private static func presentedVideoFormat(_ snapshot: AetherPlaybackStatsSnapshot) -> VideoFormat {
-        if let state = snapshot.dynamicRangeState {
-            return state.videoFormat
+        // Aether sent this range to an Apple TV but can't confirm the TV's mode.
+        if case .unconfirmedSent = snapshot.dynamicRangeState {
+            return AppLanguage.string(.playerStatsDynamicRangeUnconfirmed(label))
         }
-        return unconfirmedSentVideoFormat(snapshot) ?? snapshot.outputVideoFormat
-    }
-
-    /// The range Aether sent to an Apple TV when it can't confirm the TV's
-    /// mode, or nil when the output is confirmed.
-    private static func unconfirmedSentVideoFormat(_ snapshot: AetherPlaybackStatsSnapshot) -> VideoFormat? {
-        if let state = snapshot.dynamicRangeState {
-            if case .unconfirmedSent(let format) = state { return format }
-            return nil
-        }
-        guard snapshot.outputVideoFormat == .sdr,
-              snapshot.route == .loopback || snapshot.route == .remoteBypass,
-              let display = snapshot.tvDisplay else { return nil }
-        switch snapshot.sourceVideoFormat {
-        case .sdr:
-            return nil
-        case .hdr10, .hdr10Plus:
-            return display.supportsHDR10 ? snapshot.sourceVideoFormat : nil
-        case .hlg:
-            return display.supportsHLG ? .hlg : nil
-        case .dolbyVision:
-            let transfer = snapshot.sourceVideoTransfer
-            let hasHLGBase = transfer == "arib-std-b67"
-            // Aether treats an unspecified transfer as PQ (Profile 5 often has an empty VUI).
-            let hasPQBase = transfer == nil || transfer == "smpte2084"
-            // Aether strips Dolby Vision from an SDR base layer (Profiles 8.2
-            // and 10.2) and plays that base as SDR on every display.
-            guard hasHLGBase || hasPQBase else { return nil }
-            if display.supportsDolbyVision { return .dolbyVision }
-            if hasHLGBase { return display.supportsHLG ? .hlg : nil }
-            return display.supportsHDR10 ? .hdr10 : nil
-        }
+        return label
     }
 
     /// A server-transformed stream reaches Aether after conversion, so both of

@@ -34,7 +34,7 @@ enum DiagnosticsCapabilityProbe {
     }
 
     static func snapshot(
-        displayCapabilities: ApplePlaybackDisplayCapabilities = .probe(),
+        displayCapabilities: ApplePlaybackHDRAvailability = .probe(),
         videoCapabilityMode requestedMode: AppleDecodeCapabilities.StreamingVideoCapabilityMode? = nil
     ) -> Snapshot {
         let videoCapabilityMode = requestedMode ?? AppleDecodeCapabilities.streamingVideoCapabilityMode
@@ -76,7 +76,7 @@ enum DiagnosticsCapabilityProbe {
         )
     }
 
-    private static func displaySnapshot(_ capabilities: ApplePlaybackDisplayCapabilities) -> DiagnosticsJSONValue {
+    private static func displaySnapshot(_ capabilities: ApplePlaybackHDRAvailability) -> DiagnosticsJSONValue {
         var hdrTypes: [DiagnosticsJSONValue] = []
         if capabilities.supportsHDR10 { hdrTypes.append(.string("HDR10")) }
         if capabilities.supportsHLG { hdrTypes.append(.string("HLG")) }
@@ -88,13 +88,13 @@ enum DiagnosticsCapabilityProbe {
             "hdr_output_eligible": .bool(capabilities.hdrPlaybackEligible),
             "hdr_types": .array(hdrTypes),
             "wide_gamut": .string("not_collected"),
-            "max_resolution": capabilities.maxResolution.map { .string($0.rawValue) } ?? .string("unknown"),
-            "supports_ten_bit": .bool(capabilities.supportsTenBit),
+            "max_resolution": .string("unknown"),
+            "supports_ten_bit": .bool(capabilities.supportsAnyHDRMode),
         ])
     }
 
     private static func videoCodecSnapshot(
-        _ capabilities: ApplePlaybackDisplayCapabilities,
+        _ capabilities: ApplePlaybackHDRAvailability,
         videoCapabilityMode: AppleDecodeCapabilities.StreamingVideoCapabilityMode
     ) -> DiagnosticsJSONValue {
         // Which codecs is the shared client answer; the rest of each entry is
@@ -110,12 +110,8 @@ enum DiagnosticsCapabilityProbe {
             maxResolution = .string("not_collected")
             hdr = .string("not_collected")
         } else {
-            maxResolution = .string(capabilities.maxResolution?.rawValue ?? "unknown")
-            hdr = .bool(
-                capabilities.supportsHDR10
-                    || capabilities.supportsHLG
-                    || capabilities.supportsDolbyVision
-            )
+            maxResolution = .string("unknown")
+            hdr = .bool(capabilities.supportsAnyHDRMode)
         }
 
         return .array(codecs.map { codec in

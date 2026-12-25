@@ -1,6 +1,7 @@
 import AVFoundation
 
-/// Output-path HDR evidence used only for Protocol V3 capability reporting.
+/// Output-path HDR evidence for Protocol V3 capability reporting and
+/// diagnostics.
 /// Aether owns display-criteria programming and media routing.
 struct ApplePlaybackHDRAvailability: Equatable {
     let hdrPlaybackEligible: Bool
@@ -30,42 +31,5 @@ struct ApplePlaybackHDRAvailability: Equatable {
             supportsDolbyVision: modes.contains(.dolbyVision)
         )
         #endif
-    }
-}
-
-/// Conservative device/output facts shared by diagnostics and download
-/// capability reporting. This does not select or configure a playback route.
-struct ApplePlaybackDisplayCapabilities: Equatable {
-    let hdrPlaybackEligible: Bool
-    let supportsDolbyVision: Bool
-    let supportsHDR10: Bool
-    let supportsHLG: Bool
-    let supportsAtmos: Bool
-    let maxResolution: ResolutionHint?
-    let supportsTenBit: Bool
-
-    enum ResolutionHint: String, Equatable {
-        case sd
-        case hd
-        case fullHD
-        case uhd4K
-    }
-
-    static func probe() -> ApplePlaybackDisplayCapabilities {
-        let hdrAvailability = ApplePlaybackHDRAvailability.probe()
-        var supportsAtmos = false
-        #if !os(macOS)
-        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        supportsAtmos = outputs.contains { $0.isSpatialAudioEnabled }
-        #endif
-        return ApplePlaybackDisplayCapabilities(
-            hdrPlaybackEligible: hdrAvailability.hdrPlaybackEligible,
-            supportsDolbyVision: hdrAvailability.supportsDolbyVision,
-            supportsHDR10: hdrAvailability.supportsHDR10,
-            supportsHLG: hdrAvailability.supportsHLG,
-            supportsAtmos: supportsAtmos,
-            maxResolution: nil,
-            supportsTenBit: hdrAvailability.supportsAnyHDRMode
-        )
     }
 }
