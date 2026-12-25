@@ -1067,9 +1067,13 @@ final class HomeSectionsEditorModel {
     func waitForPendingSaves(acknowledgeFailureIf shouldAcknowledge: (() -> Bool)? = nil) async -> Bool {
         // Home reports the failures of its own quick actions.
         await quickActionChain?.value
-        // Edits made before a failed reload are still unsent. Loading the
-        // layout again saves them.
-        if case .failed = phase, !pendingEdits.isEmpty { await load() }
+        // Edits made before a failed reload are still unsent, and loading the
+        // layout again saves them. A page the caller isn't showing does that
+        // when it is opened, where a refusal can be seen.
+        if phase != .loaded, !pendingEdits.isEmpty {
+            guard shouldAcknowledge == nil else { return false }
+            await load()
+        }
         let failureCountAtTap = saveFailureCount
         var generation: Int
         repeat {
