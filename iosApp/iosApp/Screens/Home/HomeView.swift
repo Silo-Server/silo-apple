@@ -59,6 +59,14 @@ struct HomeView: View {
                                credential: TokenStore.shared.ownerSnapshot)
     }
 
+    /// Home's rows. Turning Show Audiobooks off takes Continue Listening away
+    /// with the libraries.
+    private var visibleSections: [ResolvedSection] {
+        AppNavPreferences.shared.showAudiobooks
+            ? viewModel.sections
+            : viewModel.sections.compactMap { $0.hidingContinueListening() }
+    }
+
     var body: some View {
         @Bindable var viewModel = viewModel
 
@@ -72,9 +80,9 @@ struct HomeView: View {
         // The shared Skyline feed uses the same layout component as the
         // library Browse tabs; Home supplies only the server-resolved Home rows.
         Group {
-            if !viewModel.sections.isEmpty {
+            if !visibleSections.isEmpty {
                 TVSkylineSectionFeed(
-                    sections: viewModel.sections,
+                    sections: visibleSections,
                     focusRequest: homeFocusRequest,
                     detailReturnFocusRequest: detailReturnFocusRequest,
                     isTopMenuFocused: isTopMenuFocused,
@@ -141,7 +149,7 @@ struct HomeView: View {
                         }
                     )
                     .transition(.opacity)
-                } else if !viewModel.sections.isEmpty {
+                } else if !visibleSections.isEmpty {
                     scrollContent
                         .transition(.opacity)
                 } else if let error = viewModel.error {
@@ -353,7 +361,7 @@ struct HomeView: View {
     /// section as a hero at the top of the page wherever it sits in the Home
     /// order, as web does; any other featured section stays a row in place.
     private var feedSections: [ResolvedSection] {
-        var sections = viewModel.sections
+        var sections = visibleSections
         #if os(macOS)
         if let index = sections.firstIndex(where: \.isFeatured), index > 0 {
             sections.insert(sections.remove(at: index), at: 0)

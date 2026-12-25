@@ -49,7 +49,7 @@ struct PhoneBoxSetRow: View {
             }
             if let route {
                 SectionExploreAllCard(
-                    size: MediaCard.artworkSize(cardWidthOverride: layout.cardWidthOverride, aspect: .poster),
+                    size: MediaCard.artworkSize(cardWidthOverride: layout.cardWidthOverride),
                     rowTitle: boxSet.boxSet.title,
                     action: { router.navigate(to: route) }
                 )
@@ -62,7 +62,7 @@ struct PhoneBoxSetRow: View {
     /// them fit when the normal size leaves fewer than `minimumSlots`.
     private var cardLayout: (slots: Int, cardWidthOverride: CGFloat?) {
         let width = rowWidth - 2 * SiloTheme.safePadding
-        let normalWidth = MediaCard.artworkSize(cardWidthOverride: nil, aspect: .poster).width
+        let normalWidth = MediaCard.artworkSize(cardWidthOverride: nil).width
         let slots = BoxSetRowWindow.slots(width: width, cardWidth: normalWidth, spacing: cardSpacing)
         guard slots < Self.minimumSlots, width > 0 else { return (slots, nil) }
         let fitted = (width - CGFloat(Self.minimumSlots - 1) * cardSpacing) / CGFloat(Self.minimumSlots)
@@ -84,7 +84,6 @@ struct PhoneBoxSetRow: View {
             action: {},
             contentId: isCurrent ? nil : movie.contentId,
             detailSeedSource: .browse(movie),
-            aspect: .poster,
             cardWidthOverride: cardWidthOverride,
             marksCurrentFilm: isCurrent
         )

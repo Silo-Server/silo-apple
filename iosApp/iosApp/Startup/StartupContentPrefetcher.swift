@@ -674,6 +674,17 @@ enum StartupContentPrefetcher {
         }
     }
 
+    /// What a library holds, for its browse queries. Movies when the library
+    /// isn't in the profile's list.
+    static func browseMediaType(libraryId: Int?) async -> BrowseMediaType {
+        guard let libraryId else { return .movie }
+        var libraries = (ResponseCache.shared.get(CacheKey.userLibraries) as LibrariesResponse?)?.libraries
+        if libraries?.contains(where: { $0.id == libraryId }) != true {
+            libraries = (try? await fetchUserLibraries())?.libraries
+        }
+        return libraries?.first(where: { $0.id == libraryId }).map { BrowseMediaType.from(libraryType: $0.type) } ?? .movie
+    }
+
     /// Page 1 of a browse grid. The page carries the continuation the grid
     /// uses for page 2, so the prefetch and the live grid share one query.
     static func fetchBrowseFirstPage(
@@ -692,13 +703,13 @@ enum StartupContentPrefetcher {
         // (library id plus the user's filter selections) is never logged.
         let prefetch = Prefetch("browse_first_page", sharing: flight, verbose: true) {
             // iOS omits `type` (library_id already scopes the page), except a
-            // mixed library's Movies/Series navigation scope, which is
-            // independent of optional filter groups. Later pages follow this
-            // page's continuation, which retains it.
+            // books library's and a mixed library's Movies/Series navigation
+            // scope, which is independent of optional filter groups. Later
+            // pages follow this page's continuation, which retains it.
             let query = CatalogQueryBuilder.build(
                 state,
                 libraryId: libraryId,
-                mediaType: .movie,
+                mediaType: await browseMediaType(libraryId: libraryId),
                 limit: browsePageSize,
                 includeType: false,
                 enforcedScope: mediaScope
@@ -860,7 +871,7 @@ enum StartupContentPrefetcher {
 
     private static func rowCardArtwork(for item: SectionItem, in section: ResolvedSection, layout: MediaRowLayout) -> CardArtwork? {
         #if os(tvOS)
-        return MediaRow.cardArtwork(for: item, layout: layout, cardWidth: SiloTheme.Skyline.denseCardWidth(for: layout))
+        return MediaRow.cardArtwork(for: item, layout: layout, cardWidth: SiloTheme.Skyline.densePosterCardWidth)
         #else
         if section.isContinueWatchingSection {
             return HomeFeedRow.cardArtwork(for: item, in: section)
@@ -888,7 +899,6 @@ enum StartupContentPrefetcher {
     }
     #endif
 
-    /// `CatalogGrid` draws audiobook covers square.
     private static func prefetchBrowseArtwork(for response: CatalogResponse) {
         var seen = Set<String>()
         var cards: [CardArtwork] = []
@@ -896,7 +906,7 @@ enum StartupContentPrefetcher {
             guard let url = item.posterUrl, !url.isEmpty, seen.insert(url).inserted else { continue }
             cards.append(CardArtwork(
                 url: url,
-                pointSize: MediaCard.artworkSize(cardWidthOverride: nil, aspect: item.isAudiobook ? .square : .poster)
+                pointSize: MediaCard.artworkSize(cardWidthOverride: nil)
             ))
             if cards.count == maxBrowseArtworkURLs { break }
         }

@@ -109,7 +109,7 @@ final class SearchEpisodeResultsTests: XCTestCase {
 
     func testEpisodeResultOpensItsSeriesOnThatEpisode() throws {
         let episode = try XCTUnwrap(try page(episodeJSON).items.first)
-        guard case .itemDetail(let id, _, _, let context) = Route.itemDetail(browseItem: episode) else {
+        guard case .itemDetail(let id, _, _, let context, _) = Route.itemDetail(browseItem: episode) else {
             return XCTFail("Expected item detail")
         }
         XCTAssertEqual(id, "series-1")
@@ -119,7 +119,7 @@ final class SearchEpisodeResultsTests: XCTestCase {
 
     func testMovieResultOpensItself() throws {
         let movie = try XCTUnwrap(try page(movieJSON).items.first)
-        guard case .itemDetail(let id, _, _, let context) = Route.itemDetail(browseItem: movie) else {
+        guard case .itemDetail(let id, _, _, let context, _) = Route.itemDetail(browseItem: movie) else {
             return XCTFail("Expected item detail")
         }
         XCTAssertEqual(id, "movie-1")

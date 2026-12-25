@@ -47,6 +47,9 @@ struct EpisodeThumbCard: View {
     #endif
     #if !os(tvOS)
     @Environment(AppRouter.self) private var router
+    /// Optional: when the iPad app runs on a Mac, presented content doesn't
+    /// inherit it.
+    @Environment(AudioPlaybackStore.self) private var audioStore: AudioPlaybackStore?
     @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
     @State private var isShowingAddToCollection = false
 
@@ -126,8 +129,7 @@ struct EpisodeThumbCard: View {
             } else if opensContinueWatching {
                 router.presentContinueWatchingDetail(for: item, libraryId: browseLibraryId, zoomSourceID: zoomSourceID)
             } else {
-                DetailSeedStore.offer(.section(item), opening: item.contentId)
-                router.presentItemDetail(contentId: item.contentId, libraryId: browseLibraryId, zoomSourceID: zoomSourceID)
+                openDetail()
             }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
@@ -163,14 +165,14 @@ struct EpisodeThumbCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
         .accessibilityActions {
-            if allowsDirectPlayback, SiloMediaType.isDirectlyPlayable(item.type) {
+            if allowsDirectPlayback, item.identity.playback != .none {
                 Button(action: playItem) { Text(playActionName) }
             }
         }
         .overlay(alignment: .top) {
             if showsPlayBadge {
                 Group {
-                    if SiloMediaType.isDirectlyPlayable(item.type) {
+                    if item.identity.playback != .none {
                         Button(action: playItem) { playBadge }
                             .buttonStyle(.plain)
                             .accessibilityHidden(true)
@@ -188,6 +190,10 @@ struct EpisodeThumbCard: View {
         }
     }
 
+    private func openDetail() {
+        router.presentTitle(.section(item), libraryId: browseLibraryId, zoomSourceID: zoomSourceID)
+    }
+
     private var playBadge: some View {
         Image(systemName: "play.fill")
             .font(.subheadline.weight(.semibold))
@@ -202,6 +208,17 @@ struct EpisodeThumbCard: View {
     }
 
     private func playItem() {
+        guard let audioStore else {
+            if case .video = item.identity.playback { playVideo() } else { openDetail() }
+            return
+        }
+        audioStore.play(
+            item.identity, named: item.title, posterUrl: item.posterUrl, libraryId: browseLibraryId,
+            openPage: openDetail, video: playVideo
+        )
+    }
+
+    private func playVideo() {
         let settings = EpisodeSpoilerPreferences.shared.settings
         let state = EpisodeWatchState(sectionItem: item, playedOverride: isPlayed)
         let hidePoster = item.isEpisodeItem && settings.hidesImage(for: state, isEpisodeStill: item.posterIsEpisodeStill)
@@ -230,7 +247,7 @@ struct EpisodeThumbCard: View {
 
     private var addToCollectionTargetId: String? {
         guard item.userState != nil else { return nil }
-        return item.isEpisodeItem ? item.seriesId : item.contentId
+        return item.isEpisodeItem ? item.seriesId : item.identity.personalId
     }
     #endif
 
@@ -254,7 +271,8 @@ struct EpisodeThumbCard: View {
                 targetSize: CGSize(width: cardWidth, height: cardHeight),
                 contentMode: .fill,
                 placeholderStyle: .artwork,
-                placeholderSymbol: thumbnailPlaceholderSymbol
+                placeholderSymbol: thumbnailPlaceholderSymbol,
+                showsWholeCover: item.isBookOrAudiobook
             )
             .frame(width: cardWidth, height: cardHeight)
             .episodeSpoilerBlur(hidesStill)
@@ -289,7 +307,7 @@ struct EpisodeThumbCard: View {
             }
 
             #if !os(tvOS)
-            DownloadedBadgeOverlay(contentId: item.contentId, padding: 6, clearsProgressBar: (barProgress ?? 0) > 0)
+            DownloadedBadgeOverlay(contentId: item.identity.downloadId, padding: 6, clearsProgressBar: (barProgress ?? 0) > 0)
             #endif
         }
         .frame(width: cardWidth, height: cardHeight)
@@ -346,7 +364,7 @@ struct EpisodeThumbCard: View {
         if item.seriesTitle != nil {
             return item.title
         }
-        return CardYears.caption(for: item, locale: locale)
+        return BookCardCaption.line(for: item, locale: locale) ?? CardYears.caption(for: item, locale: locale)
     }
 
     private var accessibilityDescription: String {
@@ -426,10 +444,9 @@ struct EpisodeThumbCard: View {
             locale: locale
         ) {
             personalState.menuItems(
-                contentId: item.contentId,
+                title: item.identity,
                 userState: item.userState,
-                mediaType: nil,
-                allowsWatched: !item.isAudiobook,
+                offersNotInterested: false,
                 seriesId: item.seriesId,
                 onSetWatched: onSetWatched
             )
@@ -446,10 +463,8 @@ struct EpisodeThumbCard: View {
         ) {
             let add: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
             return personalState.menuItems(
-                contentId: item.contentId,
+                title: item.identity,
                 userState: item.userState,
-                mediaType: item.type,
-                allowsWatched: !item.isAudiobook,
                 seriesId: item.seriesId,
                 onSetWatched: onSetWatched,
                 onAddToCollection: add

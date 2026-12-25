@@ -210,6 +210,7 @@ final class ContentProvider: TVTopShelfContentProvider {
             response.sections
                 .filter { predicate($0.sectionType) }
                 .flatMap { $0.items }
+                .filter(\.isOpenable)
                 .sorted { lhs, rhs in
                     sortKey(lhs) > sortKey(rhs)
                 }

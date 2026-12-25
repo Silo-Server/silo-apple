@@ -1,14 +1,11 @@
 import SwiftUI
 
 /// Artwork shape for a `MediaCard`.
-enum MediaCardAspect {
-    /// 2:3 movie/series poster.
-    case poster
-    /// 1:1 tile for audiobook covers.
-    case square
-
-    func artworkSize(width: CGFloat) -> CGSize {
-        CGSize(width: width, height: self == .square ? width : width * 1.5)
+/// The 2:3 shape of every poster card. A book's cover can be square, as an
+/// audiobook's is; `AsyncImageView.showsWholeCover` fits it inside.
+enum PosterShape {
+    static func size(width: CGFloat) -> CGSize {
+        CGSize(width: width, height: width * 1.5)
     }
 }
 
@@ -171,7 +168,6 @@ struct MediaCard: View {
     var onOpenContextDetail: (() -> Void)? = nil
     var onRemoveFromContinueWatching: (() -> Void)? = nil
     var onSetWatched: ((Bool) async -> Bool)? = nil
-    var aspect: MediaCardAspect = .poster
     /// Overrides the theme's default card width, before the poster-size
     /// preference scales it. Callers pass
     /// `SiloTheme.Skyline.densePosterCardWidth` for Skyline's dense tvOS
@@ -216,14 +212,14 @@ struct MediaCard: View {
     private var cardWidth: CGFloat { artworkSize.width }
     private var cardHeight: CGFloat { artworkSize.height }
     private var artworkSize: CGSize {
-        Self.artworkSize(cardWidthOverride: cardWidthOverride, aspect: aspect)
+        Self.artworkSize(cardWidthOverride: cardWidthOverride)
     }
 
     /// The size a card draws its artwork at, at the current card-size setting.
-    static func artworkSize(cardWidthOverride: CGFloat?, aspect: MediaCardAspect) -> CGSize {
+    static func artworkSize(cardWidthOverride: CGFloat?) -> CGSize {
         let width = (cardWidthOverride ?? SiloTheme.posterCardWidth)
             * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
-        return aspect.artworkSize(width: width)
+        return PosterShape.size(width: width)
     }
 
     /// This card's own artwork, so the detail zooms from the card that was
@@ -318,12 +314,13 @@ struct MediaCard: View {
                 router.presentContinueWatchingDetail(for: item, libraryId: browseLibraryId, zoomSourceID: zoomSourceID)
                 return
             }
-            let destinationId = seriesContext?.seriesContentId ?? contentId
+            let destinationId = seriesContext?.seriesContentId ?? identity?.pageId ?? contentId
             DetailSeedStore.offer(detailSeedSource, opening: destinationId)
             router.presentItemDetail(
                 contentId: destinationId,
                 libraryId: browseLibraryId,
                 resumeContext: seriesContext,
+                editionId: identity?.pageEditionId,
                 zoomSourceID: zoomSourceID
             )
         } label: {
@@ -345,6 +342,14 @@ struct MediaCard: View {
         onSetWatched != nil || (contentId != nil && userState != nil)
     }
 
+    /// Which IDs the card's menu and tap send. The card that built it knows
+    /// a book's editions; `contentId` alone doesn't.
+    private var identity: TitleIdentity? {
+        guard let contentId else { return nil }
+        if let title = detailSeedSource?.identity, title.contentId == contentId { return title }
+        return TitleIdentity(type: mediaType ?? "", contentId: contentId)
+    }
+
     #if !os(tvOS)
     private var addToCollectionTargetId: String? {
         guard contentId != nil, userState != nil else { return nil }
@@ -352,7 +357,7 @@ struct MediaCard: View {
             if case .section(let item)? = detailSeedSource { return item.seriesId }
             return seriesContext?.seriesContentId
         }
-        return seriesContext?.seriesContentId ?? contentId
+        return seriesContext?.seriesContentId ?? identity?.personalId
     }
     #endif
 
@@ -369,10 +374,8 @@ struct MediaCard: View {
             seriesId = seriesContext?.seriesContentId
         }
         return personalState.menuItems(
-            contentId: contentId,
+            title: identity,
             userState: userState,
-            mediaType: mediaType,
-            allowsWatched: aspect != .square,
             seriesId: seriesId,
             onSetWatched: onSetWatched,
             onAddToCollection: add,
@@ -411,7 +414,8 @@ struct MediaCard: View {
                 targetSize: CGSize(width: cardWidth, height: cardHeight),
                 contentMode: .fill,
                 placeholderStyle: .artwork,
-                placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(mediaType)
+                placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(mediaType),
+                showsWholeCover: mediaType.map(SiloMediaType.isBookOrAudiobook) ?? false
             )
                 .episodeSpoilerBlur(hidesEpisodeStill)
                 .frame(width: cardWidth, height: cardHeight)
@@ -436,7 +440,7 @@ struct MediaCard: View {
             }
 
             #if !os(tvOS)
-            DownloadedBadgeOverlay(contentId: contentId, padding: 6, clearsProgressBar: (progress ?? 0) > 0)
+            DownloadedBadgeOverlay(contentId: identity?.downloadId, padding: 6, clearsProgressBar: (progress ?? 0) > 0)
             #endif
         }
         .frame(width: cardWidth, height: cardHeight)

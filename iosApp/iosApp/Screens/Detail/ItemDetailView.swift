@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Movie, Series, and audiobook details. Episode and season links resolve to
-/// their Series in the same presentation, retaining the requested selection.
+/// Movie, Series, and book details. Episode and season links resolve to
+/// their Series, and an edition's own address to its book, in the same
+/// presentation, retaining the requested selection.
 struct ItemDetailView: View {
     let contentId: String
     var libraryId: Int? = nil
@@ -10,8 +11,13 @@ struct ItemDetailView: View {
     var resumeContext: SeriesDetailContext? = nil
     /// Reports the season and episode chosen on a series page.
     var onSeriesSelection: ((SeriesDetailContext) -> Void)? = nil
+    /// The audiobook a book's page opens on.
+    var editionId: String? = nil
+    /// Reports the audiobook chosen on a book page.
+    var onEditionSelection: ((BookDetailContext) -> Void)? = nil
 
     @State private var resolvedSeries: SeriesDetailContext?
+    @State private var resolvedBook: BookDetailContext?
     @State private var resolvedSourceID: String?
     #if os(iOS)
     @Environment(AppRouter.self) private var router: AppRouter?
@@ -21,8 +27,12 @@ struct ItemDetailView: View {
         resolvedSourceID == contentId ? resolvedSeries : nil
     }
 
+    private var bookContext: BookDetailContext? {
+        resolvedSourceID == contentId ? resolvedBook : nil
+    }
+
     var body: some View {
-        let destinationID = seriesContext?.seriesContentId ?? contentId
+        let destinationID = seriesContext?.seriesContentId ?? bookContext?.bookContentId ?? contentId
         let context = seriesContext ?? resumeContext
         // Only the original leaf may redirect. Malformed parent metadata must
         // show a recoverable error rather than cycle between catalog entries.
@@ -30,18 +40,27 @@ struct ItemDetailView: View {
             resolvedSourceID = contentId
             resolvedSeries = context
         } : nil
+        // An edition leads to its book once. When the book is gone, its page
+        // says so rather than going back and forth.
+        let resolveBook: ((BookDetailContext) -> Void)? = bookContext == nil ? { context in
+            resolvedSourceID = contentId
+            resolvedBook = context
+        } : nil
+        let editionId = bookContext?.editionContentId ?? self.editionId
         #if os(tvOS)
         TVItemDetailView(
             contentId: destinationID, libraryId: libraryId,
             seed: seriesContext == nil ? tvSeed : nil,
-            navigationContext: context, onResolveSeries: resolve
+            navigationContext: context, onResolveSeries: resolve,
+            editionId: editionId, onResolveBook: resolveBook
         )
         .id(CacheKey.itemDetail(destinationID, libraryId: libraryId))
         .environment(\.browseLibraryId, libraryId)
         #else
         ItemDetailPhoneContent(
             contentId: destinationID, libraryId: libraryId, onClose: onClose,
-            resumeContext: context, onResolveSeries: resolve, onSeriesSelection: onSeriesSelection
+            resumeContext: context, onResolveSeries: resolve, onSeriesSelection: onSeriesSelection,
+            editionId: editionId, onResolveBook: resolveBook, onEditionSelection: onEditionSelection
         )
         .id(CacheKey.itemDetail(destinationID, libraryId: libraryId))
         .environment(\.browseLibraryId, libraryId)
@@ -87,7 +106,7 @@ enum DetailRemoteControlAction: Equatable {
     static func forTap(detail: ItemDetail?, isProvisional: Bool, remotePlaybackEngaged: Bool) -> Self {
         if remotePlaybackEngaged { return .pickTV }
         if let detail, !isProvisional,
-           !detail.isAudiobook, detail.type != "season", detail.type != "series" {
+           !detail.isBookPage, detail.type != "season", detail.type != "series" {
             return .playOnTV
         }
         return .pickTV
@@ -540,10 +559,14 @@ private struct ItemDetailPhoneContent: View {
 
     let onResolveSeries: ((SeriesDetailContext) -> Void)?
     let onSeriesSelection: ((SeriesDetailContext) -> Void)?
+    let onResolveBook: ((BookDetailContext) -> Void)?
+    let onEditionSelection: ((BookDetailContext) -> Void)?
 
     init(
         contentId: String, libraryId: Int?, onClose: (() -> Void)?, resumeContext: SeriesDetailContext?,
-        onResolveSeries: ((SeriesDetailContext) -> Void)?, onSeriesSelection: ((SeriesDetailContext) -> Void)?
+        onResolveSeries: ((SeriesDetailContext) -> Void)?, onSeriesSelection: ((SeriesDetailContext) -> Void)?,
+        editionId: String?, onResolveBook: ((BookDetailContext) -> Void)?,
+        onEditionSelection: ((BookDetailContext) -> Void)?
     ) {
         self.contentId = contentId
         self.libraryId = libraryId
@@ -551,10 +574,13 @@ private struct ItemDetailPhoneContent: View {
         self.resumeContext = resumeContext
         self.onResolveSeries = onResolveSeries
         self.onSeriesSelection = onSeriesSelection
+        self.onResolveBook = onResolveBook
+        self.onEditionSelection = onEditionSelection
         // Paint cached content on the first frame, so a warm visit pushes a
         // filled page rather than an empty one that fills in from `.task`.
         let viewModel = ItemDetailViewModel(libraryId: libraryId)
         viewModel.initialResumeSeasonNumber = resumeContext?.seasonNumber
+        viewModel.selectedEditionId = editionId
         viewModel.hydrateFromCache(contentId: contentId)
         #if DEBUG
         DetailLoadTrace.mark(.viewInit)
@@ -632,7 +658,7 @@ private struct ItemDetailPhoneContent: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var usesDuoPortraitArtwork: Bool {
-        guard supportsScrollGlassChrome, viewModel.detail?.isAudiobook == false else { return false }
+        guard supportsScrollGlassChrome, viewModel.detail?.isBookPage == false else { return false }
         return PhoneDetailHeroLayout.usesCenteredColumn(
             isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
             horizontalSizeClass: horizontalSizeClass,
@@ -641,7 +667,7 @@ private struct ItemDetailPhoneContent: View {
     }
 
     private var isPadVideo: Bool {
-        guard let detail = viewModel.detail, !detail.isAudiobook else { return false }
+        guard let detail = viewModel.detail, !detail.isBookPage else { return false }
         return PhoneDetailHeroLayout.isPadVideo(
             itemType: detail.type,
             idiom: UIDevice.current.userInterfaceIdiom,
@@ -689,6 +715,7 @@ private struct ItemDetailPhoneContent: View {
     }
     #endif
     @Environment(AppRouter.self) private var router
+    @Environment(AudioPlaybackStore.self) private var audioStore
 
     var body: some View {
         Group {
@@ -806,7 +833,7 @@ private struct ItemDetailPhoneContent: View {
             // A video this page plays comes from the server, so a direct
             // path can be ready by the time Play is pressed. Audiobooks play
             // on the regular path and wake nothing.
-            if viewModel.detail?.isAudiobook == false { DirectConnections.shared.noteDetailOpened() }
+            if viewModel.detail?.isBookPage == false { DirectConnections.shared.noteDetailOpened() }
             reseedSubtitleOverride()
         }
         .onAppear {
@@ -1013,8 +1040,8 @@ private struct ItemDetailPhoneContent: View {
     /// series prefix and volume locator baked into catalog titles.
     private var scrollTitle: String {
         guard let detail = viewModel.detail else { return "" }
-        guard detail.isAudiobook else { return detail.title }
-        return AudiobookDetailFormatting.cleanTitle(detail.title, seriesName: detail.audiobook?.series?.name)
+        guard detail.isBookPage else { return detail.title }
+        return AudiobookDetailFormatting.cleanTitle(detail.title, seriesName: detail.bookSeriesName)
     }
 
     /// Phone and iPad alike: without the soft edge, the season chips and other
@@ -1026,7 +1053,7 @@ private struct ItemDetailPhoneContent: View {
         if SiloMediaType.isMovieLibrary(detail.type) || SiloMediaType.isSeries(detail.type) {
             return !usesSplitSidebar && !isDuoLandscapeCanvas
         }
-        return detail.isAudiobook && !isDuoLandscapeCanvas
+        return detail.isBookPage && !isDuoLandscapeCanvas
     }
 
     /// With no TV engaged, movie and episode leaves cast the visible item,
@@ -1082,6 +1109,58 @@ private struct ItemDetailPhoneContent: View {
     }
     #endif
 
+    /// A book's page draws one of its audiobooks: what plays, downloads and
+    /// is marked finished is that edition, while the favorite and watchlist
+    /// belong to the book. An audiobook that is in no book yet, and a card's
+    /// seed, draw themselves.
+    @ViewBuilder
+    private func bookContent(for detail: ItemDetail) -> some View {
+        if let context = BookDetailContext(detail: detail), let onResolveBook {
+            Color.clear.task(id: context) { onResolveBook(context) }
+        } else if let edition = viewModel.shownEdition, let page = detail.audiobookPage(of: edition) {
+            let isFinished = viewModel.isFinished(edition)
+            audiobookContent(page, editions: editionPicker(of: detail.contentId, shown: edition), isFinished: isFinished) {
+                Task { await viewModel.setEditionFinished(!isFinished, editionId: edition.contentId) }
+            }
+        } else if detail.isAudiobook || viewModel.isDetailProvisional {
+            audiobookContent(detail, isFinished: viewModel.isWatched) {
+                Task { await viewModel.toggleWatched() }
+            }
+        } else {
+            BookWithoutAudiobookView(title: detail.title)
+        }
+    }
+
+    private func editionPicker(of bookId: String, shown edition: BookEdition) -> BookEditionPicker {
+        viewModel.editionPicker(shown: edition) { editionId in
+            viewModel.selectedEditionId = editionId
+            onEditionSelection?(BookDetailContext(bookContentId: bookId, editionContentId: editionId))
+        }
+    }
+
+    private func audiobookContent(
+        _ page: ItemDetail, editions: BookEditionPicker? = nil, isFinished: Bool,
+        onToggleFinished: @escaping () -> Void
+    ) -> some View {
+        AudiobookDetailContent(
+            detail: page,
+            editions: editions,
+            libraryId: libraryId,
+            isFavorite: viewModel.isFavorite,
+            inWatchlist: viewModel.inWatchlist,
+            isWatched: isFinished,
+            onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
+            onToggleWatchlist: { Task { await viewModel.toggleWatchlist() } },
+            onToggleWatched: onToggleFinished,
+            onPersonTap: { openPerson($0) },
+            onNavigateToItem: { router.openRelatedTitle(contentId: $0) },
+            scrollState: detailScrollState,
+            isProvisional: viewModel.isDetailProvisional,
+            seedArtwork: viewModel.seedArtwork,
+            belowOverview: { DescriptionTranslationView(viewModel: viewModel) }
+        )
+    }
+
     /// The rating control for a loaded movie or series page.
     private var ratingSlot: PhoneRatingSlot? {
         guard viewModel.canRate else { return nil }
@@ -1094,23 +1173,15 @@ private struct ItemDetailPhoneContent: View {
 
     @ViewBuilder
     private func content(for detail: ItemDetail) -> some View {
-        if detail.isAudiobook {
-            AudiobookDetailContent(
-                detail: detail,
-                libraryId: libraryId,
-                isFavorite: viewModel.isFavorite,
-                inWatchlist: viewModel.inWatchlist,
-                isWatched: viewModel.isWatched,
-                onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
-                onToggleWatchlist: { Task { await viewModel.toggleWatchlist() } },
-                onToggleWatched: { Task { await viewModel.toggleWatched() } },
-                onPersonTap: { openPerson($0) },
-                onNavigateToItem: { router.openRelatedTitle(contentId: $0) },
-                scrollState: detailScrollState,
-                isProvisional: viewModel.isDetailProvisional,
-                seedArtwork: viewModel.seedArtwork,
-                belowOverview: { DescriptionTranslationView(viewModel: viewModel) }
-            )
+        if detail.isBookPage {
+            bookContent(for: detail)
+                .onChange(of: audioStore.player.completedBookCloseCount) {
+                    // The page stays on screen under the audiobook player, so
+                    // it shows where the listener stopped once that is saved,
+                    // without joining a read that started before the save.
+                    guard hasStartedDetailLoad else { return }
+                    Task { await viewModel.loadDetail(contentId: contentId, coalescesMetadataRequests: false) }
+                }
         } else if detail.type == "season" || detail.type == "episode" {
             SeriesDetailResolutionView(detail: detail, onResolve: onResolveSeries) {
                 Task { await viewModel.loadDetail(contentId: contentId) }

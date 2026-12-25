@@ -710,6 +710,7 @@ final class AudioPlayerViewModel {
         self.currentChapterIndex = AudioPlaybackTimeline.chapterIndex(at: self.currentTime, in: context.chapters)
         self.engineState = isPlaying ? .playing : .paused
         self.requestedPlayback = isPlaying
+        self.hasListened = isPlaying
         self.playbackRate = playbackRate
         self.palette = palette
         self.isLoading = false
@@ -760,6 +761,7 @@ final class AudioPlayerViewModel {
 
     private func applyCommittedPlayhead(_ clampedTarget: Double, isExplicitSeek: Bool) {
         setPlayhead(clampedTarget)
+        if isExplicitSeek { hasListened = true }
         if isExplicitSeek, sleepTimer.isEndOfChapter {
             reanchorEndOfChapterSleep(at: clampedTarget)
         }
@@ -832,6 +834,7 @@ final class AudioPlayerViewModel {
         candidate?.stopQueued = true
         let position = currentTime
         let total = duration
+        let savesPosition = hasListened
         let scopeOwner = currentProgressScopeOwner()
         let auth = playbackAuth
         let sampledAt = Date()
@@ -856,16 +859,23 @@ final class AudioPlayerViewModel {
             await priorClose?.value
             guard let self else { return }
             if let closedContext {
-                await self.saveBookPosition(
-                    contentId: closedContext.contentId,
-                    position: position,
-                    duration: total,
-                    sampledAt: sampledAt,
-                    scopeOwner: scopeOwner,
-                    auth: auth,
-                    directInterruption: directInterruption,
-                    label: "final audiobook sync" // i18n-ignore: log label
-                )
+                if savesPosition {
+                    await self.saveBookPosition(
+                        contentId: closedContext.contentId,
+                        position: position,
+                        duration: total,
+                        sampledAt: sampledAt,
+                        scopeOwner: scopeOwner,
+                        auth: auth,
+                        directInterruption: directInterruption,
+                        label: "final audiobook sync" // i18n-ignore: log label
+                    )
+                    // The book's page, its cards and Continue Listening read
+                    // the new place instead of a copy from before it.
+                    PersonalStateSync.invalidateItemState(
+                        contentId: closedContext.contentId, seriesId: closedContext.workId
+                    )
+                }
                 self.completedBookCloseCount &+= 1
             }
             if let closedSession, let closedAuthority {
@@ -901,6 +911,7 @@ final class AudioPlayerViewModel {
         syncTask?.cancel()
         syncTask = nil
         streamProgressFinalized = false
+        hasListened = false
         clearSeekFilter()
         loadGeneration += 1
         requestedPlayback = false
@@ -1418,6 +1429,7 @@ final class AudioPlayerViewModel {
                 clearSeekFilter()
             }
         }
+        if engineState == .playing, candidate > currentTime { hasListened = true }
         setPlayhead(candidate)
         evaluateEndOfChapterSleepBoundary()
         // A tick only advances the playhead, which the system extrapolates
@@ -1442,6 +1454,12 @@ final class AudioPlayerViewModel {
         seekFilterTimeoutTask?.cancel()
         seekFilterTimeoutTask = nil
     }
+
+    /// Whether this session has a position worth saving: it played, or the
+    /// listener moved it. Opening a book and closing it again before a sound
+    /// must leave the saved place alone, above all after Start Over, which
+    /// opens at zero.
+    @ObservationIgnored private var hasListened = false
 
     /// Moves the playhead, replacing `currentChapter` only when the playhead
     /// lands in a different chapter.
@@ -1594,7 +1612,7 @@ final class AudioPlayerViewModel {
                 )
             }
         }
-        guard generation == startGeneration, !streamProgressFinalized, !Task.isCancelled else { return }
+        guard hasListened, generation == startGeneration, !streamProgressFinalized, !Task.isCancelled else { return }
         submittedPosition = position
         await saveBookPosition(
             contentId: contentId,
@@ -1950,7 +1968,9 @@ final class AudioPlayerViewModel {
             detail = try await api.itemDetail(contentId: contentId, libraryId: libraryId, owner: auth)
             localIsNewer = false
         }
-        guard let context = AudiobookPlaybackContext(detail: detail) else {
+        // The last check that only an audiobook gets here: a book has no
+        // file of its own, and an ebook's files would load as silent parts.
+        guard SiloMediaType.isAudiobook(detail.type), let context = AudiobookPlaybackContext(detail: detail) else {
             throw APIError.unsupportedMedia(AppLanguage.string(.audiobookErrorNoPlayableTrack))
         }
         if let scope, AccountScope.current != scope {

@@ -170,7 +170,7 @@ struct BrowseView: View {
     private var emptyLibraryIcon: String {
         switch viewModel.mediaType {
         case .series: return "tv"
-        case .audiobook: return "book.closed"
+        case .audiobook: return LibraryIcon.books
         case .movie, .mixed: return "film"
         }
     }
@@ -185,7 +185,6 @@ struct BrowseView: View {
             hasMore: viewModel.hasMore,
             listIdentity: viewModel.listIdentity,
             forcesThreeColumnsOnPhone: libraryId != nil,
-            usesSquareArtwork: viewModel.items.first?.isAudiobook ?? (viewModel.mediaType == .audiobook),
             trailingPadding: gridTrailingPadding,
             commands: gridCommands,
             header: { AnyView(gridHeader) },
@@ -251,8 +250,7 @@ struct BrowseView: View {
                         Task { await viewModel.loadEarlier(columns: columns) }
                     },
                     tracksScrollPosition: letterJump.isEngaged,
-                    onColumnCount: { [letterJump] in letterJump.columnCount = $0 },
-                    placeholderAspect: viewModel.mediaType == .audiobook ? .square : .poster
+                    onColumnCount: { [letterJump] in letterJump.columnCount = $0 }
                 )
                 .padding(.leading, SiloTheme.padding)
                 .padding(.trailing, gridTrailingPadding)
@@ -688,9 +686,6 @@ private class LibraryRecommendedViewModel {
 struct LibraryRecommendedView: View {
     let libraryId: Int
     var mediaScope: LibraryVideoScope? = nil
-    /// The shape of the library's row cards, for the first-load skeleton:
-    /// square in an audiobook library.
-    var cardAspect: MediaCardAspect = .poster
 
     @State private var viewModel = LibraryRecommendedViewModel()
     #if !os(tvOS)
@@ -723,7 +718,7 @@ struct LibraryRecommendedView: View {
                 } else if let error = viewModel.error {
                     ErrorView(state: error, onRetry: { Task { await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope) } })
                 } else if viewModel.isLoading {
-                    PosterRowsSkeleton(aspect: cardAspect)
+                    PosterRowsSkeleton()
                         #if os(iOS)
                         .padding(.top, SiloTheme.smallPadding)
                         #else
@@ -747,7 +742,7 @@ struct LibraryRecommendedView: View {
                 } else if let error = viewModel.error {
                     ErrorView(state: error, onRetry: { Task { await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope) } })
                 } else if viewModel.isLoading {
-                    PosterRowsSkeleton(aspect: cardAspect)
+                    PosterRowsSkeleton()
                         .padding(.top, SiloTheme.padding)
                 } else if viewModel.scopeIncomplete {
                     scopeNotice

@@ -62,7 +62,7 @@ enum SearchMasterDetailLayout {
     /// Resolves hero artwork for the Search Quick Preview card while respecting
     /// per-slot episode still provenance and active spoiler preferences.
     static func previewHeroArtwork(for item: BrowseItem, spoilers: EpisodeSpoilerSettings) -> ResolvedArtwork {
-        if SiloMediaType.isAudiobook(item.type) {
+        if SiloMediaType.isBookOrAudiobook(item.type) {
             return ResolvedArtwork(
                 url: item.posterUrl ?? item.backdropUrl ?? "",
                 thumbhash: item.posterThumbhash ?? item.backdropThumbhash,
@@ -208,7 +208,7 @@ struct SearchResultSection: Identifiable {
                 self = .series
             } else if SiloMediaType.isEpisode(type) {
                 self = .episodes
-            } else if SiloMediaType.isAudiobook(type) {
+            } else if SiloMediaType.isBookOrAudiobook(type) {
                 self = .audiobooks
             } else {
                 self = .other
@@ -1194,10 +1194,6 @@ private struct SearchMasterResultRow: View {
     var opensDetails = false
     let onTap: () -> Void
 
-    private var isSquareCover: Bool {
-        SiloMediaType.isAudiobook(item.type)
-    }
-
     private var metadataLine: String {
         var parts: [String] = []
         if let seriesTitle = item.seriesTitle, !seriesTitle.isEmpty {
@@ -1222,12 +1218,13 @@ private struct SearchMasterResultRow: View {
                 AsyncImageView(
                     url: artwork.url,
                     thumbhash: artwork.thumbhash,
-                    targetSize: CGSize(width: 44, height: isSquareCover ? 44 : 64),
+                    targetSize: CGSize(width: 44, height: 64),
                     contentMode: .fill,
-                    placeholderStyle: .artwork
+                    placeholderStyle: .artwork,
+                    showsWholeCover: item.isBookOrAudiobook
                 )
                 .episodeSpoilerBlur(artwork.shouldBlur)
-                .frame(width: 44, height: isSquareCover ? 44 : 64)
+                .frame(width: 44, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -1276,10 +1273,6 @@ private struct SearchQuickPreviewPane: View {
 
     private var isDirectlyPlayable: Bool {
         SearchMasterDetailLayout.isDirectlyPlayable(item.type)
-    }
-
-    private var isAudiobook: Bool {
-        SiloMediaType.isAudiobook(item.type)
     }
 
     private var resolvedHeroArtwork: SearchMasterDetailLayout.ResolvedArtwork {
@@ -1362,7 +1355,8 @@ private struct SearchQuickPreviewPane: View {
     @ViewBuilder
     private var heroArtwork: some View {
         let artwork = resolvedHeroArtwork
-        if isAudiobook {
+        if item.isBookOrAudiobook {
+            let coverSize = PosterShape.size(width: 100)
             ZStack {
                 AsyncImageView(
                     url: artwork.url,
@@ -1377,11 +1371,12 @@ private struct SearchQuickPreviewPane: View {
                 AsyncImageView(
                     url: artwork.url,
                     thumbhash: artwork.thumbhash,
-                    targetSize: CGSize(width: 140, height: 140),
+                    targetSize: coverSize,
                     contentMode: .fill,
-                    placeholderStyle: .artwork
+                    placeholderStyle: .artwork,
+                    showsWholeCover: true
                 )
-                .frame(width: 140, height: 140)
+                .frame(width: coverSize.width, height: coverSize.height)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
             }

@@ -263,8 +263,7 @@ final class TVLibraryGridViewModel {
         var fresh: [CardArtwork] = []
         for item in items[safe: range].prefix(48) {
             guard let url = item.posterUrl, !url.isEmpty, desiredByURL[url] == nil else { continue }
-            let aspect: MediaCardAspect = item.isAudiobook ? .square : .poster
-            let size = TVMediaCard.artworkSize(cardWidth: SiloTheme.posterCardWidth, aspect: aspect)
+            let size = TVMediaCard.artworkSize(cardWidth: SiloTheme.posterCardWidth)
             let artwork = CardArtwork(url: url, pointSize: size)
             desiredByURL[url] = artwork
             if prefetchedPosters[url]?.pointSize != size { fresh.append(artwork) }
@@ -379,7 +378,7 @@ final class TVLibraryGridViewModel {
                 // no load is running.
                 if page.response.items.isEmpty {
                     let reason = await BrowseEmptyReason.classify(
-                        filter: filter, libraryId: libraryId, mediaScope: mediaScope, api: api
+                        filter: filter, libraryId: libraryId, mediaType: mediaType, mediaScope: mediaScope, api: api
                     )
                     guard myGeneration == generation else { return }
                     emptyReason = reason

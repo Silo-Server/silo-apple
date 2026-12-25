@@ -280,6 +280,27 @@
       "body_file": "get_catalog_filters_ok.json"
     },
     {
+      "name": "get_catalog_item_book",
+      "operation_id": "getCatalogItem",
+      "scenario": "The page of a book in a series: two recordings with narrators, files, chapters and progress, and an ebook in two formats.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/catalog/items/book-ol-27448",
+        "headers": {
+          "Authorization": "Bearer tok-member",
+          "X-Profile-Id": "p-owner"
+        }
+      },
+      "expected_status": 200,
+      "response_headers": {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/json"
+      },
+      "response_media_type": "application/json",
+      "schema": "#/components/schemas/CatalogItemDetail",
+      "body_file": "get_catalog_item_book.json"
+    },
+    {
       "name": "get_catalog_item_ok",
       "operation_id": "getCatalogItem",
       "scenario": "The detail page of a movie with the viewer's state, versions, and cast.",
@@ -299,6 +320,27 @@
       "response_media_type": "application/json",
       "schema": "#/components/schemas/CatalogItemDetail",
       "body_file": "get_catalog_item_ok.json"
+    },
+    {
+      "name": "list_catalog_items_books",
+      "operation_id": "listCatalogItems",
+      "scenario": "A book's card names its formats and describes the edition that its play button opens; sorted by length, it names its longest recording's.",
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/catalog?type=book&sort=-runtime&limit=1",
+        "headers": {
+          "Authorization": "Bearer tok-member",
+          "X-Profile-Id": "p-owner"
+        }
+      },
+      "expected_status": 200,
+      "response_headers": {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/json"
+      },
+      "response_media_type": "application/json",
+      "schema": "#/components/schemas/CatalogBrowseCollection",
+      "body_file": "list_catalog_items_books.json"
     },
     {
       "name": "get_catalog_search_capabilities_ok",

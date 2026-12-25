@@ -19,7 +19,7 @@ enum LibraryMediaCategory: CaseIterable {
         switch self {
         case .movies: return LibraryIcon.movies
         case .series: return LibraryIcon.series
-        case .audiobooks: return LibraryIcon.audiobooks
+        case .audiobooks: return LibraryIcon.books
         }
     }
 }
@@ -330,8 +330,7 @@ struct LibrariesTabView: View {
         case .recommended:
             LibraryRecommendedView(
                 libraryId: activeLibrary.id,
-                mediaScope: videoScope(for: activeLibrary),
-                cardAspect: activeLibrary.isAudiobookLibrary ? .square : .poster
+                mediaScope: videoScope(for: activeLibrary)
             )
         case .library:
             #if os(tvOS)
@@ -534,7 +533,7 @@ struct LibrariesTabView: View {
         if let count {
             return libraryCountLabel(count, library: library, scope: videoScope(for: library))
         }
-        if library.isAudiobookLibrary { return .libraryKindAudiobooks }
+        if library.isAudiobookLibrary { return .webCommonLibraryTypeBooks }
         if library.isMixedLibrary { return .libraryKindMixed }
         if library.isSeriesLibrary { return .libraryKindSeries }
         if library.isMovieLibrary { return .libraryKindMovies }
@@ -606,9 +605,11 @@ struct LibrariesTabView: View {
     /// Kept only for the server, profile and scope it was asked for: a
     /// switch while the request is out drops it.
     private func loadLibraryCount(_ library: Library, key: String, authority: MainTabLibraryAuthority?) async {
-        var query = CatalogQueryBuilder.libraryProbe(libraryId: library.id)
+        var query = CatalogQueryBuilder.libraryProbe(
+            libraryId: library.id, mediaType: .from(libraryType: library.type)
+        )
         query.skipTotal = false
-        query.type = videoScope(for: library)?.rawValue
+        if let scope = videoScope(for: library) { query.type = scope.rawValue }
         guard let owner = await TokenStore.shared.captureOrdinaryRequestAuth(),
               let page = try? await SiloAPI.shared.catalogPage(query),
               !Task.isCancelled,
@@ -762,7 +763,7 @@ private struct LibrarySelectorButton: View {
 
     // `library.type` is the server's library kind (data).
     private var typeLabel: LocalizedStringResource {
-        if library.isAudiobookLibrary { return .libraryKindAudiobooks }
+        if library.isAudiobookLibrary { return .webCommonLibraryTypeBooks }
         if library.isMixedLibrary { return .libraryKindMixed }
         if library.isSeriesLibrary { return .libraryKindSeries }
         if library.isMovieLibrary { return .libraryKindMovies }

@@ -23,7 +23,6 @@ struct BrowseCollectionGrid: View {
     /// Changes when the grid shows a different list, which starts at its top.
     let listIdentity: String
     var forcesThreeColumnsOnPhone = false
-    var usesSquareArtwork = false
     var trailingPadding: CGFloat = SiloTheme.padding
     let commands: BrowseGridCommands
     /// The controls that scroll with the grid, above its first row.
@@ -54,7 +53,6 @@ struct BrowseCollectionGrid: View {
                     isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
                     posterSize: uiCustomization.cardPresentation.posterSize,
                     forcesThreeColumnsOnPhone: forcesThreeColumnsOnPhone,
-                    usesSquareArtwork: usesSquareArtwork,
                     trailingPadding: trailingPadding,
                     hasHinge: PlayerOrientationCoordinator.shared.hasHinge
                 ),
@@ -103,7 +101,6 @@ struct BrowseGridLayoutInputs: Equatable {
     var isAccessibilitySize = false
     var posterSize: CardPosterSize = .standard
     var forcesThreeColumnsOnPhone = false
-    var usesSquareArtwork = false
     var trailingPadding: CGFloat = SiloTheme.padding
     /// iPhone Duo, which also browses in landscape on its cover display.
     var hasHinge = false
@@ -248,7 +245,6 @@ final class BrowseGridController: UIViewController, UICollectionViewDelegate, UI
 
     private struct RowHeightKey: Equatable {
         let cardWidth: CGFloat
-        let usesSquareArtwork: Bool
         let appearance: Appearance
     }
 
@@ -438,10 +434,9 @@ final class BrowseGridController: UIViewController, UICollectionViewDelegate, UI
 
     private func configure(_ cell: BrowseCardCell, at position: Int, force: Bool) {
         let width = metrics.cardWidth
-        let aspect: MediaCardAspect = model.layout.usesSquareArtwork ? .square : .poster
         let content: BrowseCardCell.Content = model.item(at: position).map {
             .card($0, width: width)
-        } ?? .placeholder(width: width, aspect: aspect)
+        } ?? .placeholder(width: width)
         guard force || cell.content != content else { return }
         cell.content = content
         let widthOverride = width / model.layout.posterSize.scale
@@ -463,7 +458,7 @@ final class BrowseGridController: UIViewController, UICollectionViewDelegate, UI
             }
             .margins(.all, 0)
         case .placeholder:
-            let size = MediaCard.artworkSize(cardWidthOverride: widthOverride, aspect: aspect)
+            let size = MediaCard.artworkSize(cardWidthOverride: widthOverride)
             cell.contentConfiguration = UIHostingConfiguration {
                 RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous)
                     .fill(Color.white.opacity(0.09))
@@ -485,9 +480,7 @@ final class BrowseGridController: UIViewController, UICollectionViewDelegate, UI
                   let url = item.posterUrl ?? item.boxSet?.posterUrl, !url.isEmpty else { return nil }
             return CardArtwork(
                 url: url,
-                pointSize: MediaCard.artworkSize(
-                    cardWidthOverride: widthOverride, aspect: item.isAudiobook ? .square : .poster
-                )
+                pointSize: MediaCard.artworkSize(cardWidthOverride: widthOverride)
             )
         }
     }
@@ -548,9 +541,7 @@ final class BrowseGridController: UIViewController, UICollectionViewDelegate, UI
             isPhone: UIDevice.current.userInterfaceIdiom == .phone,
             inputs: model.layout
         )
-        let key = RowHeightKey(
-            cardWidth: resolved.cardWidth, usesSquareArtwork: model.layout.usesSquareArtwork, appearance: appearance
-        )
+        let key = RowHeightKey(cardWidth: resolved.cardWidth, appearance: appearance)
         guard resolved != metrics || key != rowHeightKey else { return }
         metrics = resolved
         if key != rowHeightKey {
@@ -567,16 +558,14 @@ final class BrowseGridController: UIViewController, UICollectionViewDelegate, UI
     /// Height of a card with a year under a single-line title, the tallest a
     /// card in this grid gets.
     private func measuredRowHeight() -> CGFloat {
-        let aspect: MediaCardAspect = model.layout.usesSquareArtwork ? .square : .poster
         let widthOverride = metrics.cardWidth / model.layout.posterSize.scale
-        let artwork = MediaCard.artworkSize(cardWidthOverride: widthOverride, aspect: aspect)
+        let artwork = MediaCard.artworkSize(cardWidthOverride: widthOverride)
         let sample = MediaCard(
             title: "Ag", // i18n-ignore: off-screen sample that measures a card's height
             posterUrl: "",
             mediaType: "movie",
             year: 2000,
             action: {},
-            aspect: aspect,
             cardWidthOverride: widthOverride
         )
         .fixedSize(horizontal: false, vertical: true)
@@ -679,7 +668,7 @@ private final class BrowseGridCollectionView: UICollectionView {
 private final class BrowseCardCell: UICollectionViewCell {
     enum Content: Equatable {
         case card(BrowseItem, width: CGFloat)
-        case placeholder(width: CGFloat, aspect: MediaCardAspect)
+        case placeholder(width: CGFloat)
     }
 
     /// What the cell last drew, so it is set up again only for a change.

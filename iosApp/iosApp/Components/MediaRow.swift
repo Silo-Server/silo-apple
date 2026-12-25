@@ -6,12 +6,10 @@ import os
 /// Layout mode for a horizontal media row.
 /// Poster rows use tall (2:3) poster cards; thumbnail rows use wide 16:9
 /// episode stills — pick thumbnail for episode-centric sections like
-/// "Next Up" and resume rows like Continue Watching. Square
-/// rows use 1:1 tiles for audiobook covers.
+/// "Next Up" and resume rows like Continue Watching.
 enum MediaRowLayout {
     case poster
     case thumbnail
-    case square
 }
 
 /// Keep ownership in the feed, but read it only in the restoration
@@ -103,7 +101,7 @@ struct MediaRow: View {
     var onItemFocus: ((SectionItem) -> Void)? = nil
     /// tvOS-only: the trailing Explore all card took focus.
     var onExploreAllFocus: (() -> Void)? = nil
-    /// Optional width for poster/square cards — Skyline's dense landing
+    /// Optional width for poster cards — Skyline's dense landing
     /// rows (§5.6) pass a compact width. Episode thumbs are unaffected.
     var cardWidth: CGFloat? = nil
     /// Optional unscaled width for episode thumbs; nil keeps
@@ -619,7 +617,7 @@ struct MediaRow: View {
     @ViewBuilder
     private func mediaCard(for item: SectionItem) -> some View {
         switch layout {
-        case .poster, .square:
+        case .poster:
             MediaCard(
                 title: posterTitle(for: item),
                 posterUrl: item.posterUrl ?? "",
@@ -629,6 +627,7 @@ struct MediaRow: View {
                 mediaType: item.type,
                 year: item.year,
                 subtitle: EpisodeCardCaption.line(for: item, locale: locale)
+                    ?? BookCardCaption.line(for: item, locale: locale)
                     ?? CardYears.caption(for: item, locale: locale),
                 progress: showProgress ? item.cardProgress : nil,
                 userState: item.userState,
@@ -643,7 +642,6 @@ struct MediaRow: View {
                 onOpenContextDetail: contextDetailAction(for: item),
                 onRemoveFromContinueWatching: continueWatchingRemovalAction(for: item),
                 onSetWatched: watchedToggleAction(for: item),
-                aspect: layout == .square ? .square : .poster,
                 cardWidthOverride: cardWidth,
                 episodeAccessibilityLabel: episodeAccessibilityLabel(for: item)
             )
@@ -673,8 +671,7 @@ struct MediaRow: View {
 
     static func artworkSize(layout: MediaRowLayout, cardWidth: CGFloat?, thumbnailCardWidth: CGFloat? = nil) -> CGSize {
         switch layout {
-        case .poster: MediaCard.artworkSize(cardWidthOverride: cardWidth, aspect: .poster)
-        case .square: MediaCard.artworkSize(cardWidthOverride: cardWidth, aspect: .square)
+        case .poster: MediaCard.artworkSize(cardWidthOverride: cardWidth)
         case .thumbnail: EpisodeThumbCard.artworkSize(baseWidth: thumbnailCardWidth)
         }
     }
@@ -693,7 +690,7 @@ struct MediaRow: View {
 
     private func playAction(for item: SectionItem) -> (() -> Void)? {
         #if os(tvOS)
-        guard SiloMediaType.isDirectlyPlayable(item.type), let onItemPlay else { return nil }
+        guard item.identity.playback != .none, let onItemPlay else { return nil }
         return { onItemPlay(item) }
         #else
         return nil
@@ -712,7 +709,7 @@ struct MediaRow: View {
 
     private func contextPlayTitle(for item: SectionItem) -> String? {
         guard showsPlayInContextMenu,
-              SiloMediaType.isDirectlyPlayable(item.type),
+              item.identity.playback != .none,
               onItemPlay != nil else { return nil }
         return (item.positionSeconds ?? 0) > 0 ? "Resume" : "Play"
     }

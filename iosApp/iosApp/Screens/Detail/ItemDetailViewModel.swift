@@ -1938,6 +1938,80 @@ class ItemDetailViewModel {
         }
     }
 
+    // MARK: - Book editions
+
+    /// The audiobook picked on this page, or the one it was opened for. Nil
+    /// shows the one the book's Play button opens.
+    var selectedEditionId: String?
+    /// Finished marks made on this page that the loaded book may not show
+    /// yet, by edition.
+    private(set) var finishedOverrides: [String: Bool] = [:]
+    /// Counts the marks of each edition, so an older one's answer never
+    /// undoes a newer one.
+    @ObservationIgnored private var finishedToggles: [String: Int] = [:]
+
+    /// The audiobook the page shows. Only for showing: an action captures the
+    /// edition it was pressed for.
+    var shownEdition: BookEdition? {
+        detail?.book?.shownAudiobook(preferring: selectedEditionId)
+    }
+
+    func isFinished(_ edition: BookEdition) -> Bool {
+        finishedOverrides[edition.contentId] ?? edition.played
+    }
+
+    /// The page's Edition selector: the book's recordings, with `shown` chosen.
+    func editionPicker(shown: BookEdition, onSelect: @escaping (String) -> Void) -> BookEditionPicker {
+        let audiobooks = detail?.book?.audiobooks ?? []
+        return BookEditionPicker(
+            editions: audiobooks,
+            shownId: shown.contentId,
+            finishedIds: Set(audiobooks.filter { isFinished($0) }.map(\.contentId)),
+            onSelect: onSelect
+        )
+    }
+
+    /// Marks one audiobook finished or not. It stays with `editionId` when
+    /// the viewer picks another edition meanwhile. If the book was reloaded
+    /// without that edition, it ends with a message and changes nothing.
+    func setEditionFinished(
+        _ finished: Bool,
+        editionId: String,
+        send: ((_ contentId: String, _ finished: Bool) async -> PersonalStateOutcome)? = nil
+    ) async {
+        guard let bookId = detail?.contentId else { return }
+        guard detail?.book?.editions.contains(where: { $0.contentId == editionId }) == true else {
+            personalStateNotice = PersonalStateNotice(.failed(nil))
+            return
+        }
+        userStateMutationGeneration += 1
+        let toggle = finishedToggles[editionId, default: 0] + 1
+        finishedToggles[editionId] = toggle
+        let previous = finishedOverrides[editionId]
+        finishedOverrides[editionId] = finished
+        let outcome: PersonalStateOutcome
+        if let send {
+            outcome = await send(editionId, finished)
+        } else {
+            outcome = await dispatchPersonalState(.watched, contentId: editionId, to: finished)
+        }
+        guard outcome == .applied else {
+            if finishedToggles[editionId] == toggle { finishedOverrides[editionId] = previous }
+            personalStateNotice = PersonalStateNotice(outcome)
+            return
+        }
+        // The book's cached page and cards show the edition's state too.
+        invalidateRelatedCaches(contentId: editionId, seriesId: bookId)
+        guard send == nil, detail?.contentId == bookId else { return }
+        // A read that began before the mark could still land with the old
+        // state, so this one doesn't join it.
+        await loadDetail(contentId: bookId, coalescesMetadataRequests: false)
+        if finishedToggles[editionId] == toggle,
+           detail?.book?.editions.first(where: { $0.contentId == editionId })?.played == finished {
+            finishedOverrides[editionId] = nil
+        }
+    }
+
     /// Capture the menu's season rather than consulting selection after the
     /// request: the user can keep browsing while a watched update is in flight.
     func setSeasonWatched(_ season: Season, played: Bool) async -> PersonalStateOutcome {
@@ -2197,9 +2271,10 @@ private extension EpisodesResponse {
 
 extension ItemDetail {
     /// Whether `/watch` adds versions and tracks to this item's page. Series,
-    /// seasons and episodes carry theirs on the episode rows instead.
+    /// seasons and episodes carry theirs on the episode rows instead, and a
+    /// book on its editions: the server refuses `/watch` for a book.
     var supportsPlaybackMetadata: Bool {
-        type != "series" && type != "season" && type != "episode"
+        type != "series" && type != "season" && type != "episode" && !SiloMediaType.isBook(type)
     }
 
     /// The versions a detail page lists once `/watch` answers. `/watch`
@@ -2298,7 +2373,8 @@ extension ItemDetail {
             extras: extras,
             machineTranslatedFields: machineTranslatedFields,
             themes: themes,
-            userRating: userRating
+            userRating: userRating,
+            workId: workId
         )
     }
 }

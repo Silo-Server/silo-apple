@@ -137,6 +137,9 @@ struct TVAudiobookViewModel {
     }
 
     var state: State {
+        guard canPlay else {
+            return .notStarted(line1: AppLanguage.string(.detailBookEditionWithoutFile), line2: nil)
+        }
         if resumePosition != nil {
             return .inProgress(
                 fraction: fraction,
@@ -202,6 +205,9 @@ struct TVAudiobookViewModel {
     /// Chapters is only worth a button when there's something to pick — real
     /// chapters, or more than one part to jump between.
     var showsChapters: Bool { !chapters.isEmpty || parts.count > 1 }
+
+    /// A recording whose file is gone stays on the page and can't play.
+    var canPlay: Bool { !parts.isEmpty }
 
     var primaryIcon: String { book.primaryIcon }
 

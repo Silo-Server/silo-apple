@@ -512,14 +512,16 @@ final class AppRouter {
            let id = event.replacement(for: root.contentId, library: root.libraryId) {
             root.contentId = id
             root.resumeContext = nil
+            root.editionId = nil
             itemDetailSeriesSelection = nil
+            itemDetailEditionSelection = nil
             presentedItemDetail = root
         }
         var routes = Array(itemDetailPushedRoutes.prefix(itemDetailPath.count))
         var changed = false
         for index in routes.indices {
             let entry = routes[index]
-            guard case let .itemDetail(id, _, library, _) = entry.route,
+            guard case let .itemDetail(id, _, library, _, _) = entry.route,
                   let newID = event.replacement(for: id, library: library) else { continue }
             routes[index] = PushedRoute(route: .itemDetail(contentId: newID, libraryId: library),
                                         fromRelatedRail: entry.fromRelatedRail)
@@ -546,6 +548,8 @@ final class AppRouter {
     /// The season and episode chosen on the open detail's series page, so a
     /// refit reopens it there rather than where it first opened.
     @ObservationIgnored private var itemDetailSeriesSelection: SeriesDetailContext?
+    /// The audiobook chosen on the open detail's book page, for the same.
+    @ObservationIgnored private var itemDetailEditionSelection: BookDetailContext?
 
     /// Opens or restores the detail card in the presentation the window calls
     /// for now. Request details stay sheets: their page has no split layout
@@ -554,6 +558,7 @@ final class AppRouter {
     private func openItemDetail(_ presentation: ItemDetailPresentation?) {
         if presentation?.id != presentedItemDetail?.id {
             itemDetailSeriesSelection = nil
+            itemDetailEditionSelection = nil
         }
         presentedItemDetail = presentation.map { presentation in
             var presentation = presentation
@@ -581,11 +586,19 @@ final class AppRouter {
             presentation.contentId = selection.seriesContentId
             presentation.resumeContext = selection
         }
+        if let selection = itemDetailEditionSelection {
+            presentation.contentId = selection.bookContentId
+            presentation.editionId = selection.editionContentId
+        }
         openItemDetail(presentation)
     }
 
     func itemDetailSeriesSelectionDidChange(_ selection: SeriesDetailContext) {
         itemDetailSeriesSelection = selection
+    }
+
+    func itemDetailEditionSelectionDidChange(_ selection: BookDetailContext) {
+        itemDetailEditionSelection = selection
     }
     #endif
 
@@ -1069,8 +1082,8 @@ final class AppRouter {
     /// Push a route onto the navigation stack.
     func navigate(to route: Route) {
         #if os(iOS)
-        if case .itemDetail(let contentId, _, let libraryId, let context) = route {
-            presentItemDetail(contentId: contentId, libraryId: libraryId, resumeContext: context)
+        if case .itemDetail(let contentId, _, let libraryId, let context, let editionId) = route {
+            presentItemDetail(contentId: contentId, libraryId: libraryId, resumeContext: context, editionId: editionId)
             return
         }
         // Request detail opens in the same bottom card as a library title,
@@ -1146,6 +1159,7 @@ final class AppRouter {
         contentId: String,
         libraryId: Int? = nil,
         resumeContext: SeriesDetailContext? = nil,
+        editionId: String? = nil,
         zoomSourceID: UUID? = nil
     ) {
         #if DEBUG
@@ -1159,13 +1173,16 @@ final class AppRouter {
                 contentId: contentId,
                 libraryId: libraryId,
                 resumeContext: resumeContext,
+                editionId: editionId,
                 zoomSourceID: zoomSourceID
             ))
         } else {
-            appendToItemDetail(Route.itemDetail(contentId: contentId, libraryId: libraryId, seriesContext: resumeContext))
+            appendToItemDetail(Route.itemDetail(contentId: contentId, libraryId: libraryId, seriesContext: resumeContext,
+                                                editionId: editionId))
         }
         #else
-        navigate(to: .itemDetail(contentId: contentId, libraryId: libraryId, seriesContext: resumeContext))
+        navigate(to: .itemDetail(contentId: contentId, libraryId: libraryId, seriesContext: resumeContext,
+                                 editionId: editionId))
         #endif
     }
 
@@ -1180,10 +1197,18 @@ final class AppRouter {
             )
             return
         }
-        // Movies, audio and incomplete legacy episode payloads retain their
-        // existing destination; a missing parent must not make a card inert.
-        DetailSeedStore.offer(.section(item), opening: item.contentId)
-        presentItemDetail(contentId: item.contentId, libraryId: libraryId, zoomSourceID: zoomSourceID)
+        // Movies, books and incomplete legacy episode payloads open their own
+        // page; a missing parent must not make a card inert.
+        presentTitle(.section(item), libraryId: libraryId, zoomSourceID: zoomSourceID)
+    }
+
+    /// Opens the page a card stands for. An audiobook that is an edition
+    /// opens its book, on that edition.
+    func presentTitle(_ card: DetailSeedSource, libraryId: Int? = nil, zoomSourceID: UUID? = nil) {
+        let title = card.identity
+        DetailSeedStore.offer(card, opening: title.pageId)
+        presentItemDetail(contentId: title.pageId, libraryId: libraryId, editionId: title.pageEditionId,
+                          zoomSourceID: zoomSourceID)
     }
 
     /// Opens a title picked from another title's "More like this" rail.

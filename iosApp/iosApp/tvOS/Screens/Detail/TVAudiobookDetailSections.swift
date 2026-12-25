@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// Below-the-hero body of the Lounge audiobook detail page: About (the
-/// description beside the book's facts), alternate narrations, and the
+/// description beside the book's facts) and the
 /// discovery rails (series, more-by-author, related). Selections navigate
 /// directly via `onNavigateToItem`.
 ///
@@ -16,7 +16,6 @@ struct TVAudiobookDetailSections: View {
     /// Each section's focus identity, doubling as its scroll ID.
     enum Section: String, Hashable {
         case about = "audiobook-about"
-        case narrations = "audiobook-narrations"
         case series = "audiobook-series"
         case moreByAuthor = "audiobook-more-by-author"
         case related = "audiobook-related"
@@ -36,8 +35,7 @@ struct TVAudiobookDetailSections: View {
         if overview(of: detail) != nil { return true }
         if !DetailFacts(detail: detail).assembleFacts().isEmpty { return true }
         guard let audiobook = detail.audiobook else { return false }
-        return !audiobook.otherNarrations.isEmpty
-            || !(audiobook.series?.entries.isEmpty ?? true)
+        return !(audiobook.series?.entries.isEmpty ?? true)
             || !(audiobook.related?.alsoByAuthor.isEmpty ?? true)
             || !(audiobook.related?.similar.isEmpty ?? true)
     }
@@ -51,7 +49,6 @@ struct TVAudiobookDetailSections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: TVDetailLayout.bodySectionSpacing) {
             aboutSection
-            narrationsSection
             seriesRail
             moreByAuthorRail
             relatedRail
@@ -82,36 +79,6 @@ struct TVAudiobookDetailSections: View {
             }
             .id(Section.about.rawValue)
         }
-    }
-
-    // MARK: - Narrations
-
-    @ViewBuilder
-    private var narrationsSection: some View {
-        let narrations = detail.audiobook?.otherNarrations ?? []
-        if !narrations.isEmpty {
-            VStack(alignment: .leading, spacing: TVDetailLayout.sectionHeaderSpacing) {
-                TVSectionHeader(title: AppLanguage.string(.detailAudiobookNarrations, locale: locale))
-                VStack(spacing: 10) {
-                    ForEach(narrations) { narration in
-                        narrationRow(narration)
-                    }
-                }
-                .frame(maxWidth: 1380, alignment: .leading)
-                .focusSection()
-            }
-            .focused(focusedSection, equals: .narrations)
-            .id(Section.narrations.rawValue)
-        }
-    }
-
-    private func narrationRow(_ narration: AudiobookNarration) -> some View {
-        Button {
-            onNavigateToItem(narration.contentId)
-        } label: {
-            NarrationRowLabel(narration: narration)
-        }
-        .buttonStyle(TVAudiobookRowStyle())
     }
 
     // MARK: - Rails
@@ -156,41 +123,6 @@ struct TVAudiobookDetailSections: View {
             .focused(focusedSection, equals: .related)
             .id(Section.related.rawValue)
         }
-    }
-}
-
-// MARK: - Narration row label
-
-private struct NarrationRowLabel: View {
-    let narration: AudiobookNarration
-
-    @Environment(\.isFocused) private var isFocused
-    @Environment(\.locale) private var locale
-
-    var body: some View {
-        HStack(spacing: 20) {
-            Image(systemName: "person.wave.2")
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundColor(isFocused ? .black : .white.opacity(0.72))
-                .frame(width: 40)
-
-            Text(narration.narrators.isEmpty ? narration.title : narration.narrators.joined(separator: ", "))
-                .font(.system(size: 27, weight: .semibold))
-                .foregroundColor(isFocused ? .black : .white)
-                .lineLimit(1)
-
-            Spacer(minLength: 24)
-
-            if let year = narration.year {
-                Text(LocaleFormat.integer(year, locale: locale))
-                    .font(.system(size: 22))
-                    .monospacedDigit()
-                    .foregroundColor(isFocused ? .black.opacity(0.5) : .white.opacity(0.55))
-            }
-        }
-        .padding(.horizontal, 30)
-        .padding(.vertical, 22)
-        .contentShape(Rectangle())
     }
 }
 
@@ -324,7 +256,7 @@ private struct AboutBlockBody: View {
 
 // MARK: - Cover rail
 
-/// One horizontal rail of square audiobook covers (series / more-by-author /
+/// One horizontal rail of book covers (series / more-by-author /
 /// related), built on the house `TVMediaCard` so the cards inherit the ring
 /// focus treatment (system halo suppressed) and the cached Nuke renderer.
 /// Owns a `@FocusState` so d-pad entry lands on the first card instead of
@@ -350,13 +282,14 @@ private struct AudiobookCoverRail: View {
                                 AudiobookDetailFormatting.cleanTitle(item.title, seriesName: $0)
                             } ?? item.title,
                             posterUrl: item.posterUrl ?? "",
+                            posterThumbhash: item.posterThumbhash,
+                            mediaType: "book",
                             year: item.year,
                             subtitle: item.seriesIndex.map {
-                                AppLanguage.string(.detailAudiobookBookNumber($0), locale: locale)
+                                AudiobookDetailFormatting.bookNumber($0, locale: locale)
                             },
                             action: { onSelect(item.contentId) },
                             cardWidth: 220,
-                            aspect: .square,
                             focusTreatment: .ring,
                             focusBinding: $focusedItemId,
                             focusContentId: item.contentId

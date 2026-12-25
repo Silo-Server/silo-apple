@@ -199,7 +199,9 @@ private struct ItemDetailSheetRoot: View, Equatable {
                 resumeContext: presentation.resumeContext,
                 // Unfolding the iPhone Duo rebuilds the detail (see
                 // `refitItemDetail`); it reopens on this selection.
-                onSeriesSelection: router.itemDetailSeriesSelectionDidChange
+                onSeriesSelection: router.itemDetailSeriesSelectionDidChange,
+                editionId: presentation.editionId,
+                onEditionSelection: router.itemDetailEditionSelectionDidChange
             )
         }
     }

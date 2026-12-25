@@ -72,6 +72,23 @@ final class AudiobookDirectOnlyTests: XCTestCase {
         return player
     }
 
+    /// Start Over opens a book at zero. Closed before a sound, it must not
+    /// save that zero over the listener's place.
+    func testClosingABookThatNeverPlayedLeavesItsPlaceAlone() async throws {
+        for (played, expected) in [(false, []), (true, [300.0])] {
+            let player = AudioPlayerViewModel()
+            var saves: [Double] = []
+            player.streamFixture = .init(session: session("fixture"), authority: owner(setTo: .automatic),
+                                         savePosition: { saves.append($0) })
+            player.installPreviewSession(context: try book(), currentTime: played ? 300 : 0, isPlaying: played)
+            await player.syncNowForTesting()
+            let synced = saves
+            await player.close()
+            XCTAssertEqual(synced, expected)
+            XCTAssertEqual(saves, expected + expected, "the last save on closing")
+        }
+    }
+
     private func announceDirectOnly() async {
         NotificationCenter.default.post(name: DirectConnections.directOnlyChosen, object: DirectConnections.shared)
         // The player hears on its own turn.

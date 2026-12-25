@@ -1225,8 +1225,14 @@ struct ContentView: View {
             guard canCompletePlayDeepLink(revision: revision, identity: identity) else {
                 return
             }
-            if detail.isAudiobook {
-                audioStore.play(contentId: contentId)
+            if detail.isBookPage {
+                // The link can name a book, or an audiobook of one. A book
+                // without an audiobook opens its page.
+                if let editionId = detail.audiobookToPlay {
+                    audioStore.play(contentId: editionId)
+                } else {
+                    router.navigate(to: .itemDetail(contentId: contentId))
+                }
                 return
             }
         } catch {

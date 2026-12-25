@@ -669,7 +669,7 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
 
     /// An audiobook download: played in the audio player and listed apart
     /// from movies and series.
-    var isAudiobook: Bool { type.map(SiloMediaType.isAudiobook) ?? false }
+    var isAudiobook: Bool { type.map(SiloMediaType.isBookOrAudiobook) ?? false }
 
     /// Completed or revoked: the media occupies storage and stays playable.
     var isOnDevice: Bool { localStatus == .completed || localStatus == .revoked }

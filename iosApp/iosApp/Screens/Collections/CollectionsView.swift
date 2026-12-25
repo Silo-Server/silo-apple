@@ -682,7 +682,7 @@ struct LibraryCollectionCard: View {
 
     /// The poster's size at `width`, as the card draws and decodes it.
     static func artworkSize(width: CGFloat) -> CGSize {
-        MediaCardAspect.poster.artworkSize(width: width)
+        PosterShape.size(width: width)
     }
 
     var body: some View {

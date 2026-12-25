@@ -44,7 +44,7 @@ struct TVLibraryBrowseView: View {
     var body: some View {
         Group {
             if isLoadingSections && sections.isEmpty {
-                TVFeedLoadingView.library(library.name, usesSquareCovers: library.isAudiobookLibrary)
+                TVFeedLoadingView.library(library.name, usesBookCovers: library.isAudiobookLibrary)
                     .tvPageFocusOwner(
                         focusRequest: focusRequest,
                         isTopMenuFocused: isTopMenuFocused,
@@ -193,14 +193,14 @@ struct TVLibraryBrowseView: View {
 
 /// First frame of a Skyline feed. The loading label and row match the page
 /// that will replace the placeholder, which owns focus until content arrives.
-/// An audiobook library's rows hold square covers, and the marquee frames
-/// the focused cover in the top-right corner.
+/// A books library's rows hold covers, and the marquee frames the focused
+/// one in the top-right corner.
 enum TVFeedLoadingView: View {
-    case library(String, usesSquareCovers: Bool)
+    case library(String, usesBookCovers: Bool)
     case requests
 
-    private var usesSquareCovers: Bool {
-        if case .library(_, usesSquareCovers: true) = self { return true }
+    private var usesBookCovers: Bool {
+        if case .library(_, usesBookCovers: true) = self { return true }
         return false
     }
 
@@ -242,7 +242,7 @@ enum TVFeedLoadingView: View {
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
         .overlay(alignment: .topTrailing) {
-            if usesSquareCovers { marqueeCoverPlaceholder }
+            if usesBookCovers { marqueeCoverPlaceholder }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
@@ -304,27 +304,24 @@ enum TVFeedLoadingView: View {
     private var rowsPlaceholder: some View {
         switch self {
         case .library:
-            if usesSquareCovers { coverRowPlaceholder } else { rowPlaceholder }
+            if usesBookCovers { coverRowPlaceholder } else { rowPlaceholder }
         case .requests:
             RequestRailSkeleton(cardCount: 8, cardWidth: SiloTheme.Skyline.densePosterCardWidth)
         }
     }
 
-    /// A row of square covers at the size the feed gives audiobook rows.
+    /// A row of covers at the size the feed gives book rows.
     private var coverRowPlaceholder: some View {
-        let side = MediaCard.artworkSize(
-            cardWidthOverride: SiloTheme.Skyline.denseCardWidth(for: .square),
-            aspect: .square
-        ).width
+        let size = MediaCard.artworkSize(cardWidthOverride: SiloTheme.Skyline.densePosterCardWidth)
         return VStack(alignment: .leading, spacing: 20) {
             RequestsSkeleton.bar(width: 300, height: 28)
 
             HStack(spacing: 40) {
                 ForEach(0..<6, id: \.self) { _ in
                     VStack(alignment: .leading, spacing: 12) {
-                        RequestsSkeleton.block(width: side, height: side, cornerRadius: SiloTheme.cornerRadius, opacity: 0.11)
-                        RequestsSkeleton.bar(width: side * 0.76, height: 16)
-                        RequestsSkeleton.bar(width: side * 0.45, height: 14, opacity: 0.09)
+                        RequestsSkeleton.block(width: size.width, height: size.height, cornerRadius: SiloTheme.cornerRadius, opacity: 0.11)
+                        RequestsSkeleton.bar(width: size.width * 0.76, height: 16)
+                        RequestsSkeleton.bar(width: size.width * 0.45, height: 14, opacity: 0.09)
                     }
                 }
             }
@@ -333,7 +330,7 @@ enum TVFeedLoadingView: View {
 
     /// Where the marquee frames the focused audiobook's cover.
     private var marqueeCoverPlaceholder: some View {
-        let size = TVRootHeroBackdrop.coverSize(for: .square)
+        let size = TVRootHeroBackdrop.coverSize
         return RequestsSkeleton.block(
             width: size.width,
             height: size.height,

@@ -171,12 +171,37 @@ struct PhonePlaybackSelection {
     let onSelectEdition: (String) -> Void
     let onSelectAudioTrack: (Int?) -> Void
     let onSelectSubtitleTrack: (Int?) -> Void
+    /// A book's recordings. Set, they are the only selector: a recording has
+    /// no versions, audio tracks or subtitles to choose.
+    var bookEditions: BookEditionPicker? = nil
+
+    static func book(_ editions: BookEditionPicker) -> PhonePlaybackSelection {
+        PhonePlaybackSelection(
+            versions: [],
+            variants: nil,
+            currentVersion: nil,
+            selectedVersionFileId: nil,
+            selectedAudioTrackIndex: nil,
+            selectedSubtitleTrackIndex: nil,
+            previewsAutoSubtitle: false,
+            subtitleLanguage: nil,
+            subtitleMode: nil,
+            subtitleSignature: nil,
+            showForcedSubtitles: false,
+            onSelectVersion: { _ in },
+            onSelectEdition: editions.onSelect,
+            onSelectAudioTrack: { _ in },
+            onSelectSubtitleTrack: { _ in },
+            bookEditions: editions
+        )
+    }
 
     var editions: [PlaybackEditions.Edition] {
         PlaybackEditions.editions(from: versions, variants: variants)
     }
 
     var kinds: [PhonePlaybackSelectorKind] {
+        if let bookEditions { return bookEditions.isOffered ? [.edition] : [] }
         guard currentVersion != nil else { return [] }
         var kinds: [PhonePlaybackSelectorKind] = []
         if editions.count > 1 {
@@ -195,7 +220,7 @@ struct PhonePlaybackSelection {
     func isInteractive(_ kind: PhonePlaybackSelectorKind) -> Bool {
         switch kind {
         case .edition:
-            return editions.count > 1
+            return bookEditions?.isOffered ?? (editions.count > 1)
         case .version:
             return DetailPlaybackFormatting.shouldEnableVersionSelector(
                 versions: versions,
@@ -212,6 +237,9 @@ struct PhonePlaybackSelection {
     func value(for kind: PhonePlaybackSelectorKind, locale: Locale) -> String {
         switch kind {
         case .edition:
+            if let bookEditions {
+                return bookEditions.options(locale: locale).first(where: \.isSelected)?.title ?? ""
+            }
             let label = DetailPlaybackFormatting.currentEdition(
                 versions: versions,
                 currentVersion: currentVersion,
@@ -739,7 +767,13 @@ private struct PhonePlaybackSelectorOptions: View {
     private var editionOptions: some View {
         let editions = selection.editions
         Section {
-            if editions.isEmpty {
+            if let bookEditions = selection.bookEditions {
+                ForEach(bookEditions.options(locale: locale)) { option in
+                    optionButton(title: option.title, detail: option.detail, isSelected: option.isSelected) {
+                        selection.onSelectEdition(option.id)
+                    }
+                }
+            } else if editions.isEmpty {
                 optionButton(
                     title: AppLanguage.string(.detailEditionStandard, locale: locale),
                     detail: nil,

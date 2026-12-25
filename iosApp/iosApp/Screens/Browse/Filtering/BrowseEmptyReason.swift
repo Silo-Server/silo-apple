@@ -13,11 +13,12 @@ enum BrowseEmptyReason: Equatable {
     /// non-empty grid never pays for it. A failed check keeps the filter
     /// message, whose Clear filters action is still a valid next step.
     static func classify(
-        filter: CatalogFilterState, libraryId: Int?, mediaScope: LibraryVideoScope?, api: SiloAPI = .shared
+        filter: CatalogFilterState, libraryId: Int?, mediaType: BrowseMediaType, mediaScope: LibraryVideoScope?,
+        api: SiloAPI = .shared
     ) async -> BrowseEmptyReason {
-        var probe = CatalogQueryBuilder.libraryProbe(libraryId: libraryId)
+        var probe = CatalogQueryBuilder.libraryProbe(libraryId: libraryId, mediaType: mediaType)
         // A mixed library's Movies or Series view can be empty on its own.
-        probe.type = mediaScope?.rawValue
+        if let mediaScope { probe.type = mediaScope.rawValue }
         return await classify(filter: filter) {
             try await !api.catalogPage(probe).response.items.isEmpty
         }

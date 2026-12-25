@@ -2221,7 +2221,7 @@ final class DownloadManager {
         // A book in a series carries a series id too, but only episodes
         // group under a series. The manifest decides, since it names the
         // type before the record has one.
-        if !SiloMediaType.isAudiobook(manifest.type) {
+        if !SiloMediaType.isBookOrAudiobook(manifest.type) {
             record.seriesPosterThumbhash = record.seriesPosterThumbhash ?? manifest.seriesPosterThumbhash
             if let seriesId = manifest.seriesId { record.seriesId = seriesId }
             record.seriesTitle = record.seriesTitle ?? manifest.seriesTitle
@@ -2250,7 +2250,7 @@ final class DownloadManager {
         record.targetBitrateKbps = manifest.targetBitrateKbps
         record.revision = manifest.revision ?? record.revision
         record.container = manifest.container
-        if !SiloMediaType.isAudiobook(manifest.type) {
+        if !SiloMediaType.isBookOrAudiobook(manifest.type) {
             record.seriesPosterThumbhash = manifest.seriesPosterThumbhash ?? record.seriesPosterThumbhash
         }
         record.stableIdentity = manifest.stableIdentity

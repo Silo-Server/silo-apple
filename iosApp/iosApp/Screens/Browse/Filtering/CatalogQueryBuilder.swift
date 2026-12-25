@@ -16,8 +16,9 @@ enum CatalogQueryBuilder {
         limit: Int,
         /// Whether to emit the `type` media-scope param. iOS omits it — a
         /// `library_id`-scoped query is already homogeneous, and resolving
-        /// the wrong scope (e.g. `movie` for an audiobook library) would
-        /// filter every item out. tvOS sends it (it knows the library type).
+        /// the wrong scope (e.g. `movie` for a books library) would filter
+        /// every item out. tvOS sends it (it knows the library type). A
+        /// books library's own type is always sent.
         includeType: Bool = true,
         enforcedScope: LibraryVideoScope? = nil
     ) -> APIv2CatalogQuery {
@@ -29,8 +30,8 @@ enum CatalogQueryBuilder {
         q.order = state.effectiveOrder.rawValue
         q.match = state.matchAll ? "all" : "any"
         q.libraryId = libraryId.map(String.init)
-        if state.mediaScope == nil, includeType {
-            q.type = mediaType.catalogTypeParam
+        if state.mediaScope == nil {
+            q.type = includeType ? mediaType.catalogTypeParam : mediaType.requiredTypeParam
         }
         if let enforcedScope { q.type = enforcedScope.rawValue }
         q.namePrefix = state.namePrefix
@@ -64,12 +65,13 @@ enum CatalogQueryBuilder {
     }
 
     /// One unfiltered item of a library, used to tell an empty library from
-    /// filters that match nothing. Carries no filters, name prefix, or `type`
-    /// scope, and skips the total count. The catalog applies the active
-    /// profile's rating limits, so a library whose titles are all hidden from
-    /// the profile reads as empty.
-    static func libraryProbe(libraryId: Int?) -> APIv2CatalogQuery {
+    /// filters that match nothing. Carries no filters or name prefix, no
+    /// `type` but a books library's, and skips the total count. The catalog
+    /// applies the active profile's rating limits, so a library whose titles
+    /// are all hidden from the profile reads as empty.
+    static func libraryProbe(libraryId: Int?, mediaType: BrowseMediaType) -> APIv2CatalogQuery {
         var q = APIv2CatalogQuery()
+        q.type = mediaType.requiredTypeParam
         q.libraryId = libraryId.map(String.init)
         q.limit = 1
         q.skipTotal = true

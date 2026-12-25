@@ -82,6 +82,10 @@ change made on another device.
 `play` opens an audiobook in its own player. It takes `pause`, `resume`, `seek`,
 `speed`, `stop` and `wait`.
 
+A book holds its recordings as editions, each with an ID of its own. `play` with
+a book's ID plays the recording its Play button would. `versions` lists the
+editions, and `play` takes any of their IDs.
+
 ### Saved player settings
 
 `speed`, `aspect`, `sub-delay` and `sub-position` save their value the way the

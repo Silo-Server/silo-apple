@@ -177,9 +177,9 @@ struct RecommendationsView: View {
             let rating = item.contentRating?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard rating?.isEmpty != false else { return nil }
-            let key = CacheKey.itemDetail(item.contentId)
-            let cached: ItemDetail? = ResponseCache.shared.get(key)
-            return cached == nil ? item.contentId : nil
+            let pageId = item.identity.pageId
+            let cached: ItemDetail? = ResponseCache.shared.get(CacheKey.itemDetail(pageId))
+            return cached == nil ? pageId : nil
         }
 
         let maxConcurrent = 3

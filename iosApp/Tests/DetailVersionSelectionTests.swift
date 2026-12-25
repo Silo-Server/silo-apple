@@ -1177,8 +1177,7 @@ final class DetailVersionSelectionTests: XCTestCase {
     func testAudiobookMediaTypeNormalization() {
         XCTAssertTrue(SiloMediaType.isAudiobook("audiobook"))
         XCTAssertTrue(SiloMediaType.isAudiobook("audiobooks"))
-        XCTAssertTrue(SiloMediaType.isAudiobook("book"))
-        XCTAssertTrue(SiloMediaType.isAudiobook("books"))
+        XCTAssertFalse(SiloMediaType.isAudiobook("book"), "a book has no file to play")
         XCTAssertFalse(SiloMediaType.isAudiobook("movies"))
 
         let library = Library(

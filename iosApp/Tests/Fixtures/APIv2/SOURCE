@@ -26,7 +26,13 @@ are read with git show from server main at
 silo-server#1344), after the commit above. The next run of the script
 vendors every file from one commit and drops this note.
 
-Vendored from the server, 69 files: the SELECTED bodies in the script,
+Newer files: get_catalog_item_book.json and list_catalog_items_books.json and
+their index.json entries are read with git show from server branch
+feat/book-work-deterministic-ids at f5c238e38499bf89246ba08527d0bc8f930c3ad9
+(f5c238e38, books with their editions), after the commit above. The next run
+of the script vendors every file from one commit and drops this note.
+
+Vendored from the server, 71 files: the SELECTED bodies in the script,
 index.json filtered to those entries, and fixtures.schema.json.
   fixtures.schema.json
   index.json
@@ -44,6 +50,7 @@ index.json filtered to those entries, and fixtures.schema.json.
   download_status_event.json
   downloads_empty.json
   get_catalog_filters_ok.json
+  get_catalog_item_book.json
   get_catalog_item_ok.json
   get_catalog_search_capabilities_ok.json
   get_current_user_ok.json
@@ -60,6 +67,7 @@ index.json filtered to those entries, and fixtures.schema.json.
   link_account_identity_with_network_ok.json
   list_account_identities_ok.json
   list_auth_providers_ok.json
+  list_catalog_items_books.json
   list_progress_offset_rejected.json
   list_progress_ok.json
   list_progress_profile_header_required.json

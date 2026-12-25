@@ -65,6 +65,14 @@ struct BrowseItem: Codable, Identifiable, Hashable {
     /// (`BrowseItem(boxSet:)`): the box set the card stands for. Absent on
     /// every catalog card.
     var boxSet: CatalogBoxSet? = nil
+    /// On an audiobook or ebook that is an edition: its book. See
+    /// ``TitleIdentity`` for which ID a request names.
+    var workId: String? = nil
+    /// On a book: the edition its Play button opens, and what that is.
+    var playContentId: String? = nil
+    var book: BookCard? = nil
+    /// Up to three names in credit order, on books in catalog lists.
+    var authors: [String]? = nil
     var id: String { contentId }
 }
 
@@ -129,11 +137,17 @@ struct CatalogResponse: Codable {
     let total: Int?
     let totalExact: Bool?
     let hasMore: Bool?
+    /// Without the books the apps can't open: a list can mix in books that
+    /// are only ebooks, and `total` doesn't count this page's either.
     let items: [BrowseItem]
+    /// Whether the server sent such books in this response.
+    let leavesOutBooks: Bool
 
     init(items: [BrowseItem], total: Int?, totalExact: Bool?, hasMore: Bool?) {
-        self.items = items
-        self.total = total
+        let shown = items.filter(\.identity.isOpenable)
+        self.items = shown
+        self.leavesOutBooks = shown.count < items.count
+        self.total = total.map { max(shown.count, $0 - (items.count - shown.count)) }
         self.totalExact = totalExact
         self.hasMore = hasMore
     }
@@ -145,10 +159,12 @@ struct CatalogResponse: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        total = try c.decodeIfPresent(Int.self, forKey: .total)
-        totalExact = try c.decodeIfPresent(Bool.self, forKey: .totalExact)
-        hasMore = try c.decodeIfPresent(Bool.self, forKey: .hasMore)
-        items = try c.decodeIfPresent([BrowseItem].self, forKey: .items) ?? []
+        self.init(
+            items: try c.decodeIfPresent([BrowseItem].self, forKey: .items) ?? [],
+            total: try c.decodeIfPresent(Int.self, forKey: .total),
+            totalExact: try c.decodeIfPresent(Bool.self, forKey: .totalExact),
+            hasMore: try c.decodeIfPresent(Bool.self, forKey: .hasMore)
+        )
     }
 }
 
@@ -212,6 +228,14 @@ struct SectionItem: Codable, Identifiable, Hashable {
     var machineTranslatedFields: [String]? = nil
     /// A series' last air date, "2023-05-28". Absent from older servers and caches.
     var lastAirDate: String? = nil
+    /// On an audiobook or ebook that is an edition: its book. See
+    /// ``TitleIdentity`` for which ID a request names.
+    var workId: String? = nil
+    /// On a book: the edition its Play button opens, and what that is.
+    var playContentId: String? = nil
+    var book: BookCard? = nil
+    /// Up to three names in credit order, on books in catalog lists.
+    var authors: [String]? = nil
     var id: String { contentId }
 
     /// Lift a catalog row into a section row so client-composed shelves
@@ -262,6 +286,10 @@ struct SectionItem: Codable, Identifiable, Hashable {
         userState = item.userState
         overlaySummary = item.overlaySummary
         lastAirDate = item.lastAirDate
+        workId = item.workId
+        playContentId = item.playContentId
+        book = item.book
+        authors = item.authors
     }
 }
 
@@ -273,15 +301,30 @@ enum SiloMediaType {
     private static let movies: Set<String> = ["movie", "movies", "film"]
     private static let series: Set<String> = ["series", "show", "shows", "tv", "tvshows"]
     private static let episodes: Set<String> = ["episode", "episodes"]
-    private static let audiobookLibraries: Set<String> = ["audiobook", "audiobooks"]
-    // Accept book aliases for individual items only. A book library can contain ebooks.
-    private static let audiobooks = audiobookLibraries.union(["book", "books"])
-    private static let playable = movies.union(audiobooks).union(episodes)
-    private static let libraryTypes = movies.union(series).union(audiobookLibraries).union(["mixed"])
-    private static let sectionTypes = playable.union(series)
+    private static let audiobooks: Set<String> = ["audiobook", "audiobooks"]
+    private static let ebooks: Set<String> = ["ebook", "ebooks"]
+    private static let videos = movies.union(episodes)
+    private static let libraryTypes = movies.union(series).union(audiobooks).union(["mixed", "books"])
 
+    /// An audiobook: an edition of a book, with its files and progress. A
+    /// book is not one; see ``isBook(_:)``.
     static func isAudiobook(_ type: String) -> Bool {
         audiobooks.contains(normalized(type))
+    }
+
+    static func isEbook(_ type: String) -> Bool {
+        ebooks.contains(normalized(type))
+    }
+
+    /// A book: one title with its audiobooks and ebooks as editions. It has
+    /// no file, so its ID never goes to a player.
+    static func isBook(_ type: String) -> Bool {
+        normalized(type) == "book"
+    }
+
+    /// What opens the book page and draws a book's cover.
+    static func isBookOrAudiobook(_ type: String) -> Bool {
+        isBook(type) || isAudiobook(type)
     }
 
     static func isSeries(_ type: String) -> Bool {
@@ -301,13 +344,15 @@ enum SiloMediaType {
         normalized(type) == "extra"
     }
 
-    /// Leaf media that can be handed directly to the player.
-    static func isDirectlyPlayable(_ type: String) -> Bool {
-        playable.contains(normalized(type))
+    /// A movie or episode, which the video player takes by its own ID.
+    static func isVideo(_ type: String) -> Bool {
+        videos.contains(normalized(type))
     }
 
-    static func isAudiobookLibrary(_ type: String) -> Bool {
-        audiobookLibraries.contains(normalized(type))
+    /// A library of audiobooks, ebooks or both; `Library.bookFormats` says
+    /// which.
+    static func isBooksLibrary(_ type: String) -> Bool {
+        normalized(type) == "books"
     }
 
     /// A mixed library holds movies and series, each with its own concrete type.
@@ -318,15 +363,11 @@ enum SiloMediaType {
     static func isSupportedLibrary(_ type: String) -> Bool {
         libraryTypes.contains(normalized(type))
     }
-
-    /// Home includes rows from unsupported libraries, so filter each item.
-    static func isSupportedSectionItem(_ type: String) -> Bool {
-        sectionTypes.contains(normalized(type))
-    }
 }
 
 extension BrowseItem {
-    var isAudiobook: Bool { SiloMediaType.isAudiobook(type) }
+    /// A book, or an audiobook edition of one.
+    var isBookOrAudiobook: Bool { SiloMediaType.isBookOrAudiobook(type) }
 
     /// Lift a Home row into the catalog shape for Watch Party's picker, which
     /// opens a confirmation page from a `BrowseItem`. Every field the two
@@ -380,13 +421,27 @@ extension BrowseItem {
             releaseDate: nil,
             lastAirDate: item.lastAirDate,
             userState: item.userState,
-            overlaySummary: item.overlaySummary
+            overlaySummary: item.overlaySummary,
+            workId: item.workId,
+            playContentId: item.playContentId,
+            book: item.book,
+            authors: item.authors
         )
     }
 }
 
 extension SectionItem {
-    var isAudiobook: Bool { SiloMediaType.isAudiobook(type) }
+    /// A book, or an audiobook edition of one.
+    var isBookOrAudiobook: Bool { SiloMediaType.isBookOrAudiobook(type) }
+
+    /// Home includes rows from unsupported libraries, so filter each item.
+    /// Books without an audiobook stay out: no app reads ebooks.
+    var isSupportedInSections: Bool {
+        switch identity.playback {
+        case .video, .audiobook, .audiobookOfBook: true
+        case .none: SiloMediaType.isSeries(type)
+        }
+    }
 }
 
 /// Series and season art an episode card carries next to its own, from servers
@@ -741,9 +796,7 @@ struct SectionsResponse: Codable {
         _ sections: [ResolvedSection]
     ) -> [ResolvedSection] {
         sections.map { section in
-            let kept = section.items.filter {
-                SiloMediaType.isSupportedSectionItem($0.type)
-            }
+            let kept = section.items.filter(\.isSupportedInSections)
             guard kept.count != section.items.count else { return section }
             return section.replacingItems(kept)
         }
@@ -880,12 +933,25 @@ struct ItemDetail: Codable {
     /// edits. `var` with a default for the same memberwise-initializer reason
     /// as `videos`.
     var userRating: Int? = nil
+    /// On an audiobook or ebook that is an edition: its book.
+    var workId: String? = nil
+    /// On a book: the edition its main button opens.
+    var playContentId: String? = nil
+    /// On a book: its people, rows and editions.
+    var book: BookDetail? = nil
 }
 
 extension ItemDetail {
+    /// An audiobook edition, with its files and progress. A book is not one;
+    /// `audiobookPage(of:)` gives the page of one of its editions.
     var isAudiobook: Bool {
         audiobook != nil || SiloMediaType.isAudiobook(type)
     }
+
+    /// A book, or one of its editions: what the book page takes.
+    var isBookPage: Bool { isAudiobook || SiloMediaType.isBook(type) || SiloMediaType.isEbook(type) }
+
+    var bookSeriesName: String? { (book?.series ?? audiobook?.series)?.name }
 
     /// See `WatchDetail.showsForcedSubtitles`: a missing value is the
     /// contract default, which is on.
@@ -972,8 +1038,10 @@ struct AudiobookDetail: Codable, Hashable {
     let publisher: String?
     let totalDurationSeconds: Int?
     let series: AudiobookSeriesGroup?
-    let otherNarrations: [AudiobookNarration]
     let related: AudiobookRelatedContent?
+    /// The recording's own cover, which the player shows. The page shows the
+    /// book's. Nil on an edition's own page, where both are one.
+    var editionPosterUrl: String? = nil
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -982,8 +1050,8 @@ struct AudiobookDetail: Codable, Hashable {
         publisher = try c.decodeIfPresent(String.self, forKey: .publisher)
         totalDurationSeconds = try c.decodeIfPresent(Int.self, forKey: .totalDurationSeconds)
         series = try c.decodeIfPresent(AudiobookSeriesGroup.self, forKey: .series)
-        otherNarrations = try c.decodeIfPresent([AudiobookNarration].self, forKey: .otherNarrations) ?? []
         related = try c.decodeIfPresent(AudiobookRelatedContent.self, forKey: .related)
+        editionPosterUrl = try c.decodeIfPresent(String.self, forKey: .editionPosterUrl)
     }
 }
 
@@ -997,11 +1065,20 @@ struct AudiobookPerson: Codable, Identifiable, Hashable {
 
 struct AudiobookSeriesGroup: Codable, Hashable {
     let name: String?
+    /// The book's own place, which can lie between two books. Only on a book.
+    let index: Double?
     let entries: [AudiobookRelatedItem]
+
+    init(name: String?, index: Double?, entries: [AudiobookRelatedItem]) {
+        self.name = name
+        self.index = index
+        self.entries = entries
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decodeIfPresent(String.self, forKey: .name)
+        index = try c.decodeIfPresent(Double.self, forKey: .index)
         entries = try c.decodeIfPresent([AudiobookRelatedItem].self, forKey: .entries) ?? []
     }
 }
@@ -1009,6 +1086,11 @@ struct AudiobookSeriesGroup: Codable, Hashable {
 struct AudiobookRelatedContent: Codable, Hashable {
     let alsoByAuthor: [AudiobookRelatedItem]
     let similar: [AudiobookRelatedItem]
+
+    init(alsoByAuthor: [AudiobookRelatedItem], similar: [AudiobookRelatedItem]) {
+        self.alsoByAuthor = alsoByAuthor
+        self.similar = similar
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1022,15 +1104,11 @@ struct AudiobookRelatedItem: Codable, Identifiable, Hashable {
     let title: String
     let year: Int?
     @ArtworkURL var posterUrl: String? = nil
-    let seriesIndex: Int?
-    var id: String { contentId }
-}
-
-struct AudiobookNarration: Codable, Identifiable, Hashable {
-    let contentId: String
-    let title: String
-    let year: Int?
-    let narrators: [String]
+    var posterThumbhash: String? = nil
+    /// Its place in the series, which can lie between two books.
+    let seriesIndex: Double?
+    /// Length of its longest audiobook. Absent on a book without one.
+    var durationSeconds: Double? = nil
     var id: String { contentId }
 }
 
@@ -1707,12 +1785,24 @@ struct Library: Codable, Identifiable, Hashable {
     let type: String
     let sortOrder: Int?
     @ArtworkURL var posterUrl: String? = nil
+    /// What a books library holds. Nil on every other type.
+    var bookFormats: [BookFormat]? = nil
 
     var isMovieLibrary: Bool { SiloMediaType.isMovieLibrary(type) }
-    var isAudiobookLibrary: Bool { SiloMediaType.isAudiobookLibrary(type) }
+    /// A books library with audiobooks, or an audiobook library of an older
+    /// server. A books library that doesn't say what it holds counts, so it
+    /// can't disappear.
+    var isAudiobookLibrary: Bool {
+        if SiloMediaType.isBooksLibrary(type) { return bookFormats?.contains(.audiobook) ?? true }
+        return SiloMediaType.isAudiobook(type)
+    }
     var isSeriesLibrary: Bool { SiloMediaType.isSeries(type) }
     var isMixedLibrary: Bool { SiloMediaType.isMixedLibrary(type) }
-    var isSupportedLibrary: Bool { SiloMediaType.isSupportedLibrary(type) }
+    /// Whether the apps show the library. One that holds only ebooks stays
+    /// out: no app reads them.
+    var isSupportedLibrary: Bool {
+        SiloMediaType.isBooksLibrary(type) ? isAudiobookLibrary : SiloMediaType.isSupportedLibrary(type)
+    }
 }
 
 /// The viewer's supported libraries, built from `GET /api/v2/user/libraries`

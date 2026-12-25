@@ -81,8 +81,10 @@ SELECTED=(
   get_catalog_filters_ok
   get_catalog_search_capabilities_ok
   get_metadata_ai_capability_ok
-  # Item detail and trailer refresh.
+  # Item detail and trailer refresh, a book's page and card.
   get_catalog_item_ok
+  get_catalog_item_book
+  list_catalog_items_books
   refresh_catalog_item_trailers_ok
   # Image size negotiation.
   get_image_capabilities_ok

@@ -255,6 +255,23 @@ actor SiloAPI {
             query: query, operation: query.preferredOperation, auth: auth
         ))
         try await requireCurrentOwner(auth)
+        return try await skippingHiddenPages(page, query: query)
+    }
+
+    /// A page of a list can hold nothing but books that are only ebooks,
+    /// which the apps leave out. A screen asks for the next page when its
+    /// last card appears, so an empty one would end the list; read on to the
+    /// next page with a title. Bounded, so a long run of ebooks can't turn
+    /// one scroll into many requests.
+    private func skippingHiddenPages(_ first: CatalogListPage, query: APIv2CatalogQuery) async throws -> CatalogListPage {
+        var page = first
+        var reads = 0
+        while page.response.items.isEmpty, page.response.leavesOutBooks, query.seek == nil,
+              let next = page.continuation, reads < 5 {
+            reads += 1
+            page = CatalogListPage(try await apiV2Client.nextCatalogPage(next), startsOver: first.startsOver)
+            try await requireCurrentOwner(next.auth)
+        }
         return page
     }
 
@@ -273,7 +290,7 @@ actor SiloAPI {
             ), startsOver: true)
         }
         try await requireCurrentOwner(continuation.auth)
-        return page
+        return try await skippingHiddenPages(page, query: continuation.query)
     }
 
     /// The letter index of the title-ordered list `query` pages, or nil from

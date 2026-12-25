@@ -6,8 +6,9 @@ import Foundation
 enum BookDetailKind {
     case audiobook
 
-    /// Width ÷ height of the format's cover art.
-    var coverAspectRatio: CGFloat { 1 }
+    /// Width ÷ height of the cover's slot, upright as on every card. An
+    /// audiobook's own cover is square and is shown whole inside it.
+    var coverAspectRatio: CGFloat { 2.0 / 3.0 }
 
     var placeholderSymbol: String { ArtworkPlaceholderSymbol.audiobook }
 
@@ -47,12 +48,13 @@ struct BookDetailPresentation {
     /// can include alternate editions and narrations.
     var seriesLine: String? {
         let volume = AudiobookDetailFormatting.volume(in: detail.title)
-        let currentIndex = detail.audiobook?.series?.entries
-            .first(where: { $0.contentId == detail.contentId })?
+        let series = detail.audiobook?.series
+        let currentIndex = series?.index ?? series?.entries
+            .first(where: { $0.contentId == detail.contentId || $0.contentId == detail.workId })?
             .seriesIndex
         return AudiobookDetailFormatting.seriesLine(
-            name: detail.audiobook?.series?.name,
-            index: currentIndex ?? volume.index,
+            name: series?.name,
+            index: currentIndex ?? volume.index.map(Double.init),
             total: volume.total
         )
     }

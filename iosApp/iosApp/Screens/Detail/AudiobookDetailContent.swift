@@ -1,18 +1,24 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// Phone, iPad, and Mac audiobook detail, drawn on the same `PhoneDetailPage`
+/// Phone, iPad, and Mac book page, drawn on the same `PhoneDetailPage`
 /// as movies and series, with `PhoneDetailHero`, the named action row, and
 /// the shared section headers, rails, and Details list. Opened from a card,
 /// it draws the card's seed until the fetched detail replaces it, as they
 /// do. Book-specific pieces are the cover-forward hero, the listening
-/// controls (progress-aware Resume, start over), chapters and parts,
+/// controls (progress-aware Resume, start over), the Edition selector of a
+/// book with several recordings, chapters and parts,
 /// the author/narrator rail, and the series rails. Format wording and cover
 /// shape come from `BookDetailKind`.
 ///
 /// tvOS keeps its own audiobook page, `TVAudiobookDetailView`.
 struct AudiobookDetailContent<BelowOverview: View>: View {
+    /// The recording on the page, under its book's title and text
+    /// (`ItemDetail.audiobookPage(of:)`). What plays, downloads and is marked
+    /// finished is this ID.
     let detail: ItemDetail
+    /// The book's recordings; nil for an audiobook that is in no book.
+    var editions: BookEditionPicker? = nil
     var libraryId: Int? = nil
     let isFavorite: Bool
     let inWatchlist: Bool
@@ -62,7 +68,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         ) { pane in
             hero(pane: pane)
         } sidebarExtras: {
-            EmptyView()
+            editionSelector
         } belowOverview: {
             belowOverview()
         } belowFold: {
@@ -122,18 +128,50 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                             contentId: detail.contentId,
                             presentation: presentation,
                             isProvisional: isProvisional,
+                            canPlay: canPlay,
                             fullWidth: false,
                             startPlayback: { restart, position in
                                 startPlayback(restart: restart, startPosition: position)
                             }
                         )
+                    } selectors: {
+                        #if os(iOS)
+                        if let editions, editions.isOffered {
+                            PhonePlaybackSelectorPill(selection: .book(editions), isLoading: false)
+                        }
+                        #endif
                     }
                 } else {
                     actionStack(presentation)
                 }
             },
-            belowOverview: { belowOverview() }
+            belowOverview: {
+                VStack(spacing: 14) {
+                    belowOverview()
+                    if !canPlay {
+                        Text(.detailBookEditionWithoutFile)
+                            .font(.siloCaption)
+                            .foregroundStyle(Color.siloSecondaryText)
+                            .frame(maxWidth: .infinity)
+                    }
+                    if pane != .duoCanvas { editionSelector }
+                }
+            }
         )
+    }
+
+    /// The Edition row that a movie with several cuts has, for a book with
+    /// several recordings.
+    @ViewBuilder
+    private var editionSelector: some View {
+        if let editions, editions.isOffered {
+            PhonePlaybackSelectorRow(selection: .book(editions))
+        }
+    }
+
+    /// A recording whose file is gone stays on the page and can't play.
+    private var canPlay: Bool {
+        isProvisional || !AudiobookPlaybackContext.audioParts(of: detail).isEmpty
     }
 
     #if os(iOS)
@@ -145,7 +183,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
             scrollState: scrollState,
             playTitle: isActiveSession ? activeSessionPlayTitle : presentation.primaryLabel,
             playsOnTV: false,
-            canPlay: isActiveSession || !isProvisional,
+            canPlay: isActiveSession || (!isProvisional && canPlay),
             play: {
                 AudiobookPrimaryTapDecision.resolve(
                     contentId: detail.contentId,
@@ -229,6 +267,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 contentId: detail.contentId,
                 presentation: presentation,
                 isProvisional: isProvisional,
+                canPlay: canPlay,
                 startPlayback: { restart, position in
                     startPlayback(restart: restart, startPosition: position)
                 }
@@ -268,17 +307,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         } label: {
             Label(.detailStartOver, systemImage: "arrow.counterclockwise")
         }
-        if !otherNarrations.isEmpty {
-            Menu {
-                ForEach(otherNarrations) { narration in
-                    Button(narrationLabel(narration)) {
-                        onNavigateToItem(narration.contentId)
-                    }
-                }
-            } label: {
-                Label(.detailAudiobookOtherNarrations, systemImage: "person.wave.2")
-            }
-        }
+        .disabled(!canPlay)
     }
 
     /// Every play affordance on the page starts through here so the player
@@ -293,7 +322,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 contentId: detail.contentId,
                 title: presentation.title,
                 subtitle: presentation.playerSubtitle,
-                posterUrl: detail.posterUrl
+                posterUrl: detail.audiobook?.editionPosterUrl ?? detail.posterUrl
             )
         )
     }
@@ -327,11 +356,6 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 )
             }
 
-            if !otherNarrations.isEmpty {
-                narrationsSection
-                    .padding(.horizontal, SiloTheme.safePadding)
-            }
-
             if let alsoByAuthor = detail.audiobook?.related?.alsoByAuthor, !alsoByAuthor.isEmpty {
                 coverRail(title: moreByAuthorTitle, items: alsoByAuthor)
             }
@@ -352,7 +376,6 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         PhonePosterRail(
             title: title,
             items: items.map(SimilarPosterItem.init(audiobook:)),
-            aspectRatio: kind.coverAspectRatio,
             placeholderSymbol: kind.placeholderSymbol,
             onSelect: onNavigateToItem
         )
@@ -538,58 +561,6 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         }
     }
 
-    // MARK: - Narrations
-
-    private var narrationsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PhoneSectionHeader(title: AppLanguage.string(.detailAudiobookOtherNarrations, locale: locale))
-            VStack(spacing: 0) {
-                ForEach(Array(otherNarrations.enumerated()), id: \.element.id) { index, narration in
-                    Button {
-                        onNavigateToItem(narration.contentId)
-                    } label: {
-                        HStack(spacing: 13) {
-                            Image(systemName: "person.wave.2")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Color.siloOnSurface)
-                                .frame(width: 26, height: 26)
-                                .background(Circle().fill(Color.white.opacity(0.10)))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(narrationLabel(narration))
-                                    .font(.system(size: 15))
-                                    .foregroundStyle(Color.siloOnSurface)
-                                    .lineLimit(1)
-                                if let year = narration.year {
-                                    Text(LocaleFormat.integer(year, locale: locale))
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(Color.siloOnSurface.opacity(0.6))
-                                }
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.forward")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Color.siloOnSurface.opacity(0.4))
-                        }
-                        .padding(.vertical, 11)
-                        .contentShape(Rectangle())
-                        .overlay(alignment: .top) {
-                            if index > 0 {
-                                Rectangle()
-                                    .fill(Color.white.opacity(0.08))
-                                    .frame(height: 0.5)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private func narrationLabel(_ narration: AudiobookNarration) -> String {
-        narration.narrators.isEmpty ? narration.title : narration.narrators.joined(separator: ", ")
-    }
-
     // MARK: - Details
 
     private var detailsSection: some View {
@@ -600,10 +571,6 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
     }
 
     // MARK: - Timeline data
-
-    private var otherNarrations: [AudiobookNarration] {
-        detail.audiobook?.otherNarrations ?? []
-    }
 
     private func displayChapters(in parts: [FileVersion]) -> [DisplayChapter] {
         var offset = 0.0
@@ -737,6 +704,8 @@ private struct AudiobookPrimaryButton: View {
     let presentation: BookDetailPresentation
     /// The page shows the card's seed, which has no listening progress.
     let isProvisional: Bool
+    /// False for a recording without a file.
+    let canPlay: Bool
     var fullWidth: Bool = true
     let startPlayback: (_ restart: Bool, _ startPosition: Double?) -> Void
 
@@ -796,6 +765,7 @@ private struct AudiobookPrimaryButton: View {
                 fullWidth: fullWidth,
                 progress: presentation.resumeFraction
             )
+            .disabled(!canPlay)
         }
     }
 }

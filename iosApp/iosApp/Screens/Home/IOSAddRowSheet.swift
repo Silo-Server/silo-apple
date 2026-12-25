@@ -1433,7 +1433,7 @@ private struct IOSLibraryFilterPickerView: View {
     }
 
     private func symbol(for library: Library) -> String {
-        if library.isAudiobookLibrary { return "book.closed.fill" }
+        if library.isAudiobookLibrary { return "books.vertical.fill" }
         if library.isSeriesLibrary { return "tv.fill" }
         return "film.stack.fill"
     }

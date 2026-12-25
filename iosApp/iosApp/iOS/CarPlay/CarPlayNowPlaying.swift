@@ -256,6 +256,9 @@ final class CarPlayNowPlaying: NSObject {
             let targetIdentity = mutationOwner != nil
                 ? mutationOwner.flatMap(Self.requestIdentity(for:))
                 : identity
+            // Finished goes to the audiobook that was playing; its book's
+            // page and cards show it too.
+            let bookId = self.player.context?.workId
             let finishedBefore = LastPlayedAudiobookStore.book(for: targetIdentity)?.startedAt ?? Date()
             await AudioPlaybackStore.shared.close()
             guard let mutationOwner else {
@@ -278,7 +281,7 @@ final class CarPlayNowPlaying: NSObject {
                     notNewerThan: finishedBefore
                 )
                 if Self.matchesActiveProfile(targetIdentity) {
-                    PersonalStateSync.invalidateItemState(contentId: contentId)
+                    PersonalStateSync.invalidateItemState(contentId: contentId, seriesId: bookId)
                     self.onHomeContentChanged?()
                 }
             case .failed, .held:

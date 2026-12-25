@@ -211,7 +211,7 @@ class BrowseViewModel {
 
             if items.isEmpty {
                 let reason = await BrowseEmptyReason.classify(
-                    filter: filterState, libraryId: libraryId, mediaScope: mediaScope, api: api
+                    filter: filterState, libraryId: libraryId, mediaType: mediaType, mediaScope: mediaScope, api: api
                 )
                 guard myGeneration == generation else { return }
                 emptyReason = reason
@@ -473,7 +473,7 @@ class BrowseViewModel {
 
     private func titleQuery(limit: Int) -> APIv2CatalogQuery {
         CatalogQueryBuilder.build(
-            filterState, libraryId: libraryId, mediaType: .movie, limit: limit,
+            filterState, libraryId: libraryId, mediaType: mediaType, limit: limit,
             includeType: false, enforcedScope: mediaScope
         )
     }
@@ -564,23 +564,11 @@ class BrowseViewModel {
             return BrowseMediaType.from(libraryType: libraryType)
         }
 
-        guard let libraryId else { return .movie }
-
-        if let cached: LibrariesResponse = ResponseCache.shared.get(CacheKey.userLibraries),
-           let library = cached.libraries.first(where: { $0.id == libraryId }) {
-            return BrowseMediaType.from(libraryType: library.type)
-        }
-
-        if let response = try? await StartupContentPrefetcher.fetchUserLibraries(),
-           let library = response.libraries.first(where: { $0.id == libraryId }) {
-            return BrowseMediaType.from(libraryType: library.type)
-        }
-
-        return .movie
+        return await StartupContentPrefetcher.browseMediaType(libraryId: libraryId)
     }
 
     /// Refine the media family from the first loaded item so the sort/facet
-    /// vocabulary matches the library (audiobook vs video) without ever
+    /// vocabulary matches the library (books vs video) without ever
     /// sending a `type` scope that could filter the page empty.
     private func refineMediaType(from response: CatalogResponse) {
         // A mixed library was resolved from the library list in `configure`;

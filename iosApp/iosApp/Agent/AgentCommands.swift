@@ -281,6 +281,16 @@ struct AgentCommands {
         return .compact([
             "id": .string(detail.contentId), "type": .string(detail.type), "title": .string(detail.title),
             "resumeAt": .seconds(detail.userData?.positionSeconds),
+            // A book's versions are items of their own; `play` takes their IDs.
+            "editions": detail.book.map { book -> SettingJSONValue in
+                .array(book.editions.map { edition -> SettingJSONValue in
+                    .compact([
+                        "id": .string(edition.contentId), "format": .text(edition.format?.rawValue),
+                        "narrators": .text(edition.narrators.map(\.name).joined(separator: ", ")),
+                        "duration": .seconds(edition.durationSeconds), "resumeAt": .seconds(edition.positionSeconds),
+                    ])
+                })
+            },
             "versions": .array((detail.versions ?? []).map { version in
                 .compact([
                     "file": .int(version.fileId), "edition": .string(version.editionDisplayLabel), "resolution": .text(version.resolution),
@@ -324,9 +334,12 @@ struct AgentCommands {
             throw AgentError("watch_party", "Leave the Watch Party first.")
         }
         let detail = try await SiloAPI.shared.itemDetail(contentId: id)
-        if detail.isAudiobook {
+        if detail.isBookPage {
+            guard let editionId = detail.audiobookToPlay else {
+                throw AgentError("not_playable", "This book has no audiobook to play.")
+            }
             try await clearScreen()
-            return try await playAudiobook(id, args)
+            return try await playAudiobook(editionId, args)
         }
         guard !SiloMediaType.isSeries(detail.type) else {
             throw AgentError("not_playable", "This is a series. `episodes \(id)` lists what can play.")

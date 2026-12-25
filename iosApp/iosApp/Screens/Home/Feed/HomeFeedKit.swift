@@ -123,10 +123,13 @@ enum HomeFeedMeta {
     }
 
     /// Secondary caption line under a card title: "S01E02 · Pilot" for
-    /// episodes, otherwise the year, or the years a series ran. One line, so
-    /// every card in a row keeps the same height.
+    /// episodes, the time left or length of a book, otherwise the year, or
+    /// the years a series ran. One line, so every card in a row keeps the
+    /// same height.
     static func cardSecondLine(for item: SectionItem, locale: Locale) -> String? {
-        EpisodeCardCaption.line(for: item, locale: locale) ?? CardYears.caption(for: item, locale: locale)
+        EpisodeCardCaption.line(for: item, locale: locale)
+            ?? BookCardCaption.line(for: item, locale: locale)
+            ?? CardYears.caption(for: item, locale: locale)
     }
 
     /// Caption under a resume still — "23m left".
@@ -169,7 +172,6 @@ struct HomePosterCard: View {
     var width: CGFloat = HomeFeedMetrics.posterWidth
     var showsProgress = false
     var opensResumeContext = false
-    var aspect: MediaCardAspect = .poster
     var episodeAccessibilityLabel: String? = nil
     var onRemoveFromContinueWatching: (() -> Void)? = nil
     var onSetWatched: ((Bool) async -> Bool)? = nil
@@ -180,8 +182,8 @@ struct HomePosterCard: View {
 
     private static var scale: CGFloat { UICustomizationPreferences.shared.cardPresentation.posterSize.scale }
 
-    static func artworkSize(width: CGFloat, aspect: MediaCardAspect) -> CGSize {
-        MediaCard.artworkSize(cardWidthOverride: width / scale, aspect: aspect)
+    static func artworkSize(width: CGFloat) -> CGSize {
+        MediaCard.artworkSize(cardWidthOverride: width / scale)
     }
 
     var body: some View {
@@ -202,7 +204,6 @@ struct HomePosterCard: View {
             detailSeedSource: .section(item),
             onRemoveFromContinueWatching: onRemoveFromContinueWatching,
             onSetWatched: onSetWatched,
-            aspect: aspect,
             cardWidthOverride: width / Self.scale,
             episodeAccessibilityLabel: episodeAccessibilityLabel,
             usesProvidedTapAction: onTap != nil,

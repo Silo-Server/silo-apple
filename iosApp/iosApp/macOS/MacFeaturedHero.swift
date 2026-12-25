@@ -49,6 +49,7 @@ struct MacFeaturedHero: View {
     let section: ResolvedSection
 
     @Environment(AppRouter.self) private var router
+    @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @State private var index = 0
@@ -229,7 +230,7 @@ struct MacFeaturedHero: View {
 
             HStack(spacing: SiloTheme.spacing) {
                 // A series has nothing to play directly; More Info opens it.
-                if SiloMediaType.isDirectlyPlayable(item.type) {
+                if item.identity.playback != .none {
                     Button { play(item) } label: {
                         MacHeroPill(title: "Play", systemImage: "play.fill", isProminent: true)
                     }
@@ -467,16 +468,21 @@ struct MacFeaturedHero: View {
     }
 
     private func play(_ item: SectionItem) {
-        router.presentPlayer(
-            contentId: item.contentId,
-            libraryId: section.libraryId,
-            resumePosition: item.positionSeconds,
-            // Resume sections reopen the version last watched, as their
-            // cards do when the section is drawn as a row.
-            prefersLastUsedVersion: HomeFeed.isResume(section),
-            posterURL: item.posterUrl,
-            backdropURL: item.backdropUrl
-        )
+        audioStore.play(
+            item.identity, named: item.title, posterUrl: item.posterUrl, libraryId: section.libraryId,
+            openPage: { openDetail(item) }
+        ) {
+            router.presentPlayer(
+                contentId: item.contentId,
+                libraryId: section.libraryId,
+                resumePosition: item.positionSeconds,
+                // Resume sections reopen the version last watched, as their
+                // cards do when the section is drawn as a row.
+                prefersLastUsedVersion: HomeFeed.isResume(section),
+                posterURL: item.posterUrl,
+                backdropURL: item.backdropUrl
+            )
+        }
     }
 
     /// The facts line, separated by dimmed middle dots as on web. The rating
@@ -514,7 +520,7 @@ struct MacFeaturedHero: View {
     private func openDetail(_ item: SectionItem) {
         let route = Route.itemDetail(destinationContentId: item.contentId, sectionItem: item,
                                      libraryId: section.libraryId)
-        if case .itemDetail(let contentId, _, _, _) = route {
+        if case .itemDetail(let contentId, _, _, _, _) = route {
             DetailSeedStore.offer(.section(item), opening: contentId)
         }
         router.navigate(to: route)

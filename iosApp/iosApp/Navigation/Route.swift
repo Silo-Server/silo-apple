@@ -13,7 +13,10 @@ enum Route: Hashable {
         contentId: String,
         tvSeed: TVItemDetailRouteSeed? = nil,
         libraryId: Int? = nil,
-        seriesContext: SeriesDetailContext? = nil
+        seriesContext: SeriesDetailContext? = nil,
+        /// The audiobook a book's page opens on; nil opens the one its Play
+        /// button would.
+        editionId: String? = nil
     )
     case personDetail(personId: String)
     /// A Home or library row opened as a full page.
@@ -116,9 +119,6 @@ struct SectionCatalogTarget: Hashable {
     /// on screen when it appears and after a switch.
     var titleKey: String? = nil
     var titleArgs: [String: String]? = nil
-    /// The row's card shape, so the page's first-load placeholders match
-    /// the cards: square for a row of audiobooks.
-    var cardAspect: MediaCardAspect = .poster
 
     func displayTitle(in locale: Locale) -> String {
         AppLanguage.serverText(title, key: titleKey, args: titleArgs, language: AppLanguage.language(of: locale))
@@ -129,8 +129,7 @@ extension SectionCatalogTarget {
     init(_ section: ResolvedSection, scope: Scope, mediaScope: LibraryVideoScope? = nil) {
         self.init(
             scope: scope, sectionId: section.id, title: section.title, mediaScope: mediaScope,
-            titleKey: section.titleKey, titleArgs: section.titleArgs,
-            cardAspect: SectionRow.layout(for: section) == .square ? .square : .poster
+            titleKey: section.titleKey, titleArgs: section.titleArgs
         )
     }
 }
@@ -243,7 +242,10 @@ extension Route {
         let isSeriesLink = context?.seriesContentId == destinationContentId
         let isEpisodeLink = context != nil && destinationContentId == sectionItem.contentId
         let entryContext = isSeriesLink || isEpisodeLink ? context : nil
-        let resolvedID = entryContext?.seriesContentId ?? destinationContentId
+        // An audiobook that is an edition opens its book.
+        let title = sectionItem.identity
+        let opensOwnPage = entryContext == nil && destinationContentId == sectionItem.contentId
+        let resolvedID = entryContext?.seriesContentId ?? (opensOwnPage ? title.pageId : destinationContentId)
         #if os(tvOS)
         // An entry context means the card links to its parent Series.
         let seed: TVItemDetailRouteSeed? = entryContext == nil
@@ -254,7 +256,7 @@ extension Route {
         #endif
         return .itemDetail(
             contentId: resolvedID, tvSeed: seed, libraryId: libraryId,
-            seriesContext: entryContext
+            seriesContext: entryContext, editionId: opensOwnPage ? title.pageEditionId : nil
         )
     }
 
@@ -273,14 +275,16 @@ extension Route {
         if SeriesDetailContext(item: card) != nil {
             return itemDetail(destinationContentId: browseItem.contentId, sectionItem: card, libraryId: libraryId)
         }
+        let title = browseItem.identity
         #if os(tvOS)
         return .itemDetail(
-            contentId: browseItem.contentId,
+            contentId: title.pageId,
             tvSeed: TVItemDetailRouteSeed(browseItem),
-            libraryId: libraryId
+            libraryId: libraryId,
+            editionId: title.pageEditionId
         )
         #else
-        return .itemDetail(contentId: browseItem.contentId, libraryId: libraryId)
+        return .itemDetail(contentId: title.pageId, libraryId: libraryId, editionId: title.pageEditionId)
         #endif
     }
 }

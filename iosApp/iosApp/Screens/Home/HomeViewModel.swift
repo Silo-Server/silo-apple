@@ -210,7 +210,7 @@ class HomeViewModel {
         actionError = nil
 
         do {
-            try await updateWatchedState(item.contentId, played)
+            try await updateWatchedState(item.identity.finishedId, played)
 
             // Never join or apply a Home request that began before this
             // mutation. It can carry the old Next Up membership.

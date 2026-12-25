@@ -26,9 +26,6 @@ struct TVCatalogGrid: View {
     /// side-rail squeezes the usable width and the default cards would
     /// overflow their grid cells.
     var cardWidth: CGFloat = SiloTheme.posterCardWidth
-    /// Optional uniform card aspect for mixed grids (e.g. Watchlist/Favorites)
-    /// so every card in a row shares the same height. Nil infers per item.
-    var aspectOverride: MediaCardAspect? = nil
     var prefersDefaultFocusOnFirstItem: Bool = false
     var focusRequest: Int = 0
     var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)? = nil
@@ -41,6 +38,7 @@ struct TVCatalogGrid: View {
     @Environment(\.browseLibraryId) private var playbackLibraryId
     @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
     @Environment(AppRouter.self) private var router
+    @Environment(AudioPlaybackStore.self) private var audioStore
 
     private let cardInputs = TVFocusInputs()
 
@@ -121,18 +119,19 @@ struct TVCatalogGrid: View {
             year: item.year,
             subtitle: boxSet?.cardCaption
                 ?? EpisodeCardCaption.line(for: item, locale: locale)
+                ?? BookCardCaption.line(for: item, locale: locale)
                 ?? CardYears.caption(for: item, locale: locale),
             userState: boxSet == nil ? item.userState : nil,
             overlayData: boxSet == nil ? OverlayData.from(item) : nil,
             action: { open(item) },
             playAction: playAction(for: item),
             cardWidth: cardWidth,
-            aspect: aspectOverride ?? (item.isAudiobook ? .square : .poster),
             prefersDefaultFocus: prefersDefaultFocusOnFirstItem && index == 0,
             defaultFocusNamespace: gridFocusNamespace,
             focusBinding: $focusedItemId,
             focusContentId: item.contentId,
             contentId: boxSet == nil ? item.contentId : nil,
+            identity: item.identity,
             boxSet: boxSet,
             onUserStateChanged: onUserStateChanged.map { update in { update(item, $0) } }
         )
@@ -151,14 +150,19 @@ struct TVCatalogGrid: View {
     }
 
     private func playAction(for item: BrowseItem) -> (() -> Void)? {
-        guard allowsDirectPlayback, SiloMediaType.isDirectlyPlayable(item.type) else { return nil }
+        guard allowsDirectPlayback, item.identity.playback != .none else { return nil }
         return {
-            router.presentPlayer(
-                contentId: item.contentId,
-                libraryId: playbackLibraryId,
-                posterURL: item.posterUrl,
-                backdropURL: item.backdropUrl
-            )
+            audioStore.play(
+                item.identity, named: item.title, posterUrl: item.posterUrl, libraryId: playbackLibraryId,
+                openPage: { open(item) }
+            ) {
+                router.presentPlayer(
+                    contentId: item.contentId,
+                    libraryId: playbackLibraryId,
+                    posterURL: item.posterUrl,
+                    backdropURL: item.backdropUrl
+                )
+            }
         }
     }
 

@@ -265,7 +265,7 @@ final class LibraryVideoScopeTests: XCTestCase {
         XCTAssertEqual(LibrariesResponse(libraries: [library]).libraries.map(\.id), [8])
         XCTAssertEqual(SectionsResponse(sections: [section]).sections.first?.items.map(\.id), ["m1"])
         XCTAssertTrue(PersonalMediaSection.movies.includes(type: type))
-        XCTAssertTrue(SiloMediaType.isDirectlyPlayable(type))
+        XCTAssertEqual(movie.identity.playback, .video(contentId: "m1"))
     }
 
     func testScopesAcceptEverySiloMediaTypeSpelling() {
