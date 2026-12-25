@@ -1859,6 +1859,13 @@ struct LibrariesResponse: Codable {
             hasEbooks = isUnknown ? nil : false
         }
     }
+
+    /// Whether a list can hold ebooks: one of everything, or one of a single
+    /// library. Also true when that isn't known.
+    func mayHoldEbooks(inLibrary libraryId: String?) -> Bool {
+        guard let library = libraries.first(where: { String($0.id) == libraryId }) else { return hasEbooks != false }
+        return SiloMediaType.isBooksLibrary(library.type) && library.bookFormats?.contains(.ebook) != false
+    }
 }
 
 /// Type of a library collection. Wire values are the plural forms

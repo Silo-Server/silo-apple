@@ -282,7 +282,7 @@ actor SiloAPI {
             // the whole list and counted it.
             if !page.response.leavesOutBooks { page.response.leaveOutBooks() }
             page.continuation?.leavesOutBooks = true
-        } else if page.continuation != nil, query.mixesTypes, await viewerMayHaveEbooks() {
+        } else if page.continuation != nil, query.mixesTypes, await mayHoldEbooks(query) {
             // A later page can still have some.
             page.response.dropTotal()
         }
@@ -290,9 +290,10 @@ actor SiloAPI {
     }
 
     /// Also when the libraries are not known yet.
-    private func viewerMayHaveEbooks() async -> Bool {
+    private func mayHoldEbooks(_ query: APIv2CatalogQuery) async -> Bool {
         await MainActor.run {
-            (ResponseCache.shared.get(CacheKey.userLibraries) as LibrariesResponse?)?.hasEbooks != false
+            let known: LibrariesResponse? = ResponseCache.shared.get(CacheKey.userLibraries)
+            return known?.mayHoldEbooks(inLibrary: query.libraryId) ?? true
         }
     }
 
