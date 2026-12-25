@@ -424,7 +424,6 @@ struct HUDSubtitlesPane: View {
             .focused($focusedOption, equals: .brightness)
         }
     }
-
 }
 
 /// Only the track picker grows with the number of languages. Opening it
