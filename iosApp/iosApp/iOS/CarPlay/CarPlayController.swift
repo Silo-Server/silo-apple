@@ -691,43 +691,13 @@ final class CarPlayController: NSObject {
         // Overlap the first stream's capability request with the book lookup.
         // The player joins the same request or uses its cached result. Leave
         // downloads free to open offline and let playback handle any failure.
-        if row.editionId.flatMap({ DownloadManager.shared.record(forContentId: $0, in: expectedScope) }) == nil {
+        if DownloadManager.shared.record(forContentId: row.editionId, in: expectedScope) == nil {
             Task {
                 guard AccountScope.current == expectedScope else { return }
                 _ = try? await PlaybackV3CapabilityGate.shared.requireNeutralProtocolV3()
             }
         }
-        // A row can stand for a book that doesn't name its audiobook; the
-        // book does. Its own ID never goes to the player.
-        let editionId: String
-        if let known = row.editionId {
-            editionId = known
-        } else {
-            do {
-                editionId = try await BookPlayback.editionId(ofBook: row.contentId, libraryId: row.libraryId)
-            } catch {
-                guard interfaceController.topTemplate === detail,
-                      isActiveScope(expectedScope, generation: expectedGeneration) else { return }
-                let state = error is BookPlaybackError
-                    ? ErrorState(statusCode: nil, message: AppLanguage.string(.audiobookErrorNoPlayableTrack))
-                    : ErrorState(error)
-                CarPlayTemplates.showAlert(CarPlayTemplates.playbackFailureMessage(state), on: interfaceController)
-                return
-            }
-            guard AccountScope.current == expectedScope, interfaceController.topTemplate === detail,
-                  isActiveScope(expectedScope, generation: expectedGeneration) else { return }
-        }
-        let outcome = await store.start(
-            contentId: editionId,
-            libraryId: row.libraryId,
-            preview: AudioPlaybackPreview(
-                contentId: editionId,
-                title: row.title,
-                subtitle: nil,
-                posterUrl: row.artworkURL?.absoluteString
-            ),
-            expectedScope: expectedScope
-        )
+        let outcome = await store.start(row, expectedScope: expectedScope)
         // A start that finished after an account or profile switch is closed
         // only if the player still owns this exact start's session generation;
         // a plain CarPlay disconnect leaves the driver's book playing.

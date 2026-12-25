@@ -255,24 +255,41 @@ actor SiloAPI {
             query: query, operation: query.preferredOperation, auth: auth
         ))
         try await requireCurrentOwner(auth)
-        return try await skippingHiddenPages(page, query: query)
+        return try await leavingOutBooks(page, query: query)
     }
 
-    /// A page of a list can hold nothing but books that are only ebooks,
-    /// which the apps leave out. A screen asks for the next page when its
-    /// last card appears, so an empty one would end the list; read on to the
-    /// next page with a title. Bounded, so a long run of ebooks can't turn
-    /// one scroll into many requests.
-    private func skippingHiddenPages(_ first: CatalogListPage, query: APIv2CatalogQuery) async throws -> CatalogListPage {
+    /// The page with what the list has left out so far. A page can hold
+    /// nothing but books that are only ebooks, which the apps leave out. A
+    /// screen asks for the next page when its last card appears, so an empty
+    /// one would end the list; this reads on until a page has a title or the
+    /// list ends. The client refuses a cursor the list already used, so a
+    /// list that goes in circles ends with an error.
+    private func leavingOutBooks(
+        _ first: CatalogListPage, query: APIv2CatalogQuery, alreadyLeftOut: Bool = false
+    ) async throws -> CatalogListPage {
         var page = first
-        var reads = 0
-        while page.response.items.isEmpty, page.response.leavesOutBooks, query.seek == nil,
-              let next = page.continuation, reads < 5 {
-            reads += 1
+        var leavesOut = alreadyLeftOut || page.response.leavesOutBooks
+        while page.response.items.isEmpty, page.response.leavesOutBooks, query.seek == nil, let next = page.continuation {
             page = CatalogListPage(try await apiV2Client.nextCatalogPage(next), startsOver: first.startsOver)
             try await requireCurrentOwner(next.auth)
+            leavesOut = leavesOut || page.response.leavesOutBooks
+        }
+        if leavesOut {
+            // A page that has some has already dropped its total, or has
+            // the whole list and counted it.
+            if !page.response.leavesOutBooks { page.response.leaveOutBooks() }
+            page.continuation?.leavesOutBooks = true
+        } else if page.continuation != nil, query.mixesTypes, await viewerHasEbooks() {
+            // A later page can still have some.
+            page.response.dropTotal()
         }
         return page
+    }
+
+    private func viewerHasEbooks() async -> Bool {
+        await MainActor.run {
+            (ResponseCache.shared.get(CacheKey.userLibraries) as LibrariesResponse?)?.hasEbooks == true
+        }
     }
 
     /// The page after `continuation`, read for the owner and query of the
@@ -282,15 +299,17 @@ actor SiloAPI {
     /// `startsOver`, so the caller never resends a dead cursor.
     func nextCatalogPage(_ continuation: APIv2CatalogContinuation) async throws -> CatalogListPage {
         let page: CatalogListPage
+        var alreadyLeftOut = continuation.leavesOutBooks
         do {
             page = CatalogListPage(try await apiV2Client.nextCatalogPage(continuation))
         } catch where APIv2Error.isCatalogRestart(error) {
             page = CatalogListPage(try await apiV2Client.catalogPage(
                 query: continuation.query, operation: continuation.operation, auth: continuation.auth
             ), startsOver: true)
+            alreadyLeftOut = false
         }
         try await requireCurrentOwner(continuation.auth)
-        return try await skippingHiddenPages(page, query: continuation.query)
+        return try await leavingOutBooks(page, query: continuation.query, alreadyLeftOut: alreadyLeftOut)
     }
 
     /// The letter index of the title-ordered list `query` pages, or nil from

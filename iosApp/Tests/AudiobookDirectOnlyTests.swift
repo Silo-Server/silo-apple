@@ -85,7 +85,7 @@ final class AudiobookDirectOnlyTests: XCTestCase {
             let synced = saves
             await player.close()
             XCTAssertEqual(synced, expected)
-            XCTAssertEqual(saves, expected + expected, "the last save on closing")
+            XCTAssertEqual(saves, expected, "nothing moved since, so closing has nothing to save")
         }
     }
 

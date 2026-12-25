@@ -137,8 +137,11 @@ final class WatchStateV2Tests: XCTestCase {
             keptItemIds: Set(local.keys).union(["new"]))
 
         XCTAssertEqual(Set(merged.keys), ["stale", "local-newer", "queued", "during-read", "new"])
-        XCTAssertEqual(merged["stale"], LocalProgressEntry(position: 0, duration: 1800, completed: false, updatedAt: newer))
-        XCTAssertEqual(merged["local-newer"], local["local-newer"])
+        XCTAssertEqual(merged["stale"], LocalProgressEntry(position: 0, duration: 1800, completed: false, updatedAt: newer,
+                                                           serverUpdatedAt: newer))
+        var kept = try XCTUnwrap(local["local-newer"])
+        kept.serverUpdatedAt = older
+        XCTAssertEqual(merged["local-newer"], kept)
         XCTAssertEqual(merged["queued"], local["queued"])
         XCTAssertEqual(merged["new"]?.position, 42)
     }
@@ -158,13 +161,15 @@ final class WatchStateV2Tests: XCTestCase {
 
         let inFlight = DownloadManager.mergeProgress(local, read: read, readStartedAt: seededAt.addingTimeInterval(-1),
                                                      queuedItemIds: [], keptItemIds: kept)
-        XCTAssertEqual(inFlight["book"], seed, "a read older than the seed keeps it over its older row")
+        var keptSeed = seed
+        keptSeed.serverUpdatedAt = serverSaved
+        XCTAssertEqual(inFlight["book"], keptSeed, "a read older than the seed keeps it over its older row")
         XCTAssertEqual(inFlight["missing-book"], seed, "and doesn't drop it for being absent")
 
         let next = DownloadManager.mergeProgress(local, read: read, readStartedAt: seededAt.addingTimeInterval(1),
                                                  queuedItemIds: [], keptItemIds: kept)
         XCTAssertEqual(next["book"], LocalProgressEntry(position: 1000, duration: 7200, completed: false,
-                                                        updatedAt: serverSaved))
+                                                        updatedAt: serverSaved, serverUpdatedAt: serverSaved))
         XCTAssertNil(next["missing-book"])
     }
 

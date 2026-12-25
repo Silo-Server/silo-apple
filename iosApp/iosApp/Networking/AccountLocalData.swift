@@ -69,7 +69,7 @@ enum AccountLocalData {
             EpisodeSpoilerCache.prefix,
             HiddenLibraryPreference.cachePrefix,
             UICustomizationPreferences.cachePrefix,
-            AppNavPreferences.storagePrefix,
+            ShowAudiobooksSetting.prefix,
             BrowsePrefsStore.platformPrefix,
         ]
         #if os(tvOS)

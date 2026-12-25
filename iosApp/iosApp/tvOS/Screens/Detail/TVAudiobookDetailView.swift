@@ -38,8 +38,8 @@ struct TVAudiobookDetailView: View {
     @FocusState private var focusedAction: Action?
     @FocusState private var focusedSection: TVAudiobookDetailSections.Section?
     /// The action focus returns to when the viewer comes back up from the
-    /// sections.
-    @State private var lastFocusedAction: Action = .primary
+    /// sections. Nil before the page had focus.
+    @State private var lastFocusedAction: Action?
     @State private var showChapters = false
     @State private var didClaimInitialActionFocus = false
 
@@ -102,9 +102,9 @@ struct TVAudiobookDetailView: View {
                         .frame(height: Self.heroHeight)
                         .focusSection()
                         // Re-entry from below lands on the action the viewer
-                        // left, or on the primary action when that one is
-                        // gone (Chapters and Start Over come and go with the
-                        // book's state).
+                        // left, or on the first one when that one is gone
+                        // (Play, Chapters and Start Over come and go with
+                        // the book's state).
                         .defaultFocus($focusedAction, reentryAction, priority: .userInitiated)
                         .id(heroScrollId)
 
@@ -122,10 +122,10 @@ struct TVAudiobookDetailView: View {
                 }
             }
             .ignoresSafeArea()
-            // The page opens on the primary action. Without this the engine
+            // The page opens on the first action. Without this the engine
             // can pick the About block, which also shows on the first screen.
             .focusScope(pageFocusNamespace)
-            .defaultFocus($focusedAction, .primary, priority: .userInitiated)
+            .defaultFocus($focusedAction, firstAction, priority: .userInitiated)
             .detailFocusScroll(
                 proxy: proxy,
                 actionRowFocused: focusedAction != nil,
@@ -327,17 +327,17 @@ struct TVAudiobookDetailView: View {
         // pages: Play stays labeled and no pill scales, so moving along the
         // row never reflows it under the pill gaining focus.
         HStack(spacing: 18) {
-            TVPrimaryPillButton(
-                icon: model.primaryIcon,
-                title: AppLanguage.string(model.primaryLabel, locale: locale),
-                progress: model.book.resumeFraction,
-                stabilizesFocusMotion: true
-            ) {
-                guard model.canPlay else { return }
-                model.performPrimary(audioStore, libraryId: libraryId)
+            if model.canPlay {
+                TVPrimaryPillButton(
+                    icon: model.primaryIcon,
+                    title: AppLanguage.string(model.primaryLabel, locale: locale),
+                    progress: model.book.resumeFraction,
+                    stabilizesFocusMotion: true
+                ) {
+                    model.performPrimary(audioStore, libraryId: libraryId)
+                }
+                .focused($focusedAction, equals: .primary)
             }
-            .focused($focusedAction, equals: .primary)
-            .onAppear(perform: claimInitialActionFocus)
 
             if let editions, editions.isOffered {
                 editionMenu(editions)
@@ -400,6 +400,7 @@ struct TVAudiobookDetailView: View {
             )
             .focused($focusedAction, equals: .finished)
         }
+        .onAppear(perform: claimInitialActionFocus)
         .onChange(of: focusedAction) { _, action in
             if let action { lastFocusedAction = action }
         }
@@ -408,7 +409,7 @@ struct TVAudiobookDetailView: View {
     /// The Edition menu that a movie with several cuts has, for a book with
     /// several recordings.
     private func editionMenu(_ editions: BookEditionPicker) -> some View {
-        let shown = editions.options(locale: locale).first(where: \.isSelected)?.title ?? ""
+        let shown = editions.selected(locale: locale)?.spoken ?? ""
         return TVCircleMenuButton(
             icon: "rectangle.stack",
             title: AppLanguage.string(.detailEdition, locale: locale),
@@ -423,19 +424,26 @@ struct TVAudiobookDetailView: View {
         )
     }
 
+    private var firstAction: Action {
+        if model.canPlay { return .primary }
+        return editions?.isOffered == true ? .edition : .favorite
+    }
+
     private var reentryAction: Action {
         switch lastFocusedAction {
-        case .edition where editions?.isOffered != true: .primary
-        case .chapters where !model.showsChapters: .primary
-        case .startOver where model.resumePosition == nil: .primary
-        default: lastFocusedAction
+        case .none: firstAction
+        case .primary where !model.canPlay: firstAction
+        case .edition where editions?.isOffered != true: firstAction
+        case .chapters where !model.showsChapters: firstAction
+        case .startOver where model.resumePosition == nil: firstAction
+        case .some(let action): action
         }
     }
 
     private func claimInitialActionFocus() {
         guard !didClaimInitialActionFocus else { return }
         didClaimInitialActionFocus = true
-        focusedAction = .primary
+        focusedAction = firstAction
     }
 }
 

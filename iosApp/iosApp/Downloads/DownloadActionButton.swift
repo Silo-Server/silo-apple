@@ -141,12 +141,19 @@ final class DownloadActions {
         let bytesDownloaded: Int64
     }
 
+    /// A large download waiting on its prompt, pinned to the item and file
+    /// whose size it names: the page can show another recording, and the
+    /// connection can change Auto's file, before it is confirmed.
+    struct LargeDownloadWarning {
+        let target: DownloadTarget
+        let fileId: Int?
+        /// "This download is 6 GB."
+        let message: String
+    }
+
     var showsOptions = false
-    /// Guard text for the pre-download confirmation; non-nil presents it.
-    var largeDownloadWarning: String?
-    /// The file the large-download warning describes, so confirming it
-    /// downloads that file even if the connection changed Auto's meanwhile.
-    private(set) var warnedFileId: Int?
+    /// Non-nil presents the pre-download confirmation.
+    var largeDownloadWarning: LargeDownloadWarning?
     var pendingCancel: PendingCancel?
     /// The account may not download; non-nil shows why.
     var showsRestrictedReason = false
@@ -154,18 +161,33 @@ final class DownloadActions {
     private(set) var startNotice: LocalizedStringResource?
     private(set) var startFeedbackCount = 0
     private(set) var failFeedbackCount = 0
+    /// The item of the last start that failed.
+    private(set) var failedContentId: String?
 
     @ObservationIgnored private let lookupRecord: (String) -> DownloadRecord?
     @ObservationIgnored private let deleteRecord: (String) -> Void
+    @ObservationIgnored private let saveBook: SaveBook
 
-    /// The defaults read and delete through `DownloadManager.shared`; tests
-    /// pass their own.
+    /// `DownloadManager.downloadAudiobook`, in the order of its parameters.
+    typealias SaveBook = (
+        _ contentId: String, _ fileId: Int, _ displayTitle: String?, _ author: String?,
+        _ posterThumbhash: String?, _ resumePosition: Double?, _ bookDuration: Double?
+    ) async throws -> Void
+
+    /// The defaults go through `DownloadManager.shared`; tests pass their own.
     init(
         lookupRecord: ((String) -> DownloadRecord?)? = nil,
-        deleteRecord: ((String) -> Void)? = nil
+        deleteRecord: ((String) -> Void)? = nil,
+        saveBook: SaveBook? = nil
     ) {
         self.lookupRecord = lookupRecord ?? { DownloadManager.shared.record(forContentId: $0) }
         self.deleteRecord = deleteRecord ?? { DownloadManager.shared.deleteDownload(id: $0) }
+        self.saveBook = saveBook ?? {
+            try await DownloadManager.shared.downloadAudiobook(
+                contentId: $0, fileId: $1, displayTitle: $2, author: $3,
+                posterThumbhash: $4, resumePosition: $5, bookDuration: $6
+            )
+        }
     }
 
     private var manager: DownloadManager { DownloadManager.shared }
@@ -186,12 +208,16 @@ final class DownloadActions {
         let fileId = target.displayedVersionFileId
         let estimate = DownloadSizeEstimate.estimate(versions: target.versions, fileId: fileId)
             ?? DownloadSizeEstimate.estimate(fileSizes: target.versions.compactMap(\.fileSize))
-        if let warning = estimate?.warningMessage(availableBytes: DownloadFilePaths.availableCapacity()) {
-            warnedFileId = fileId
-            largeDownloadWarning = warning
+        if let message = estimate?.warningMessage(availableBytes: DownloadFilePaths.availableCapacity()) {
+            largeDownloadWarning = LargeDownloadWarning(target: target, fileId: fileId, message: message)
             return
         }
         startWithDefaults(target, fileId: fileId)
+    }
+
+    /// Downloads what `warning` named, whatever the page shows by now.
+    func confirmLargeDownload(_ warning: LargeDownloadWarning) {
+        startWithDefaults(warning.target, fileId: warning.fileId)
     }
 
     /// Starts `fileId` at the global Downloads quality preference, clamped
@@ -210,14 +236,9 @@ final class DownloadActions {
             do {
                 switch target.kind {
                 case let .audiobook(fileId, author, resumePosition, duration):
-                    try await manager.downloadAudiobook(
-                        contentId: target.contentId,
-                        fileId: fileId,
-                        displayTitle: target.displayTitle,
-                        author: author,
-                        posterThumbhash: target.posterThumbhash,
-                        resumePosition: resumePosition,
-                        bookDuration: duration
+                    try await saveBook(
+                        target.contentId, fileId, target.displayTitle, author,
+                        target.posterThumbhash, resumePosition, duration
                     )
                 case let .episode(seriesId, subtitle, seasonNumber, episodeNumber, episodeLabels, airDate):
                     try await manager.downloadEpisode(
@@ -255,6 +276,7 @@ final class DownloadActions {
                 // A registration that fails before a record exists (offline,
                 // 4xx) surfaces nowhere in Downloads, so it is announced here
                 // or the tap silently evaporates.
+                failedContentId = target.contentId
                 failFeedbackCount += 1
                 showNotice(.downloadsActionStartFailed)
             }
@@ -319,7 +341,8 @@ extension View {
     /// Presents what `actions` asks for: the options sheet for `target`, the
     /// large-file warning, the cancel prompt and the restricted-account
     /// reason. `alertsStartFailure` also raises an alert when a start fails,
-    /// for pages whose Download control has no caption to say so.
+    /// for pages whose Download control has no caption to say so. A failed
+    /// start of what the page no longer shows always raises it.
     func downloadActionsHost(
         _ actions: DownloadActions,
         target: DownloadTarget?,
@@ -347,7 +370,7 @@ private struct DownloadActionsHost: ViewModifier {
             .sensoryFeedback(.success, trigger: actions.startFeedbackCount)
             .sensoryFeedback(.error, trigger: actions.failFeedbackCount)
             .onChange(of: actions.failFeedbackCount) { _, _ in
-                if alertsStartFailure { showsStartFailure = true }
+                if alertsStartFailure || actions.failedContentId != target?.contentId { showsStartFailure = true }
             }
             #if os(iOS)
             .onChange(of: actions.showsOptions) { _, shows in
@@ -393,23 +416,16 @@ private struct DownloadActionsHost: ViewModifier {
                 isPresented: Binding(
                     get: { actions.largeDownloadWarning != nil },
                     set: { if !$0 { actions.largeDownloadWarning = nil } }
-                )
-            ) {
-                if let target {
-                    Button(.downloadsLargeDownloadAnyway) {
-                        actions.startWithDefaults(target, fileId: actions.warnedFileId)
-                    }
-                    if target.offersOptions {
-                        Button(.downloadsLargeChooseOptions) { actions.showsOptions = true }
-                    }
+                ),
+                presenting: actions.largeDownloadWarning
+            ) { warning in
+                Button(.downloadsLargeDownloadAnyway) { actions.confirmLargeDownload(warning) }
+                if warning.target.offersOptions {
+                    Button(.downloadsLargeChooseOptions) { actions.showsOptions = true }
                 }
                 Button(.commonCancel, role: .cancel) {}
-            } message: {
-                if let warning = actions.largeDownloadWarning {
-                    Text(.downloadsLargeMessage(warning))
-                } else {
-                    Text(.downloadsLargeMessageDefault)
-                }
+            } message: { warning in
+                Text(.downloadsLargeMessage(warning.message))
             }
             .alert(Text(.downloadsActionStartFailed), isPresented: $showsStartFailure) {
                 Button(.shellNoticeOk, role: .cancel) {}

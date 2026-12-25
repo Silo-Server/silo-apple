@@ -308,8 +308,8 @@ struct APIv2CatalogLetters: Decodable, Equatable {
 /// handing it back rather than rebuilding the request.
 struct CatalogListPage {
     let auth: CapturedOrdinaryRequestAuth
-    let response: CatalogResponse
-    let continuation: APIv2CatalogContinuation?
+    var response: CatalogResponse
+    var continuation: APIv2CatalogContinuation?
     /// This is a fresh first page read in place of a rejected cursor, so the
     /// caller replaces its list instead of appending.
     let startsOver: Bool
@@ -337,6 +337,12 @@ struct CatalogListPage {
     }
 }
 
+extension APIv2CatalogQuery {
+    /// Whether the list can hold books that are only ebooks: one that names
+    /// no type, such as History, a search of everything or a collection.
+    var mixesTypes: Bool { type == nil }
+}
+
 extension APIv2Error {
     /// The cursor can never succeed again: the server rejected it because the
     /// list changed since the first page (`invalid_cursor`: a collection edit,
@@ -361,6 +367,9 @@ struct APIv2CatalogContinuation {
     let seen: Set<String>
     let identity: HTTPRequestIdentity
     let auth: CapturedOrdinaryRequestAuth
+    /// Whether a page so far had books the app leaves out
+    /// (`CatalogResponse.leavesOutBooks`).
+    var leavesOutBooks = false
 }
 
 struct APIv2CatalogResult {

@@ -196,6 +196,72 @@ final class CatalogPagingAPITests: XCTestCase {
         XCTAssertEqual(stub.requests.count, 1, "the refused page is never requested")
     }
 
+    /// A page with one title of each of `types`.
+    private func page(_ types: [String], next: String? = nil, total: Int) -> APIv2TestStub.Reply {
+        let items = types.map { #"{"content_id":"\#($0)-\#(next ?? "last")","type":"\#($0)","title":"T"}"# }.joined(separator: ",")
+        let paging = next.map { #""has_more":true,"next_cursor":"\#($0)""# } ?? #""has_more":false"#
+        return .json(200, #"{"items":[\#(items)],"page":{\#(paging)},"total":\#(total),"total_exact":true,"window_cursor":"w"}"#)
+    }
+
+    /// The apps leave out ebooks. A list reads past any number of pages with
+    /// nothing else, or a title behind them could never be reached; one that
+    /// goes in circles still ends.
+    func testAListReadsOnUntilItHasATitle() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        let hidden = (1...12).map { page(["ebook", "ebook"], next: "c\($0)", total: 25) }
+
+        stub.sequence(hidden + [page(["movie"], total: 25)])
+        let found = try await api.catalogPage(.history(limit: 2))
+        XCTAssertEqual(found.response.items.map(\.type), ["movie"])
+        XCTAssertNil(found.continuation)
+
+        stub.sequence(hidden + [page(["ebook"], total: 25)])
+        let nothing = try await api.catalogPage(.history(limit: 2))
+        XCTAssertEqual(nothing.response.items.count, 0)
+        XCTAssertNil(nothing.continuation)
+
+        stub.sequence([])
+        stub.reply(page(["ebook"], next: "again", total: 25))
+        let before = stub.requests.count
+        do {
+            _ = try await api.catalogPage(.history(limit: 2))
+            XCTFail("a list that goes in circles")
+        } catch {}
+        XCTAssertEqual(stub.requests.count, before + 2)
+    }
+
+    /// The server counts the ebooks too, so no page of the list shows its
+    /// number, the ones without ebooks included.
+    @MainActor
+    func testACountThatIncludesEbooksIsNotShown() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.sequence([page(["movie", "ebook"], next: "c1", total: 5), page(["movie"], next: "c2", total: 5),
+                       page(["movie"], total: 5)])
+        var listPage = try await api.catalogPage(.history(limit: 2))
+        for isLast in [false, false, true] {
+            XCTAssertNil(listPage.response.total)
+            XCTAssertEqual(listPage.response.totalExact, false)
+            if !isLast { listPage = try await api.nextCatalogPage(XCTUnwrap(listPage.continuation)) }
+        }
+
+        // Before the first ebook comes: a viewer with ebooks can't trust the
+        // number of a mixed list, only that of one type.
+        let library = Library(id: 1, name: "L", type: "books", sortOrder: nil, bookFormats: [.ebook])
+        for (libraries, query, total) in [
+            ([library], APIv2CatalogQuery.history(limit: 2), nil),
+            ([library], .search("t", type: "movie", limit: 2), 5),
+            ([], .history(limit: 2), 5),
+        ] as [([Library], APIv2CatalogQuery, Int?)] {
+            ResponseCache.shared.set(LibrariesResponse(libraries: libraries), for: CacheKey.userLibraries)
+            defer { ResponseCache.shared.remove(CacheKey.userLibraries) }
+            stub.sequence([page(["movie"], next: "c1", total: 5)])
+            let first = try await api.catalogPage(query)
+            XCTAssertEqual(first.response.total, total)
+        }
+    }
+
     func testMalformedPageSurfacesInsteadOfAnEmptyList() async throws {
         let stub = APIv2TestStub()
         let (api, _) = try await client(stub: stub)

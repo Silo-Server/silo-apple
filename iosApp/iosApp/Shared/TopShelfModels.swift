@@ -88,6 +88,12 @@ struct TopShelfItem: Decodable {
         }
     }
 
+    /// Matches `SiloMediaType.isAudiobook` and `.isBook`.
+    var isBook: Bool {
+        ["audiobook", "audiobooks", "book", "books"]
+            .contains(type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
     /// The tile's last-resort artwork: the item's own poster, usually an
     /// episode's still. An untouched episode shows none when the profile
     /// hides unwatched episode images, unless the server marks the poster as

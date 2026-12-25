@@ -276,7 +276,7 @@ final class PersonDetailViewModel {
             } else {
                 items.append(contentsOf: page.response.items)
             }
-            totalItems = page.response.total
+            totalItems = page.response.totalExact == false ? nil : page.response.total
             continuation = page.continuation
             hasMore = page.continuation != nil
         } catch {

@@ -686,6 +686,8 @@ private class LibraryRecommendedViewModel {
 struct LibraryRecommendedView: View {
     let libraryId: Int
     var mediaScope: LibraryVideoScope? = nil
+    /// For the collections its rows open.
+    var collectionScope: LibraryVideoScope? = nil
 
     @State private var viewModel = LibraryRecommendedViewModel()
     #if !os(tvOS)
@@ -830,7 +832,7 @@ struct LibraryRecommendedView: View {
         .reportsPageChromeScroll()
         .scrollsToTopOnLibraryDockRequest()
         .environment(\.browseLibraryId, libraryId)
-        .environment(\.browseMediaScope, mediaScope)
+        .environment(\.browseMediaScope, collectionScope)
     }
 
     #if !os(tvOS)

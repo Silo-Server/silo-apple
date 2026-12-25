@@ -238,7 +238,7 @@ struct PhonePlaybackSelection {
         switch kind {
         case .edition:
             if let bookEditions {
-                return bookEditions.options(locale: locale).first(where: \.isSelected)?.title ?? ""
+                return bookEditions.selected(locale: locale)?.title ?? ""
             }
             let label = DetailPlaybackFormatting.currentEdition(
                 versions: versions,
@@ -260,6 +260,13 @@ struct PhonePlaybackSelection {
                 autoContext: subtitleAutoContext
             )
         }
+    }
+
+    /// `value` as VoiceOver says it: a recording that shares its name with
+    /// another also says what tells them apart.
+    func spokenValue(for kind: PhonePlaybackSelectorKind, locale: Locale) -> String {
+        if kind == .edition, let bookEditions { return bookEditions.selected(locale: locale)?.spoken ?? "" }
+        return value(for: kind, locale: locale)
     }
 
     /// The "Auto" preview, or nil for a bare "Auto". Also nil when the
@@ -430,12 +437,12 @@ struct PhonePlaybackSelectorRow: View {
             .menuOrder(.fixed)
             .menuStyle(.button)
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(kind.spokenLabel(value(for: kind))))
+            .accessibilityLabel(Text(kind.spokenLabel(selection.spokenValue(for: kind, locale: locale))))
             .accessibilityIdentifier("detail.\(kind.rawValue)")
             #else
             Button { activeSelector = kind } label: { content() }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(kind.spokenLabel(value(for: kind))))
+                .accessibilityLabel(Text(kind.spokenLabel(selection.spokenValue(for: kind, locale: locale))))
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { selectorRowWidth = $0 }
                 // Opens from the click, not the middle of the wide row.
                 .simultaneousGesture(SpatialTapGesture().onEnded { tap in
@@ -462,7 +469,7 @@ struct PhonePlaybackSelectorRow: View {
         } else {
             content()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(kind.spokenLabel(value(for: kind))))
+                .accessibilityLabel(Text(kind.spokenLabel(selection.spokenValue(for: kind, locale: locale))))
         }
     }
 
@@ -540,7 +547,7 @@ struct PhonePlaybackSelectorPill: View {
             return SegmentItem(
                 kind: kind,
                 value: compactValue(for: kind, full: full),
-                spokenValue: full,
+                spokenValue: selection.spokenValue(for: kind, locale: locale),
                 isInteractive: selection.isInteractive(kind)
             )
         }

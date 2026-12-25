@@ -3,18 +3,19 @@ import Foundation
 extension AudioPlaybackStore {
     /// Play on a card, wherever the card is. `TitleIdentity` says what the
     /// title plays: a movie or episode goes to `video`, a book to this
-    /// player as one of its audiobooks. When the card doesn't name the
-    /// audiobook, the book is read first; if that fails, or it has none to
-    /// play, `openPage` shows the book instead, which says why.
+    /// player as one of its audiobooks. A title with nothing to play opens
+    /// its page instead, which says why.
     func play(
         _ title: TitleIdentity,
         named name: String,
         posterUrl: String?,
         libraryId: Int?,
-        openPage: @escaping @MainActor () -> Void,
+        openPage: () -> Void,
         video: () -> Void
     ) {
-        func start(_ editionId: String) {
+        switch title.playback {
+        case .video: video()
+        case .audiobook(let editionId):
             play(
                 contentId: editionId,
                 libraryId: libraryId,
@@ -22,20 +23,21 @@ extension AudioPlaybackStore {
                     contentId: editionId, title: name, subtitle: nil, posterUrl: posterUrl
                 )
             )
-        }
-        switch title.playback {
-        case .video: video()
-        case .audiobook(let editionId): start(editionId)
-        case .audiobookOfBook(let bookId):
-            let scope = AccountScope.current
-            let request = beginEditionLookup()
-            Task {
-                let editionId = try? await BookPlayback.editionId(ofBook: bookId, libraryId: libraryId)
-                // Another Play, or another profile, came first.
-                guard isCurrentEditionLookup(request), AccountScope.current == scope else { return }
-                if let editionId { start(editionId) } else { openPage() }
-            }
         case .none: openPage()
         }
     }
+
+    #if os(iOS)
+    /// Play on a CarPlay row: its audiobook, never the book's own ID.
+    func start(_ row: CarPlayBookRow, expectedScope: AccountScope?) async -> AudioStartOutcome {
+        await start(
+            contentId: row.editionId,
+            libraryId: row.libraryId,
+            preview: AudioPlaybackPreview(
+                contentId: row.editionId, title: row.title, subtitle: nil, posterUrl: row.artworkURL?.absoluteString
+            ),
+            expectedScope: expectedScope
+        )
+    }
+    #endif
 }

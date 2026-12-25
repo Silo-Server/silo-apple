@@ -59,6 +59,45 @@ final class DownloadActionsTests: XCTestCase {
         XCTAssertEqual(deleted, ["dl-2"])
     }
 
+    /// The warning names one recording's size. Confirming it saves that
+    /// recording, whichever the page shows by then, and says so if it fails.
+    func testConfirmingALargeBookSavesTheRecordingTheWarningNamed() async throws {
+        func recording(_ id: String, file: Int, size: Int64) throws -> DownloadTarget {
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let book = try decoder.decode(ItemDetail.self, from: Data(#"""
+            {"content_id":"book-1","type":"book","title":"Emma","book":{"formats":["audiobook"],"format":"audiobook",
+             "editions":[{"content_id":"\#(id)","format":"audiobook",
+                          "files":[{"file_id":"\#(file)","container":"m4b","file_size":\#(size),"duration_seconds":60}]}]}}
+            """#.utf8))
+            let page = try XCTUnwrap(book.audiobookPage(of: XCTUnwrap(book.book?.audiobooks.first)))
+            let part = try XCTUnwrap(AudiobookPlaybackContext.audioParts(of: page).first)
+            return DownloadTarget(audiobook: page, part: part, title: "Emma", author: nil)
+        }
+        struct Gone: Error {}
+        var saved: [String] = []
+        let actions = DownloadActions(lookupRecord: { _ in nil }, saveBook: { contentId, fileId, _, _, _, _, _ in
+            saved.append("\(contentId) \(fileId)")
+            if saved.count > 1 { throw Gone() }
+        })
+
+        actions.download(try recording("edition-1", file: 11, size: 6_000_000_000))
+        let warning = try XCTUnwrap(actions.largeDownloadWarning)
+        XCTAssertEqual(saved, [])
+        // The page shows another recording now, with a warning of its own.
+        actions.download(try recording("edition-2", file: 22, size: 7_000_000_000))
+        XCTAssertEqual(actions.largeDownloadWarning?.target.contentId, "edition-2")
+
+        actions.confirmLargeDownload(warning)
+        try await waitUntil("the download") { actions.startFeedbackCount == 1 }
+        XCTAssertEqual(saved, ["edition-1 11"])
+
+        // It is gone from the server.
+        actions.confirmLargeDownload(warning)
+        try await waitUntil("the failure") { actions.failFeedbackCount == 1 }
+        XCTAssertEqual(actions.failedContentId, "edition-1")
+    }
+
     /// An episode's record can carry its series id; the prompt finds the
     /// download again by the episode, as the page looked it up.
     func testConfirmingAnEpisodeCancelFindsItByTheEpisode() throws {

@@ -119,7 +119,7 @@ struct TVLibraryCollectionsView: View {
                                         collectionId: collection.id,
                                         title: collection.name,
                                         kind: collection.kind,
-                                        mediaScope: mediaScope
+                                        mediaScope: .ofCollections(in: library, view: mediaScope)
                                     ))
                                 }
                             )

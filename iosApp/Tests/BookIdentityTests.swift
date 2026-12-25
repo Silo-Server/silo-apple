@@ -12,21 +12,49 @@ final class BookIdentityTests: XCTestCase {
     private let secondRecording = "1840000000000000003"
     private let ebook = "1840000000000000002"
 
-    private func book() throws -> ItemDetail {
-        try ItemDetail(catalog: Support.decode(
-            APIv2CatalogRead.CatalogItemDetail.self, named: "get_catalog_item_book", bundleClass: Self.self
-        ))
+    private typealias EditionsEdit = (_ editions: inout [[String: Any]]) -> Void
+
+    /// The server's book, with its editions changed by `edit`.
+    private func book(_ edit: EditionsEdit = { _ in }) throws -> ItemDetail {
+        try ItemDetail(catalog: Support.decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: bookData(edit)))
+    }
+
+    private func bookData(_ edit: EditionsEdit = { _ in }) throws -> Data {
+        let data = try Support.data(named: "get_catalog_item_book", bundleClass: Self.self)
+        var item = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var book = try XCTUnwrap(item["book"] as? [String: Any])
+        var editions = try XCTUnwrap(book["editions"] as? [[String: Any]])
+        edit(&editions)
+        book["editions"] = editions
+        item["book"] = book
+        return try JSONSerialization.data(withJSONObject: item)
     }
 
     private func card(_ json: String) throws -> BrowseItem {
         try Support.decoder.decode(BrowseItem.self, from: Data(json.utf8))
     }
 
+    private func cards() throws -> [BrowseItem] {
+        try Support.decode(APIv2CatalogPage.self, named: "list_catalog_items_books", bundleClass: Self.self).items
+    }
+
+    /// The apps' API on `stub`, for a signed-in profile of its own.
+    private func client(_ stub: APIv2TestStub) async throws -> (api: SiloAPI, tokens: TokenStore) {
+        let name = "BookIdentityTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+                                defaults: SharedDefaults(suite: suite, standard: suite))
+        await tokens.switchActiveServer(serverId: name)
+        await tokens.setServerUrl("https://books.example")
+        await tokens.setProfileId("profile-one")
+        return (SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens), tokens)
+    }
+
     // MARK: - Which ID goes where
 
     func testABookCardPlaysItsAudiobookAndKeepsListsOnTheBook() throws {
-        let page = try Support.decode(APIv2CatalogPage.self, named: "list_catalog_items_books", bundleClass: Self.self)
-        let title = try XCTUnwrap(page.items.first).identity
+        let title = try XCTUnwrap(cards().first).identity
 
         XCTAssertEqual(title.playback, .audiobook(editionId: firstRecording))
         XCTAssertEqual(title.pageId, bookId)
@@ -36,14 +64,26 @@ final class BookIdentityTests: XCTestCase {
     }
 
     /// A book read last as an ebook names the ebook, also in a list of
-    /// audiobooks. Neither that ID nor the book's may reach the player.
-    func testACardThatNamesAnEbookAsksTheBookForItsAudiobook() throws {
-        let title = try card(#"""
-        {"content_id":"book-1","play_content_id":"ebook-1","type":"book","title":"Emma",
-         "book":{"formats":["audiobook","ebook"],"format":"ebook","progress_ratio":0.33}}
-        """#).identity
-        XCTAssertEqual(title.playback, .audiobookOfBook(bookId: "book-1"))
-        XCTAssertTrue(title.isOpenable)
+    /// audiobooks, and its audiobook beside it.
+    func testACardThatNamesAnEbookPlaysAndDescribesTheAudiobookBesideIt() throws {
+        let card = try XCTUnwrap(cards().last)
+        XCTAssertEqual(card.identity.playback, .audiobook(editionId: "1840000000000000004"))
+        XCTAssertEqual(card.identity.downloadId, "1840000000000000004")
+        XCTAssertEqual(BookCardCaption.line(for: card, locale: Locale(identifier: "en_US")), "7h 12m left")
+    }
+
+    /// What Play on a card asks the server for.
+    @MainActor
+    func testPlayOnACardStartsItsAudiobook() async throws {
+        for (card, edition) in zip(try cards(), [firstRecording, "1840000000000000004"]) {
+            let stub = APIv2TestStub(fallback: .json(404, "{}"))
+            let store = AudioPlaybackStore(player: AudioPlayerViewModel(api: try await client(stub).api))
+            store.play(card.identity, named: card.title, posterUrl: nil, libraryId: nil,
+                       openPage: { XCTFail("opened the page") }, video: { XCTFail("played a video") })
+            let request = try await stub.handler.waitForRequest { $0.path.hasPrefix("/api/v2/catalog/items/") }
+            XCTAssertEqual(request.path, "/api/v2/catalog/items/\(edition)")
+            await store.close()
+        }
     }
 
     func testABookIdIsNeverWhatPlays() throws {
@@ -58,7 +98,7 @@ final class BookIdentityTests: XCTestCase {
             switch try card(json).identity.playback {
             case .video(let id): XCTFail("\(id) went to the video player: \(json)")
             case .audiobook(let id): XCTAssertNotEqual(id, "b", json)
-            case .audiobookOfBook, .none: break
+            case .none: break
             }
         }
     }
@@ -86,44 +126,25 @@ final class BookIdentityTests: XCTestCase {
         XCTAssertEqual(try card(#"{"content_id":"s","type":"series","title":"S"}"#).identity.playback, .none)
     }
 
-    func testTheBookNamesTheAudiobookToPlay() async throws {
-        let detail = try book()
-        let id = try await BookPlayback.editionId(ofBook: bookId, libraryId: nil) { _, _ in detail }
-        XCTAssertEqual(id, firstRecording)
-
-        let ebookOnly = try Support.decoder.decode(BookDetail.self, from: Data(
-            #"{"editions":[{"content_id":"e","format":"ebook","files":[{"file_id":"1"}]}]}"#.utf8
-        ))
-        var unplayable = detail
-        unplayable.book = ebookOnly
-        do {
-            let id = try await BookPlayback.editionId(ofBook: bookId, libraryId: nil) { [unplayable] _, _ in unplayable }
-            XCTFail("played \(id)")
-        } catch BookPlaybackError.noAudiobook {}
+    func testAPlayLinkToABookPlaysTheAudiobookItNames() throws {
+        XCTAssertEqual(PlayLinkTarget(contentId: bookId, detail: .success(try book()), download: nil),
+                       .audiobook(editionId: firstRecording))
+        let ebookOnly = try book { $0.removeAll { $0["format"] as? String == "audiobook" } }
+        XCTAssertEqual(PlayLinkTarget(contentId: bookId, detail: .success(ebookOnly), download: nil), .page)
     }
 
     /// The last line: an ID of the wrong kind that gets this far opens no
     /// session and saves no position.
     @MainActor
     func testThePlayerRefusesABookAndAnEbook() async throws {
-        let name = "BookIdentityTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
-                                defaults: SharedDefaults(suite: suite, standard: suite))
-        await tokens.switchActiveServer(serverId: name)
-        await tokens.setServerUrl("https://books.example")
-        await tokens.setProfileId("profile-one")
         let stub = APIv2TestStub()
-        let player = AudioPlayerViewModel(api: SiloAPI(
-            http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens
-        ))
+        let player = AudioPlayerViewModel(api: try await client(stub).api)
         let ebookDetail = #"""
         {"content_id":"ebook-1","work_id":"book-1","type":"ebook","title":"Emma","genres":[],"status":"","cast":[],
          "crew":[],"subtitles":[],"versions":[{"file_id":"9","added_at":"2026-01-01T00:00:00Z","bitrate":0,"codec_audio":"",
          "codec_video":"","container":"epub","duration":0,"file_size":1,"hdr":false,"resolution":""}]}
         """#
-        let bookDetail = String(decoding: try Support.data(named: "get_catalog_item_book", bundleClass: Self.self), as: UTF8.self)
+        let bookDetail = String(decoding: try bookData(), as: UTF8.self)
         for (id, body) in [(bookId, bookDetail), ("ebook-1", ebookDetail)] {
             stub.reply(200, body)
             await player.start(contentId: id)
@@ -177,6 +198,63 @@ final class BookIdentityTests: XCTestCase {
         XCTAssertEqual(book.audiobooks.map(\.contentId), [firstRecording, secondRecording])
     }
 
+    /// A recording can lose its file while the server still names it. The
+    /// page then shows one that plays, and offers no Play for the other.
+    @MainActor
+    func testARecordingWithoutAFileIsNeitherChosenNorPlayed() throws {
+        let detail = try book { $0[0]["files"] = [[String: Any]]() }
+        let book = try XCTUnwrap(detail.book)
+        XCTAssertEqual(book.shownAudiobook(preferring: nil)?.contentId, secondRecording)
+        XCTAssertEqual(detail.audiobookToPlay, secondRecording)
+
+        let asked = try XCTUnwrap(book.shownAudiobook(preferring: firstRecording))
+        XCTAssertEqual(asked.contentId, firstRecording, "picked by the viewer")
+        let page = try XCTUnwrap(detail.audiobookPage(of: asked))
+        XCTAssertTrue(AudiobookPlaybackContext.audioParts(of: page).isEmpty)
+        #if os(tvOS)
+        let model = TVAudiobookViewModel(detail: page)
+        XCTAssertFalse(model.canPlay)
+        XCTAssertNil(model.resumePosition, "Start Over goes with it")
+        #endif
+    }
+
+    /// The server sends a book's length once it knows it. Without one, the
+    /// book still belongs to the series and to the row of similar books.
+    func testABookWithoutALengthKeepsItsTile() throws {
+        let detail = try book()
+        let page = try XCTUnwrap(detail.audiobookPage(of: XCTUnwrap(detail.book?.audiobooks.first)))
+        XCTAssertEqual(page.audiobook?.series?.entries.map(\.contentId), ["book-ol-27447", bookId, "book-ol-27449"])
+        XCTAssertNil(page.audiobook?.series?.entries.last?.durationSeconds)
+    }
+
+    /// A place in a finished recording is a second listen: Play resumes it
+    /// and the Edition menu says what is left. Marking it finished on the
+    /// page starts it over.
+    func testAFinishedRecordingHeardAgainResumes() throws {
+        func page(played: Bool) throws -> (ItemDetail, BookEdition) {
+            let detail = try book { $0[1]["played"] = played }
+            let edition = try XCTUnwrap(detail.book?.shownAudiobook(preferring: secondRecording))
+            return (try XCTUnwrap(detail.audiobookPage(of: edition)), edition)
+        }
+        func menuLine(_ edition: BookEdition, marks: [String: Bool]) throws -> String {
+            let picker = BookEditionPicker(editions: [edition], shownId: edition.contentId, finishedMarks: marks) { _ in }
+            return try XCTUnwrap(picker.selected(locale: Locale(identifier: "en_US"))).detail
+        }
+
+        let (heardAgain, edition) = try page(played: true)
+        let presentation = BookDetailPresentation(detail: heardAgain, isMarkedFinished: true)
+        XCTAssertEqual(presentation.primaryAction, .resume(at: 5760))
+        XCTAssertFalse(presentation.startsOver)
+        XCTAssertEqual(try menuLine(edition, marks: [:]), "3h 12m · Vale Stories, 2008 · 1h 36m left")
+        XCTAssertEqual(try menuLine(edition, marks: [secondRecording: true]), "3h 12m · Vale Stories, 2008 · 1h 36m left")
+
+        let (halfway, unfinished) = try page(played: false)
+        let marked = BookDetailPresentation(detail: halfway, isMarkedFinished: true)
+        XCTAssertEqual(marked.primaryAction, .playAgain)
+        XCTAssertTrue(marked.startsOver)
+        XCTAssertEqual(try menuLine(unfinished, marks: [secondRecording: true]), "3h 12m · Vale Stories, 2008 · Finished")
+    }
+
     // MARK: - An edition's own address
 
     func testAnEditionLeadsToItsBookOnlyWhenItHasAnother() throws {
@@ -213,30 +291,72 @@ final class BookIdentityTests: XCTestCase {
 
     // MARK: - Finished
 
+    /// The page of the server's book on `stub`, and the marks it sent.
+    @MainActor
+    private func page(on stub: APIv2TestStub) async throws -> ItemDetailViewModel {
+        stub.reply(path: "/api/v2/catalog/items/\(bookId)", 200, String(decoding: try bookData(), as: UTF8.self))
+        for recording in [firstRecording, secondRecording] {
+            stub.reply(path: "/api/v2/watched/\(recording)", 204, "")
+        }
+        let (api, tokens) = try await client(stub)
+        let model = ItemDetailViewModel(api: api, tokenStore: tokens)
+        model.publishRefetchedDetail(try book(), contentId: bookId)
+        let key = CacheKey.itemDetail(bookId, libraryId: nil)
+        addTeardownBlock { @MainActor in ResponseCache.shared.remove(key) }
+        return model
+    }
+
+    private func marks(_ stub: APIv2TestStub) -> [String] {
+        stub.requests.filter { $0.path.contains("/watched/") }.map { "\($0.method) \($0.path.split(separator: "/").last ?? "")" }
+    }
+
     @MainActor
     func testFinishedStaysWithTheEditionItWasPressedFor() async throws {
-        let model = ItemDetailViewModel()
-        model.publishRefetchedDetail(try book(), contentId: bookId)
-        addTeardownBlock { @MainActor in ResponseCache.shared.remove(CacheKey.itemDetail("book-ol-27448", libraryId: nil)) }
-        var sent: [String] = []
-        await model.setEditionFinished(true, editionId: firstRecording) { id, _ in
-            // The viewer picks the other recording while the mark is sent.
-            model.selectedEditionId = self.secondRecording
-            sent.append(id)
-            return .applied
-        }
-        XCTAssertEqual(sent, [firstRecording])
-        let editions = try XCTUnwrap(model.detail?.book?.audiobooks)
-        XCTAssertTrue(model.isFinished(editions[0]))
-        XCTAssertFalse(model.isFinished(editions[1]))
+        let stub = APIv2TestStub()
+        let model = try await page(on: stub)
+        stub.hold(path: "/api/v2/watched/\(firstRecording)")
+        let mark = Task { await model.setEditionFinished(true, editionId: firstRecording) }
+        await stub.waitUntilHeld()
+        // The viewer picks the other recording while the mark is sent.
+        model.selectedEditionId = secondRecording
+        stub.release()
+        await mark.value
+        XCTAssertEqual(marks(stub), ["POST \(firstRecording)"])
 
         // The recording is gone after a refresh: a message, and no write.
-        await model.setEditionFinished(true, editionId: "gone") { id, _ in
-            sent.append(id)
-            return .applied
-        }
-        XCTAssertEqual(sent, [firstRecording])
+        await model.setEditionFinished(true, editionId: "gone")
+        XCTAssertEqual(marks(stub), ["POST \(firstRecording)"])
         XCTAssertNotNil(model.personalStateNotice)
+    }
+
+    /// A second tap while the first is sent waits its turn. If it fails, the
+    /// page shows what the server last took, not what the book said before.
+    @MainActor
+    func testASecondFinishedTapFollowsTheFirstAndAFailureReturnsToIt() async throws {
+        for secondFails in [false, true] {
+            let stub = APIv2TestStub()
+            let model = try await page(on: stub)
+            let first = try XCTUnwrap(model.detail?.book?.audiobooks.first)
+            let second = try XCTUnwrap(model.detail?.book?.audiobooks.last)
+            // The reload that follows can't settle it.
+            stub.reply(path: "/api/v2/catalog/items/\(bookId)", 503, "{}")
+            let path = "/api/v2/watched/\(firstRecording)"
+            stub.sequence(path: path, [.json(204, ""), .json(secondFails ? 422 : 204, "{}")])
+            stub.hold(path: path)
+            let mark = Task { await model.setEditionFinished(true, editionId: firstRecording) }
+            await stub.waitUntilHeld()
+
+            await model.setEditionFinished(false, editionId: firstRecording)
+            XCTAssertFalse(model.isFinished(first), "shown at once")
+            XCTAssertEqual(marks(stub), ["POST \(firstRecording)"], "one at a time")
+            stub.release()
+            await mark.value
+
+            XCTAssertEqual(marks(stub), ["POST \(firstRecording)", "DELETE \(firstRecording)"])
+            XCTAssertEqual(model.isFinished(first), secondFails)
+            XCTAssertFalse(model.isFinished(second))
+            XCTAssertEqual(model.personalStateNotice != nil, secondFails)
+        }
     }
 
     // MARK: - Libraries and lists
@@ -275,7 +395,7 @@ final class BookIdentityTests: XCTestCase {
         """#.utf8))
         let response = CatalogResponse(catalogPage: page)
         XCTAssertEqual(response.items.map(\.contentId), ["b1", "m1"])
-        XCTAssertEqual(response.total, 2)
+        XCTAssertEqual(response.total, 2, "the whole list is here and can be counted")
     }
 
     func testTheCardLineSaysWhatIsLeftToHear() throws {

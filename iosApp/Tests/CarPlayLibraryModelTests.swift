@@ -8,7 +8,7 @@ final class CarPlayLibraryModelTests: XCTestCase {
     @MainActor
     func testBookDetailWaitsForExplicitPlayAndReflectsProgress() throws {
         for progress: Double? in [nil, 0.4, 1] {
-            let row = CarPlayBookRow(contentId: "book", playback: .audiobook(editionId: "book"), title: "The Odyssey", detail: "Homer",
+            let row = CarPlayBookRow(contentId: "book", editionId: "book", title: "The Odyssey", detail: "Homer",
                                      progress: progress, artworkURL: nil, libraryId: 7)
             var starts = 0
             var completions = 0
@@ -427,20 +427,37 @@ final class CarPlayLibraryModelTests: XCTestCase {
 
     /// The car must play an audiobook, never the book, and mark the row of
     /// the book that plays whichever recording it is.
-    func testBookRowsPlayTheirAudiobook() throws {
+    @MainActor
+    func testBookRowsPlayTheirAudiobook() async throws {
         func card(_ json: String) throws -> BrowseItem {
             try HTTPClient.makeJSONDecoder().decode(BrowseItem.self, from: Data(json.utf8))
         }
         let rows = CarPlayLibraryModel.libraryRows([
             try card(#"{"content_id":"b1","type":"book","title":"One","play_content_id":"e1","book":{"formats":["audiobook"],"format":"audiobook","duration_seconds":5400}}"#),
-            try card(#"{"content_id":"b2","type":"book","title":"Two","play_content_id":"ebook","book":{"formats":["audiobook","ebook"],"format":"ebook"}}"#),
+            try card(#"{"content_id":"b2","type":"book","title":"Two","play_content_id":"ebook","book":{"formats":["audiobook","ebook"],"format":"ebook","audiobook":{"content_id":"e2","duration_seconds":3600}}}"#),
             try card(#"{"content_id":"b3","type":"book","title":"Ebook","play_content_id":"ebook","book":{"formats":["ebook"],"format":"ebook"}}"#),
         ], libraryId: 1, locale: english)
 
         XCTAssertEqual(rows.map(\.contentId), ["b1", "b2"])
-        XCTAssertEqual(rows.map(\.playback), [.audiobook(editionId: "e1"), .audiobookOfBook(bookId: "b2")])
-        XCTAssertEqual(rows[0].detail, MediaTextFormatting.runtime(minutes: 90, locale: english))
-        XCTAssertNil(rows[1].editionId, "the ebook must not reach the player")
+        XCTAssertEqual(rows.map(\.detail), [90, 60].map { MediaTextFormatting.runtime(minutes: $0, locale: english) })
+
+        for (row, edition) in zip(rows, ["e1", "e2"]) {
+            let stub = APIv2TestStub(fallback: .json(404, "{}"))
+            let name = "CarPlayLibraryModelTests.\(UUID().uuidString)"
+            let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+            addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+            let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+                                    defaults: SharedDefaults(suite: suite, standard: suite))
+            await tokens.switchActiveServer(serverId: name)
+            await tokens.setServerUrl("https://books.example")
+            await tokens.setProfileId("profile-one")
+            let store = AudioPlaybackStore(player: AudioPlayerViewModel(api: SiloAPI(
+                http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens
+            )))
+            _ = await store.start(row, expectedScope: nil)
+            XCTAssertEqual(stub.requestedPaths.filter { $0.hasPrefix("/api/v2/catalog/items/") }.first,
+                           "/api/v2/catalog/items/\(edition)")
+        }
     }
 
     func testAResumedAudiobookIsNotListedAgainAsItsBook() throws {

@@ -330,7 +330,8 @@ struct LibrariesTabView: View {
         case .recommended:
             LibraryRecommendedView(
                 libraryId: activeLibrary.id,
-                mediaScope: videoScope(for: activeLibrary)
+                mediaScope: videoScope(for: activeLibrary),
+                collectionScope: .ofCollections(in: activeLibrary, view: videoScope(for: activeLibrary))
             )
         case .library:
             #if os(tvOS)
@@ -348,7 +349,10 @@ struct LibrariesTabView: View {
             #if os(tvOS)
             TVLibraryCollectionsView(library: activeLibrary, mediaScope: videoScope(for: activeLibrary), onMoveUp: nil)
             #else
-            LibraryCollectionsView(libraryId: activeLibrary.id, mediaScope: videoScope(for: activeLibrary))
+            LibraryCollectionsView(
+                libraryId: activeLibrary.id,
+                mediaScope: .ofCollections(in: activeLibrary, view: videoScope(for: activeLibrary))
+            )
             #endif
         }
     }

@@ -54,6 +54,8 @@ struct ContentView: View {
     /// present anything.
     @State private var deepLinkRevision: UInt = 0
     @State private var playDeepLinkTask: Task<Void, Never>?
+    /// Why the last Play link played nothing.
+    @State private var playLinkError: ErrorState?
     #if !os(tvOS)
     @State private var downloadLinkOwner: AccountScope?
     @State private var downloadLinkExpiry: Task<Void, Never>?
@@ -139,6 +141,12 @@ struct ContentView: View {
         .environmentObject(overlayPrefs)
         .preferredColorScheme(.dark)
         .modifier(AccountRemovalConfirmationModifier(router: router))
+        .alert(playLinkError?.message ?? "", isPresented: Binding(
+            get: { playLinkError != nil },
+            set: { if !$0 { playLinkError = nil } }
+        )) {
+            Button(.shellNoticeOk, role: .cancel) {}
+        }
         .modifier(AddProfileFromMenuModifier(router: router))
         #if !os(tvOS)
         .modifier(ProfileOpeningCoverModifier(router: router))
@@ -1220,33 +1228,30 @@ struct ContentView: View {
         revision: UInt,
         identity: DeepLinkIdentity
     ) async {
+        let detail: Result<ItemDetail, Error>
         do {
-            let detail = try await SiloAPI.shared.itemDetail(contentId: contentId)
-            guard canCompletePlayDeepLink(revision: revision, identity: identity) else {
-                return
-            }
-            if detail.isBookPage {
-                // The link can name a book, or an audiobook of one. A book
-                // without an audiobook opens its page.
-                if let editionId = detail.audiobookToPlay {
-                    audioStore.play(contentId: editionId)
-                } else {
-                    router.navigate(to: .itemDetail(contentId: contentId))
-                }
-                return
-            }
+            detail = .success(try await SiloAPI.shared.itemDetail(contentId: contentId))
         } catch {
-            // Fall through to the existing video route when the type cannot be resolved.
+            detail = .failure(error)
         }
-
         guard canCompletePlayDeepLink(revision: revision, identity: identity) else {
             return
         }
-        router.presentPlayer(
-            contentId: contentId,
-            startFromBeginning: false,
-            resumePosition: nil
-        )
+        let download = DownloadManager.shared.record(forContentId: contentId)
+        switch PlayLinkTarget(contentId: contentId, detail: detail, download: download) {
+        case .audiobook(let editionId):
+            audioStore.play(contentId: editionId)
+        case .page:
+            router.navigate(to: .itemDetail(contentId: contentId))
+        case .video:
+            router.presentPlayer(
+                contentId: contentId,
+                startFromBeginning: false,
+                resumePosition: nil
+            )
+        case .failure(let error):
+            playLinkError = error
+        }
     }
 
     /// Commit the stored session's route as soon as it is read, so the app

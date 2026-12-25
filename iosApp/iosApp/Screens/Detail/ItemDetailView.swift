@@ -1182,6 +1182,11 @@ private struct ItemDetailPhoneContent: View {
                     guard hasStartedDetailLoad else { return }
                     Task { await viewModel.loadDetail(contentId: contentId, coalescesMetadataRequests: false) }
                 }
+                // Until then it follows the player, which can stay open
+                // under it or in the mini player.
+                .onChange(of: audioStore.player.savedPlace, initial: true) { _, place in
+                    viewModel.follow(place)
+                }
         } else if detail.type == "season" || detail.type == "episode" {
             SeriesDetailResolutionView(detail: detail, onResolve: onResolveSeries) {
                 Task { await viewModel.loadDetail(contentId: contentId) }

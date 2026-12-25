@@ -19,9 +19,6 @@ final class AudioPlaybackStore {
     private var lastRequest: AudioPlaybackRequest?
     private var playbackTask: Task<AudioStartOutcome, Never>?
     private var playbackTaskSequence = 0
-    /// Bumped by every start, and by each lookup of the audiobook a card
-    /// means, so a slow lookup never starts over a newer choice.
-    private var editionLookup = 0
     private(set) var isSwitchingToAutomatic = false
     #if os(iOS)
     @ObservationIgnored private var wasPlayingForAwayTracking = false
@@ -50,13 +47,6 @@ final class AudioPlaybackStore {
         _ = tracksBackgroundAwayInterval
         #endif
     }
-
-    func beginEditionLookup() -> Int {
-        editionLookup += 1
-        return editionLookup
-    }
-
-    func isCurrentEditionLookup(_ lookup: Int) -> Bool { lookup == editionLookup }
 
     /// `contentId` is an audiobook: an edition of a book, never the book.
     /// `preview` is what the caller already knows about it (title, author,
@@ -169,7 +159,6 @@ final class AudioPlaybackStore {
     /// begin playback after `close()`.
     func close() async {
         playbackTaskSequence += 1
-        editionLookup += 1
         playbackTask?.cancel()
         playbackTask = nil
         isSwitchingToAutomatic = false
@@ -214,7 +203,6 @@ final class AudioPlaybackStore {
     ) -> Task<AudioStartOutcome, Never> {
         playbackTask?.cancel()
         playbackTaskSequence += 1
-        editionLookup += 1
         let sequence = playbackTaskSequence
         isSwitchingToAutomatic = switchToAutomatic
         let task = Task { [weak self] () -> AudioStartOutcome in

@@ -99,6 +99,13 @@ struct APIv2ProgressSyncItemResult: Decodable, Equatable, Sendable {
     let mediaItemId: String
     let status: Status
     let failure: APIv2BulkItemFailure?
+    /// A server time the write is not later than, from the answer's `Date`
+    /// header. Not part of the body.
+    var serverTime: Date?
+
+    private enum CodingKeys: String, CodingKey {
+        case index, mediaItemId, status, failure
+    }
 
     var succeeded: Bool { status == .success }
 }

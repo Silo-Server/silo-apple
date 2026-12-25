@@ -1001,6 +1001,10 @@ struct LocalProgressEntry: Codable, Equatable, Sendable {
     /// started after it replaces it, and one already in flight leaves it.
     /// Cleared by any write of this device's own playback.
     var seededAt: Date? = nil
+    /// The newest server time known for the item's progress. A book's next
+    /// place is stamped after it, also with a slow clock
+    /// (`DownloadManager.progressEventTime`).
+    var serverUpdatedAt: Date? = nil
 }
 
 /// The entire on-disk store blob for one `(server, profile)` scope.

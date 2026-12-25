@@ -681,9 +681,11 @@ struct SearchView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(.searchResultCount(count: viewModel.total, LocaleFormat.integer(viewModel.total)))
-                        .font(.siloCaption)
-                        .foregroundColor(.siloSecondaryText)
+                    if let total = viewModel.total {
+                        Text(.searchResultCount(count: total, LocaleFormat.integer(total)))
+                            .font(.siloCaption)
+                            .foregroundColor(.siloSecondaryText)
+                    }
 
                     LazyVStack(spacing: 6) {
                         ForEach(viewModel.results) { item in
@@ -949,9 +951,11 @@ struct SearchView: View {
 
     private var titleResults: some View {
         VStack(alignment: .leading, spacing: SiloTheme.padding) {
-            Text(.searchResultCount(count: viewModel.total, LocaleFormat.integer(viewModel.total)))
-                .font(.siloCaption)
-                .foregroundColor(.siloSecondaryText)
+            if let total = viewModel.total {
+                Text(.searchResultCount(count: total, LocaleFormat.integer(total)))
+                    .font(.siloCaption)
+                    .foregroundColor(.siloSecondaryText)
+            }
 
 #if os(tvOS)
             TVCatalogGrid(

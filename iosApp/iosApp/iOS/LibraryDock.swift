@@ -99,7 +99,7 @@ func libraryCountLabel(_ count: Int, library: Library, scope: LibraryVideoScope?
     switch scope {
     case .movie: return .libraryCollectionCardMovies(count: count, text)
     case .series: return .libraryCollectionCardShows(count: count, text)
-    case nil: break
+    case .audiobook, nil: break
     }
     if library.isSeriesLibrary { return .libraryCollectionCardShows(count: count, text) }
     if library.isMovieLibrary && !library.isMixedLibrary { return .libraryCollectionCardMovies(count: count, text) }

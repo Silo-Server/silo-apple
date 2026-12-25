@@ -39,20 +39,20 @@ struct TitleIdentity: Hashable {
 
     var playback: TitlePlayback {
         if SiloMediaType.isBook(type) {
-            guard book?.formats.contains(.audiobook) ?? true else { return .none }
-            // The card can name an ebook, when that was used last. Only the
-            // book's page says which audiobook to play then.
-            guard book?.format == .audiobook, let playContentId, !playContentId.isEmpty,
-                  playContentId != contentId else { return .audiobookOfBook(bookId: contentId) }
-            return .audiobook(editionId: playContentId)
+            // The card opens an ebook, when that was used last, and names the
+            // audiobook beside it.
+            let editionId = book?.format == .audiobook ? playContentId : book?.audiobook?.contentId
+            guard let editionId, !editionId.isEmpty, editionId != contentId else { return .none }
+            return .audiobook(editionId: editionId)
         }
         if SiloMediaType.isAudiobook(type) { return .audiobook(editionId: contentId) }
         return SiloMediaType.isVideo(type) ? .video(contentId: contentId) : .none
     }
 
-    /// Whether the apps can open the title at all. None reads ebooks.
+    /// Whether the apps can open the title at all. None reads ebooks. The page
+    /// of a book whose audiobook has no file says so.
     var isOpenable: Bool {
-        if SiloMediaType.isBook(type) { return playback != .none }
+        if SiloMediaType.isBook(type) { return book?.formats.contains(.audiobook) ?? true }
         return !SiloMediaType.isEbook(type)
     }
 }
@@ -63,10 +63,8 @@ enum TitlePlayback: Hashable {
     case video(contentId: String)
     /// An edition, for the audiobook player.
     case audiobook(editionId: String)
-    /// A book whose card doesn't name its audiobook. `BookPlayback` reads the
-    /// book first; its ID never goes to a player.
-    case audiobookOfBook(bookId: String)
-    /// A series, a season, or a book the apps can't play.
+    /// A series, a season, or a book whose card names no audiobook to play.
+    /// Such a title opens its page.
     case none
 }
 
@@ -82,23 +80,32 @@ extension BrowseItem {
     }
 }
 
-enum BookPlaybackError: Error {
-    /// The book has no audiobook the profile can play.
-    case noAudiobook
-}
+/// What a Play link opens. It names an item without its type, which only the
+/// server or a download can tell.
+enum PlayLinkTarget: Equatable {
+    /// Goes to the audiobook player.
+    case audiobook(editionId: String)
+    /// A book without an audiobook to play.
+    case page
+    /// Goes to the video player.
+    case video
+    /// The server didn't say what it is, and nothing is downloaded for it.
+    case failure(ErrorState)
 
-/// Finds the audiobook to play for a book whose card doesn't name it.
-enum BookPlayback {
-    static func editionId(
-        ofBook bookId: String,
-        libraryId: Int?,
-        fetchDetail: (_ contentId: String, _ libraryId: Int?) async throws -> ItemDetail = {
-            try await SiloAPI.shared.itemDetail(contentId: $0, libraryId: $1)
+    /// `download` is what this device has under `contentId`.
+    init(contentId: String, detail: Result<ItemDetail, Error>, download: DownloadRecord?) {
+        switch detail {
+        case .success(let detail) where detail.isBookPage:
+            self = detail.audiobookToPlay.map { .audiobook(editionId: $0) } ?? .page
+        case .success:
+            self = .video
+        case .failure(let error):
+            guard let download, download.isPlayableOffline else {
+                self = .failure(ErrorState(error))
+                return
+            }
+            self = download.isAudiobook ? .audiobook(editionId: contentId) : .video
         }
-    ) async throws -> String {
-        let detail = try await fetchDetail(bookId, libraryId)
-        guard let edition = detail.audiobookToPlay else { throw BookPlaybackError.noAudiobook }
-        return edition
     }
 }
 

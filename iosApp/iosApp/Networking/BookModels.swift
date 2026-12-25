@@ -26,12 +26,13 @@ struct BookCard: Codable, Hashable {
     let format: BookFormat?
     let durationSeconds: Double?
     let progressRatio: Double?
+    /// The audiobook to play and describe instead, when `format` is ebook.
+    let audiobook: Audiobook?
 
-    init(formats: [BookFormat], format: BookFormat?, durationSeconds: Double? = nil, progressRatio: Double? = nil) {
-        self.formats = formats
-        self.format = format
-        self.durationSeconds = durationSeconds
-        self.progressRatio = progressRatio
+    struct Audiobook: Codable, Hashable {
+        let contentId: String
+        let durationSeconds: Double?
+        let progressRatio: Double?
     }
 
     init(from decoder: Decoder) throws {
@@ -40,11 +41,8 @@ struct BookCard: Codable, Hashable {
         format = try c.decodeIfPresent(String.self, forKey: .format).flatMap(BookFormat.init(rawValue:))
         durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)
         progressRatio = try c.decodeIfPresent(Double.self, forKey: .progressRatio)
+        audiobook = try c.decodeIfPresent(Audiobook.self, forKey: .audiobook)
     }
-
-    /// Length and progress of the audiobook that Play opens. Nil when the
-    /// card describes an ebook, whose pages say nothing about listening.
-    var listening: BookCard? { format == .audiobook ? self : nil }
 }
 
 /// What the page of a book shows besides what every item has.
@@ -55,7 +53,7 @@ struct BookDetail: Codable, Hashable {
     let series: AudiobookSeriesGroup?
     let related: AudiobookRelatedContent?
     /// Audiobooks first, each format in the order the server found them.
-    let editions: [BookEdition]
+    private(set) var editions: [BookEdition]
     /// The edition a button for each format opens.
     let playContentIds: PlayContentIds?
 
@@ -90,18 +88,24 @@ struct BookDetail: Codable, Hashable {
         playContentIds = try c.decodeIfPresent(PlayContentIds.self, forKey: .playContentIds)
     }
 
+    /// Takes over a place the player saved after the book was read.
+    mutating func follow(_ place: AudiobookPlace) {
+        guard let index = editions.firstIndex(where: { $0.contentId == place.contentId }) else { return }
+        editions[index].follow(place)
+    }
+
     /// The editions the apps show: the ones they can play.
     var audiobooks: [BookEdition] { editions.filter { $0.format == .audiobook } }
 
     /// The edition the page shows: the one asked for, else the one the server
-    /// would play, else the first with a file, else the first. Only for
-    /// showing the page: an action names the edition it was started for.
+    /// would play, else the first. One that can play goes before one without
+    /// a file, unless that was asked for. Only for showing the page: an
+    /// action names the edition it was started for.
     func shownAudiobook(preferring editionId: String?) -> BookEdition? {
         let audiobooks = audiobooks
-        return audiobooks.first { $0.contentId == editionId }
-            ?? audiobooks.first { $0.contentId == playContentIds?.audiobook }
-            ?? audiobooks.first { !$0.files.isEmpty }
-            ?? audiobooks.first
+        if let asked = audiobooks.first(where: { $0.contentId == editionId }) { return asked }
+        let playable = audiobooks.filter { !$0.files.isEmpty }
+        return playable.first { $0.contentId == playContentIds?.audiobook } ?? playable.first ?? audiobooks.first
     }
 }
 
@@ -125,14 +129,23 @@ struct BookEdition: Codable, Hashable, Identifiable {
     /// Over all files, in order. Times count from the start of the first.
     let chapters: [BookChapter]
     /// The profile finished this edition.
-    let played: Bool
-    let progressRatio: Double?
-    /// Where the profile is, on the timeline of `chapters`. Absent unless it
-    /// is part way.
-    let positionSeconds: Double?
+    private(set) var played: Bool
+    private(set) var progressRatio: Double?
+    /// Where the profile is, on the timeline of `chapters`: resume here, also
+    /// in one finished before. Absent unless it is part way.
+    private(set) var positionSeconds: Double?
     let lastUsedAt: String?
 
     var id: String { contentId }
+
+    /// As the server does with a saved place: one at the end finishes the
+    /// edition and leaves no place in it.
+    fileprivate mutating func follow(_ place: AudiobookPlace) {
+        let isAtEnd = AudiobookProgress.isFinished(played: false, position: place.position, totalDuration: place.duration)
+        played = played || isAtEnd
+        positionSeconds = isAtEnd || place.position <= 0 ? nil : place.position
+        progressRatio = positionSeconds.flatMap { place.duration > 0 ? min(1, $0 / place.duration) : nil }
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -268,7 +281,7 @@ extension ItemDetail {
             effectiveShowForcedSubtitles: nil,
             effectiveSubtitleTrackSignature: nil,
             overlaySummary: nil,
-            audiobook: AudiobookDetail(book: book, bookId: contentId, edition: edition),
+            audiobook: AudiobookDetail(book: book, edition: edition),
             pendingTranslationLanguage: pendingTranslationLanguage
         )
         page.workId = contentId
@@ -312,7 +325,7 @@ extension BookEdition {
                     )
                 },
                 presentationKind: "audiobook_part",
-                presentationPartIndex: index,
+                presentationPartIndex: index + 1,
                 presentationPartTotal: files.count
             )
         }
@@ -332,37 +345,13 @@ extension LeafItemUserData {
 }
 
 extension AudiobookDetail {
-    init(book: BookDetail, bookId: String, edition: BookEdition) {
+    init(book: BookDetail, edition: BookEdition) {
         authors = book.authors
         narrators = edition.narrators
         publisher = edition.publisher
         totalDurationSeconds = edition.durationSeconds.map { Int($0) }
-        series = book.series.map { $0.openable(from: bookId) }
-        related = book.related?.openable
+        series = book.series
+        related = book.related
         editionPosterUrl = edition.posterUrl
-    }
-}
-
-private extension AudiobookRelatedItem {
-    /// A tile has no formats; the length of its longest audiobook is there
-    /// only when it has one. Books that are only ebooks stay out of the rows.
-    var hasAudiobook: Bool { (durationSeconds ?? 0) > 0 }
-}
-
-private extension AudiobookSeriesGroup {
-    /// The series with the books that can open, and always `bookId`, the one
-    /// on the page.
-    func openable(from bookId: String) -> AudiobookSeriesGroup {
-        AudiobookSeriesGroup(
-            name: name, index: index, entries: entries.filter { $0.contentId == bookId || $0.hasAudiobook }
-        )
-    }
-}
-
-private extension AudiobookRelatedContent {
-    var openable: AudiobookRelatedContent {
-        AudiobookRelatedContent(
-            alsoByAuthor: alsoByAuthor.filter(\.hasAudiobook), similar: similar.filter(\.hasAudiobook)
-        )
     }
 }

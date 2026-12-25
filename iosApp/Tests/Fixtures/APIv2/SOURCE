@@ -28,8 +28,8 @@ vendors every file from one commit and drops this note.
 
 Newer files: get_catalog_item_book.json and list_catalog_items_books.json and
 their index.json entries are read with git show from server branch
-feat/book-work-deterministic-ids at f5c238e38499bf89246ba08527d0bc8f930c3ad9
-(f5c238e38, books with their editions), after the commit above. The next run
+feat/book-work-deterministic-ids at 52d1cde3c7eb285c86e25c77874bf334b9e5a328
+(52d1cde3c, books with their editions), after the commit above. The next run
 of the script vendors every file from one commit and drops this note.
 
 Vendored from the server, 71 files: the SELECTED bodies in the script,

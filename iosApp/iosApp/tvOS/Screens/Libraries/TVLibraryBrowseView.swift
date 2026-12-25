@@ -78,7 +78,7 @@ struct TVLibraryBrowseView: View {
                         )))
                     }
                 )
-                .environment(\.browseMediaScope, mediaScope)
+                .environment(\.browseMediaScope, .ofCollections(in: library, view: mediaScope))
                 .id(library.id)
             }
         }

@@ -172,14 +172,16 @@ struct BookDetailPresentation {
     }
 
     /// Finished was switched on from this page and the payload hasn't caught
-    /// up. That choice beats the saved position. A book the server already
-    /// marks played keeps its position, so a re-listen can still resume.
-    private var wasJustMarkedFinished: Bool {
+    /// up. That choice beats the saved position, so playing starts over. In
+    /// every other case the player reads the place itself: finishing a book
+    /// clears its place, so one that is there belongs to a re-listen, which
+    /// this page may not know of yet.
+    var startsOver: Bool {
         isMarkedFinished && detail.userData?.played != true
     }
 
     var primaryAction: PrimaryAction {
-        if wasJustMarkedFinished { return .playAgain }
+        if startsOver { return .playAgain }
         if let resumePosition { return .resume(at: resumePosition) }
         if isFinished { return .playAgain }
         return .play

@@ -116,10 +116,7 @@ enum HomeFeedMeta {
     }
 
     static func progress(for item: SectionItem) -> Double? {
-        guard let position = item.positionSeconds,
-              let duration = item.durationSeconds,
-              duration > 0, position > 0 else { return nil }
-        return min(max(position / duration, 0), 1)
+        item.cardProgress.map { min($0, 1) }
     }
 
     /// Secondary caption line under a card title: "S01E02 · Pilot" for

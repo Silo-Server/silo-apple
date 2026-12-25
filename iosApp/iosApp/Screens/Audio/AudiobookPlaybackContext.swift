@@ -188,6 +188,14 @@ private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }
 
+/// A place the player saved for an audiobook.
+struct AudiobookPlace: Equatable {
+    let contentId: String
+    let position: Double
+    let duration: Double
+    let savedAt: Date
+}
+
 /// A streamed book has no download queue. Keep a Direct interruption in
 /// the account's local data before the final write can fail or be cut off.
 /// This is a resume hint only. Never resend an unanswered progress write.

@@ -183,12 +183,13 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
             scrollState: scrollState,
             playTitle: isActiveSession ? activeSessionPlayTitle : presentation.primaryLabel,
             playsOnTV: false,
-            canPlay: isActiveSession || (!isProvisional && canPlay),
+            offersPlay: isActiveSession || canPlay,
+            canPlay: isActiveSession || !isProvisional,
             play: {
                 AudiobookPrimaryTapDecision.resolve(
                     contentId: detail.contentId,
                     player: audioStore.player,
-                    fallbackAction: presentation.primaryAction
+                    startsOver: presentation.startsOver
                 )
                 .perform(audioStore: audioStore) { restart, position in
                     startPlayback(restart: restart, startPosition: position)
@@ -281,8 +282,10 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 } else if downloadablePart != nil, DownloadManager.shared.showsDownloads {
                     DownloadUnavailableButton().disabled(true)
                 }
-                PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
-                    moreMenuItems
+                if canPlay {
+                    PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
+                        moreMenuItems
+                    }
                 }
             }
             // Finished and Start Over act on state a seed lacks, and the
@@ -302,12 +305,13 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
 
     @ViewBuilder
     private var moreMenuItems: some View {
-        Button {
-            startPlayback(restart: true)
-        } label: {
-            Label(.detailStartOver, systemImage: "arrow.counterclockwise")
+        if canPlay {
+            Button {
+                startPlayback(restart: true)
+            } label: {
+                Label(.detailStartOver, systemImage: "arrow.counterclockwise")
+            }
         }
-        .disabled(!canPlay)
     }
 
     /// Every play affordance on the page starts through here so the player
@@ -637,7 +641,7 @@ enum AudiobookPrimaryTapDecision: Equatable {
         isActivePlaying: Bool,
         activeCurrentTime: Double,
         activeDuration: Double,
-        fallbackAction: BookDetailPresentation.PrimaryAction
+        startsOver: Bool
     ) -> Self {
         if activeContentId == contentId {
             if isActivePlaying {
@@ -655,19 +659,14 @@ enum AudiobookPrimaryTapDecision: Equatable {
         // player picks the resume point: the server's, or this device's
         // newer one for a downloaded book whose listening hasn't reached the
         // server yet. The page's copy can be stale.
-        switch fallbackAction {
-        case .resume, .play:
-            return .startPlayback(restart: false)
-        case .playAgain:
-            return .startPlayback(restart: true)
-        }
+        return .startPlayback(restart: startsOver)
     }
 
     @MainActor
     static func resolve(
         contentId: String,
         player: AudioPlayerViewModel,
-        fallbackAction: BookDetailPresentation.PrimaryAction
+        startsOver: Bool
     ) -> Self {
         resolve(
             contentId: contentId,
@@ -675,7 +674,7 @@ enum AudiobookPrimaryTapDecision: Equatable {
             isActivePlaying: player.isPlaying,
             activeCurrentTime: player.currentTime,
             activeDuration: player.duration,
-            fallbackAction: fallbackAction
+            startsOver: startsOver
         )
     }
 
@@ -704,7 +703,7 @@ private struct AudiobookPrimaryButton: View {
     let presentation: BookDetailPresentation
     /// The page shows the card's seed, which has no listening progress.
     let isProvisional: Bool
-    /// False for a recording without a file.
+    /// A recording without a file has no Play.
     let canPlay: Bool
     var fullWidth: Bool = true
     let startPlayback: (_ restart: Bool, _ startPosition: Double?) -> Void
@@ -717,7 +716,7 @@ private struct AudiobookPrimaryButton: View {
         let decision = AudiobookPrimaryTapDecision.resolve(
             contentId: contentId,
             player: player,
-            fallbackAction: presentation.primaryAction
+            startsOver: presentation.startsOver
         )
         let action = { decision.perform(audioStore: audioStore, startPlayback: startPlayback) }
         if player.context?.contentId == contentId {
@@ -757,7 +756,7 @@ private struct AudiobookPrimaryButton: View {
                 fullWidth: fullWidth
             )
             .disabled(true)
-        } else {
+        } else if canPlay {
             PhonePrimaryPillButton(
                 icon: presentation.primaryIcon,
                 title: presentation.primaryLabel,
@@ -765,7 +764,6 @@ private struct AudiobookPrimaryButton: View {
                 fullWidth: fullWidth,
                 progress: presentation.resumeFraction
             )
-            .disabled(!canPlay)
         }
     }
 }

@@ -134,22 +134,44 @@ struct MediaItemUserState: Codable, Hashable {
 }
 
 struct CatalogResponse: Codable {
-    let total: Int?
-    let totalExact: Bool?
+    /// Nil when it can't be exact because the server counts books that this
+    /// app leaves out.
+    private(set) var total: Int?
+    private(set) var totalExact: Bool?
     let hasMore: Bool?
     /// Without the books the apps can't open: a list can mix in books that
-    /// are only ebooks, and `total` doesn't count this page's either.
+    /// are only ebooks.
     let items: [BrowseItem]
-    /// Whether the server sent such books in this response.
-    let leavesOutBooks: Bool
+    /// Whether the list has left out such a book, here or on an earlier page.
+    private(set) var leavesOutBooks: Bool
 
     init(items: [BrowseItem], total: Int?, totalExact: Bool?, hasMore: Bool?) {
         let shown = items.filter(\.identity.isOpenable)
         self.items = shown
-        self.leavesOutBooks = shown.count < items.count
-        self.total = total.map { max(shown.count, $0 - (items.count - shown.count)) }
+        self.total = total
         self.totalExact = totalExact
         self.hasMore = hasMore
+        self.leavesOutBooks = false
+        guard shown.count < items.count else { return }
+        leaveOutBooks()
+        // The whole list is here, so what is left of it can be counted.
+        if hasMore == false, total == items.count {
+            self.total = shown.count
+            self.totalExact = totalExact
+        }
+    }
+
+    /// Takes note that the list has books the app leaves out, which `total`
+    /// counts.
+    mutating func leaveOutBooks() {
+        leavesOutBooks = true
+        dropTotal()
+    }
+
+    /// For a list that may still turn out to have such books.
+    mutating func dropTotal() {
+        total = nil
+        totalExact = false
     }
 
     /// One v2 catalog page as the card grids show it.
@@ -165,6 +187,8 @@ struct CatalogResponse: Codable {
             totalExact: try c.decodeIfPresent(Bool.self, forKey: .totalExact),
             hasMore: try c.decodeIfPresent(Bool.self, forKey: .hasMore)
         )
+        // A cached response holds only the items it shows.
+        if try c.decodeIfPresent(Bool.self, forKey: .leavesOutBooks) == true { leavesOutBooks = true }
     }
 }
 
@@ -438,8 +462,8 @@ extension SectionItem {
     /// Books without an audiobook stay out: no app reads ebooks.
     var isSupportedInSections: Bool {
         switch identity.playback {
-        case .video, .audiobook, .audiobookOfBook: true
-        case .none: SiloMediaType.isSeries(type)
+        case .video, .audiobook: true
+        case .none: SiloMediaType.isSeries(type) || SiloMediaType.isBook(type) && identity.isOpenable
         }
     }
 }
@@ -1810,9 +1834,13 @@ struct Library: Codable, Identifiable, Hashable {
 /// `APIv2UserLibrary`.
 struct LibrariesResponse: Codable {
     let libraries: [Library]
+    /// Whether any of the viewer's libraries has ebooks, also one the apps
+    /// don't show. Nil in a response stored before this was kept.
+    let hasEbooks: Bool?
 
     init(libraries: [Library]) {
         self.libraries = libraries.filter(\.isSupportedLibrary)
+        hasEbooks = libraries.contains { $0.bookFormats?.contains(.ebook) == true || SiloMediaType.isEbook($0.type) }
     }
 }
 

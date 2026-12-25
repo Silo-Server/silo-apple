@@ -472,13 +472,15 @@ final class CarPlayLibraryTab {
                 expectedScope: expectedScope,
                 expectedGeneration: expectedGeneration
             ) { [weak self] collection in
-                self?.openCollection(collection)
+                self?.openCollection(collection, in: library)
             }
             pager.show(offset: 0)
         }
     }
 
-    private func openCollection(_ collection: LibraryCollection) {
+    /// A collection can also hold ebooks and books of other libraries; this
+    /// one shows the audiobooks of `library`.
+    private func openCollection(_ collection: LibraryCollection, in library: Library) {
         guard let controller, let template = push(collection.name) else { return }
         var query = APIv2CatalogQuery.collectionItems(
             kind: collection.kind ?? .regular,
@@ -486,9 +488,8 @@ final class CarPlayLibraryTab {
             limit: CarPlayBookPager.pageSize
         )
         query.type = "audiobook"
-        // User collections can hold audiobooks from other libraries; omit
-        // `libraryId` so item detail resolves the book's actual library.
-        CarPlayBookPager(template: template, query: query, libraryId: nil, controller: controller)
+        query.libraryId = String(library.id)
+        CarPlayBookPager(template: template, query: query, libraryId: library.id, controller: controller)
             .loadFirstPage()
     }
 }

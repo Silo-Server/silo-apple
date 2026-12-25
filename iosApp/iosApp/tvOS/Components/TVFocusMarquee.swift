@@ -207,7 +207,7 @@ extension TVMarqueeContent {
         let runtimeMetaIndex = meta.count
         let runtimeText = Self.lengthText(
             runtimeMinutes: item.runtime,
-            durationSeconds: item.durationSeconds
+            durationSeconds: item.resumePlace.duration
         )
         if let runtimeText { meta.append(runtimeText) }
         let rating = isEpisode

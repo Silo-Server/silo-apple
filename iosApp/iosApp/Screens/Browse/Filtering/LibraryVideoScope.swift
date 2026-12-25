@@ -1,8 +1,26 @@
 import Foundation
 
 /// A navigation constraint, independent of optional user-selected filter facets.
+/// The raw value is the `type` a list request sends with it.
 enum LibraryVideoScope: String, Hashable {
+    /// The Movies and Shows views of a mixed library.
     case movie, series
+    /// The collections of a Books library, which can also hold ebooks and
+    /// books of other libraries.
+    case audiobook
+
+    /// What a collection opened from `library` shows: its audiobooks in a
+    /// Books library, else what the library's view is narrowed to.
+    static func ofCollections(in library: Library, view: LibraryVideoScope?) -> LibraryVideoScope? {
+        library.isAudiobookLibrary ? .audiobook : view
+    }
+
+    /// The library that cards of a scoped collection open in. A movie or
+    /// show opens unscoped, as on the web. A book's page and player keep the
+    /// library, so its recordings are the library's own.
+    func cardLibraryId(_ libraryId: Int) -> Int? {
+        self == .audiobook ? libraryId : nil
+    }
 
     /// Match the same video types as saved lists, Home and direct playback.
     func contains(_ type: String) -> Bool {
@@ -11,6 +29,8 @@ enum LibraryVideoScope: String, Hashable {
             return SiloMediaType.isMovieLibrary(type)
         case .series:
             return SiloMediaType.isSeries(type) || SiloMediaType.isEpisode(type)
+        case .audiobook:
+            return SiloMediaType.isAudiobook(type) || SiloMediaType.isBook(type)
         }
     }
 

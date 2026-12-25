@@ -126,7 +126,7 @@ class BrowseViewModel {
         self.libraryId = libraryId
         self.mediaScope = mediaScope
         hasConfigured = true
-        mediaType = mediaScope.map { $0 == .movie ? .movie : .series } ?? resolvedMediaType
+        mediaType = mediaScope.map { BrowseMediaType.from(libraryType: $0.rawValue) } ?? resolvedMediaType
 
         if libraryChanged {
             // Another library may have a letter index where the last didn't.
