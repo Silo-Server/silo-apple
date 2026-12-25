@@ -61,7 +61,6 @@ iosApp/iosApp/Startup
 iosApp/iosApp/tvOS/Components  mappings
 iosApp/iosApp/tvOS/Navigation
 iosApp/iosApp/tvOS/OnboardingTourPresentation+tvOS.swift
-iosApp/iosApp/tvOS/Profiles
 iosApp/iosApp/tvOS/Screens/Auth
 iosApp/iosApp/tvOS/Screens/Components
 iosApp/iosApp/tvOS/Screens/Components/TVCollectionPosterCard.swift  mappings
