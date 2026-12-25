@@ -21,6 +21,12 @@ actionable item can be a real focus target.
 - Use `.focusSection()` on a container so directional movement can enter it
   and land on its nearest focusable child, for example a sidebar column that
   does not line up with the grid beside it.
+- In a long grid, give each row its own full-width section, as
+  `TVCatalogGridRows` does, and put none around the grid itself. A lazy stack
+  keeps a placeholder for every row it has unloaded, and UIKit compares those
+  above with each other on each Up press. A section around the grid adds more
+  regions to compare, so the app stalls longer the further down you are.
+  Without it, some of that cost remains.
 - Use `.focusScope(namespace)` together with `prefersDefaultFocus(in:)` and
   `resetFocus(in:)` to define where default focus lands inside that scope.
   `focusScope` does not affect directional movement; `focusSection` does.

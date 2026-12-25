@@ -91,8 +91,11 @@ struct TVCatalogGrid: View {
             }
             .equatable()
         }
+        // No focus section around the whole grid: each row has its own. One
+        // here adds regions for UIKit to compare on each Up press, and stalls
+        // the app a few hundred rows down. UIKit still compares placeholders
+        // for the rows above, so some cost keeps growing with depth.
         .focusScope(gridFocusNamespace)
-        .focusSection()
         .onAppear { applyFocusRequest(focusRequest) }
         .onChange(of: focusRequest) { _, request in applyFocusRequest(request) }
         // Only the first item matters: a pending request lands once it exists.
