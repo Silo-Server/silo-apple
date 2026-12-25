@@ -1065,6 +1065,11 @@ final class HomeSectionsEditorModel {
     /// new failure acknowledges it and closes cleanly. Pass `acknowledgeFailureIf`
     /// to skip acknowledging when the caller will not display this editor's error.
     func waitForPendingSaves(acknowledgeFailureIf shouldAcknowledge: (() -> Bool)? = nil) async -> Bool {
+        // Home reports the failures of its own quick actions.
+        await quickActionChain?.value
+        // Edits made before a failed reload are still unsent. Loading the
+        // layout again saves them.
+        if case .failed = phase, !pendingEdits.isEmpty { await load() }
         let failureCountAtTap = saveFailureCount
         var generation: Int
         repeat {
