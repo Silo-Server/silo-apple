@@ -274,9 +274,12 @@ final class LocalRouteController {
         }
         for origin in await candidates(for: server, record: record) {
             guard !Task.isCancelled, self.server == server else { return }
-            LocalRouteTrust.trust(origin, pin: record.pin)
             if await environment.probe(origin, record.pin, server.identity) {
                 guard !Task.isCancelled, self.server == server, pathAllowsLocal else { return }
+                // Pinned only now: at an address that didn't present the key,
+                // a pin would refuse whatever does answer there. The saved
+                // address never is, since requests fall back to it.
+                if origin != server.savedOrigin { LocalRouteTrust.trust(origin, pin: record.pin) }
                 activate(origin, for: server)
                 return
             }
