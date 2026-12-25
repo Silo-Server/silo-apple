@@ -147,7 +147,10 @@ private struct PhoneRequestsHubView: View {
 
     @ViewBuilder
     private var searchResults: some View {
-        if viewModel.isSearching && viewModel.searchResults.isEmpty {
+        if let error = viewModel.searchError {
+            ErrorView(state: error, onRetry: { viewModel.onQueryChanged() })
+                .padding(.top, 60)
+        } else if viewModel.isSearching && viewModel.searchResults.isEmpty {
             searchGrid(placeholderCount: 9)
         } else if viewModel.hasSearched && viewModel.searchResults.isEmpty {
             EmptyStateView(

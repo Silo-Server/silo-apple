@@ -49,6 +49,8 @@ final class RequestsHubViewModel {
     private(set) var searchTotal = 0
     private(set) var isSearching = false
     private(set) var hasSearched = false
+    /// Why the search for the current text failed.
+    private(set) var searchError: ErrorState?
 
     private var searchTask: Task<Void, Never>?
     /// Bumped by every read; only the newest read installs its answer.
@@ -103,6 +105,7 @@ final class RequestsHubViewModel {
     /// Debounced TMDB search, mirroring `SearchViewModel`'s 300ms feel.
     func onQueryChanged() {
         searchTask?.cancel()
+        searchError = nil
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else {
             searchResults = []
@@ -110,6 +113,8 @@ final class RequestsHubViewModel {
             hasSearched = false
             return
         }
+        // Raised before the pause, or the page counts results it doesn't have.
+        isSearching = true
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
@@ -118,11 +123,8 @@ final class RequestsHubViewModel {
     }
 
     private func performSearch(_ trimmed: String) async {
-        isSearching = true
-        defer { isSearching = false }
-        // Cancellation paths must still clear the spinner: a replacement
-        // search re-raises `isSearching` after its own 300ms debounce, so a
-        // cancelled task's `false` can never stomp a successor's `true`.
+        // Whatever cancelled this search has set `isSearching` for itself.
+        defer { if !Task.isCancelled { isSearching = false } }
         do {
             let page = try await api.requestsSearch(query: trimmed)
             guard !Task.isCancelled else { return }
@@ -132,7 +134,7 @@ final class RequestsHubViewModel {
         } catch {
             guard !Task.isCancelled else { return }
             searchResults = []
-            hasSearched = true
+            searchError = ErrorState(error)
         }
     }
 

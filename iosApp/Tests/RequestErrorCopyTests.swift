@@ -9,6 +9,14 @@ final class RequestErrorCopyTests: XCTestCase {
         XCTAssertEqual(RequestErrorCopy.message(forToken: "some-dash-reason"), "Some Dash Reason")
     }
 
+    /// An admin's `last_error` is a sentence and can name a server.
+    func testASentenceKeepsItsPunctuation() {
+        XCTAssertEqual(
+            RequestErrorCopy.message(forToken: "radarr-4k: not bound to a plugin; re-save it in admin"),
+            "Radarr-4k: not bound to a plugin; re-save it in admin"
+        )
+    }
+
     func testBlankTokenIsNil() {
         XCTAssertNil(RequestErrorCopy.message(forToken: nil))
         XCTAssertNil(RequestErrorCopy.message(forToken: ""))

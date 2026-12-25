@@ -98,8 +98,8 @@ struct TVRequestsPage: View {
             Task { await mine.remove(record, refresh: actionRefresh) }
         }
         .onChange(of: focusRequest) { _, request in requestEntryFocus(request) }
-        .onChange(of: rows.map(\.id)) { _, _ in
-            seedMarquee()
+        .onChange(of: rows.map(\.items)) { _, _ in
+            refreshMarquee()
             if let pending = pendingEntryRequest { requestEntryFocus(pending) }
         }
     }
@@ -431,6 +431,21 @@ struct TVRequestsPage: View {
         marquee.seed(Self.marqueeContent(item, row: row))
     }
 
+    /// The rows changed: keep the previewed card, rebuilt from the new rows,
+    /// while it is still there; otherwise start over from the first card.
+    private func refreshMarquee() {
+        for row in rows {
+            for item in row.items where Self.marqueeId(item, row: row) == marquee.content?.id {
+                marquee.replaceContent(Self.marqueeContent(item, row: row))
+                return
+            }
+        }
+        if marquee.content != nil { marquee.clearSelection() }
+        seedMarquee()
+    }
+
+    private static func marqueeId(_ item: TVRequestItem, row: TVRequestRow) -> String { "\(row.id)#\(item.id)" }
+
     private func locate(_ key: String, in rows: [TVRequestRow]) -> (TVRequestRow, TVRequestItem)? {
         for row in rows {
             if let item = row.item(for: key) {
@@ -474,7 +489,7 @@ struct TVRequestsPage: View {
             rating = DisplayRating.tmdb(result.voteAverage)
         }
         return TVMarqueeContent(
-            id: "\(row.id)#\(item.id)",
+            id: marqueeId(item, row: row),
             contentId: nil,
             rowId: row.id,
             eyebrow: row.title,
@@ -527,7 +542,7 @@ struct TVRequestRow: Identifiable {
     }
 }
 
-enum TVRequestItem: Identifiable {
+enum TVRequestItem: Identifiable, Equatable {
     case record(MediaRequest)
     case result(RequestMediaResult)
 
