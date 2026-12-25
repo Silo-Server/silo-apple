@@ -906,6 +906,37 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         }
     }
 
+    /// A long pause on a full buffer can cost a progressive remux its place,
+    /// so Automatic sets no limit on it.
+    func testAutomaticBufferLimitLeavesAProgressiveRemuxReading() throws {
+        let automatic = BufferAheadMode.automaticForwardBufferSegments
+        for (delivery, requested, expected) in [
+            (PlaybackProtocolV3.PlanDelivery.originalHTTP, automatic, automatic),
+            (PlaybackProtocolV3.PlanDelivery.remuxProgressive, automatic, Int.max),
+            // A chosen depth stays what the viewer chose, and Automatic with
+            // Seek Cache off stays at the Minimal window.
+            (PlaybackProtocolV3.PlanDelivery.remuxProgressive, 10, 10),
+            (PlaybackProtocolV3.PlanDelivery.remuxProgressive, 4, 4),
+        ] {
+            var object = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
+            var planObject = try XCTUnwrap(object["playback_plan"] as? [String: Any])
+            planObject["delivery"] = delivery
+            object["playback_plan"] = planObject
+            guard case .playable(let plan, let sessionID) = try PlaybackV3FixtureTestSupport.v2Decision(object)
+                .validatedForApple() else { return XCTFail("Expected a playable fixture") }
+            let spec = try AetherLoadSpec(
+                validating: plan,
+                sessionID: sessionID,
+                matchContentEnabled: false,
+                sourceURLOverride: URL(string: "https://dev.example.test/api/v2/stream/session"),
+                requestHeaders: ["Authorization": "Bearer test"],
+                forwardBufferSegments: requested,
+                panelIsInHDRMode: false
+            )
+            XCTAssertEqual(spec.options.forwardBufferSegments, expected, "\(delivery) \(requested)")
+        }
+    }
+
     func testServerSubtitleArtifactsReachLoadSpecThroughProductionResolver() throws {
         let object = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
         let originalPlan = try XCTUnwrap(object["playback_plan"] as? [String: Any])

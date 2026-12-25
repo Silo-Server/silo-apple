@@ -197,7 +197,7 @@ final class SettingsRedesignTests: XCTestCase {
         harness.settings.setBufferAhead(.automatic)
         XCTAssertEqual(harness.settings.bufferAhead, .automatic)
         XCTAssertTrue(harness.settings.seekCacheEnabled)
-        XCTAssertEqual(harness.settings.effectiveForwardBufferSegments, Int.max)
+        XCTAssertEqual(harness.settings.effectiveForwardBufferSegments, 45)
 
         harness.settings.setBufferAhead(.minimal)
         XCTAssertEqual(harness.settings.effectiveForwardBufferSegments, 4)
@@ -219,6 +219,42 @@ final class SettingsRedesignTests: XCTestCase {
 
         XCTAssertEqual(harness.settings.bufferAhead, .extended)
         XCTAssertEqual(harness.settings.effectiveForwardBufferSegments, 75)
+    }
+
+    // MARK: - Buffer Ahead Depth
+
+    /// Automatic stops at about three minutes. The engine's unit is a 4 s segment.
+    func testEveryBufferAheadChoiceKeepsItsDepthWithSeekCacheOnAndOff() throws {
+        let harness = try PlayerSettingsHarness()
+        XCTAssertEqual(harness.settings.bufferAhead, .automatic, "the default")
+        XCTAssertTrue(harness.settings.seekCacheEnabled, "the default")
+
+        let depths: [(mode: BufferAheadMode, seekCacheOn: Int, seekCacheOff: Int)] = [
+            (.automatic, 45, 4),
+            (.minimal, 4, 4),
+            (.standard, 10, 10),
+            (.extended, 75, 75),
+            (.unlimited, .max, .max),
+        ]
+        XCTAssertEqual(depths.map(\.mode), BufferAheadMode.allCases)
+        for depth in depths {
+            harness.settings.setBufferAhead(depth.mode)
+            for (isOn, expected) in [(true, depth.seekCacheOn), (false, depth.seekCacheOff)] {
+                harness.settings.setSeekCacheEnabled(isOn)
+                XCTAssertEqual(
+                    harness.settings.effectiveForwardBufferSegments, expected,
+                    "\(depth.mode.rawValue), Seek Cache \(isOn ? "on" : "off")"
+                )
+            }
+        }
+    }
+
+    func testStoredBufferAheadChoiceSurvivesRelaunch() throws {
+        let harness = try PlayerSettingsHarness()
+        for mode in BufferAheadMode.allCases {
+            harness.settings.setBufferAhead(mode)
+            XCTAssertEqual(PlayerSettings(defaults: harness.defaults).bufferAhead, mode)
+        }
     }
 
     // MARK: - Unified Subtitle "This device only" & Reset

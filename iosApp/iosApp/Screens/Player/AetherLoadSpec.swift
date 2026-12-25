@@ -654,6 +654,13 @@ struct AetherLoadSpec {
             // Declare what remains of the runtime on the engine's axis.
             loadOptions.declaredDurationSeconds = sourceDuration - timeline.timelineOffsetSeconds
         }
+        if plan.delivery == PlaybackProtocolV3.PlanDelivery.remuxProgressive,
+           forwardBufferSegments == BufferAheadMode.automaticForwardBufferSegments {
+            // AVPlayer plays this from a playlist that grows only while the
+            // engine reads. Paused for minutes on a full buffer, it can lose
+            // its place and stall. So Automatic reads on while there is room.
+            loadOptions.forwardBufferSegments = Int.max
+        }
         if plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP {
             loadOptions.trailingIndexPrefetchBytes = Self.trailingIndexPrefetchBytes(container: plan.stream.container)
             loadOptions.sourceIdentity = sourceIdentity

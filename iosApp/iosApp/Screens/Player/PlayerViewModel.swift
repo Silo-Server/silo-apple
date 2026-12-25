@@ -5643,10 +5643,8 @@ class PlayerViewModel {
         let preferredAudio = AetherInitialAudioPreference.languages(
             for: prepared, profileLanguage: settings.audioLanguage
         )
-        // The explicit Buffer Ahead choice wins; `automatic` has no count of
-        // its own and keeps the historical mapping from the synced Seek Cache
-        // toggle, so a device that never touches this picker behaves exactly as
-        // before.
+        // An explicit Buffer Ahead choice wins; Automatic takes its depth from
+        // PlayerSettings.
         let forwardBufferSegments = settings.effectiveForwardBufferSegments
         let audioBridgeMode: AudioBridgeMode = settings.losslessAudioEnabled
             ? .lossless
