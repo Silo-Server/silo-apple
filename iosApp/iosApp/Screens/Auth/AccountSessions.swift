@@ -116,8 +116,8 @@ enum AccountSessions {
         guard !(await tokenStore.hasTemporaryScope()),
               let account = try? AccountStore.shared.account(localAccountId, onServer: serverId) else { return .refused }
         let fence = AccountLocalData.beginRemoval(serverId: serverId, localAccountId: localAccountId)
-        var removed = false
-        defer { finishRemoval(fence, committed: removed) }
+        var outcome = AuthService.SignOutOutcome.refused
+        defer { finishRemoval(fence, outcome) }
         await deleteLocalData(of: account)
 
         defer { AccountDirectory.shared.reload() }
@@ -126,8 +126,7 @@ enum AccountSessions {
         // Only a loaded session signs out through AuthService; a selected
         // account that needs to sign in again has none and signs out below.
         if await tokenStore.loadedAccountId(onServer: serverId) == localAccountId {
-            let outcome = await AuthService.shared.signOut(expecting: account).outcome
-            removed = outcome != .refused
+            outcome = await AuthService.shared.signOut(expecting: account).outcome
             return outcome
         }
 
@@ -147,10 +146,10 @@ enum AccountSessions {
             #endif
             return .refused
         }
-        removed = true
+        outcome = .completed
         ProfileLaunchPreferences.shared.clearRememberedProfile(forAccount: localAccountId)
         revoke(account)
-        return .completed
+        return outcome
     }
 
     /// Removes a saved server: every account on it is signed out (its
@@ -165,18 +164,22 @@ enum AccountSessions {
         let wasActive = ServerRegistry.shared.activeServerId == serverId
         let removed = await ServerRegistry.shared.remove(serverId: serverId, resolveFallbackProfile: wasActive,
                                                          onlyIf: stillRemovable)
-        for fence in fences { finishRemoval(fence, committed: removed) }
+        for fence in fences { finishRemoval(fence, removed ? .completed : .refused) }
         if removed { accounts.forEach(revoke) }
         AccountDirectory.shared.reload()
         return removed
     }
 
-    private static func finishRemoval(_ account: AccountScope, committed: Bool) {
-        AccountLocalData.endRemoval(account, committed: committed)
-        if !committed {
-            #if !os(tvOS)
-            DownloadManager.shared.accountRemovalRefused(account.localAccountId, serverId: account.serverId)
-            #endif
+    static func finishRemoval(_ account: AccountScope, _ outcome: AuthService.SignOutOutcome) {
+        AccountLocalData.endRemoval(account, committed: outcome != .refused)
+        #if !os(tvOS)
+        // The account is still saved after `.localOnly` too, and signing in
+        // again brings the same one back.
+        if outcome == .refused || outcome == .localOnly {
+            DownloadManager.shared.accountStaysSaved(account.localAccountId, serverId: account.serverId)
+        }
+        #endif
+        if outcome == .refused {
             Task { await RequestsFeatureStore.shared.recheckAfterRefusedRemoval(account) }
         }
     }

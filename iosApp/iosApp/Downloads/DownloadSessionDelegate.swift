@@ -65,6 +65,30 @@ enum DownloadSessionEvent: Sendable {
     case transferEnded
 }
 
+/// Pairs the completion handler iOS hands over for a session with the end of
+/// that session's events, whichever comes first, so each handler runs once.
+struct BackgroundEventHandlers {
+    private var handlers: [String: [() -> Void]] = [:]
+    /// Sessions whose events ended before their handler was here.
+    private var ended: Set<String> = []
+
+    /// Whether the session's events have ended already.
+    mutating func store(_ handler: @escaping () -> Void, forSession session: String) -> Bool {
+        handlers[session, default: []].append(handler)
+        return ended.remove(session) != nil
+    }
+
+    /// Whether the session's handler is here already.
+    mutating func delivered(session: String) -> Bool {
+        if handlers[session] == nil { ended.insert(session) }
+        return handlers[session] != nil
+    }
+
+    mutating func take(forSession session: String) -> [() -> Void] {
+        handlers.removeValue(forKey: session) ?? []
+    }
+}
+
 /// Why a transfer ended without a file, where that changes what happens next.
 enum DownloadFailureCause: Sendable, Equatable {
     case other
@@ -159,11 +183,13 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
 
     // MARK: - Allowed networks
 
-    /// The running transfers in the other session than the one `wifiOnly`
-    /// asks for.
+    /// The running transfers whose session `wifiOnly` rules out. One whose
+    /// request an earlier version limited to Wi-Fi keeps that limit in either
+    /// session, so it stays where it is.
     func transfers(notMatchingWifiOnly wifiOnly: Bool) async -> [DownloadTaskRef] {
         await allTasks().filter { task, session in
             task.state == .running && session.configuration.allowsCellularAccess == wifiOnly
+                && task.originalRequest?.allowsCellularAccess != false
         }.map { DownloadTaskRef($0.task, in: $0.session) }
     }
 
@@ -284,23 +310,12 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
     func pause(
         taskId: Int, expecting expected: DownloadTaskTag, servers: [(id: String, url: String)]
     ) async -> Data? {
-        await stop(taskId: taskId, expecting: expected, servers: servers).resumeData
-    }
-
-    /// `pause`, with the request to start over from when there is no resume
-    /// data: a transfer still waiting for a network has none.
-    func stop(
-        taskId: Int, expecting expected: DownloadTaskTag, servers: [(id: String, url: String)]
-    ) async -> (resumeData: Data?, request: URLRequest?) {
         let owned = await allTasks().first { task, session in
             let ref = DownloadTaskRef(task, in: session)
             return ref.taskId == taskId && Self.isOwned(ref, by: expected, servers: servers)
         }
-        guard let task = owned?.task as? URLSessionDownloadTask else { return (nil, nil) }
-        var request = task.originalRequest
-        // An earlier version limited the request itself to Wi-Fi.
-        request?.allowsCellularAccess = true
-        return (await task.cancelByProducingResumeData(), request)
+        guard let task = owned?.task as? URLSessionDownloadTask else { return nil }
+        return await task.cancelByProducingResumeData()
     }
 
     /// Background tasks from all profiles share a single transfer slot.
@@ -316,7 +331,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
         var current: [DownloadTaskRef] = []
         var retired: [DownloadTaskRef] = []
         let tasks = await allTasks()
-        // A transfer that moved sessions can still list the task it left.
+        // A transfer that changed sessions can still list the task it left.
         let running = Set(tasks.filter { $0.task.state == .running }.compactMap(\.task.taskDescription))
         for (task, session) in tasks {
             if task.state != .running, let owner = task.taskDescription, running.contains(owner) { continue }

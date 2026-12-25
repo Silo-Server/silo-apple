@@ -27,13 +27,27 @@ final class DownloadRefusedSignOutTests: DownloadScopeTestCase {
             await downloads.deleteAllDownloads(forAccount: accountId, serverId: serverId)
             await downloads.deleteAllDownloads(forAccount: accountId, serverId: serverId)
 
-            downloads.accountRemovalRefused(accountId, serverId: serverId)
+            downloads.accountStaysSaved(accountId, serverId: serverId)
             let keptEarly = await keepsADownload(record, serverId, accountId)
             XCTAssertFalse(keptEarly)
 
-            downloads.accountRemovalRefused(accountId, serverId: serverId)
+            downloads.accountStaysSaved(accountId, serverId: serverId)
             let kept = await keepsADownload(record, serverId, accountId)
             XCTAssertTrue(kept)
+        }
+    }
+
+    /// The keychain refused to forget the account, so signing in again brings
+    /// the same one back.
+    func testAnAccountTheKeychainKeptCanDownloadAgain() async throws {
+        for (outcome, keeps) in [(AuthService.SignOutOutcome.localOnly, true), (.completed, false)] {
+            try await withSignedInAccount { serverId, accountId, record in
+                let fence = AccountLocalData.beginRemoval(serverId: serverId, localAccountId: accountId)
+                await downloads.deleteAllDownloads(forAccount: accountId, serverId: serverId)
+                AccountSessions.finishRemoval(fence, outcome)
+                let kept = await keepsADownload(record, serverId, accountId)
+                XCTAssertEqual(kept, keeps)
+            }
         }
     }
 

@@ -49,12 +49,20 @@ final class DownloadPipelineReliabilityTests: XCTestCase {
         file.records["queued"] = record(.queued, id: "queued", bytes: 250)
         file.records["queued"]?.resumeDataFilename = "resume.bin"
         file.records["other"] = record(.completed, id: "other", bytes: 50)
+        // Stopped with its store not loaded, so only its folder says so.
+        file.records["stopped"] = record(.downloading, task: 7, id: "stopped", bytes: 300)
+        file.records["running"] = record(.downloading, task: 8, id: "running", bytes: 60)
+        for profile in ["a", "b"] {
+            let folder = store(profile).deletingLastPathComponent().appendingPathComponent("stopped", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("partial".utf8).write(to: folder.appendingPathComponent(DownloadFilePaths.stoppedTransferFilename(7)))
+        }
         let data = try JSONEncoder().encode(file)
         try data.write(to: store("a"))
         try data.write(to: store("b"))
         let loaded = store("b").deletingLastPathComponent()
         let disk = DownloadFilePaths.bytes(under: root)
-        XCTAssertEqual(DownloadFilePaths.bytes(under: root, countingPartialsOutside: loaded), disk + 1_050)
+        XCTAssertEqual(DownloadFilePaths.bytes(under: root, countingPartialsOutside: loaded), disk + 1_350)
     }
 
     private func record(

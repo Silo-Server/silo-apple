@@ -265,7 +265,7 @@ actor DownloadStore {
         return freed
     }
 
-    /// Saves for the account count again: its removal was refused.
+    /// Saves for the account count again: it stays saved after all.
     func readmitAccount(serverId: String, localAccountId: String) {
         removedAccounts.remove(accountKey(serverId: serverId, localAccountId: localAccountId))
     }
@@ -333,11 +333,12 @@ actor DownloadStore {
         return complete
     }
 
-    /// Where both scopes have a store, the downloads `target` lacks join it
-    /// with their files and queued progress, `source`'s monitors and pending
-    /// deletions join it too, and what is left of `source` (downloads
-    /// `target` already has) is deleted. Otherwise the files
-    /// merge as they are. A rerun after an interruption finishes the move.
+    /// Where both scopes have a store, the downloads `target` lacks, or only
+    /// `source` finished, join it with their files and queued progress,
+    /// `source`'s monitors and pending deletions join it too, and what is
+    /// left of `source` (downloads `target` already has) is deleted.
+    /// Otherwise the files merge as they are. A rerun after an interruption
+    /// finishes the move.
     private nonisolated static func mergeScope(_ source: URL, into target: URL) -> Bool {
         let fm = FileManager.default
         let sourceStore = source.appendingPathComponent(DownloadFilePaths.storeFileName, isDirectory: false)
@@ -351,16 +352,30 @@ actor DownloadStore {
             logger.error("A download store could not be read while merging servers; leaving it in place")
             return false
         }
-        let added = incoming.records.filter { kept.records[$0.key] == nil }
+        func folder(_ id: String, in scope: URL) -> URL {
+            scope.appendingPathComponent(DownloadFilePaths.directoryName(forDownloadId: id), isDirectory: true)
+        }
+        func hasFile(_ name: String, _ folder: URL) -> Bool {
+            fm.fileExists(atPath: folder.appendingPathComponent(name).path)
+        }
+        let added = incoming.records.filter { id, record in
+            guard let current = kept.records[id] else { return true }
+            // Not over a transfer that runs: it belongs to `target`'s record.
+            guard let media = record.mediaFilename, current.mediaFilename == nil, current.taskIdentifier == nil,
+                  record.revision == current.revision else { return false }
+            // Already in `target` when a merge was interrupted. `target`'s own
+            // transfer may have finished with its store unloaded.
+            return [source, target].contains { hasFile(media, folder(id, in: $0)) }
+                && !hasFile(DownloadFilePaths.finishedTransferFilename, folder(id, in: target))
+        }
         for id in added.keys {
-            let name = DownloadFilePaths.directoryName(forDownloadId: id)
-            let files = source.appendingPathComponent(name, isDirectory: true)
+            let files = folder(id, in: source)
             guard !fm.fileExists(atPath: files.path)
-                    || DownloadFilePaths.merge(files, into: target.appendingPathComponent(name, isDirectory: true)) else {
+                    || DownloadFilePaths.merge(files, into: folder(id, in: target)) else {
                 return false
             }
         }
-        kept.records.merge(added) { current, _ in current }
+        kept.records.merge(added) { _, finished in finished }
         let queued = Set(kept.progressQueue.map(\.id))
         kept.progressQueue += incoming.progressQueue.filter { !queued.contains($0.id) }
         kept.localProgress.merge(incoming.localProgress) { $1.updatedAt > $0.updatedAt ? $1 : $0 }
