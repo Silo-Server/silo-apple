@@ -74,6 +74,12 @@ final class PlayerCompanionModel {
     private(set) var justSaidLanguage: String?
     /// Nil while the recap itself shows.
     private(set) var earlier: Earlier?
+    /// Counts the times the viewer opened a section.
+    private(set) var opening = 0
+    /// How long a section's text may take and still count as there at once.
+    @ObservationIgnored var textLimit: Duration = .milliseconds(450)
+    /// Until when text moves focus. Nil once the viewer pressed a key.
+    @ObservationIgnored private var textDeadline: ContinuousClock.Instant?
 
     @ObservationIgnored private let api: APIv2Client
     @ObservationIgnored private var auth: CapturedOrdinaryRequestAuth?
@@ -183,7 +189,7 @@ final class PlayerCompanionModel {
     /// Paused later, they want what happened. Otherwise a line they missed.
     static func firstSection(_ now: Moment, offer: Offer) -> Section {
         guard case .recaps(let hasEarlier) = offer else { return .justSaid }
-        guard Int(now.position) >= RecapModel.earliestPoint else { return hasEarlier ? .previously : .justSaid }
+        guard now.position >= Double(RecapModel.earliestPoint) else { return hasEarlier ? .previously : .justSaid }
         return now.isPaused ? .soFar : .justSaid
     }
 
@@ -206,7 +212,7 @@ final class PlayerCompanionModel {
     func select(_ section: Section) {
         guard isOpen, sections.contains(section) else { return }
         // The lines are a snapshot. Choosing them again takes a new one.
-        guard section != self.section || section == .justSaid else { return }
+        guard section != self.section || section == .justSaid else { return startOpening() }
         show(section)
     }
 
@@ -217,6 +223,7 @@ final class PlayerCompanionModel {
         openRowId = nil
         linesTask?.cancel()
         closeEarlier()
+        startOpening()
         switch section {
         case .justSaid:
             recap?.want([])
@@ -225,6 +232,57 @@ final class PlayerCompanionModel {
             openedRecap()?.want([.soFar])
         case .previously:
             openedRecap()?.want(isLastSeasonOpen ? [.previously, .lastSeason] : [.previously])
+        }
+    }
+
+    private func startOpening() {
+        opening += 1
+        textDeadline = .now + textLimit
+    }
+
+    /// The viewer pressed a key: focus is theirs from here on.
+    func viewerPressedKey() {
+        textDeadline = nil
+    }
+
+    /// Whether Apple TV moves focus into the section just opened. It does when
+    /// the text comes without a wait and the viewer pressed nothing meanwhile.
+    /// Text that comes later never moves it.
+    func textComesAtOnce() async -> Bool {
+        let opening = opening
+        while isOpen, opening == self.opening, let deadline = textDeadline, !Task.isCancelled {
+            guard ContinuousClock.now < deadline else { break }
+            guard hasTextToEnter else {
+                try? await Task.sleep(for: .milliseconds(20))
+                continue
+            }
+            // The rows need a turn to mount, and a key may be pressed in it.
+            await Task.yield()
+            guard isOpen, opening == self.opening, textDeadline != nil, !Task.isCancelled else { return false }
+            textDeadline = nil
+            return true
+        }
+        if opening == self.opening { textDeadline = nil }
+        return false
+    }
+
+    /// The section shows something to read, and nothing is on its way to
+    /// replace it: with focus on the text, a newer one would have to wait.
+    private var hasTextToEnter: Bool {
+        guard let kind = section.recapKind else {
+            if case .lines(let lines) = justSaid { return !lines.isEmpty }
+            return false
+        }
+        guard let recap else { return false }
+        switch recap.status(kind) {
+        case .ready:
+            guard recap.translationNote(kind) != .translating else { return false }
+            return kind != .soFar || (recap.hasReadSoFar && recap.writesSoFarUpTo == nil)
+        case .empty:
+            // A season's first episode has the closed Last season row.
+            return kind == .previously && recap.sections[.lastSeason]?.isOffered == true
+        default:
+            return false
         }
     }
 
@@ -257,6 +315,7 @@ final class PlayerCompanionModel {
 
     /// The app left the screen: nothing asks while nobody looks.
     func suspend() {
+        textDeadline = nil
         recap?.stop()
         linesTask?.cancel()
         earlierTask?.cancel()
@@ -294,7 +353,7 @@ final class PlayerCompanionModel {
         if let position { now.position = position }
         justSaid = .loading
         justSaidLanguage = nil
-        justSaidPoint = max(0, Int(now.position))
+        justSaidPoint = Int(WatchCompanionNumber.position(now.position))
         linesTask?.cancel()
         linesTask = Task { [weak self] in
             await self?.followLines(playback, language: now.subtitleLanguage)

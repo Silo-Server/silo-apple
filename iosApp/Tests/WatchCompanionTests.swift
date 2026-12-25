@@ -130,7 +130,9 @@ final class WatchCompanionTests: XCTestCase {
     }
 
     /// A broken server's numbers must not crash the app.
-    func testNumbersNoVideoHasAreHeldToOnesTheAppCanUse() throws {
+    func testNumbersNoVideoHasAreHeldToOnesTheAppCanUse() async throws {
+        stub.reply(path: Self.companion, 200, read())
+        stub.reply(path: Self.lines, 200, Self.oneLine)
         XCTAssertNil(WatchCompanionNumber.wait(.infinity))
         XCTAssertNil(WatchCompanionNumber.wait(.nan))
         XCTAssertEqual(WatchCompanionNumber.wait(1e300), 3_600)
@@ -138,14 +140,20 @@ final class WatchCompanionTests: XCTestCase {
 
         let decoder = JSONDecoder()
         let line = try decoder.decode(WatchRecapLine.self, from: Data(#"{"text":"a","startSeconds":1e300}"#.utf8))
-        XCTAssertEqual(line.startSeconds, 604_800)
+        XCTAssertEqual(line.startSeconds, 1_000_000)
         let target = try decoder.decode(
             WatchCompanionRead.Target.self,
             from: Data(#"{"contentId":"m","fileId":"1","resumeSeconds":1e300}"#.utf8)
         )
-        XCTAssertEqual(target.resumeSeconds, 604_800)
+        XCTAssertEqual(target.resumeSeconds, 1_000_000)
+        let model = try await player(at: { 1e30 })
+        model.open()
+        XCTAssertEqual(model.justSaidPoint, 0)
+        model.select(.justSaid)
+        XCTAssertEqual(model.justSaidPoint, 1_000_000)
+
         let locale = Locale(identifier: "en")
-        XCTAssertEqual(CompanionText.time(Double(Int.max), locale), CompanionText.time(604_800, locale))
+        XCTAssertEqual(CompanionText.time(Double(Int.max), locale), CompanionText.time(1_000_000, locale))
     }
 
     /// However a request fails, only the viewer sends another.
@@ -358,6 +366,138 @@ final class WatchCompanionTests: XCTestCase {
         // Leaving the section with a line still open ends the reading too.
         model.select(.justSaid)
         XCTAssertEqual(recap.sentences(.soFar).first?.text, "Newer.")
+    }
+
+    // MARK: Focus on Apple TV
+
+    private static let oneLine = #"{"state":"ready","lines":[{"text":"Who's on the radio?","start_seconds":761,"end_seconds":763}],"fallback":false}"#
+
+    /// A player whose text may take a few seconds, as a busy test Mac needs, or
+    /// none at all.
+    private func reader(at position: Double = 766, isPaused: Bool = true, waits: Bool = true) async throws -> PlayerCompanionModel {
+        let model = try await player(at: { position }, isPaused: isPaused)
+        model.textLimit = waits ? .seconds(5) : .milliseconds(60)
+        return model
+    }
+
+    private func assertFocus(
+        entersText: Bool, _ model: PlayerCompanionModel, _ message: String = "", line: UInt = #line
+    ) async {
+        let enters = await model.textComesAtOnce()
+        XCTAssertEqual(enters, entersText, message, line: line)
+    }
+
+    func testFocusGoesIntoTextThatComesAtOnce() async throws {
+        stub.reply(path: Self.companion, 200, read(soFar: soFar(upTo: 750, text: "Stored.")))
+        stub.reply(path: Self.lines, 200, Self.oneLine)
+        let model = try await reader()
+        XCTAssertEqual(PlayerCompanionModel(moment: { .init(position: 0, isPaused: true) }, reportProgress: { nil }).textLimit,
+            .milliseconds(450))
+
+        model.open()
+        XCTAssertEqual(model.section, .soFar)
+        await assertFocus(entersText: true, model)
+        await assertFocus(entersText: false, model, "Focus is the viewer's afterwards")
+        for section in [PlayerCompanionModel.Section.justSaid, .previously] {
+            model.select(section)
+            await assertFocus(entersText: true, model, "\(section)")
+        }
+        // Choosing the recap that shows goes back into its text, for free.
+        let sent = stub.requests.count
+        model.select(.previously)
+        await assertFocus(entersText: true, model)
+        XCTAssertEqual(stub.requests.count, sent)
+        XCTAssertEqual(posts, 0)
+    }
+
+    func testFocusStaysOnThePillWhenTheTextIsWaitedFor() async throws {
+        stub.reply(path: Self.companion, 200, read())
+        stub.reply(path: Self.lines, 200, Self.oneLine)
+        let model = try await reader(isPaused: false, waits: false)
+        stub.hold(path: Self.lines)
+
+        model.open()
+        await assertFocus(entersText: false, model)
+        stub.release()
+        try await waitUntil("the lines") { model.justSaid != .loading }
+        await assertFocus(entersText: false, model, "Late text moved focus")
+
+        // The time runs from the opening, not from when the screen looks.
+        model.select(.justSaid)
+        try await waitUntil("the lines") { model.justSaid != .loading }
+        try await Task.sleep(for: .milliseconds(80))
+        await assertFocus(entersText: false, model, "The time was up")
+    }
+
+    func testAKeyOrLeavingTheAppKeepsFocusWhereItIs() async throws {
+        stub.reply(path: Self.companion, 200, read())
+        stub.reply(path: Self.lines, 200, Self.oneLine)
+        let model = try await reader(isPaused: false)
+        model.open()
+        for leavesApp in [false, true] {
+            model.select(.justSaid)
+            try await waitUntil("the lines") { model.justSaid != .loading }
+            if leavesApp {
+                model.suspend()
+                model.resume()
+            } else {
+                model.viewerPressedKey()
+            }
+            await assertFocus(entersText: false, model, leavesApp ? "Leaving the app" : "A key")
+        }
+    }
+
+    /// With focus on it, the text on screen would hold back the one to come.
+    func testFocusStaysOnThePillWhileNewerTextIsOnItsWay() async throws {
+        let translating = #"{"state":"ready","language":"de","bullets":[{"text":"Alt."}],"translation":{"language":"en","state":"preparing"}}"#
+        stub.reply(path: Self.companion, 200, read(
+            previously: translating, soFar: soFar(upTo: 690, text: "Older.", exact: false)
+        ))
+        let model = try await reader()
+
+        model.open()
+        model.textLimit = .milliseconds(60)
+        try await waitUntil("the older recap") { model.recap?.sentences(.soFar).isEmpty == false }
+        model.select(.soFar)
+        await assertFocus(entersText: false, model, "So far")
+        model.select(.previously)
+        try await waitUntil("the original") { model.recap?.sentences(.previously).isEmpty == false }
+        model.select(.previously)
+        await assertFocus(entersText: false, model, "Previously on")
+    }
+
+    /// So far keeps what it had while the server is asked about the position
+    /// now. Focus on that would freeze an outdated recap.
+    func testFocusWaitsForTheServersAnswerWhenSoFarIsOpenedAgain() async throws {
+        stub.reply(path: Self.companion, 200, read(soFar: soFar(upTo: 750, text: "Before.")))
+        stub.reply(path: Self.lines, 200, Self.oneLine)
+        var position = 766.0
+        let model = try await player(at: { position })
+        model.textLimit = .seconds(5)
+        model.open()
+        await assertFocus(entersText: true, model)
+        model.select(.justSaid)
+        await assertFocus(entersText: true, model)
+
+        position = 800
+        model.textLimit = .milliseconds(200)
+        stub.hold(path: Self.companion)
+        model.select(.soFar)
+        XCTAssertEqual(model.recap?.sentences(.soFar).first?.text, "Before.")
+        await assertFocus(entersText: false, model)
+        stub.release()
+    }
+
+    func testFocusGoesToLastSeasonOnASeasonsFirstEpisode() async throws {
+        stub.reply(path: Self.companion, 200, read(
+            previously: #"{"state":"empty"}"#,
+            lastSeason: #"{"state":"ready","range":{"season":1,"first_episode":1,"last_episode":8}}"#
+        ))
+        let model = try await reader(at: 40)
+        model.open()
+        XCTAssertEqual(model.section, .previously)
+        await assertFocus(entersText: true, model)
+        XCTAssertEqual(posts, 0)
     }
 
     // MARK: What shows

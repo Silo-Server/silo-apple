@@ -5,16 +5,18 @@ import SwiftUI
 ///
 /// A native focus graph (docs/tvos-focus.md): the section pills are one focus
 /// section and the rows below them another. Focus opens on the section that
-/// shows and never moves because text arrived. Moving along the pills loads
-/// nothing. Select does.
+/// shows and goes on into its text when that comes without a wait. Text that
+/// comes later never moves it. Moving along the pills loads nothing. Select
+/// does.
 struct TVCompanionReader: View {
     let viewModel: PlayerViewModel
     let companion: PlayerCompanionModel
 
-    private enum PageButton: Hashable { case earlier, back }
+    /// The rows focus can be sent to.
+    fileprivate enum Row: Hashable { case text(String), line(Int), lastSeason, earlier, back }
 
     @FocusState private var focusedPill: PlayerCompanionModel.Section?
-    @FocusState private var focusedPageButton: PageButton?
+    @FocusState private var focusedRow: Row?
     @Environment(\.locale) private var locale
 
     private static let size = CGSize(width: 1040, height: 676)
@@ -42,7 +44,14 @@ struct TVCompanionReader: View {
         .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.black.opacity(0.5)))
         .tvPlayerGlassPanel(isDialog: false)
         .modifier(HUDPaneEntry { focusedPill = companion.section })
+        .task(id: companion.opening) {
+            if await companion.textComesAtOnce(), let row = entryRow { focusedRow = row }
+        }
+        // Only watches: the focus engine does the moving.
+        .onMoveCommand { _ in companion.viewerPressedKey() }
         .onChange(of: focusedPill) { _, pill in
+            // A swipe moves focus without a move command.
+            if pill != companion.section { companion.viewerPressedKey() }
             // Text is not swapped under the viewer's focus.
             guard let kind = companion.section.recapKind else { return }
             companion.recap?.setReading(kind, pill == nil)
@@ -51,7 +60,7 @@ struct TVCompanionReader: View {
             // The button that turned the page is gone with it.
             Task {
                 await Task.yield()
-                focusedPageButton = isPaging ? .back : .earlier
+                focusedRow = isPaging ? .back : .earlier
             }
         }
         .onChange(of: companion.isOpen) { _, isOpen in
@@ -60,6 +69,21 @@ struct TVCompanionReader: View {
         .onExitCommand(perform: back)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(.watchCompanionTitle))
+    }
+
+    /// Where the text starts, or the newest line, which is the one the viewer
+    /// missed. A guest's lines take no focus.
+    private var entryRow: Row? {
+        switch companion.section {
+        case .justSaid:
+            guard canSeek, case .lines(let lines) = companion.justSaid, !lines.isEmpty else { return nil }
+            return .line(lines.count - 1)
+        case .soFar:
+            return .text("so-far-0")
+        case .previously:
+            if companion.earlier != nil { return .back }
+            return companion.recap?.sentences(.previously).isEmpty == false ? .text("previously-0") : .lastSeason
+        }
     }
 
     /// Back closes the subtitle line, then the older page, then the panel.
@@ -195,6 +219,7 @@ struct TVCompanionReader: View {
                 Image(systemName: companion.isLastSeasonOpen ? "chevron.up" : "chevron.down")
                     .font(.system(size: 20, weight: .semibold)).opacity(0.68)
             }
+            .focused($focusedRow, equals: .lastSeason)
             if companion.isLastSeasonOpen {
                 rows(recap.sentences(.lastSeason), prefix: "last-season", showsSeason: true)
                 notice(recap, .lastSeason)
@@ -207,7 +232,7 @@ struct TVCompanionReader: View {
                 Spacer(minLength: 16)
                 Image(systemName: "chevron.forward").font(.system(size: 20, weight: .semibold)).opacity(0.68)
             }
-            .focused($focusedPageButton, equals: .earlier)
+            .focused($focusedRow, equals: .earlier)
         }
     }
 
@@ -218,7 +243,7 @@ struct TVCompanionReader: View {
             Text(.watchCompanionPreviouslyBackToRecap).fontWeight(.semibold)
             Spacer(minLength: 0)
         }
-        .focused($focusedPageButton, equals: .back)
+        .focused($focusedRow, equals: .back)
         ForEach(earlier.episodes) { item in
             rows(
                 item.sentences.map { WatchRecapSentence(text: $0.text, episode: item.episode, line: $0.line) },
@@ -254,6 +279,7 @@ struct TVCompanionReader: View {
                     if canSeek {
                         Button { viewModel.playFromCompanion(at: line.startSeconds - 1) } label: { lineLabel(line) }
                             .buttonStyle(TVRecapRowStyle())
+                            .focused($focusedRow, equals: .line(index))
                             .accessibilityLabel(Text(.watchCompanionJustSaidReplayAria(
                                 CompanionText.time(line.startSeconds, locale), line.text
                             )))
@@ -300,6 +326,7 @@ struct TVCompanionReader: View {
             let id = "\(prefix)-\(index)"
             TVCompanionRow(
                 sentence: sentence, showsSeason: showsSeason, isOpen: companion.openRowId == id,
+                focusedRow: $focusedRow, row: .text(id),
                 onToggle: { companion.toggleRow(id) },
                 onJump: canJump ? sentence.line.map { line in { viewModel.playFromCompanion(at: line.startSeconds) } } : nil
             )
@@ -352,6 +379,8 @@ private struct TVCompanionRow: View {
     let sentence: WatchRecapSentence
     let showsSeason: Bool
     let isOpen: Bool
+    let focusedRow: FocusState<TVCompanionReader.Row?>.Binding
+    let row: TVCompanionReader.Row
     let onToggle: () -> Void
     let onJump: (() -> Void)?
 
@@ -370,6 +399,7 @@ private struct TVCompanionRow: View {
             } label: { label(isLit: isLit) }
                 .buttonStyle(TVRecapRowStyle())
                 .focused($focus, equals: .row)
+                .focused(focusedRow, equals: row)
             if isOpen, let onJump, let line = sentence.line {
                 Button(action: onJump) {
                     Label(.watchCompanionSoFarJump(CompanionText.time(line.startSeconds, locale)), systemImage: "play.fill")

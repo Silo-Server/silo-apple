@@ -88,6 +88,8 @@ final class RecapModel {
     private(set) var originalFailed = false
     /// The position So far was asked for, in whole seconds.
     private(set) var point: Int?
+    /// The position of the last read So far.
+    @ObservationIgnored private var readPoint: Int?
 
     private(set) var wanted: Set<Kind> = []
     /// Reading ended without an answer: what was being written may be ready,
@@ -255,6 +257,10 @@ final class RecapModel {
         return section.state == .failed || refused.contains(.soFar) || isUnreachable
     }
 
+    /// Opened again, So far shows what it had until the server answers for the
+    /// position playback is at now.
+    var hasReadSoFar: Bool { point != nil && readPoint == point }
+
     /// So far's point rounded as the server rounds it.
     var roundedPoint: Int? {
         let seconds = point ?? target.map { Int($0.resumeSeconds) }
@@ -348,7 +354,7 @@ final class RecapModel {
             // The server recaps up to a position it has accepted.
             guard let position = await reportProgress?() else { throw WatchCompanionError.busy(retryAfter: 2) }
             try Task.checkCancellation()
-            point = Int(position)
+            point = Int(WatchCompanionNumber.position(position))
         }
         if wanted == [.soFar], let point, point < Self.earliestPoint {
             hasAnswered = true
@@ -358,6 +364,7 @@ final class RecapModel {
         try Task.checkCancellation()
         isUnreachable = false
         apply(answer)
+        if wanted.contains(.soFar) { readPoint = point }
         let wait = try await askForMissing()
         if showsOriginal, originals == nil { try await loadOriginals() }
         let followUp = try await afterRead?()

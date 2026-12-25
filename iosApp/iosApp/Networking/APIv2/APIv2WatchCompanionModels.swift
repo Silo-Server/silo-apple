@@ -67,11 +67,12 @@ extension WatchRecapLine {
     }
 }
 
-/// Holds the numbers a server sends to what the app can count with.
+/// Holds the numbers a server sends, and the player's position worked out from
+/// them, to what the app can count with.
 enum WatchCompanionNumber {
-    /// A place in a video. Nothing plays for longer than a week.
+    /// A place in a video, up to the last one the server takes.
     static func position(_ seconds: Double) -> Double {
-        seconds.isFinite ? min(max(seconds, 0), 604_800) : 0
+        seconds.isFinite ? min(max(seconds, 0), 1_000_000) : 0
     }
 
     /// How long to wait before asking again: one second to an hour.
