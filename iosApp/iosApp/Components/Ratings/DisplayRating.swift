@@ -12,8 +12,6 @@ struct DisplayRating: Codable, Hashable, Sendable {
     let source: String
     /// The source's plain-text mark ("IMDb", "TMDB", "RT", "RT Audience").
     let name: String
-    /// The score on a 0-100 scale. Never shown; `display` is.
-    let score: Double
     /// The score as the server formatted it on the source's own scale.
     let display: String
 
@@ -58,14 +56,6 @@ extension DisplayRating {
     /// Wider layouts show the server's whole list.
     static let phoneLimit = 3
 
-    /// The rows a phone-width title page tries, longest first: the first
-    /// `phoneLimit` entries in server order, then one fewer at a time down to
-    /// one. The page shows the first row that fits on one line, so entries
-    /// drop from the end instead of wrapping.
-    static func phoneRowCandidates(_ ratings: [DisplayRating]) -> [[DisplayRating]] {
-        rowCandidates(ratings, limit: phoneLimit)
-    }
-
     /// The rows a one-line ratings row tries, longest first: at most `limit`
     /// entries in server order, then one fewer at a time down to one. Empty
     /// when there are no ratings.
@@ -83,7 +73,7 @@ extension DisplayRating {
 
     private static func outOfTen(source: String, name: String, value: Double?) -> DisplayRating? {
         guard let value, value.isFinite, value > 0, value <= 10 else { return nil }
-        return DisplayRating(source: source, name: name, score: value * 10, display: oneDecimal(value))
+        return DisplayRating(source: source, name: name, display: oneDecimal(value))
     }
 }
 

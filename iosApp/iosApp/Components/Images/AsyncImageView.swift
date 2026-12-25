@@ -141,7 +141,7 @@ struct AsyncImageView: View {
                 .framed(frame, alignment: contentAlignment)
                 .clipped()
                 .transition(.opacity)
-                .onAppear(perform: notifyImageLoaded)
+                .onAppear(perform: onImageLoaded)
                 #if DEBUG
                 .onAppear { DetailLoadTrace.artworkShown(url: url, request: resolved.request, isFullSize: true) }
                 #endif
@@ -256,11 +256,7 @@ struct AsyncImageView: View {
             .aspectRatio(contentMode: contentMode)
             .framed(frame, alignment: contentAlignment)
             .clipped()
-            .onAppear(perform: notifyImageLoaded)
-    }
-
-    private func notifyImageLoaded() {
-        onImageLoaded?()
+            .onAppear(perform: onImageLoaded)
     }
 
     private func placeholder(frame: CGSize?) -> some View {
