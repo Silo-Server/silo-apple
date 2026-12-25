@@ -138,13 +138,13 @@ struct TVHomeCustomizeOverlay: View {
             reclaimCompositeFocus()
         }
         .onChange(of: editor.phase) { _, phase in
+            releaseMissingGrab()
             switch phase {
             case .loaded:
                 seedInitialHighlightIfNeeded()
                 normalizeHighlight()
                 reclaimCompositeFocus()
             case .failed:
-                releaseMissingGrab()
                 highlighted = .footer(.retry)
                 reclaimCompositeFocus()
             case .loading:
@@ -933,12 +933,12 @@ struct TVHomeCustomizeOverlay: View {
         }
     }
 
-    /// A rejected save can also take away the row being moved. Moves and
-    /// Select would then go to a row that is no longer there. During a reload
-    /// every row is gone for a moment, so that doesn't count.
+    /// A rejected save can take away or hide the row being moved. Moves and
+    /// Select would then go to a row that is no longer in the list. During a
+    /// reload every row is gone for a moment, so that doesn't count.
     private func releaseMissingGrab() {
         guard let id = grabbedRowId, editor.phase != .loading,
-              !editor.rows.contains(where: { $0.id == id }) else { return }
+              !editor.visibleRows.contains(where: { $0.id == id }) else { return }
         editor.cancelDraggedOrder()
         grabbedRowId = nil
     }
