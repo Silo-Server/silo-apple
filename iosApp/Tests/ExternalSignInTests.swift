@@ -1212,19 +1212,7 @@ final class ExternalSignInTests: XCTestCase {
     /// provider that may be connected already.
     @MainActor
     func testAccountPageKeepsWhatItKnowsWhenAReadFails() async throws {
-        let runner = FakeRunner { _ in XCTFail("browser opened"); throw ExternalSignInError.canceled }
-        let (_, _, tokens) = try await makeService(runner: runner, signedIn: true)
-        let api = APIv2Client(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens,
-            isUpdateRequired: { false })
-        let model = AccountSignInModel(api: api, tokenStore: tokens, link: { _, _ in XCTFail("browser link used") })
-        let capabilities = Support.text(named: "get_external_sign_in_capabilities_ok", bundleClass: Self.self)
-        // The provider the fixture's identity is linked to.
-        stub.reply(path: APIv2Client.authProvidersPath, 200, #"{"items":[{"id":"plugin:3:ldap","display_name":"Directory","#
-            + #""mode":"credentials","default":false,"installation_id":"3"}],"password_login":true}"#)
-        stub.reply(path: APIv2Client.oauthCapabilitiesPath, 200,
-            Support.text(named: "get_oauth_handshake_capabilities_ok", bundleClass: Self.self))
-        stub.reply(path: APIv2Client.externalSignInCapabilitiesPath, 200, capabilities)
-        let serverError = #"{"type":"https://siloserver.org/docs/api/v2/problems/internal_error","title":"t","status":500,"detail":"d"}"#
+        let model = try await makeLinkedAccountPage()
 
         stub.reply(path: APIv2Client.accountIdentitiesPath, 500, serverError)
         await model.load()
@@ -1250,6 +1238,55 @@ final class ExternalSignInTests: XCTestCase {
         await model.load()
         XCTAssertNil(model.errorMessage)
         XCTAssertFalse(model.showsEntry)
+    }
+
+    /// A refresh still running when a provider is disconnected answers with
+    /// the old list; it must not bring the provider back. The message about
+    /// the change goes with the next load.
+    @MainActor
+    func testAnEarlierReadCannotUndoADisconnect() async throws {
+        let model = try await makeLinkedAccountPage()
+        await model.load()
+        let identity = try XCTUnwrap(model.identities.first)
+
+        stub.hold(path: APIv2Client.accountIdentitiesPath)
+        let earlier = Task { await model.load() }
+        await stub.waitUntilHeld()
+        stub.reply(path: "/api/v2/account/identities/4", 204, "")
+        stub.reply(path: APIv2Client.accountIdentitiesPath, 200, #"{"items":[],"can_unlink":true}"#)
+        let disconnected = await model.disconnect(identity)
+        XCTAssertTrue(disconnected)
+        stub.release()
+        await earlier.value
+        XCTAssertTrue(model.identities.isEmpty)
+        XCTAssertNotNil(model.resultMessage)
+
+        stub.reply(path: APIv2Client.externalSignInCapabilitiesPath, 500, serverError)
+        await model.load()
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertNil(model.resultMessage)
+    }
+
+    private let serverError =
+        #"{"type":"https://siloserver.org/docs/api/v2/problems/internal_error","title":"t","status":500,"detail":"d"}"#
+
+    /// The account page on a server whose only provider is the one the
+    /// identities fixture is linked to.
+    @MainActor
+    private func makeLinkedAccountPage() async throws -> AccountSignInModel {
+        let runner = FakeRunner { _ in XCTFail("browser opened"); throw ExternalSignInError.canceled }
+        let (_, _, tokens) = try await makeService(runner: runner, signedIn: true)
+        let api = APIv2Client(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens,
+            isUpdateRequired: { false })
+        stub.reply(path: APIv2Client.authProvidersPath, 200, #"{"items":[{"id":"plugin:3:ldap","display_name":"Directory","#
+            + #""mode":"credentials","default":false,"installation_id":"3"}],"password_login":true}"#)
+        stub.reply(path: APIv2Client.oauthCapabilitiesPath, 200,
+            Support.text(named: "get_oauth_handshake_capabilities_ok", bundleClass: Self.self))
+        stub.reply(path: APIv2Client.externalSignInCapabilitiesPath, 200,
+            Support.text(named: "get_external_sign_in_capabilities_ok", bundleClass: Self.self))
+        stub.reply(path: APIv2Client.accountIdentitiesPath, 200,
+            Support.text(named: "list_account_identities_ok", bundleClass: Self.self))
+        return AccountSignInModel(api: api, tokenStore: tokens, link: { _, _ in XCTFail("browser link used") })
     }
 
     @MainActor

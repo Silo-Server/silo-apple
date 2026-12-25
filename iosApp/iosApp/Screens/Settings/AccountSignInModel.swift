@@ -43,6 +43,9 @@ final class AccountSignInModel {
     private(set) var isSupported = false
     private(set) var isLoading = false
     private(set) var hasLoaded = false
+    /// Counts reads; only the newest one publishes, so an older or cancelled
+    /// one can't bring back what a later read or a change replaced.
+    @ObservationIgnored private var reads = 0
     /// The identity or provider an action is running for.
     private(set) var busyID: String?
     var errorMessage: String?
@@ -64,9 +67,11 @@ final class AccountSignInModel {
 
     /// Whether Settings shows the Sign-in entry: the server serves identities
     /// and has a provider this app can connect, or the account already has an
-    /// identity. It stays while a failed load leaves that open, so the page
-    /// can say so.
-    var showsEntry: Bool { isSupported && (!connectable.isEmpty || !identities.isEmpty || errorMessage != nil) }
+    /// identity. It stays during a change, and while a failed load leaves that
+    /// open, so the page can say so.
+    var showsEntry: Bool {
+        isSupported && (!connectable.isEmpty || !identities.isEmpty || errorMessage != nil || isBusy)
+    }
 
     var isBusy: Bool { busyID != nil }
 
@@ -76,10 +81,19 @@ final class AccountSignInModel {
     /// identities it showed, says so, and offers nothing to connect: a
     /// provider may be connected already, or its row out of date.
     func load() async {
-        guard !isLoading else { return }
+        // A result belongs to the change just made, not to a later visit.
+        resultMessage = nil
+        await read()
+    }
+
+    private func read() async {
+        reads += 1
+        let number = reads
         isLoading = true
-        defer { isLoading = false; hasLoaded = true }
-        guard let account = await tokenStore.refreshAccountIdentity() else {
+        defer { if number == reads { isLoading = false; hasLoaded = true } }
+        let current = await tokenStore.refreshAccountIdentity()
+        guard number == reads else { return }
+        guard let account = current else {
             isSupported = false
             return
         }
@@ -96,11 +110,12 @@ final class AccountSignInModel {
         } catch where Self.isNotServed(error) {
             capabilities = nil
         } catch {
-            guard !Task.isCancelled else { return }
+            guard number == reads, !Task.isCancelled else { return }
             errorMessage = Self.message(for: error, action: .load)
             connectable = []
             return
         }
+        guard number == reads else { return }
         guard let capabilities, capabilities.supportsIdentities else {
             isSupported = false
             identities = []
@@ -112,11 +127,12 @@ final class AccountSignInModel {
         }
         do {
             let page = try await api.accountIdentities(expectedAccount: account)
+            guard number == reads else { return }
             identities = page.items
             canUnlink = page.canUnlink
             errorMessage = nil
         } catch {
-            guard !Task.isCancelled else { return }
+            guard number == reads, !Task.isCancelled else { return }
             errorMessage = Self.message(for: error, action: .load)
             connectable = []
             isSupported = true
@@ -227,7 +243,7 @@ final class AccountSignInModel {
                 try await link(provider, password)
             }
             resultMessage = .settingsSignInConnectedTo(SignInOptions.providerName(for: provider))
-            await load()
+            await read()
             return true
         } catch ExternalSignInError.canceled {
             return false
@@ -278,12 +294,10 @@ final class AccountSignInModel {
             resultMessage = identity.providerName.isEmpty
                 ? .settingsSignInDisconnectedFromUnnamed
                 : .settingsSignInDisconnectedFrom(identity.providerName)
-            await load()
-            if errorMessage != nil {
-                // The list wasn't read again, but this one is gone.
-                identities.removeAll { $0.id == identity.id }
-                canUnlink = nil
-            }
+            // Gone, whatever the read below can tell.
+            identities.removeAll { $0.id == identity.id }
+            canUnlink = nil
+            await read()
             return true
         } catch {
             errorMessage = Self.message(for: error, action: .disconnect)
