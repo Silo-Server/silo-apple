@@ -67,6 +67,12 @@ enum BufferAheadMode: String, CaseIterable {
     /// mostly downloads what they never watch.
     static let automaticForwardBufferSegments = 45
 
+    /// Whether a load limited to `segments` has read as far ahead as it may,
+    /// give or take a segment. The engine then waits for playback to use some.
+    static func isFull(secondsAhead: Double, segments: Int) -> Bool {
+        secondsAhead >= (Double(segments) - 1) * 4
+    }
+
     /// The segment count to send, or nil for ``automatic`` — which has no count
     /// of its own and defers to the Seek Cache preference at load time.
     var forwardBufferSegments: Int? {

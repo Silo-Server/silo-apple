@@ -249,6 +249,13 @@ final class SettingsRedesignTests: XCTestCase {
         }
     }
 
+    func testABufferIsFullASegmentShortOfItsDepth() {
+        let automatic = BufferAheadMode.automaticForwardBufferSegments
+        XCTAssertFalse(BufferAheadMode.isFull(secondsAhead: 175, segments: automatic))
+        XCTAssertTrue(BufferAheadMode.isFull(secondsAhead: 176, segments: automatic))
+        XCTAssertFalse(BufferAheadMode.isFull(secondsAhead: 36_000, segments: .max), "no limit")
+    }
+
     func testStoredBufferAheadChoiceSurvivesRelaunch() throws {
         let harness = try PlayerSettingsHarness()
         for mode in BufferAheadMode.allCases {

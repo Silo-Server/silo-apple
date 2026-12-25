@@ -267,6 +267,38 @@ final class BufferingSignalMapperTests: XCTestCase {
         XCTAssertNil(counter.advance([:]))
     }
 
+    /// Once the buffer is full, the reader fetches a segment and waits, for
+    /// the rest of the film. Those ticks would pull the rate down the longer it
+    /// plays, whether they come every few seconds or, on a film of a high
+    /// bitrate, without a tick between them that saw nothing.
+    func testAFullBufferLeavesTheMeasuredRateAlone() {
+        for (secondsApart, linkKbps) in [(4, 25_142), (1, 18_560)] {
+            var meter = UpstreamReadMeter()
+            var total: Int64 = 0
+            meter.planAdopted(networkKey: "wifi")
+            meter.note(totalBytes: 0, atMs: 0, networkKey: "wifi")
+            for second in 1...5 {
+                total += 10_000_000
+                meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi", bufferIsFull: second == 5)
+            }
+            for second in 6...125 {
+                if second % secondsApart == 0 { total += 2_000_000 }
+                meter.note(totalBytes: total, atMs: second * 1_000, networkKey: "wifi", bufferIsFull: true)
+            }
+            XCTAssertEqual(meter.throughputKbps, 80_000, "a burst every \(secondsApart) s")
+            XCTAssertEqual(meter.headroomKbps(cleanPlayedMs: 120_000), 80_000, "a burst every \(secondsApart) s")
+            XCTAssertEqual(meter.linkThroughputKbps, linkKbps, "evidence of a slow link counts every tick")
+            XCTAssertEqual(meter.arrivalLowerBoundKbps, linkKbps)
+            XCTAssertFalse(meter.isSilent(atMs: 125_000))
+
+            // A seek empties the buffer: the tick it began in still waited.
+            meter.note(totalBytes: total + 1_000_000, atMs: 126_000, networkKey: "wifi")
+            XCTAssertEqual(meter.throughputKbps, 80_000)
+            meter.note(totalBytes: total + 6_000_000, atMs: 127_000, networkKey: "wifi")
+            XCTAssertEqual(meter.throughputKbps, 72_000, "45 MB over 5 s")
+        }
+    }
+
     /// Server HLS: the plan's share of the engine relay's running totals of
     /// media bytes and the time they spent arriving, each segment timed from
     /// its first byte to its last. Segments the server answered in bursts

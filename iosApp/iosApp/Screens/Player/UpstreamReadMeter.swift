@@ -27,6 +27,12 @@ import Foundation
 /// it publishes, so a tick can arrive late and the next one early; each tick
 /// is charged at least the interval before it, so a second's bytes are never
 /// charged to a fraction of one. It holds no clock and performs no I/O.
+///
+/// Once the buffer is full, the reader fetches one segment at a time and waits
+/// in between for the rest of the film. A film of 30 Mbps or more then leaves
+/// some bytes in every tick and no pause to see. Those ticks stay out of
+/// ``throughputKbps`` and ``headroomKbps(cleanPlayedMs:)``, which would sink
+/// toward the film's own bitrate the longer it plays.
 struct UpstreamReadMeter {
     /// `OUTAGE_NO_DATA_MS`: a wait with no media data for this long is an
     /// outage, counted from the tick that saw the last byte. That tick comes
@@ -44,23 +50,26 @@ struct UpstreamReadMeter {
 
     /// The reader's total, when it was read and the interval before that
     /// (0 for a new reader or after a gap), whether another reader of the
-    /// source may have been receiving, and the device's receive count; nil
-    /// while there is no reader.
-    private var last: (bytes: Int64, atMs: Int, intervalMs: Int, shared: Bool, deviceBytes: Int64?)?
+    /// source may have been receiving, whether the buffer was full, and the
+    /// device's receive count; nil while there is no reader.
+    private var last: (bytes: Int64, atMs: Int, intervalMs: Int, shared: Bool, bufferIsFull: Bool, deviceBytes: Int64?)?
     /// When media data last arrived, or the reader appeared.
     private var lastDataAtMs: Int?
 
-    // The playing plan's books.
+    // The playing plan's books: the ticks the reader had the link alone.
     private var receivedBytes: Int64 = 0
     private var receivingMs = 0
-    /// The same books for the clean window, which restarts with it
+    /// Those of them in which the buffer had room throughout.
+    private var fillingBytes: Int64 = 0
+    private var fillingMs = 0
+    /// The filling books for the clean window, which restarts with it
     /// (``resetRecovery()``).
     private var cleanReceivedBytes: Int64 = 0
     private var cleanReceivingMs = 0
     /// The window restarted after the last tick, so the next tick's bytes
     /// may have arrived before it: they stay out of the clean books.
     private var cleanRestartedSinceTick = false
-    /// The same books with the ticks another reader may have shared.
+    /// The plan's books with the ticks another reader may have shared.
     private var arrivedBytes: Int64 = 0
     private var arrivingMs = 0
     /// The shared ticks the device counted: its received bytes, the
@@ -76,7 +85,8 @@ struct UpstreamReadMeter {
     /// count toward the plan's rate only when `counts`: the playing plan's
     /// own source, not a replacement loading in its place; and only when
     /// neither this tick nor the one before was `shared`, with another reader
-    /// of the source possibly receiving beside the counted one. Such a tick
+    /// of the source possibly receiving beside the counted one, or had
+    /// `bufferIsFull`, with the reader waiting for playback. A shared tick
     /// counts toward ``linkThroughputKbps`` with `deviceBytes`, the device's
     /// running receive count, when it and the tick before have one. True
     /// when media data arrived.
@@ -87,6 +97,7 @@ struct UpstreamReadMeter {
         networkKey key: String,
         counts: Bool = true,
         shared: Bool = false,
+        bufferIsFull: Bool = false,
         deviceBytes: Int64? = nil
     ) -> Bool {
         if networkKey != nil, key != networkKey { networkChanged = true }
@@ -98,13 +109,13 @@ struct UpstreamReadMeter {
             return false
         }
         guard let previous = last, totalBytes >= previous.bytes else {
-            last = (totalBytes, now, 0, shared, deviceBytes)
+            last = (totalBytes, now, 0, shared, bufferIsFull, deviceBytes)
             lastDataAtMs = now
             return totalBytes > 0
         }
         let interval = max(0, now - previous.atMs)
         let inTime = interval <= Self.maxTickIntervalMs
-        last = (totalBytes, now, inTime ? interval : 0, shared, deviceBytes)
+        last = (totalBytes, now, inTime ? interval : 0, shared, bufferIsFull, deviceBytes)
         let delta = totalBytes - previous.bytes
         guard delta > 0 else { return false }
         lastDataAtMs = now
@@ -115,9 +126,13 @@ struct UpstreamReadMeter {
             if !shared, !previous.shared {
                 receivedBytes += delta
                 receivingMs += charged
-                if !crossesCleanRestart {
-                    cleanReceivedBytes += delta
-                    cleanReceivingMs += charged
+                if !bufferIsFull, !previous.bufferIsFull {
+                    fillingBytes += delta
+                    fillingMs += charged
+                    if !crossesCleanRestart {
+                        cleanReceivedBytes += delta
+                        cleanReceivingMs += charged
+                    }
                 }
             } else if let deviceBytes, let before = previous.deviceBytes {
                 sharedDeviceBytes += deviceBytes - before
@@ -132,6 +147,8 @@ struct UpstreamReadMeter {
     mutating func planAdopted(networkKey key: String) {
         receivedBytes = 0
         receivingMs = 0
+        fillingBytes = 0
+        fillingMs = 0
         cleanReceivedBytes = 0
         cleanReceivingMs = 0
         cleanRestartedSinceTick = false
@@ -161,12 +178,12 @@ struct UpstreamReadMeter {
         return now - lastDataAtMs >= Self.outageNoDataMs
     }
 
-    /// The plan's `throughput_kbps`: the bytes it received over the time it
-    /// spent receiving, once that reaches `minReceivingMs`. Nil when it has
-    /// not, when the network changed under the plan, or below
-    /// `MIN_ESTIMATE_KBPS`; capped at 1,000,000.
+    /// The plan's `throughput_kbps`: the bytes it received while the buffer
+    /// had room over the time it spent receiving them, once that reaches
+    /// `minReceivingMs`. Nil when it has not, when the network changed under
+    /// the plan, or below `MIN_ESTIMATE_KBPS`; capped at 1,000,000.
     var throughputKbps: Int? {
-        rate(bytes: receivedBytes, overMs: receivingMs)
+        rate(bytes: fillingBytes, overMs: fillingMs)
     }
 
     /// The clean window's rate as `headroom_kbps`, once `cleanPlayedMs`
@@ -182,7 +199,8 @@ struct UpstreamReadMeter {
     /// readers count. Other traffic of the device counts too, which can read
     /// above what the plan can get, never above what the link carried. A
     /// device count below the counted reader's own bytes is no count, and the
-    /// shared ticks stay out. Nil under the same rules as ``throughputKbps``.
+    /// shared ticks stay out. A full buffer changes nothing here. Nil under
+    /// the same rules as ``throughputKbps``.
     var linkThroughputKbps: Int? {
         let counted = sharedDeviceBytes >= sharedReaderBytes
         return rate(
