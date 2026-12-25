@@ -379,7 +379,6 @@ final class SubtitleAIControllerTests: XCTestCase {
         await h.waitForRegisterOnlyCount(1)
         isPicked = false
         h.controller.viewerPickWasRefused()
-        await h.waitForRegisterSelectCount(1)
         h.controller.viewerPickWasRefused()
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(h.registerSelectCount(), 1)

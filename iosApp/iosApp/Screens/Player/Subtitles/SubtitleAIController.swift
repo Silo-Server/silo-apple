@@ -797,6 +797,7 @@ final class SubtitleAIController {
                 if autoSelect {
                     self.liveCoordinator?.cancelActivePresentation()
                     self.refreshLivePresentationState()
+                    self.completeWithoutPoller()
                 }
                 return
             }
@@ -879,12 +880,7 @@ final class SubtitleAIController {
                 // aren't this viewer's owned job.
                 self.ownedHandoffSubtitleId = resultId
                 self.liveCoordinator?.persistedHandoffDidLand()
-                // The poller normally moves the menu to `.completed`. When it
-                // gave up, this handoff is the job's only completion.
-                if self.pollerLostTrack, self.phase == .running {
-                    self.phase = .completed
-                    self.errorMessage = nil
-                }
+                self.completeWithoutPoller()
             }
 
             // When the POLLER is first to complete (the websocket's
@@ -903,6 +899,14 @@ final class SubtitleAIController {
                 self.refreshLivePresentationState()
             }
         }
+    }
+
+    /// The poller normally moves the menu to `.completed`. When it gave up,
+    /// the handoff is the job's only completion.
+    private func completeWithoutPoller() {
+        guard pollerLostTrack, phase == .running else { return }
+        phase = .completed
+        errorMessage = nil
     }
 
     // MARK: - Live websocket events

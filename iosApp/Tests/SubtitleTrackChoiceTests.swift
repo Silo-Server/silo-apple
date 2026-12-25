@@ -50,7 +50,7 @@ final class SubtitleTrackChoiceTests: XCTestCase {
         XCTAssertEqual(try seed(both, source: "embedded", language: "eng"), 2)
         XCTAssertEqual(try seed(both, source: "external", language: "eng"), 7)
         // Web saves the language as the label of an untitled track.
-        let titled = both.replacingOccurrences(of: #""external": true"#, with: #""external": true, "title": "Dialogue""#)
+        let titled = both.replacingOccurrences(of: #""external": true"#, with: #""external": true, "title": "English""#)
         XCTAssertEqual(try seed(titled, source: "embedded", language: "eng", label: "eng"), 2)
         let variants = """
         { "index": 2, "codec": "ass", "language": "pt-PT" },

@@ -4387,6 +4387,11 @@ class PlayerViewModel {
             if needsSubtitleTrackApplication(trackID) {
                 applySubtitleTrackSelection(trackID, reason: "same_transport_plan")
             }
+        } else if localProtocolV3SubtitleSelection == nil,
+                  let added = locallyRegisteredSidecarSubtitleTracks.first(where: { $0.trackId == selectedSubtitleId }) {
+            // A subtitle added in the meantime had no place in the earlier
+            // plan. If this one lists it, it is a local choice like any other.
+            localProtocolV3SubtitleSelection = ProtocolV3SubtitleSelection(track: added, plan: prepared.plan)
         }
         adoptAetherInventory()
         cmpLog("[CMP-SUB] phase=same_transport_plan plan=\(prepared.plan.planId) "
