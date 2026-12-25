@@ -40,6 +40,8 @@ final class RequestDetailViewModel {
     /// the stage timestamps, per-quality targets, and the id to cancel.
     private(set) var record: MediaRequest?
     private(set) var isCancelling = false
+    /// The answer to this page's own cancel, which already reads again.
+    private var ownAnswer: MediaRequest?
     /// A cancel was sent without a usable answer. Cancel is
     /// `non_retryable`, so it stays hidden until a successful read of the
     /// user's requests shows the result.
@@ -176,9 +178,10 @@ final class RequestDetailViewModel {
     /// while `progress` describes someone else's.
     var displayedRecord: MediaRequest? { currentOwnRecord }
 
-    /// Cancel is offered on the page while the request is still pending.
+    /// Cancel is offered on the page while the request is still pending, and
+    /// for a new one once the read after it is done.
     var canCancel: Bool {
-        guard let record, !isCancelling, !isCancelUnconfirmed else { return false }
+        guard let record, !isSubmitting, !isCancelling, !isCancelUnconfirmed else { return false }
         return RequestDisplayState(record: record).isCancelable
     }
 
@@ -432,8 +435,15 @@ final class RequestDetailViewModel {
                 applyOwnRecords(mine, startedAt: mineStartedAt)
             } catch {
                 guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
-                // The title says this request has moved on, so it can't be cancelled.
-                if canCancel, fresh.request.requestId == record?.id, fresh.request.status != .pending { record = nil }
+                // The title shows every request that hasn't finished
+                // downloading, so one it doesn't show, or shows as no longer
+                // pending, is out of date. Unless it shows someone else's,
+                // only the list knows what became of this one.
+                if let own = record, own.outcome == .active, own.status != .completed,
+                   fresh.request.requestId != own.id || (own.status == .pending && fresh.request.status != .pending) {
+                    record = nil
+                    if fresh.request.status == nil || fresh.request.requestId == own.id { needsOwnRecordRefresh = true }
+                }
                 if needsOwnRecordRefresh, primaryAction == .retry || primaryAction == .status(.pending) {
                     titleRefreshError = RequestErrorCopy.message(for: error)
                 }
@@ -492,6 +502,7 @@ final class RequestDetailViewModel {
             // The answer stands when the read below fails. Only a read can say
             // whether the title may be requested again: a cancelled request
             // still counts against the limit.
+            ownAnswer = updated
             self.record = nil
             detail?.request = RequestState(from: updated)
             needsTitleRefresh = true
@@ -547,7 +558,7 @@ final class RequestDetailViewModel {
         guard let detail,
               record.mediaType == detail.mediaType,
               record.tmdbId == detail.tmdbId,
-              !isSubmitting, !isCancelling else { return }
+              !isSubmitting, record != ownAnswer else { return }
         reloadTask?.cancel()
         reloadTask = Task { await load() }
     }

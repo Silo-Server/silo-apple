@@ -100,18 +100,32 @@ final class RequestsAnswerTests: XCTestCase {
         XCTAssertEqual(model.endedRequest?.id, "own")
     }
 
-    /// Approved before the next read, whose list of own requests then fails.
+    /// Approved, declined or replaced by someone else's request before the
+    /// next read, whose list of own requests then fails.
     func testAnAnswerTheTitleHasMovedPastIsNotOfferedForCancel() async throws {
-        let model = try await page(request: Self.requestable, own: Self.list())
-        stub.reply(path: "/api/v2/requests", 201, Self.record())
-        stub.reply(path: Self.detailPath, 200, Self.detail(
-            request: #"{"requestable":false,"status":"approved","state":"approved","reason":"already_requested","request_id":"own"}"#))
-        stub.reply(path: Self.mine, Self.offline)
-        await model.submitRequest()
+        let approved = #"{"requestable":false,"status":"approved","state":"approved","reason":"already_requested","request_id":"own"}"#
+        let replaced = #"{"requestable":false,"status":"pending","state":"pending","reason":"already_requested"}"#
+        let autoApproved = Self.record().replacingOccurrences(of: #""status":"pending""#, with: #""status":"approved""#)
+        let cases: [(answer: String, title: String, expected: RequestPrimaryAction)] = [
+            (Self.record(), approved, .status(.onTheWay)), (Self.record(), Self.requestable, .retry),
+            (Self.record(), replaced, .status(.pending)), (autoApproved, Self.requestable, .retry),
+        ]
+        for (answer, title, expected) in cases {
+            let model = try await page(request: Self.requestable, own: Self.list())
+            stub.reply(path: "/api/v2/requests", 201, answer)
+            stub.reply(path: Self.detailPath, 200, Self.detail(request: title))
+            stub.reply(path: Self.mine, Self.offline)
+            await model.submitRequest()
 
-        XCTAssertEqual(model.primaryAction, .status(.onTheWay))
-        XCTAssertEqual(model.progress?.display, .onTheWay)
-        XCTAssertFalse(model.canCancel)
+            XCTAssertEqual(model.primaryAction, expected, title)
+            XCTAssertFalse(model.canCancel)
+
+            // The title leaves out a finished download until it is imported.
+            guard title == approved else { continue }
+            stub.reply(path: Self.detailPath, 200, Self.detail(request: Self.requestable))
+            await model.load()
+            XCTAssertEqual(model.primaryAction, .retry)
+        }
     }
 
     func testAnAcceptedCancelDropsOnlyItsRowWhenTheNextReadFails() async throws {

@@ -1190,7 +1190,8 @@ final class RequestsV2Tests: XCTestCase {
     func testAnotherProfileOnTheSameAccountCanFollow() async throws {
         // `/mine` lists the whole account, so it returns the request another
         // profile made; the server says this profile didn't make it.
-        let (model, _) = try await followModel(mine: #"{"items":[\#(Self.record)],"page":{"has_more":false}}"#)
+        let record = Self.record("request-two", outcome: "active", createdAt: "2026-01-02T03:04:05.000Z")
+        let (model, _) = try await followModel(mine: #"{"items":[\#(record)],"page":{"has_more":false}}"#)
         XCTAssertNotNil(model.displayedRecord)
         XCTAssertTrue(model.canFollow)
     }
