@@ -331,7 +331,7 @@ struct SubtitleAutoResolver {
         // A commentary transcribes the commentary, not the film, so the
         // remembered track's role outranks every trait it shares with another.
         let sigCommentary = titleIndicatesCommentary(sig.label)
-        var best: (track: PlayerTrack, rank: (Int, Int, Int))?
+        var best: (track: PlayerTrack, rank: (Int, Int, Int, Int))?
         for track in tracks {
             // A track in another known language can't be the remembered one,
             // whatever its title or flags share with it.
@@ -364,7 +364,7 @@ struct SubtitleAutoResolver {
                 strongSignal = true
             }
             let role = titleIndicatesCommentary(track.title) == sigCommentary ? 1 : 0
-            let rank = (role, exactness(of: track, for: sig), score)
+            let rank = (role, exactness(of: track, for: sig), score, hasSource(of: sig, track) ? 1 : 0)
             if strongSignal, best.map({ rank > $0.rank }) ?? true {
                 best = (track, rank)
             }
@@ -375,18 +375,21 @@ struct SubtitleAutoResolver {
     /// The rule all clients share for the remembered track itself: every
     /// saved trait holds, its source and its language tag as written included.
     /// An empty saved label matches any title, an untitled track best. 0 when
-    /// a trait differs, and the score decides.
+    /// a trait differs: then the score decides, and the source breaks a tie.
     private static func exactness(of track: PlayerTrack, for sig: SubtitleTrackSignature) -> Int {
         func same(_ lhs: String?, _ rhs: String?) -> Bool {
             (lhs ?? "").caseInsensitiveCompare(rhs ?? "") == .orderedSame
         }
-        let hasSource = same(sig.source, track.isExternal ? "external" : "embedded")
-            || track.isDownloaded && same(sig.source, "downloaded")
         let hasLabel = same(sig.label, track.title)
-        guard hasSource, same(sig.language, track.lang), same(sig.codec, track.codec),
+        guard hasSource(of: sig, track), same(sig.language, track.lang), same(sig.codec, track.codec),
               hasLabel || (sig.label ?? "").isEmpty,
               sig.forced == track.isForced, sig.hearingImpaired == track.isHearingImpaired else { return 0 }
         return hasLabel ? 2 : 1
+    }
+
+    private static func hasSource(of sig: SubtitleTrackSignature, _ track: PlayerTrack) -> Bool {
+        sig.source == (track.isExternal ? "external" : "embedded")
+            || track.isDownloaded && sig.source == "downloaded"
     }
 
     /// Pick the best language-matched track. Prefers non-forced

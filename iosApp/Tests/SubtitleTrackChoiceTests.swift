@@ -36,10 +36,10 @@ final class SubtitleTrackChoiceTests: XCTestCase {
     /// watched with the file's own track to one next to it. All clients match
     /// the source and the language tag as saved before anything else.
     func testASavedPickStaysOnItsOwnSourceAndLanguageTag() throws {
-        func seed(_ tracks: String, source: String, language: String) throws -> Int? {
+        func seed(_ tracks: String, source: String, language: String, label: String? = nil) throws -> Int? {
             DetailPlaybackFormatting.launchPreferredSubtitleIndex(
                 version: try version(tracks),
-                signature: SubtitleTrackSignature(source: source, language: language, codec: "ass"),
+                signature: SubtitleTrackSignature(source: source, language: language, codec: "ass", label: label),
                 mode: "auto", showForced: true, usesDeviceSettings: false
             )
         }
@@ -49,6 +49,9 @@ final class SubtitleTrackChoiceTests: XCTestCase {
         """
         XCTAssertEqual(try seed(both, source: "embedded", language: "eng"), 2)
         XCTAssertEqual(try seed(both, source: "external", language: "eng"), 7)
+        // Web saves the language as the label of an untitled track.
+        let titled = both.replacingOccurrences(of: #""external": true"#, with: #""external": true, "title": "Dialogue""#)
+        XCTAssertEqual(try seed(titled, source: "embedded", language: "eng", label: "eng"), 2)
         let variants = """
         { "index": 2, "codec": "ass", "language": "pt-PT" },
         { "index": 3, "codec": "ass", "language": "pt-BR" }

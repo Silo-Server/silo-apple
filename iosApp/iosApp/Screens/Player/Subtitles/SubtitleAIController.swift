@@ -220,6 +220,18 @@ final class SubtitleAIController {
     /// job, so nothing the job does selects its own.
     var viewerPickedSinceSubmit: Bool { viewerPickedSubtitle(subtitlePickAtSubmit) }
 
+    /// Repeats the handoff of a finished job that gave way to the viewer's
+    /// pick.
+    private var handoffSetAside: (@MainActor () -> Void)?
+
+    /// The server refused what the viewer picked. A job that finished in the
+    /// meantime and gave way to it gets its turn after all.
+    func viewerPickWasRefused() {
+        guard !viewerPickedSinceSubmit, let handoffSetAside else { return }
+        self.handoffSetAside = nil
+        handoffSetAside()
+    }
+
     /// The in-flight Task draining the poller stream. Cancelled on a new
     /// submission, on `cancelActiveJob()`, and on `reset()`.
     private var pollDrainTask: Task<Void, Never>?
@@ -781,7 +793,13 @@ final class SubtitleAIController {
             }
             // Another version of the title plays now; the row belongs to the
             // file the job ran on.
-            if let playing = self.mediaFileIdProvider(), playing != mediaFileId { return }
+            if let playing = self.mediaFileIdProvider(), playing != mediaFileId {
+                if autoSelect {
+                    self.liveCoordinator?.cancelActivePresentation()
+                    self.refreshLivePresentationState()
+                }
+                return
+            }
 
             // A handoff failure for an owned job surfaces a soft notice +
             // restores selection; for a `ready` broadcast (register-only) it is
@@ -831,6 +849,16 @@ final class SubtitleAIController {
                 }
             }
             self.handedOffJobIds.insert(jobId)
+            if autoSelect, !selects {
+                self.handoffSetAside = { [weak self] in
+                    guard let self, gen == self.generation else { return }
+                    self.handedOffJobIds.remove(jobId)
+                    self.completePersistedHandoff(
+                        jobId: jobId, mediaFileId: mediaFileId, resultSubtitleId: resultId,
+                        generation: gen, viaWebsocket: viaWebsocket
+                    )
+                }
+            }
 
             Self.logger.info(
                 "[AI-SUB] handing off subtitle id=\(resultId, privacy: .public) combinedIndex=\(ordinal, privacy: .public) viaWebsocket=\(viaWebsocket, privacy: .public) selects=\(selects, privacy: .public)"

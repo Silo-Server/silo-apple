@@ -14,20 +14,20 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         )
     }
 
-    private func accept(on player: PlayerViewModel) {
+    private func accept(on player: PlayerViewModel, job: String = "42") {
         player.subtitleAI.seedAcceptedJobForTesting(SubtitleJob(
-            id: "42", mediaFileId: 1, kind: .translate, sourceIndex: 0, sourceLanguage: nil,
+            id: job, mediaFileId: 1, kind: .translate, sourceIndex: 0, sourceLanguage: nil,
             targetLanguage: "es", engine: nil, model: nil, status: .running, progress: 0,
             progressMessage: nil, resultSubtitleId: nil, errorMessage: nil, createdAt: nil, updatedAt: nil
         ))
     }
 
-    private func streamFirstCues(on player: PlayerViewModel) {
+    private func streamFirstCues(on player: PlayerViewModel, job: String = "42") {
         player.subtitleAI.handle(.started(.init(
-            fileId: 1, jobId: nil, trackKey: "ai-42", language: "es", label: "Spanish", totalCues: 10
+            fileId: 1, jobId: nil, trackKey: "ai-\(job)", language: "es", label: "Spanish", totalCues: 10
         )))
         player.subtitleAI.handle(.cues(.init(
-            trackKey: "ai-42", cues: [PlaybackRealtimeSubtitleCue(start: 10, end: 12, text: "hola")], done: 1, total: 10
+            trackKey: "ai-\(job)", cues: [PlaybackRealtimeSubtitleCue(start: 10, end: 12, text: "hola")], done: 1, total: 10
         )))
     }
 
@@ -90,6 +90,27 @@ final class LiveSubtitleViewerChoiceTests: XCTestCase {
         player.subtitleAI.realtimeDidBecomeUnavailable()
         XCTAssertEqual(player.selectedSubtitleId, 1, "the player put English back")
         XCTAssertFalse(player.viewerPickedSubtitle(since: atSubmit))
+    }
+
+    /// A second job can start while the first one's live track still waits
+    /// for its stored subtitle. That track is nothing to go back to.
+    func testLosingASecondJobGoesBackToTheSubtitleFromBeforeTheFirst() {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        let english = subtitle(1, "en")
+        player.subtitleTracks = [english]
+        player.selectSubtitle(english)
+        for job in ["42", "43"] {
+            player.subtitleAI.beginSubmitWindowForTesting()
+            accept(on: player, job: job)
+            streamFirstCues(on: player, job: job)
+            guard job == "42" else { break }
+            player.subtitleAI.handle(.completed(.init(
+                trackKey: "ai-42", subtitleId: 555, language: "es", label: "Spanish"
+            )))
+        }
+        player.subtitleAI.realtimeDidBecomeUnavailable()
+        XCTAssertEqual(player.selectedSubtitleId, 1)
     }
 
     /// The first job's live row closes late while its stored subtitle is

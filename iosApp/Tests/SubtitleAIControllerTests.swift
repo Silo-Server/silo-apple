@@ -107,7 +107,7 @@ final class SubtitleAIControllerTests: XCTestCase {
         priorSelection: Int64? = nil,
         fetch: (@Sendable (Int) async throws -> [DownloadedSubtitle])? = nil,
         servesNewRows: Bool = true,
-        viewerPickedMeanwhile: Bool = false,
+        viewerPickedMeanwhile: @escaping @MainActor () -> Bool = { false },
         replanOntoStoredSubtitle: @escaping @MainActor (DownloadedSubtitle, Int) -> Bool = { _, _ in false }
     ) -> Harness {
         let controls = FakeControls(isPlaying: isPlaying)
@@ -139,7 +139,7 @@ final class SubtitleAIControllerTests: XCTestCase {
                 counters.recordOnly(index: descriptor.index)
             },
             replanOntoStoredSubtitle: replanOntoStoredSubtitle,
-            viewerPickedSubtitle: { _ in viewerPickedMeanwhile },
+            viewerPickedSubtitle: { _ in viewerPickedMeanwhile() },
             downloadedSubtitlesFetch: fetch ?? { _ in downloaded }
         )
         return Harness(
@@ -354,7 +354,7 @@ final class SubtitleAIControllerTests: XCTestCase {
             var replanned = false
             let h = makeHarness(
                 downloaded: [persisted(id: 555)], priorSelection: 7,
-                servesNewRows: servesNewRows, viewerPickedMeanwhile: true
+                servesNewRows: servesNewRows, viewerPickedMeanwhile: { true }
             ) { _, _ in
                 replanned = true
                 return true
@@ -368,6 +368,21 @@ final class SubtitleAIControllerTests: XCTestCase {
             XCTAssertEqual(h.controller.phase, .completed)
             XCTAssertEqual(h.sink.failureNotices, [])
         }
+    }
+
+    /// The pick a finished job gave way to can still be refused.
+    func testAFinishedJobTurnsOnAfterAllWhenTheViewersPickIsRefused() async throws {
+        var isPicked = true
+        let h = makeHarness(downloaded: [persisted(id: 555)], viewerPickedMeanwhile: { isPicked })
+        h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
+        await h.waitForRegisterOnlyCount(1)
+        isPicked = false
+        h.controller.viewerPickWasRefused()
+        await h.waitForRegisterSelectCount(1)
+        h.controller.viewerPickWasRefused()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(h.registerSelectCount(), 1)
     }
 
     // MARK: - (b) poller-completed-then-websocket
@@ -583,13 +598,17 @@ final class SubtitleAIControllerTests: XCTestCase {
         XCTAssertEqual(h.sink.failureNotices, [])
     }
 
-    /// The job ran on file 1, and file 2 plays by the time it finishes.
+    /// The job ran on file 1, and file 2 plays by the time it finishes. Its
+    /// live track goes too, since nothing else will close it.
     func testAJobThatFinishesOnAnotherFileAddsNothingThere() async throws {
         let h = makeHarness(mediaFileId: 2, downloaded: [persisted(id: 555)])
         h.controller.seedAcceptedJobForTesting(runningJob(id: "42"))
+        h.controller.handle(started("ai-42"))
+        h.controller.handle(cues("ai-42"))
         h.controller.deliverPollerTerminalForTesting(completedJob(id: "42", resultSubtitleId: 555))
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(h.registerSelectCount(), 0)
+        XCTAssertEqual(h.sink.closedKeys, ["ai-42"])
         XCTAssertEqual(h.sink.failureNotices, [])
     }
 
