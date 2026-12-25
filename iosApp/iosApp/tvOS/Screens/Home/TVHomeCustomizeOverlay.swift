@@ -133,9 +133,7 @@ struct TVHomeCustomizeOverlay: View {
             }
         }
         .task {
-            async let layoutLoad = editor.load()
-            async let prefsLoad: Void = preferences.load()
-            _ = await (layoutLoad, prefsLoad)
+            await loadPage()
             seedInitialHighlightIfNeeded()
             reclaimCompositeFocus()
         }
@@ -146,6 +144,7 @@ struct TVHomeCustomizeOverlay: View {
                 normalizeHighlight()
                 reclaimCompositeFocus()
             case .failed:
+                releaseMissingGrab()
                 highlighted = .footer(.retry)
                 reclaimCompositeFocus()
             case .loading:
@@ -158,6 +157,7 @@ struct TVHomeCustomizeOverlay: View {
             if let optionsRowId = rowOptionsRowId, !rows.contains(where: { $0.id == optionsRowId }) {
                 closeRowOptions()
             }
+            releaseMissingGrab()
             normalizeHighlight()
         }
         .onDisappear {
@@ -683,15 +683,7 @@ struct TVHomeCustomizeOverlay: View {
             switch action {
             case .retry:
                 guard !editor.isRefreshing else { return }
-                Task {
-                    async let layoutLoad = editor.load()
-                    if editor.scope == .home {
-                        async let prefsLoad: Void = preferences.load()
-                        _ = await (layoutLoad, prefsLoad)
-                    } else {
-                        _ = await layoutLoad
-                    }
-                }
+                Task { await loadPage() }
             case .addRow:
                 guard editor.phase == .loaded, !editor.isResetting else { return }
                 isShowingAddRow = true
@@ -713,6 +705,17 @@ struct TVHomeCustomizeOverlay: View {
             case .done:
                 finishAndClose()
             }
+        }
+    }
+
+    /// Home's options are preferences of their own; a library page has none.
+    private func loadPage() async {
+        async let layoutLoad = editor.load()
+        if editor.scope == .home {
+            async let prefsLoad: Void = preferences.load()
+            _ = await (layoutLoad, prefsLoad)
+        } else {
+            _ = await layoutLoad
         }
     }
 
@@ -928,6 +931,16 @@ struct TVHomeCustomizeOverlay: View {
         if case .footer = highlighted {
             highlighted = .row(first.id)
         }
+    }
+
+    /// A rejected save can also take away the row being moved. Moves and
+    /// Select would then go to a row that is no longer there. During a reload
+    /// every row is gone for a moment, so that doesn't count.
+    private func releaseMissingGrab() {
+        guard let id = grabbedRowId, editor.phase != .loading,
+              !editor.rows.contains(where: { $0.id == id }) else { return }
+        editor.cancelDraggedOrder()
+        grabbedRowId = nil
     }
 
     private func normalizeHighlight() {
@@ -1252,7 +1265,8 @@ struct TVAddRowModal: View {
                     case .myCollections:
                         collectionsGrid(
                             isEmpty: editor.personalCollections.isEmpty,
-                            error: editor.personalCollectionsError
+                            error: editor.personalCollectionsError,
+                            isLoading: editor.isLoadingPickerCatalog
                         ) {
                             ForEach(editor.personalCollections) { collection in
                                 collectionCard(

@@ -1049,6 +1049,9 @@ final class HomeSectionsEditorModel {
             }
             let failed = self.saveFailureCount > startFailureCount
             let message = failed ? self.saveError : nil
+            // Home shows this failure in an alert, so the editor must not
+            // show it again the next time it opens.
+            if failed { self.acknowledgedFailureCount = self.saveFailureCount }
             return QuickActionResult(succeeded: !failed, errorMessage: message)
         }
         quickActionChain = Task { _ = await task.value }
