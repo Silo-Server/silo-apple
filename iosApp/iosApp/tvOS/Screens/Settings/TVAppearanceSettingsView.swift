@@ -154,7 +154,7 @@ struct TVAppearanceSettingsPane: View {
             .disabled(!titleArt.allowsEditing)
 
             if let message = titleArt.errorMessage ?? titleArt.readErrorMessage {
-                TVSettingsWarningFooter(.verbatim(message))
+                TVSettingsWarningFooter(message)
             }
         }
 
@@ -172,7 +172,7 @@ struct TVAppearanceSettingsPane: View {
             .disabled(!themeMusic.allowsEditing)
 
             if let message = themeMusic.errorMessage {
-                TVSettingsWarningFooter(.verbatim(message))
+                TVSettingsWarningFooter(message)
             }
         }
 
@@ -189,7 +189,7 @@ struct TVAppearanceSettingsPane: View {
             .disabled(!advisoryAgePreference.canEdit)
 
             if let writeError = advisoryAgePreference.writeError {
-                TVSettingsWarningFooter(.verbatim(writeError))
+                TVSettingsWarningFooter(writeError)
             }
         }
 

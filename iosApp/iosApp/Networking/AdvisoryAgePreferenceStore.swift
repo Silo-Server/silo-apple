@@ -23,7 +23,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     }
     var canEdit: Bool { access == .editable && !isSaving && owner == requestIdentity() }
     @Published private(set) var isSaving = false
-    @Published private(set) var writeError: String?
+    @Published private(set) var writeError: LocalizedStringResource?
 
     private let transport: ProfileScopedSettingTransport
     private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
@@ -187,14 +187,14 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
         !Task.isCancelled && self.generation == generation && requestIdentity() == identity
     }
 
-    static func writeFailureMessage(for error: Error) -> String {
+    static func writeFailureMessage(for error: Error) -> LocalizedStringResource {
         switch SettingsAPIError.from(error) {
         case .transport:
-            return AppLanguage.string(.settingsAdvisoryAgeSaveConnection)
+            return .settingsAdvisoryAgeSaveConnection
         case .serverUpgradeRequired, .unknownSetting:
-            return AppLanguage.string(.settingsAdvisoryAgeSaveUnsupported)
+            return .settingsAdvisoryAgeSaveUnsupported
         default:
-            return AppLanguage.string(.settingsAdvisoryAgeSaveRejected)
+            return .settingsAdvisoryAgeSaveRejected
         }
     }
 }

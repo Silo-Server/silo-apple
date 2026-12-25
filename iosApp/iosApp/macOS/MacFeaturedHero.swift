@@ -527,7 +527,7 @@ struct MacFeaturedHero: View {
     // MARK: - Formatting
 
     static func twoDigit(_ value: Int) -> String {
-        value < 10 ? "0\(value)" : "\(value)"
+        (value < 10 ? LocaleFormat.integer(0) : "") + LocaleFormat.integer(value)
     }
 
     /// "2015 · 2h 1m · IMDb 8.1 · Action · Adventure · R", split around the

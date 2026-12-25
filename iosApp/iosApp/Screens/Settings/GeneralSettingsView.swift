@@ -82,6 +82,10 @@ struct GeneralSettingsView: View {
         } message: {
             Text(WatchPartyEntry.turnOffMessage)
         }
+        .onChange(of: WatchPartySession.shared.isEngaged) { _, engaged in
+            // The party ended while the question was open.
+            if !engaged { showLeaveWatchPartyAlert = false }
+        }
     }
 
     // MARK: - Startup

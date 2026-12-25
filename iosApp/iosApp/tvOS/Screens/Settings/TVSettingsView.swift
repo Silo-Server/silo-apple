@@ -84,6 +84,10 @@ struct TVSettingsView: View {
                 syncSubtitlePreviewRange(for: focus)
             }
         }
+        .onChange(of: WatchPartySession.shared.isEngaged) { _, engaged in
+            // The party ended while the question was open.
+            if !engaged, case .leaveWatchParty = modal { closeModal() }
+        }
     }
 
     private enum Modal: Identifiable {
