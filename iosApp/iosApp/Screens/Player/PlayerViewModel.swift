@@ -1897,6 +1897,8 @@ class PlayerViewModel {
         /// Explicit quality for this load (mid-stream quality-change replan);
         /// wins over `PlayerSettings.preferredQuality` in the bridge.
         var preferredQualityOverride: String? = nil
+        /// That quality as the replan for the viewer's pick sent it.
+        var viewerQuality: ApplePlaybackV3QualitySelection? = nil
         /// Continue Watching only: select the server's last-used source file
         /// before applying the profile-wide automatic quality preference.
         var prefersLastUsedVersion = false
@@ -1931,6 +1933,7 @@ class PlayerViewModel {
                 preferredQualityOverride: preferredQualityOverride
             )
             request.libraryId = libraryId
+            request.viewerQuality = viewerQuality
             // A completed download can be selected after the last server plan.
             // Ask the replacement session for that combined ordinal; retaining
             // the old plan's ordinal would reselect its embedded subtitle.
@@ -1982,14 +1985,14 @@ class PlayerViewModel {
         /// The session's quality is not adopted. The request keeps only a
         /// quality the viewer picked in the player; an automatic one is
         /// derived again from the saved pair for the connection, with its
-        /// exact cap rather than the nearest local rung's. `viewerQualityId`
-        /// is the quality a viewer's switch asked for, carried into the
-        /// candidate's recovery intent before it loads.
+        /// exact cap rather than the nearest local rung's. `viewerQuality`
+        /// is what a viewer's switch asked for, carried into the candidate's
+        /// recovery intent before it loads.
         func adoptingProtocolV3Intent(
             plan: PlaybackV3Plan,
             selectedVersion: FileVersion,
             keepsExplicitOff: Bool = false,
-            viewerQualityId: String? = nil
+            viewerQuality: ApplePlaybackV3QualitySelection? = nil
         ) -> LoadRequest {
             // Shared resolution order; see
             // `PlaybackV3Plan.selectedSubtitleInventoryItem`. An `off` plan
@@ -2023,8 +2026,9 @@ class PlayerViewModel {
                 offlineDownloadId: offlineDownloadId
             )
             request.preferredProtocolV3SubtitleIndex = selectedSubtitleIndex
-            if let viewerQualityId {
-                request.preferredQualityOverride = viewerQualityId
+            if let viewerQuality {
+                request.preferredQualityOverride = viewerQuality.clientQualityId
+                request.viewerQuality = viewerQuality
             }
             return request
         }
@@ -4029,7 +4033,7 @@ class PlayerViewModel {
                 // too. A rejected candidate restores the prior request.
                 self.adoptProtocolV3RenewalIntent(
                     from: prepared,
-                    viewerQualityId: qualitySwitchNetworkTier == nil ? nil : prepared.activeQualityId
+                    viewerQuality: qualitySwitchNetworkTier == nil ? nil : prepared.requestedQuality
                 )
                 if classification == "audio_track_changed" {
                     self.reopenAutoSubtitlePolicyForAudioChange()
@@ -5903,15 +5907,11 @@ class PlayerViewModel {
         if streamRequest.isGateway {
             gatewayAuthorizationGeneration = DirectConnections.shared.authorizationGeneration
         }
-        #if os(tvOS)
         // Probing the original file can suspend before the new transport
         // exists. A Play or Pause during that wait supersedes the initial
         // intent. A Watch Party still waits for the room to release it.
         let playOnLoad = isWatchPartyPlayback ? shouldPlayWhenReady
             : playIntent(since: commandCountAtOpen, fallback: shouldPlayWhenReady)
-        #else
-        let playOnLoad = shouldPlayWhenReady
-        #endif
         let loadEpoch = aetherPlaybackController.beginLoad(
             spec,
             shouldPlayWhenReady: playOnLoad
@@ -7067,7 +7067,9 @@ class PlayerViewModel {
         return lastLoadRequest?.preferredSidecarSubtitleTrackId
     }
 
-    private func adoptProtocolV3RenewalIntent(from prepared: PreparedPlayback, viewerQualityId: String? = nil) {
+    private func adoptProtocolV3RenewalIntent(
+        from prepared: PreparedPlayback, viewerQuality: ApplePlaybackV3QualitySelection? = nil
+    ) {
         guard let protocolV3 = prepared.protocolV3,
               let lastLoadRequest,
               lastLoadRequest.offlineDownloadId == nil else {
@@ -7077,7 +7079,7 @@ class PlayerViewModel {
             plan: protocolV3.plan,
             selectedVersion: prepared.selectedVersion,
             keepsExplicitOff: hasExplicitSubtitleChoice,
-            viewerQualityId: viewerQualityId
+            viewerQuality: viewerQuality
         )
         // A seek candidate still carries the server's frozen subtitle. Save
         // the user's newer choice before loading: a failed candidate can be
@@ -7770,9 +7772,10 @@ class PlayerViewModel {
 
     /// Race `sessionBridge.startSession` against an optional timeout. A nil
     /// `timeout` runs unbounded (matches the historical behavior). A non-nil
-    /// timeout cancels the in-flight start when it elapses; URLSession's
-    /// cancellation propagates as `CancellationError`, which we translate to
-    /// `BeginFreshLoadError.startSessionTimeout` for the caller's catch block.
+    /// timeout cancels the in-flight start when it elapses. However the start
+    /// then ends (a cancelled request arrives as a network error), we translate
+    /// it to `BeginFreshLoadError.startSessionTimeout` for the caller's catch
+    /// block.
     /// If the surrounding `freshLoadTask` itself is cancelled (e.g. user
     /// navigated away), we propagate the cancellation unchanged.
     private func runStartSession(
@@ -7836,6 +7839,7 @@ class PlayerViewModel {
                 allowNearEndResume: allowNearEndResume,
                 prefersLastUsedVersion: request.prefersLastUsedVersion,
                 preferredQualityOverride: request.preferredQualityOverride,
+                viewerQuality: request.viewerQuality,
                 networkTier: networkTier,
                 bufferingQualityMode: bufferingQualityMode,
                 probeEstimateKbps: probeEstimateKbps,
@@ -7868,10 +7872,11 @@ class PlayerViewModel {
             } onCancel: {
                 startTask.cancel()
             }
-        } catch is CancellationError {
+        } catch {
             if Task.isCancelled {
                 throw CancellationError()
             }
+            guard startTask.isCancelled || error is CancellationError else { throw error }
             throw BeginFreshLoadError.startSessionTimeout
         }
     }

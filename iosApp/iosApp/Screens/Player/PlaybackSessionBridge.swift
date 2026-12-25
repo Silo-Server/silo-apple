@@ -10,6 +10,9 @@ struct PreparedPlayback {
     let selectedVersion: FileVersion
     let session: PlaybackSessionResponse
     let activeQualityId: String
+    /// The quality this decision was asked for, when a replan named one. A
+    /// reload of a viewer's pick sends the same again.
+    let requestedQuality: ApplePlaybackV3QualitySelection?
     let protocolV3: PreparedPlaybackV3?
 
     init(
@@ -17,12 +20,14 @@ struct PreparedPlayback {
         selectedVersion: FileVersion,
         session: PlaybackSessionResponse,
         activeQualityId: String = ApplePlaybackQuality.autoId,
+        requestedQuality: ApplePlaybackV3QualitySelection? = nil,
         protocolV3: PreparedPlaybackV3? = nil
     ) {
         self.watchDetail = watchDetail
         self.selectedVersion = selectedVersion
         self.session = session
         self.activeQualityId = activeQualityId
+        self.requestedQuality = requestedQuality
         self.protocolV3 = protocolV3
     }
 
@@ -570,6 +575,7 @@ actor PlaybackSessionBridge {
     private struct StagedProtocolV3Start {
         let playbackAttemptId: String
         let clientQualityId: String
+        let usesServerQualityPreference: Bool
         let bandwidthCapKbps: Int?
         let snapshot: ApplePlaybackV3CapabilitySnapshot
         let serverFeatures: [String]
@@ -1057,6 +1063,7 @@ actor PlaybackSessionBridge {
         allowNearEndResume: Bool = false,
         prefersLastUsedVersion: Bool = false,
         preferredQualityOverride: String? = nil,
+        viewerQuality: ApplePlaybackV3QualitySelection? = nil,
         networkTier: PlaybackNetworkTier = .unmetered,
         bufferingQualityMode: BufferingQualityMode,
         // A fresh bandwidth probe result, sent with source `probe`.
@@ -1110,6 +1117,7 @@ actor PlaybackSessionBridge {
             // Start Over on a later part restarts its presentation.
             startsAtFirstPart: startsAtFirstPart || startFromBeginning,
             preferredQualityOverride: preferredQualityOverride,
+            viewerQuality: viewerQuality,
             settingsQuality: PlayerSettings.shared.playbackQualityAxes(for: networkTier)
         )
         let selectedVersion = start.version
@@ -1202,6 +1210,7 @@ actor PlaybackSessionBridge {
             selectedVersion: selectedVersion,
             profileId: profileId,
             qualityPreference: start.qualityPreference,
+            usesServerQualityPreference: start.usesServerQualityPreference,
             bandwidthCapKbps: start.bandwidthCapKbps,
             startPosition: effectiveStartPosition,
             // Only send an explicit audio pick (or an unsettled local pick that
@@ -1379,6 +1388,7 @@ actor PlaybackSessionBridge {
         selectedVersion: FileVersion,
         profileId: String,
         qualityPreference: String?,
+        usesServerQualityPreference: Bool,
         bandwidthCapKbps: Int?,
         startPosition: Double?,
         audioTrackIndex: Int?,
@@ -1405,6 +1415,7 @@ actor PlaybackSessionBridge {
                 selectedVersion: selectedVersion,
                 profileId: profileId,
                 qualityPreference: qualityPreference,
+                usesServerQualityPreference: usesServerQualityPreference,
                 bandwidthCapKbps: bandwidthCapKbps,
                 startPosition: startPosition,
                 audioTrackIndex: audioTrackIndex,
@@ -1576,6 +1587,7 @@ actor PlaybackSessionBridge {
         selectedVersion: FileVersion,
         profileId: String,
         qualityPreference: String?,
+        usesServerQualityPreference: Bool,
         bandwidthCapKbps: Int?,
         startPosition: Double?,
         audioTrackIndex: Int?,
@@ -1631,7 +1643,9 @@ actor PlaybackSessionBridge {
                 fileId: selectedVersion.fileId,
                 profileId: profileId,
                 playbackAttemptId: playbackAttemptId,
-                qualityPreference: Self.protocolV3QualityPreference(qualityPreference),
+                qualityPreference: usesServerQualityPreference
+                    ? ApplePlaybackQuality.protocolV3QualityId(qualityPreference)
+                    : Self.protocolV3QualityPreference(qualityPreference),
                 subtitleFidelityPreference: "preserve",
                 progressPersistence: nil,
                 startPosition: startPosition,
@@ -1781,6 +1795,7 @@ actor PlaybackSessionBridge {
             return StagedProtocolV3Start(
                 playbackAttemptId: playbackAttemptId,
                 clientQualityId: ApplePlaybackQuality.protocolV3QualityId(qualityPreference),
+                usesServerQualityPreference: usesServerQualityPreference,
                 bandwidthCapKbps: bandwidthCapKbps,
                 snapshot: snapshot,
                 serverFeatures: response.serverFeatures,
@@ -1826,7 +1841,7 @@ actor PlaybackSessionBridge {
             attemptedPlanKeys: [planAttemptKey],
             attemptCount: 1,
             clientQualityId: staged.clientQualityId,
-            usesServerQualityPreference: false,
+            usesServerQualityPreference: staged.usesServerQualityPreference,
             bandwidthCapKbps: staged.bandwidthCapKbps,
             snapshot: staged.snapshot,
             serverFeatures: staged.serverFeatures,
@@ -2421,6 +2436,7 @@ actor PlaybackSessionBridge {
                 selectedVersion: selectedVersion,
                 session: nextSession,
                 activeQualityId: ApplePlaybackQuality.protocolV3QualityId(requestedClientQualityId),
+                requestedQuality: qualitySelection,
                 protocolV3: preparedV3
             )
         }
@@ -2915,10 +2931,19 @@ actor PlaybackSessionBridge {
     /// reload of the same title. Otherwise it is the saved pair for the
     /// connection (`settingsQuality`, the cellular pair on a metered one).
     /// Auto, as an override or as the saved resolution, keeps the saved cap.
+    ///
+    /// `viewerQuality` is what the replan sent for that pick. Its id is the
+    /// server's, and the local ladder has other bitrates under the same names,
+    /// so it goes out again as it was.
     static func startQuality(
         preferredQualityOverride: String?,
+        viewerQuality: ApplePlaybackV3QualitySelection? = nil,
         settingsQuality: AppleQualityAxes
-    ) -> (preferredQuality: String?, bandwidthCapKbps: Int?) {
+    ) -> (preferredQuality: String?, usesServerQualityPreference: Bool, bandwidthCapKbps: Int?) {
+        if let viewerQuality, viewerQuality.clientQualityId != ApplePlaybackQuality.autoId,
+           viewerQuality.clientQualityId == preferredQualityOverride.map(ApplePlaybackQuality.protocolV3QualityId) {
+            return (viewerQuality.clientQualityId, viewerQuality.isServerOwned, viewerQuality.bandwidthCapKbps)
+        }
         let preferredQuality = preferredQualityOverride.map {
             ApplePlaybackQuality.protocolV3QualityId($0)
         } ?? normalizedQualityPreference(
@@ -2928,7 +2953,7 @@ actor PlaybackSessionBridge {
             qualityOverride: preferredQualityOverride,
             fallbackBitrateKbps: settingsQuality.bitrateKbps
         )
-        return (preferredQuality, bandwidthCapKbps)
+        return (preferredQuality, false, bandwidthCapKbps)
     }
 
     /// The version a start plays and the quality it asks for.
@@ -2951,6 +2976,8 @@ actor PlaybackSessionBridge {
         let keepsVersion: Bool
         /// The client quality id, nil for Auto.
         let qualityPreference: String?
+        /// The id is a rung of the server's own and is sent as it is.
+        let usesServerQualityPreference: Bool
         let bandwidthCapKbps: Int?
         /// The stored position belongs to another part of a multi-part
         /// title, as when Resume would not offer it on the later part last
@@ -2979,10 +3006,12 @@ actor PlaybackSessionBridge {
         pinsRequestedVersion: Bool = false,
         startsAtFirstPart: Bool,
         preferredQualityOverride: String?,
+        viewerQuality: ApplePlaybackV3QualitySelection? = nil,
         settingsQuality: AppleQualityAxes
     ) -> StartSelection {
         let quality = startQuality(
             preferredQualityOverride: preferredQualityOverride,
+            viewerQuality: viewerQuality,
             settingsQuality: settingsQuality
         )
         var version: FileVersion
@@ -3022,6 +3051,7 @@ actor PlaybackSessionBridge {
             source: source,
             keepsVersion: pinsRequestedVersion && source == .requested,
             qualityPreference: quality.preferredQuality,
+            usesServerQualityPreference: quality.usesServerQualityPreference,
             bandwidthCapKbps: quality.bandwidthCapKbps,
             ignoresStoredPosition: !DetailVersionSelection.positionCarries(
                 from: versions.first { $0.fileId == lastFileId },

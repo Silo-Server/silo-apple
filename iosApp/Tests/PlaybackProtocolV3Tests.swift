@@ -2147,15 +2147,26 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             startFromBeginning: false, preferredQualityOverride: "1080p"
         )
 
+        // The server's 1080p Medium. The local ladder has a rung of that name
+        // at 12 Mbps, which the next start must not ask for instead.
+        let pick = ApplePlaybackV3QualitySelection(
+            clientQualityId: "1080p-medium", serverPreference: "1080p-medium",
+            bandwidthCapKbps: 6_000, isServerOwned: true
+        )
         let candidate = request.adoptingProtocolV3Intent(
-            plan: makePlan(), selectedVersion: version, viewerQualityId: "720p"
+            plan: makePlan(), selectedVersion: version, viewerQuality: pick
         )
-        XCTAssertEqual(candidate.preferredQualityOverride, "720p")
-        XCTAssertEqual(
-            candidate.adoptingProtocolV3Intent(plan: makePlan(), selectedVersion: version).preferredQualityOverride,
-            "720p",
-            "a later renewal keeps it"
+        XCTAssertEqual(candidate.preferredQualityOverride, "1080p-medium")
+        let renewal = candidate.adoptingProtocolV3Intent(plan: makePlan(), selectedVersion: version)
+        XCTAssertEqual(renewal.preferredQualityOverride, "1080p-medium", "a later renewal keeps it")
+        let start = PlaybackSessionBridge.startQuality(
+            preferredQualityOverride: renewal.preferredQualityOverride,
+            viewerQuality: renewal.viewerQuality,
+            settingsQuality: .auto
         )
+        XCTAssertEqual(start.preferredQuality, "1080p-medium")
+        XCTAssertTrue(start.usesServerQualityPreference, "sent as the server named it")
+        XCTAssertEqual(start.bandwidthCapKbps, 6_000)
 
         let automatic = request.adoptingProtocolV3Intent(plan: makePlan(), selectedVersion: version)
         XCTAssertEqual(automatic.preferredQualityOverride, "1080p", "an automatic replan leaves the viewer's quality alone")
