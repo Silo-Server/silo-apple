@@ -1156,7 +1156,12 @@ final class ServerRegistry {
             activeServerId = survivor
         }
         if activeServerId == nil || !entries.contains(where: { $0.id == activeServerId }) {
-            activeServerId = entries.sorted { $0.lastUsedAt > $1.lastUsedAt }.first?.id
+            // A launch that couldn't read the list cleared the active server
+            // below. This person's selected account still names it; the last
+            // one used may be another Apple TV user's.
+            let selected = accounts.selection()?.serverId
+            activeServerId = entries.first { $0.id == selected }?.id
+                ?? entries.sorted { $0.lastUsedAt > $1.lastUsedAt }.first?.id
         }
         registerDiagnosticsSensitiveHosts(entries)
         mirrorActiveServer()
