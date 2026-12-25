@@ -89,21 +89,13 @@ struct PlaybackTimelineMapper: Equatable, Sendable {
         return max(0, sourceSeconds - timelineOffsetSeconds)
     }
 
-    /// The earliest source position this transport can express.
-    ///
-    /// Player time is `source - timelineOffsetSeconds`, so a target below the
-    /// offset has no non-negative player coordinate at all. It is a property of
-    /// the loaded transport, not of the advertised seek window, which is why the
-    /// check below does not depend on one being published.
-    var earliestLocalSourceSeconds: Double { timelineOffsetSeconds }
-
     func seekDisposition(forSourceTime requestedSeconds: Double) -> SeekDisposition {
         let sourceSeconds = requestedSeconds.isFinite ? max(0, requestedSeconds) : sourceStartSeconds
         // A target before the offset has no player coordinate, and
         // `playerPosition` would clamp it to the transport's origin. Only the
         // server can produce a transport that contains it, so replan even when
         // no seek window was published or `can_seek_anywhere` is set.
-        if sourceSeconds < earliestLocalSourceSeconds {
+        if sourceSeconds < timelineOffsetSeconds {
             return .replan(sourceSeconds: sourceSeconds)
         }
         guard canSeekAnywhere else { return .replan(sourceSeconds: sourceSeconds) }

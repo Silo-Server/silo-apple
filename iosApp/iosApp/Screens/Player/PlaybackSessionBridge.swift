@@ -208,23 +208,6 @@ struct PlayerMetadata: Equatable {
     }
 }
 
-enum PlaybackDeliveryStrategy {
-    case direct
-    case remux
-    case transcode
-
-    var name: String {
-        switch self {
-        case .direct:
-            return "direct"
-        case .remux:
-            return "remux"
-        case .transcode:
-            return "transcode"
-        }
-    }
-}
-
 /// One capability probe per server, shared by video and audiobook playback.
 /// It reads `GET /api/v2/playback/capabilities` and hands out the server's
 /// `installation_id`, which every v2 playback mutation must echo. The
@@ -810,17 +793,14 @@ actor PlaybackSessionBridge {
             // reentrant between committing the candidate and returning the
             // result to its owner. Teardown or a newer load may otherwise run
             // during the HTTP await and then be followed by stale VM work.
-            let committedActive = activeProtocolV3
-            let committedSessionId = pending.candidateSessionId
-            let committedDiagnostics = pending.commitDiagnostics
             Task {
                 await emitProtocolV3Event(
-                    active: committedActive,
-                    sessionId: committedSessionId,
+                    active: activeProtocolV3,
+                    sessionId: pending.candidateSessionId,
                     event: event,
                     classification: nil,
                     fallbackReason: nil,
-                    diagnostics: committedDiagnostics
+                    diagnostics: pending.commitDiagnostics
                 )
             }
         }
@@ -878,8 +858,7 @@ actor PlaybackSessionBridge {
         active.route = route
         activeProtocolV3 = active
         let session = ApplePlaybackV3PlanAdapter.playbackSession(
-            plan: plan, sessionId: expectedSessionId, selectedVersion: selectedVersion,
-            serverFeatures: active.serverFeatures)
+            plan: plan, sessionId: expectedSessionId, selectedVersion: selectedVersion)
         currentSession = session
         return (session, PreparedPlaybackV3(
             playbackAttemptId: active.playbackAttemptId,
@@ -1194,9 +1173,6 @@ actor PlaybackSessionBridge {
                 displayMessage: AppLanguage.string(.playerErrorSelectProfile)
             )
         }
-        // Protocol v3 is the only playback contract. There is no legacy start
-        // path to fall back to — `POST /api/v2/playback/start` rejects any
-        // body whose `protocol_version` is not 3.
         return try await startProtocolV3(
             watchDetail: watchDetail,
             selectedVersion: selectedVersion,
@@ -1208,10 +1184,8 @@ actor PlaybackSessionBridge {
             // has not reached the server yet). Omitting audioTrackIndex lets
             // the server resolve saved movie/series/profile preferences and
             // refine unsaved tracks to an unconverted same-language stream.
-            audioTrackIndex: Self.startAudioTrackIndex(
-                explicitAudioTrackIndex: preferredAudioTrackIndex,
-                unsettledAudioTrackIndex: watchDetail.unsettledAudioTrackIndexByFileId[selectedVersion.fileId]
-            ),
+            audioTrackIndex: preferredAudioTrackIndex
+                ?? watchDetail.unsettledAudioTrackIndexByFileId[selectedVersion.fileId],
             subtitleTrackIndex: subtitleIntent.ffmpegStreamIndex,
             subtitleCombinedIndex: subtitleIntent.combinedIndex,
             bufferingQualityMode: bufferingQualityMode,
@@ -1236,18 +1210,6 @@ actor PlaybackSessionBridge {
     /// language. Without a usable ordinal, or when the track it names has no
     /// language, the server's effective audio language (for that same track),
     /// then the default (or only) track's, stand in.
-    /// The audio ordinal sent on `/playback/start`: an explicit viewer pick, or
-    /// an unsettled local pick carried by `TrackSelectionPersistence.Settlement`
-    /// when a prior write has not landed on the server yet. Echoing an ordinary
-    /// server-resolved `effectiveAudioTrackIndex` would bypass server-side
-    /// capability refinement (`PreferUnconvertedAudioTrackV3`).
-    static func startAudioTrackIndex(
-        explicitAudioTrackIndex: Int?,
-        unsettledAudioTrackIndex: Int? = nil
-    ) -> Int? {
-        explicitAudioTrackIndex ?? unsettledAudioTrackIndex
-    }
-
     static func startAudioLanguage(version: FileVersion?, audioOrdinal: Int?) -> String? {
         guard let version else { return nil }
         let tracks = version.audioTracks ?? []
@@ -1775,8 +1737,7 @@ actor PlaybackSessionBridge {
             let session = ApplePlaybackV3PlanAdapter.playbackSession(
                 plan: plan,
                 sessionId: resolvedSessionId,
-                selectedVersion: effectiveVersion,
-                serverFeatures: response.serverFeatures
+                selectedVersion: effectiveVersion
             )
             return StagedProtocolV3Start(
                 playbackAttemptId: playbackAttemptId,
@@ -2355,8 +2316,7 @@ actor PlaybackSessionBridge {
             let nextSession = ApplePlaybackV3PlanAdapter.playbackSession(
                 plan: nextPlan,
                 sessionId: nextSessionId,
-                selectedVersion: selectedVersion,
-                serverFeatures: response.serverFeatures
+                selectedVersion: selectedVersion
             )
             if isSeekReanchor {
                 guard nextSessionId == currentSessionId,

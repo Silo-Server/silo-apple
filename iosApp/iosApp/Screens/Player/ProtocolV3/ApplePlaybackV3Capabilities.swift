@@ -322,9 +322,13 @@ enum ApplePlaybackV3Capabilities {
         let context = PlaybackV3ClientContext(
             protocolVersion: PlaybackProtocolV3.version,
             formFactor: formFactor,
-            appVersion: appVersion,
-            appBuild: appBuild,
-            appChannel: appChannel,
+            // The readers the HTTP headers use, so the two carriers cannot
+            // disagree. Not `AppleDeviceIdentity.current`: that also resolves
+            // the keychain-backed device id, and a capability snapshot has no
+            // need to block on the keychain.
+            appVersion: AppleDeviceIdentity.bundleAppVersion,
+            appBuild: AppleDeviceIdentity.bundleAppBuild,
+            appChannel: AppleDeviceIdentity.buildChannel,
             device: deviceContext,
             output: output,
             deliveries: deliveries
@@ -549,24 +553,6 @@ enum ApplePlaybackV3Capabilities {
         #else
         "mobile"
         #endif
-    }
-
-    // Version/build/channel come from the same readers the HTTP headers use,
-    // so the two carriers cannot disagree about the same running binary. They
-    // deliberately do NOT go through `AppleDeviceIdentity.current`: that
-    // initializer also resolves the keychain-backed device id, and a capability
-    // snapshot has no need to block on the keychain. A missing Info.plist key
-    // reports `unknown` rather than a plausible-looking "0".
-    private static var appVersion: String {
-        AppleDeviceIdentity.bundleAppVersion
-    }
-
-    private static var appBuild: String {
-        AppleDeviceIdentity.bundleAppBuild
-    }
-
-    private static var appChannel: String {
-        AppleDeviceIdentity.buildChannel
     }
 
     private static var deviceContext: PlaybackV3DeviceContext {

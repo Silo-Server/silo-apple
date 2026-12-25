@@ -3,15 +3,10 @@ import Foundation
 /// An app-facing projection of an Aether media track. `trackId` is the
 /// per-kind id passed back through the Aether controller; `ffIndex` is the
 /// source stream index used to match server-supplied preferences.
-///
-/// Fields beyond id/title/lang are optional because not every codec populates
-/// every field — e.g. PGS subtitle tracks report no `audio-channels`.
 struct PlayerTrack: Identifiable, Equatable, Hashable {
     enum Kind: String {
         case audio
         case sub
-        case video
-        case unknown
     }
 
     let trackId: Int64
@@ -61,17 +56,12 @@ struct PlayerTrack: Identifiable, Equatable, Hashable {
     /// back to its format ("SRT"), as on Android, because sidecar and server
     /// inventory ids aren't ordinals ("Track 1073741825").
     var primaryLabel: String {
-        switch kind {
-        case .audio, .sub:
-            let format = kind == .sub ? subtitleFormat : nil
-            return TrackLabels.name(
-                language: normalizedLanguageCode,
-                meaningfulTitle: meaningfulTitle,
-                fallback: format ?? fallbackName
-            )
-        case .video, .unknown:
-            return normalizedTitle ?? TrackLabels.languageName(normalizedLanguageCode) ?? fallbackName
-        }
+        let format = kind == .sub ? subtitleFormat : nil
+        return TrackLabels.name(
+            language: normalizedLanguageCode,
+            meaningfulTitle: meaningfulTitle,
+            fallback: format ?? fallbackName
+        )
     }
 
     /// "Track N", for a row with nothing better to show.
@@ -127,7 +117,6 @@ struct PlayerTrack: Identifiable, Equatable, Hashable {
             switch kind {
             case .audio: format = [TrackLabels.audioCodec(Self.normalizedText(codec)), channelCountLabel]
             case .sub: format = [subtitleFormatPill]
-            case .video, .unknown: format = []
             }
             let joined = format.compactMap { $0 }.joined(separator: " ")
             if !joined.isEmpty { qualifiers.append(joined) }
@@ -148,8 +137,6 @@ struct PlayerTrack: Identifiable, Equatable, Hashable {
             if let layout = channelCountLabel { parts.append(layout) }
         case .sub:
             if let format = subtitleFormatPill { parts.append(format) }
-        case .video, .unknown:
-            if let codec = Self.normalizedText(codec) { parts.append(codec.uppercased()) }
         }
         if isDefault {
             parts.append(AppLanguage.string(.detailTrackDefault))
@@ -204,7 +191,6 @@ struct PlayerTrack: Identifiable, Equatable, Hashable {
                 codec: codec,
                 showsHearingImpaired: showsHearingImpaired
             )
-        case .video, .unknown: return normalizedTitle
         }
     }
 

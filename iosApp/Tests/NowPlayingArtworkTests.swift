@@ -150,7 +150,7 @@ final class NowPlayingArtworkTests: XCTestCase {
 
         let episode = try HTTPClient.makeJSONDecoder().decode(EpisodeListItem.self, from: Data(
             #"{"content_id":"ep-3","season_number":1,"episode_number":3,"title":"Three"}"#.utf8))
-        model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesId: "series", seriesTitle: "Series")
+        model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesTitle: "Series")
         model.playNextEpisodeNow()
         XCTAssertEqual(model.lastLoadRequest?.contentId, "ep-3")
         XCTAssertNil(model.lastLoadRequest?.artworkURLHint)

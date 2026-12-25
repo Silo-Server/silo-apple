@@ -933,13 +933,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertEqual(intent.ffmpegStreamIndex, 4)
     }
 
-    func testStartAudioTrackIndexOmitsAutomaticServerSelection() {
-        XCTAssertNil(PlaybackSessionBridge.startAudioTrackIndex(explicitAudioTrackIndex: nil))
-        XCTAssertNil(PlaybackSessionBridge.startAudioTrackIndex(explicitAudioTrackIndex: nil, unsettledAudioTrackIndex: nil))
-        XCTAssertEqual(PlaybackSessionBridge.startAudioTrackIndex(explicitAudioTrackIndex: nil, unsettledAudioTrackIndex: 1), 1)
-        XCTAssertEqual(PlaybackSessionBridge.startAudioTrackIndex(explicitAudioTrackIndex: 2, unsettledAudioTrackIndex: 1), 2)
-    }
-
     func testStartAudioLanguageFallsBackToTheServersEffectiveLanguage() {
         let unlabelled = makeVersion(
             container: "mkv", videoCodec: "h264", audioCodec: "aac",
@@ -1337,8 +1330,7 @@ final class PlaybackProtocolV3Tests: XCTestCase {
                 container: "mp4",
                 videoCodec: "h264",
                 audioCodec: "aac"
-            ),
-            serverFeatures: response.serverFeatures
+            )
         )
         XCTAssertEqual(session.position, 12.5)
         XCTAssertEqual(session.durationSeconds, 7_200)
@@ -3437,7 +3429,6 @@ final class PlaybackProtocolV3Tests: XCTestCase {
             ]
         )
         XCTAssertEqual(options.map(\.id), ["auto", "audio_high"])
-        XCTAssertEqual(options.last?.resolution, "")
         XCTAssertEqual(options.last?.bitrateKbps, 320)
     }
 
@@ -3540,31 +3531,21 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertEqual(ApplePlaybackQuality.protocolV3QualityId(nil), "auto")
     }
 
-    func testPlanRuntimeDistinguishesUnknownFromFeatureAbsence() throws {
+    func testPlanRuntimeStaysUnknownWhenTheServerDoesNotKnowIt() throws {
         let catalog = makeVersion(container: "mp4", videoCodec: "h264", audioCodec: "aac")
         let authoritative = ApplePlaybackV3PlanAdapter.playbackSession(
             plan: makePlan(sourceDurationSeconds: 5_400),
             sessionId: "session-v3",
-            selectedVersion: catalog,
-            serverFeatures: [PlaybackProtocolV3.planSourceDurationFeature]
+            selectedVersion: catalog
         )
         XCTAssertEqual(authoritative.durationSeconds, 5_400)
 
         let explicitlyUnknown = ApplePlaybackV3PlanAdapter.playbackSession(
             plan: makePlan(sourceDurationSeconds: nil),
             sessionId: "session-v3",
-            selectedVersion: catalog,
-            serverFeatures: [PlaybackProtocolV3.planSourceDurationFeature]
+            selectedVersion: catalog
         )
         XCTAssertNil(explicitlyUnknown.durationSeconds)
-
-        let fallback = ApplePlaybackV3PlanAdapter.playbackSession(
-            plan: makePlan(sourceDurationSeconds: nil),
-            sessionId: "session-v3",
-            selectedVersion: catalog,
-            serverFeatures: []
-        )
-        XCTAssertEqual(fallback.durationSeconds, 120)
 
         let json = """
         {

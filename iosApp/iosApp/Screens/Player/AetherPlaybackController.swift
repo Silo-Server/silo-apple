@@ -562,15 +562,7 @@ final class AetherPlaybackController {
         // session not ready. Reloading here would start a second `engine.load`
         // and cancel the in-flight startup — the Siri Remote Play/Pause path
         // during the loading spinner.
-        switch AetherPlayIntent.action(
-            hasCommittedActiveLoad: hasCommittedActiveLoad,
-            sessionRequiresRestore: sessionRequiresRestore
-        ) {
-        case .ignore:
-            return
-        case .play, .restoreThenPlay:
-            break
-        }
+        guard hasCommittedActiveLoad else { return }
 
         transportIntentGeneration &+= 1
         let intentGeneration = transportIntentGeneration
@@ -671,10 +663,6 @@ final class AetherPlaybackController {
         muted = value
         engine.volume = value ? 0 : desiredVolume
     }
-
-    var volume: Float { desiredVolume }
-
-    var isMuted: Bool { muted }
 
     func setSpeed(_ rate: Double) { engine.setRate(Float(rate)) }
 
@@ -1278,8 +1266,7 @@ final class AetherPlaybackController {
         }
     }
 
-    /// The inverse of `appSubtitleID(forAetherID:)`. Internal so the boundary
-    /// tests can assert the translation round-trips.
+    /// The inverse of `appSubtitleID(forAetherID:)`.
     func aetherSubtitleID(forAppID id: Int64) -> Int? {
         if let translated = aetherSubtitleIDByAppID[id] {
             return translated
@@ -1814,34 +1801,6 @@ final class AetherPlaybackController {
         guard let activeLoadEpoch,
               epoch == nil || epoch == activeLoadEpoch else { return }
         onEvent?(ScopedEvent(epoch: activeLoadEpoch, event: event))
-    }
-}
-
-/// Whether `play()` may restore a torn-down session or must wait for the
-/// in-flight load to commit.
-///
-/// Split out as a pure decision because the hazard is invisible in the happy
-/// path: `beginLoad` publishes spec/epoch before `AetherEngine.load` returns,
-/// and that window matches the background-teardown restore predicate. A Play
-/// in that window calls `reloadAtCurrentPosition()`, which is another `load`
-/// and supersedes the startup generation.
-enum AetherPlayIntent {
-    enum Action: Equatable {
-        /// No committed load yet. The in-flight `engine.load` still owns
-        /// startup and will play when it commits.
-        case ignore
-        /// Session is live; start transport.
-        case play
-        /// Committed load was torn down in the background; rebuild then play.
-        case restoreThenPlay
-    }
-
-    static func action(
-        hasCommittedActiveLoad: Bool,
-        sessionRequiresRestore: Bool
-    ) -> Action {
-        guard hasCommittedActiveLoad else { return .ignore }
-        return sessionRequiresRestore ? .restoreThenPlay : .play
     }
 }
 

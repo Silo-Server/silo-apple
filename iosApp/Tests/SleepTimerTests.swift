@@ -160,7 +160,7 @@ final class SleepTimerTests: XCTestCase {
         ))
         let player = AudioPlayerViewModel()
         addTeardownBlock { @MainActor in player.cancelSleepTimer() }
-        player.installPreviewSession(context: context, currentTime: 300, isPlaying: true, playbackRate: 1.0)
+        player.installPreviewSession(context: context, currentTime: 300, isPlaying: true)
 
         XCTAssertTrue(player.canSleepEndOfChapter)
         player.startSleepEndOfChapter()
@@ -216,7 +216,7 @@ final class SleepTimerTests: XCTestCase {
         ))
         let player = AudioPlayerViewModel()
         addTeardownBlock { @MainActor in player.cancelSleepTimer() }
-        player.installPreviewSession(context: context, currentTime: 700, isPlaying: true, playbackRate: 1.0)
+        player.installPreviewSession(context: context, currentTime: 700, isPlaying: true)
         player.startSleepEndOfChapter()
 
         let chapter2ID = try XCTUnwrap(context.chapters.last?.id)
@@ -373,7 +373,6 @@ final class SleepTimerTests: XCTestCase {
         XCTAssertEqual(AudioFullPlayerView.compactDurationLabel(30, locale: en), "0:30")
         XCTAssertEqual(AudioFullPlayerView.compactDurationLabel(0.4, locale: en), "0:01")
         XCTAssertEqual(AudioFullPlayerView.compactDurationLabel(60, locale: en), "1m")
-        XCTAssertEqual(AudioChaptersSheet.chapterDurationLabel(45, locale: en), "0:45")
 
         // Book with valid duration but no author or chapter still appends
         // remaining time on regular-width mini shelves, using sub-minute clock format.
@@ -505,7 +504,7 @@ final class SleepTimerExpiryTests: XCTestCase {
         ))
         settings.setNextUpEnabled(true)
         let model = PlayerViewModel(settings: settings)
-        model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesId: "synthetic-series", seriesTitle: "Series")
+        model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesTitle: "Series")
         model.duration = 2_600
         model.currentTime = 2_600
         model.handleEndOfFile()

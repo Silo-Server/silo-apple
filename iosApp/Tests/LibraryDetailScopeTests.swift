@@ -216,7 +216,7 @@ final class LibraryDetailScopeTests: XCTestCase {
         model.loadAndPlay(contentId: "ep-1", startFromBeginning: false)
         let episode = try JSONDecoder().decode(EpisodeListItem.self, from: Data(
             #"{"contentId":"ep-2","seasonNumber":1,"episodeNumber":2,"title":"Two"}"#.utf8))
-        model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesId: "series", seriesTitle: "Series")
+        model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesTitle: "Series")
         model.playNextEpisodeNow()
         XCTAssertEqual(model.libraryId, 7)
 

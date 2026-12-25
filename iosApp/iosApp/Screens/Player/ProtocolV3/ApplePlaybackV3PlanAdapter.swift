@@ -179,8 +179,7 @@ enum ApplePlaybackV3PlanAdapter {
     static func playbackSession(
         plan: PlaybackV3Plan,
         sessionId: String,
-        selectedVersion: FileVersion,
-        serverFeatures: [String]
+        selectedVersion: FileVersion
     ) -> PlaybackSessionResponse {
         var subtitleUrls = plan.subtitle.inventory.compactMap { item -> SubtitleUrl? in
             guard item.delivery == "sidecar",
@@ -232,27 +231,18 @@ enum ApplePlaybackV3PlanAdapter {
                 url: artifact.url
             ))
         }
-        let durationSeconds: Double?
-        if serverFeatures.contains(PlaybackProtocolV3.planSourceDurationFeature) {
-            // Presence of the feature makes nil authoritative: the server
-            // knows the field but could not determine this source's runtime.
-            durationSeconds = plan.source.durationSeconds
-        } else {
-            // Transitional servers predate the field, so the catalog value is
-            // still the only duration evidence available.
-            durationSeconds = plan.source.durationSeconds ?? selectedVersion.duration
-        }
         return PlaybackSessionResponse(
             sessionId: sessionId,
             userId: nil,
             profileId: nil,
             mediaFileId: plan.effectiveMediaFileId,
-            playMethod: deliveryStrategy(plan.delivery).name,
+            playMethod: playMethod(plan.delivery),
             position: max(0, plan.timeline.playerStartSeconds),
             isPaused: false,
             streamUrl: plan.stream.url,
             audioTrackIndex: plan.selectedTracks.audio?.index,
-            durationSeconds: durationSeconds,
+            // Nil when the server could not determine this source's runtime.
+            durationSeconds: plan.source.durationSeconds,
             timelineOffsetSeconds: max(0, plan.timeline.timelineOffsetSeconds),
             subtitleUrls: subtitleUrls,
             playbackInfo: PlaybackInfo(
@@ -521,15 +511,8 @@ enum ApplePlaybackV3PlanAdapter {
 
     static func serverCombinedSubtitleIndex(
         for playerTrack: PlayerTrack,
-        in version: FileVersion
-    ) -> Int? {
-        serverCombinedSubtitleIndex(for: playerTrack, in: version, inventory: [])
-    }
-
-    static func serverCombinedSubtitleIndex(
-        for playerTrack: PlayerTrack,
         in version: FileVersion,
-        inventory: [PlaybackV3SubtitleInventoryItem]
+        inventory: [PlaybackV3SubtitleInventoryItem] = []
     ) -> Int? {
         if SubtitleTrackIdSpace.isSidecar(playerTrack.trackId) || playerTrack.isExternal {
             // A sidecar player track is minted from a published `SubtitleUrl`,
@@ -612,14 +595,14 @@ enum ApplePlaybackV3PlanAdapter {
         return combined[index]
     }
 
-    private static func deliveryStrategy(_ value: String) -> PlaybackDeliveryStrategy {
-        switch value {
+    private static func playMethod(_ delivery: String) -> String {
+        switch delivery {
         case PlaybackProtocolV3.PlanDelivery.remuxHLS, PlaybackProtocolV3.PlanDelivery.remuxProgressive:
-            return .remux
+            return "remux"
         case PlaybackProtocolV3.PlanDelivery.transcodeHLS:
-            return .transcode
+            return "transcode"
         default:
-            return .direct
+            return "direct"
         }
     }
 }

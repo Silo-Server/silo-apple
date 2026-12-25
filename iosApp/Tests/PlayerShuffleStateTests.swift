@@ -126,7 +126,7 @@ final class PlayerShuffleStateTests: XCTestCase {
         {"content_id":"ep","season_number":1,"episode_number":2,
          "still_url":"https://art.example/series","still_is_episode_still":false}
         """#.utf8))
-        let next = PlayerNextUpEpisode(episode: episode, seriesId: "series", seriesTitle: nil)
+        let next = PlayerNextUpEpisode(episode: episode, seriesTitle: nil)
         XCTAssertFalse(next.hidesArtwork(using: spoilers))
 
         let fallback = try decoder.decode(ShuffleItem.self, from: Data(#"""
