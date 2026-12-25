@@ -302,8 +302,8 @@ final class BookIdentityTests: XCTestCase {
         let detail = try ItemDetail(catalog: wire)
         XCTAssertEqual(detail.workId, "book-1")
         XCTAssertEqual(detail.audiobook?.series?.entries.first?.seriesIndex, 2.5)
-        XCTAssertEqual(AudiobookDetailFormatting.bookNumber(2.5), "Book 2.5")
-        XCTAssertEqual(AudiobookDetailFormatting.seriesLine(name: "S", index: 2.5, total: nil), "S · Book 2.5")
+        XCTAssertEqual(AudiobookDetailFormatting.bookNumber(2.5), "2.5")
+        XCTAssertEqual(AudiobookDetailFormatting.seriesLine(name: "S", index: 2.5, total: nil), "S · 2.5")
     }
 
     /// A server without books also sends a `work_id`, for editions linked by

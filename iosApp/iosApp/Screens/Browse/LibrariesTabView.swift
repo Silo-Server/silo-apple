@@ -537,7 +537,7 @@ struct LibrariesTabView: View {
         if let count {
             return libraryCountLabel(count, library: library, scope: videoScope(for: library))
         }
-        if library.isAudiobookLibrary { return .webCommonLibraryTypeBooks }
+        if library.isAudiobookLibrary { return .settingsManifestSearchMediaScopeOptionBook }
         if library.isMixedLibrary { return .libraryKindMixed }
         if library.isSeriesLibrary { return .libraryKindSeries }
         if library.isMovieLibrary { return .libraryKindMovies }
@@ -767,7 +767,7 @@ private struct LibrarySelectorButton: View {
 
     // `library.type` is the server's library kind (data).
     private var typeLabel: LocalizedStringResource {
-        if library.isAudiobookLibrary { return .webCommonLibraryTypeBooks }
+        if library.isAudiobookLibrary { return .settingsManifestSearchMediaScopeOptionBook }
         if library.isMixedLibrary { return .libraryKindMixed }
         if library.isSeriesLibrary { return .libraryKindSeries }
         if library.isMovieLibrary { return .libraryKindMovies }

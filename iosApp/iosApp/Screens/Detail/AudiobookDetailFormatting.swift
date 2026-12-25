@@ -60,11 +60,13 @@ enum AudiobookDetailFormatting {
         return AppLanguage.string(.detailAudiobookSeriesLine(name, index))
     }
 
-    /// "Book 3", or "Book 2.5" for a place between two books.
+    /// "Book 3", or "2.5" for a place between two books: the text takes
+    /// whole numbers.
     static func bookNumber(_ index: Double, locale: Locale = AppLanguage.formattingLocale) -> String {
-        let number = Int(exactly: index).map { LocaleFormat.integer($0, locale: locale) }
-            ?? LocaleFormat.decimal(index, fractionDigits: 1, locale: locale)
-        return AppLanguage.string(.webDetailBooksBookNumber(number), locale: locale)
+        guard let number = Int(exactly: index) else {
+            return LocaleFormat.decimal(index, fractionDigits: 1, locale: locale)
+        }
+        return AppLanguage.string(.detailAudiobookBookNumber(number), locale: locale)
     }
 
     /// Summarises a credit list: keeps the first `visible` names and rolls
