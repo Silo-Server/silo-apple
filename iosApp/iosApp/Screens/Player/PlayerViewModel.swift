@@ -2108,7 +2108,8 @@ class PlayerViewModel {
     /// apply to the end-of-playback screen.
     private var nextUpPromptDismissed = false
     private(set) var contentIdsNeedingDetailRefresh: Set<String> = []
-    /// Those of them that showed a frame, so their cards may have changed.
+    /// Those of them that showed a frame and whose last save isn't recorded yet,
+    /// so their cards may still change.
     private var playedContentIds: Set<String> = []
     /// The last reported position that counted as a change to a card.
     private var notedPlaybackPosition: Double?
@@ -7390,6 +7391,7 @@ class PlayerViewModel {
                 #endif
             }
             ResponseCache.shared.noteTitlesChanged(outgoingContentIds)
+            self.playedContentIds.subtract(outgoingContentIds)
             guard !Task.isCancelled,
                   !self.isDisposed,
                   currentFreshLoadGeneration == self.freshLoadGeneration,
