@@ -933,12 +933,17 @@ struct TVHomeCustomizeOverlay: View {
         }
     }
 
-    /// A rejected save can take away or hide the row being moved. Moves and
-    /// Select would then go to a row that is no longer in the list. During a
-    /// reload every row is gone for a moment, so that doesn't count.
+    /// A rejected save can take away or hide the row being moved, and a failed
+    /// load replaces the whole list with Retry. Moves and Select would then go
+    /// to a row that isn't on screen. During a reload every row is gone for a
+    /// moment, so that doesn't count.
     private func releaseMissingGrab() {
-        guard let id = grabbedRowId, editor.phase != .loading,
-              !editor.visibleRows.contains(where: { $0.id == id }) else { return }
+        guard let id = grabbedRowId else { return }
+        switch editor.phase {
+        case .loading: return
+        case .loaded: if editor.visibleRows.contains(where: { $0.id == id }) { return }
+        case .failed: break
+        }
         editor.cancelDraggedOrder()
         grabbedRowId = nil
     }
