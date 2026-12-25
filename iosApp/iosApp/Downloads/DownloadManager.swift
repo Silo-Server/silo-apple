@@ -287,7 +287,9 @@ final class DownloadManager {
     /// the bytes it has. Its record names the stopped task until the new one
     /// exists, so whatever ends the download meanwhile ends the move too.
     private func moveTransfer(_ ref: DownloadTaskRef, owner: DownloadTaskTag) async {
-        guard moves[ref.taskId] == nil,
+        let claim = IntentionalCancel(taskId: ref.taskId, owner: owner)
+        // A task hands over its resume data once; a pause under way needs it.
+        guard moves[ref.taskId] == nil, !intentionalCancels.contains(claim),
               removedAccounts[Self.accountKey(owner.serverId, owner.localAccountId)] == nil else { return }
         moves[ref.taskId] = Move(owner: owner)
         let stopped = await sessionDelegate.stop(taskId: ref.taskId, expecting: owner, servers: attributionServers)
@@ -300,7 +302,6 @@ final class DownloadManager {
         // Nil when the download was deleted or replaced.
         guard let move = moves.removeValue(forKey: ref.taskId) else { return }
         defer { processQueue() }
-        let claim = IntentionalCancel(taskId: ref.taskId, owner: owner)
         if stopped.resumeData != nil, move.end == nil { intentionalCancels.insert(claim) }
         if move.pausing {
             finishPause(recordId: owner.downloadId, resumeData: stopped.resumeData, claim: claim)
