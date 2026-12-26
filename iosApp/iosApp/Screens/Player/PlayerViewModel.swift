@@ -857,10 +857,6 @@ class PlayerViewModel {
     /// Set while the viewer moves the subtitles on the picture. The controls
     /// stay down and the player's own gestures and keys are off meanwhile.
     private(set) var subtitleMove: SubtitleMoveSession?
-    #if !os(tvOS)
-    /// True just after Done, so a second tap on it does not reach the player.
-    private(set) var ignoresTapsAfterSubtitleMove = false
-    #endif
     /// Set while a panel with a height to step is open over the picture.
     var subtitlePanelMeasurement: SubtitleStackMeasurement?
     #if os(tvOS)
@@ -6558,12 +6554,14 @@ class PlayerViewModel {
         focusesSubtitlePositionRow = true
         openHUD(.subtitles)
         #else
-        ignoresTapsAfterSubtitleMove = true
+        // A second tap on Done must not press a button that appears under it,
+        // nor count as the tap that hides the controls.
         Task {
             try? await Task.sleep(for: .milliseconds(400))
-            ignoresTapsAfterSubtitleMove = false
+            guard subtitleMove == nil else { return }
+            revealControls()
+            controlsRevealedByTapAt = .now
         }
-        revealControls()
         #endif
     }
 
