@@ -562,9 +562,11 @@ final class RecapModel {
     private func updateShown(_ kind: Kind, viewerAsked: Bool = false) {
         let current = showsOriginal ? originals?[kind] ?? sections[kind] : sections[kind]
         guard let current, !current.sentences.isEmpty else {
-            // Text for nothing that is stored any more goes, but not from
-            // under the viewer, and a closed Last season keeps its own.
-            if !reading.contains(kind), sections[kind]?.isOffered != true { shown[kind] = nil }
+            // A closed Last season omits its stored text. Otherwise only
+            // the sentence being read can outlive a response without text.
+            if reading.contains(kind) { return }
+            if kind == .lastSeason, !wanted.contains(kind), current?.state == .ready { return }
+            shown[kind] = nil
             return
         }
         if !viewerAsked, reading.contains(kind), let old = shown[kind], old.sentences != current.sentences { return }

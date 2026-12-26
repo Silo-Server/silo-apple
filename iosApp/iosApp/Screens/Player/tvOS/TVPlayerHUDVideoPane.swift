@@ -4,6 +4,8 @@ import SwiftUI
 // MARK: - Video pane
 
 struct HUDVideoPane: View {
+    private static let statsWidth: CGFloat = 1040
+
     let viewModel: PlayerViewModel
 
     @Environment(\.locale) private var locale
@@ -91,10 +93,9 @@ struct HUDVideoPane: View {
 
             HUDPaneColumn(.playerHudPlayback) {
                 VStack(spacing: 2) {
-                    // A Watch Party sets the speed and what plays next
-                    // for the room. The sleep timer stays: it is this
-                    // viewer's own, and at zero it leaves the party.
-                    if !viewModel.isWatchPartyPlayback {
+                    // The room or schedule controls speed and what plays next.
+                    // The sleep timer still belongs to this viewer.
+                    if !viewModel.isWatchPartyPlayback, !viewModel.isLiveChannelPlayback {
                         if viewModel.remoteSessionReady,
                            SiloRemoteDevices.shared.snapshot?.local?.sessionId == viewModel.currentRemoteSessionId {
                             HUDSettingRow(label: .remoteDevicesTitle, value: "", systemImage: "tv.and.hifispeaker.fill") {
@@ -154,10 +155,12 @@ struct HUDVideoPane: View {
             focusedField = firstField
         })
         .hiddenBehindPlayerDialog(activePicker != nil || showStats || showingDevices)
+        // Stats is wider than this menu, and its cover reports no width.
+        .background { Color.clear.preference(key: TVPlayerMenuWidth.self, value: showStats ? Self.statsWidth : 0) }
         .tvFocusCover(isPresented: showStats) {
             HUDStatsPane(stats: viewModel.playbackStats)
                 .padding(28)
-                .frame(width: 1040)
+                .frame(width: Self.statsWidth)
                 .tvPlayerGlassPanel()
                 .onExitCommand { showStats = false }
                 .playerMenuPosition()

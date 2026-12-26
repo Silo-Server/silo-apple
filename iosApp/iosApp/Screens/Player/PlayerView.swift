@@ -68,9 +68,22 @@ struct PlayerView: View {
         self.detailPlayback = detailPlayback
     }
 
+    /// The guide owns this tune, including while the video is docked. Set when
+    /// the player shows a TV channel instead of a library title.
+    private var scheduled: LiveTVStreamPlayer.Scheduled?
+    private var channelSession: LiveChannelSession? { scheduled?.session }
+    @State private var showsChannelList = false
+
+    init(scheduled: LiveTVStreamPlayer.Scheduled, onDismissRequested: @escaping () -> Void) {
+        self.init(contentId: "", onDismissRequested: onDismissRequested)
+        self.scheduled = scheduled
+        _viewModelBox = StateObject(wrappedValue: PlayerViewModelBox(scheduled.model))
+    }
+
     private let controlReceiver = TVControlReceiver.shared
     @State private var remoteIdentityNotice: RemotePlaybackIdentityManager.ActiveIdentity?
     @State private var isTimelinePreviewVisible = false
+    @State private var timelinePreviewFade: UUID?
     @State private var timelinePreviewHideTask: Task<Void, Never>?
     /// The buffering pill's buttons. Owned here because the pill is drawn at
     /// the notice position; `TVPlayerControls` applies its focus rules.
@@ -174,7 +187,9 @@ struct PlayerView: View {
                     loadingCloseButton
                     #endif
                 } else {
-                    if !viewModel.showNextUpScreen {
+                    if showsChannelCard {
+                        channelCard
+                    } else if !viewModel.showNextUpScreen {
 
                         #if os(tvOS)
                         // Focus sink with UIKit-backed press capture. Mounted
@@ -202,7 +217,7 @@ struct PlayerView: View {
                         // Never while the HUD is presented: the sink and the HUD's
                         // focus graph would be two owners for the same presses
                         // (docs/tvos-focus.md).
-                        if !viewModel.isStartingPlayback && !viewModel.isHUDPresented &&
+                        if !showsChannelList && !viewModel.isStartingPlayback && !viewModel.isHUDPresented &&
                             (!viewModel.showControls || viewModel.isHoldSeeking) {
                             TVPressCaptureView(
                                 onArrowTap: { direction in
@@ -213,11 +228,20 @@ struct PlayerView: View {
                                         case .up, .down: break
                                         }
                                     } else if !moveBufferingSelectTarget(direction) {
+                                        // A channel answers the arrows as
+                                        // a live one does: Up and Down
+                                        // change it, Left lists the channels
+                                        // and Right brings up the controls.
+                                        let isChannel = channelSession != nil
                                         switch direction {
+                                        case .left where isChannel: showsChannelList = true
                                         case .left:  viewModel.skipBackward()
+                                        case .right where isChannel: viewModel.revealControls()
                                         case .right: viewModel.skipForward()
-                                        case .down:  viewModel.openHUD(.info)
-                                        case .up:    viewModel.revealControls()
+                                        case .down where isChannel: LiveTVStore.shared.stepChannel(1)
+                                        case .down: viewModel.openHUD(.info)
+                                        case .up where isChannel: LiveTVStore.shared.stepChannel(-1)
+                                        case .up: viewModel.revealControls()
                                         }
                                     }
                                 },
@@ -250,7 +274,7 @@ struct PlayerView: View {
                         // Keep a focus target under the player's Play/Pause
                         // and Menu handlers until the controls can take over.
                         // Only a visible buffering prompt takes arrows or Select.
-                        if viewModel.isStartingPlayback && !viewModel.isHUDPresented {
+                        if !showsChannelList && viewModel.isStartingPlayback && !viewModel.isHUDPresented {
                             TVPressCaptureView(
                                 onArrowTap: { _ = moveBufferingSelectTarget($0) },
                                 onSelect: { if showsBufferingPill { selectBufferingTarget() } }
@@ -271,7 +295,12 @@ struct PlayerView: View {
                                 showsTimelinePreview: isTimelinePreviewVisible,
                                 bufferingPillFocus: $focusedBufferingAction,
                                 showsCornerCapsule: showsWatchPartySyncCapsule,
+                                channelSession: channelSession,
+                                onShowChannels: { showsChannelList = true },
+                                onShowGuide: showFullGuide,
+                                channelsPresented: showsChannelList,
                                 onTimelineScrubbingChange: { isTimelineScrubbing = $0 },
+                                onBack: backFromPlayer,
                                 onDismiss: { dismissPlayer() }
                             )
                         }
@@ -398,7 +427,7 @@ struct PlayerView: View {
                     if viewModel.showNextUpScreen { loadingCloseButton }
                     #endif
 
-                    loadingSpinner
+                    if !showsChannelCard { loadingSpinner }
                     if watchPartyContext != nil, let activity = WatchPartySession.shared.activity {
                         WatchPartyActivityView(activity: activity)
                     }
@@ -413,6 +442,9 @@ struct PlayerView: View {
                     #endif
                 }
             }
+            #if os(tvOS)
+            .opacity(showsChannelList ? 0 : 1)
+            #endif
         }
         .playerLoadingSpinnerVisibility(isActive: isLoadingSpinnerActive, isVisible: $showsLoadingSpinner)
         #if os(iOS)
@@ -474,7 +506,9 @@ struct PlayerView: View {
         // `onExitCommand` handles the common case where focus is inside
         // it; this fallback keeps the user from getting stuck.
         .onExitCommand {
-            if let countdown = partyCountdown, WatchPartySession.shared.room?.selfCanManageRoom == true,
+            if showsChannelList {
+                showsChannelList = false
+            } else if let countdown = partyCountdown, WatchPartySession.shared.room?.selfCanManageRoom == true,
                WatchPartySession.shared.room?.upNext != nil {
                 WatchPartySession.shared.advance(countdown, playNow: false)
             } else if partyCountdown != nil {
@@ -496,7 +530,7 @@ struct PlayerView: View {
                 // load starts, and Menu answers it instead of exiting. The
                 // press ends there; the next Menu behaves normally.
             } else if viewModel.isStartingPlayback {
-                dismissPlayer()
+                backFromPlayer()
             } else if viewModel.dismissIntroSkipPrompt() || viewModel.dismissSegmentSkipPrompt() {
                 // A timed skip pill is the most transient thing on screen:
                 // Menu takes it down and the press ends there, so it can
@@ -507,11 +541,11 @@ struct PlayerView: View {
             } else if !viewModel.isPlaying {
                 // While paused, Menu exits the player instead of hiding the
                 // controls over a frozen frame.
-                dismissPlayer()
+                backFromPlayer()
             } else if viewModel.showControls {
                 viewModel.dismissControls()
             } else {
-                dismissPlayer()
+                backFromPlayer()
             }
         }
         #endif
@@ -578,6 +612,22 @@ struct PlayerView: View {
             orientationCoordinator.setPlayerCovered(isPresented)
         }
         #endif
+        #if os(tvOS)
+        .modifier(LiveTVChannelsLayout(
+            store: .shared, channelID: channelSession?.channelId, presented: $showsChannelList,
+            select: { channelSession?.select($0) }
+        ))
+        // Back in front, or awake again: ask what the channel shows now. The
+        // player and its position stay while it is still the same program.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            channelSession?.verify()
+        }
+        // The live point and the slot's end are counted on this device's
+        // clock. When the clock is set, a new tune measures them again.
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
+            channelSession?.verify()
+        }
+        #endif
         .onAppear(perform: playerAppeared)
         #if os(tvOS)
         .task(id: remoteIdentityNotice?.generationID) {
@@ -594,6 +644,7 @@ struct PlayerView: View {
             timelinePreviewHideTask?.cancel()
             timelinePreviewHideTask = nil
             #endif
+            guard ownsPlayer else { return }
             #if os(iOS)
             viewModel.playerPresentationDidDisappear()
             #else
@@ -633,7 +684,17 @@ struct PlayerView: View {
         .preferredColorScheme(.dark)
     }
 
+    /// False for a channel, whose player outlives this screen.
+    private var ownsPlayer: Bool {
+        #if os(tvOS)
+        scheduled == nil
+        #else
+        true
+        #endif
+    }
+
     private func playerAppeared() {
+        guard ownsPlayer else { return }
         if let context = watchPartyContext {
             #if os(iOS)
             orientationCoordinator.activatePlayer(owner: viewModel)
@@ -713,12 +774,28 @@ struct PlayerView: View {
         return WatchPartySession.shared.countdown
     }
 
+    #if os(tvOS)
+    /// Menu docks either kind of channel. The close button still stops it.
+    private func backFromPlayer() {
+        if let scheduled, LiveTVStore.shared.stream.scheduled?.session === scheduled.session {
+            LiveTVStore.shared.stream.expanded = false
+        } else {
+            dismissPlayer()
+        }
+    }
+
+    private func showFullGuide() {
+        guard let channelSession else { return }
+        LiveTVStore.shared.requestFullGuide(channelID: channelSession.channelId)
+    }
+    #endif
+
     private func dismissPlayer() {
         if watchPartyContext != nil, WatchPartySession.shared.isEngaged, viewModel.remoteDismissToken == nil {
             showsPartyPanel = true
             return
         }
-        viewModel.cleanup()
+        if ownsPlayer { viewModel.cleanup() }
         closePresentation()
     }
 
@@ -765,6 +842,7 @@ struct PlayerView: View {
 
         timelinePreviewHideTask?.cancel()
         timelinePreviewHideTask = nil
+        timelinePreviewFade = nil
         withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
             if !isTimelinePreviewVisible {
                 isTimelinePreviewVisible = true
@@ -785,13 +863,18 @@ struct PlayerView: View {
     private func hideTimelinePreview(immediately: Bool = false) {
         timelinePreviewHideTask?.cancel()
         timelinePreviewHideTask = nil
-        guard isTimelinePreviewVisible else { return }
         if immediately {
+            timelinePreviewFade = nil
             isTimelinePreviewVisible = false
-        } else {
-            withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
-                isTimelinePreviewVisible = false
-            }
+            return
+        }
+        guard isTimelinePreviewVisible else { return }
+        let token = UUID()
+        timelinePreviewFade = token
+        withAnimation(.easeOut(duration: SiloTheme.fastDuration), completionCriteria: .removed) {
+            isTimelinePreviewVisible = false
+        } completion: {
+            if timelinePreviewFade == token { timelinePreviewFade = nil }
         }
     }
     #endif
@@ -802,15 +885,14 @@ struct PlayerView: View {
     ///
     /// Aether owns native/software route selection behind this one surface.
     private func playerSurface() -> some View {
-        AetherPlayerSurface(engine: viewModel.aetherEngine)
-            .background(Color.black)
-            .overlay {
-                #if os(iOS)
-                PlayerSubtitleLayer(viewModel: viewModel, bottomObstruction: mobileBottomInset)
-                #else
-                PlayerSubtitleLayer(viewModel: viewModel)
-                #endif
-            }
+        #if os(tvOS)
+        PlayerVideoSurface(
+            viewModel: viewModel, showsPlayerControls: !showsChannelList,
+            showsTimelinePreview: isTimelinePreviewVisible || timelinePreviewFade != nil
+        )
+        #else
+        PlayerVideoSurface(viewModel: viewModel, bottomObstruction: mobileBottomInset)
+        #endif
     }
 
     #if os(tvOS)
@@ -876,9 +958,37 @@ struct PlayerView: View {
 
     // MARK: - Loading spinner
 
+    private var showsChannelCard: Bool {
+        #if os(tvOS)
+        guard let channelSession else { return false }
+        return channelSession.phase.displayed(showsPicture: viewModel.showsChannelPicture) != .playing
+        #else
+        return false
+        #endif
+    }
+
+    /// The channel has no picture: its card takes the screen, with the
+    /// channel controls.
+    @ViewBuilder
+    private var channelCard: some View {
+        #if os(tvOS)
+        if let channelSession {
+            LiveChannelCard(
+                session: channelSession,
+                onGuide: showFullGuide,
+                onChannels: { showsChannelList = true },
+                channelsPresented: showsChannelList,
+                showsPicture: viewModel.showsChannelPicture
+            )
+        }
+        #endif
+    }
+
     /// Over playback only: the Next Up screen shows its own progress. On tvOS
     /// the remote playback transition overlay takes its place while active.
     private var isLoadingSpinnerActive: Bool {
+        // A channel's card says what it is waiting for itself.
+        if showsChannelCard { return false }
         if let remoteStart, SiloRemoteDevices.shared.joining?.playbackAttemptId == remoteStart.attemptId { return false }
         #if os(tvOS)
         if activeRemoteTransition != nil { return false }
@@ -1159,11 +1269,47 @@ private final class PlayerViewModelBox: ObservableObject {
     }
 }
 
+struct PlayerVideoSurface: View {
+    let viewModel: PlayerViewModel
+    var showsPlayerControls = false
+    var showsTimelinePreview = false
+    var bottomObstruction: CGFloat = 0
+
+    var body: some View {
+        AetherPlayerSurface(engine: viewModel.aetherEngine)
+            .background(Color.black)
+            .overlay {
+                PlayerSubtitleLayer(
+                    viewModel: viewModel, showsPlayerControls: showsPlayerControls,
+                    showsTimelinePreview: showsTimelinePreview, bottomObstruction: bottomObstruction
+                )
+            }
+    }
+}
+
 /// Subtitle overlay. It reads the playback clock, so clock ticks re-render
 /// this layer rather than the player shell.
 private struct PlayerSubtitleLayer: View {
     let viewModel: PlayerViewModel
-    var bottomObstruction: CGFloat = 0
+    let showsPlayerControls: Bool
+    let showsTimelinePreview: Bool
+    let bottomObstruction: CGFloat
+
+    private var channelSubtitleClearance: CGFloat {
+        #if os(tvOS)
+        showsPlayerControls ? viewModel.tvChannelSubtitleClearance(showsTimelinePreview: showsTimelinePreview) : 0
+        #else
+        bottomObstruction
+        #endif
+    }
+
+    private var channelSubtitleTrailingClearance: CGFloat {
+        #if os(tvOS)
+        showsPlayerControls ? viewModel.tvChannelSubtitleTrailingClearance : 0
+        #else
+        0
+        #endif
+    }
 
     var body: some View {
         AetherSubtitleOverlay(
@@ -1182,7 +1328,8 @@ private struct PlayerSubtitleLayer: View {
             appearance: viewModel.settings.effectiveSubtitleAppearance,
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
             brightnessPercent: viewModel.activeSubtitleBrightness,
-            bottomObstruction: bottomObstruction
+            bottomObstruction: channelSubtitleClearance,
+            trailingObstruction: channelSubtitleTrailingClearance
         )
     }
 }

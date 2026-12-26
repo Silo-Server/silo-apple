@@ -110,7 +110,8 @@ final class WatchCompanionSpendingTests: XCTestCase {
                   reads: [Self.page(Self.stored(translation: "preparing")), Self.page(Self.untranslated)]),
             .init(name: "had failed", reads: [Self.page(Self.failed), Self.page(Self.missing)], status: .failed(canRetry: true)),
             .init(name: "had failed, untranslated", reads: [Self.page(Self.failed), Self.page(Self.untranslated)]),
-            .init(name: "was stored a moment ago", reads: [Self.page(Self.stored()), Self.page(Self.missing)]),
+            .init(name: "was stored a moment ago", reads: [Self.page(Self.stored()), Self.page(Self.missing)],
+                  status: .failed(canRetry: true)),
             .init(name: "another point", reads: [Self.page(Self.preparing), Self.page(Self.untranslated, at: 900)]),
             .init(name: "a point it had left",
                   reads: [Self.page(Self.preparing), Self.page(Self.preparing, at: 300), Self.page(Self.untranslated)]),
@@ -470,6 +471,73 @@ final class WatchCompanionSpendingTests: XCTestCase {
     }
 
     // MARK: Text that must not stay
+
+    func testSupersededTextClearsAfterReadingAndRetryRequiresANewRead() async throws {
+        for (answer, state) in [(Self.missing, WatchRecapState.notStarted), (Self.failed, .failed)] {
+            let bench = try await Bench(self)
+            bench.reads([
+                Self.page(Self.stored(), previously: Self.empty),
+                Self.page(answer, previously: Self.empty),
+            ])
+            let recap = bench.recap()
+            defer { recap.stop() }
+            recap.want([.soFar])
+            try await waitUntil("the stored recap") { recap.status(.soFar) == .ready }
+            recap.setReading(.soFar, true)
+            recap.refresh()
+            try await waitUntil("the replacement") { recap.sections[.soFar]?.state == state }
+            XCTAssertEqual(recap.sentences(.soFar).map(\.text), ["Stored."])
+            XCTAssertEqual(recap.status(.soFar), .ready)
+
+            recap.setReading(.soFar, false)
+            XCTAssertTrue(recap.sentences(.soFar).isEmpty)
+            XCTAssertEqual(recap.status(.soFar), .failed(canRetry: true))
+            XCTAssertTrue(bench.kinds.isEmpty)
+            recap.retry(.soFar)
+            try await waitUntil("the viewer's request") { bench.kinds == ["so_far"] }
+            XCTAssertEqual(bench.readsBeforeAsking(Self.companion), 3)
+        }
+    }
+
+    func testFailedRefreshKeepsOnlyTheFallbackSentByTheServer() async throws {
+        let bench = try await Bench(self)
+        let fallback = #"{"state":"failed","exact":false,"up_to_seconds":690,"events":[{"text":"Earlier."}]}"#
+        bench.reads([
+            Self.page(Self.stored(), previously: Self.empty),
+            Self.page(fallback, previously: Self.empty),
+        ])
+        let recap = bench.recap()
+        defer { recap.stop() }
+        recap.want([.soFar])
+        try await waitUntil("the stored recap") { recap.status(.soFar) == .ready }
+        recap.refresh()
+        try await waitUntil("the fallback") { recap.sections[.soFar]?.state == .failed }
+        XCTAssertEqual(recap.sentences(.soFar).map(\.text), ["Earlier."])
+        XCTAssertEqual(recap.status(.soFar), .ready)
+        XCTAssertTrue(recap.newerSoFarFailed)
+        XCTAssertTrue(bench.kinds.isEmpty)
+    }
+
+    func testClosedLastSeasonMayOmitStoredTextButAnOpenFailureClearsIt() async throws {
+        let bench = try await Bench(self)
+        bench.reads([
+            Self.page(nil, previously: Self.empty, lastSeason: Self.covered),
+            Self.page(nil, previously: Self.empty, lastSeason: #"{"state":"ready"}"#),
+            Self.page(nil, previously: Self.empty, lastSeason: Self.failed),
+        ])
+        let recap = bench.recap()
+        defer { recap.stop() }
+        recap.want([.previously, .lastSeason])
+        try await waitUntil("the season") { recap.status(.lastSeason) == .ready }
+        recap.want([.previously])
+        try await waitUntil("the closed season") { recap.sections[.lastSeason]?.sentences.isEmpty == true }
+        XCTAssertEqual(recap.sentences(.lastSeason).count, 2)
+        recap.want([.previously, .lastSeason])
+        try await waitUntil("the failure") { recap.sections[.lastSeason]?.state == .failed }
+        XCTAssertTrue(recap.sentences(.lastSeason).isEmpty)
+        XCTAssertEqual(recap.status(.lastSeason), .failed(canRetry: true))
+        XCTAssertTrue(bench.kinds.isEmpty)
+    }
 
     func testTextPastThePointOrOfAnotherFileGoesEvenWhileItIsRead() async throws {
         let first = Self.page(Self.stored(), previously: Self.preparing)
