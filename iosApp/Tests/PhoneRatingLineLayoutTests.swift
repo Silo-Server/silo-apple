@@ -17,9 +17,9 @@ final class PhoneRatingLineLayoutTests: XCTestCase {
             for size in stride(from: CGFloat(13), through: 24, by: 1) {
                 for score in [6.0, 7.2, 7.4, 10.0] {
                     let all = [
-                        DisplayRating(source: "imdb", name: "IMDb", score: score * 10, display: DisplayRating.oneDecimal(score)),
-                        DisplayRating(source: "tmdb", name: "TMDB", score: score * 10, display: DisplayRating.oneDecimal(score)),
-                        DisplayRating(source: "rt_critic", name: "RT", score: score * 10, display: "\(Int(score * 10))%")
+                        DisplayRating(source: "imdb", name: "IMDb", display: DisplayRating.oneDecimal(score)),
+                        DisplayRating(source: "tmdb", name: "TMDB", display: DisplayRating.oneDecimal(score)),
+                        DisplayRating(source: "rt_critic", name: "RT", display: "\(Int(score * 10))%")
                     ]
                     for count in 1...all.count {
                         let ratings = Array(all.prefix(count))
