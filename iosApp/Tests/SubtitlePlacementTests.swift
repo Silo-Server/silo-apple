@@ -356,6 +356,21 @@ final class SubtitleMoveSessionTests: XCTestCase {
         XCTAssertEqual(session.placement.y, 0)
     }
 
+    func testADragThatDoesNotMoveSidewaysLeavesTheShiftAlone() async throws {
+        let harness = try await movableHarness()
+        let session = SubtitleMoveSession(settings: harness.settings)
+        record(top: 450, height: 50, on: session)
+        session.drag(by: CGSize(width: 5, height: -5))
+        session.endDrag()
+        XCTAssertEqual(session.placement, .normal)
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertTrue(harness.transport.writes().isEmpty, "a twitch stores nothing")
+
+        harness.settings.stageSubtitlePlacement(SubtitlePlacement(preset: .bottom, x: 2, y: nil))
+        session.drag(by: CGSize(width: 3, height: -225))
+        XCTAssertEqual(session.placement, SubtitlePlacement(preset: .bottom, x: 2, y: 50))
+    }
+
     /// Shifted text may wrap, which changes the stack's height under the
     /// finger, and no finger moves along a perfect line.
     func testASidewaysDragLeavesTheHeightAlone() async throws {

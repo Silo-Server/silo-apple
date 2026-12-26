@@ -29,14 +29,15 @@ final class SubtitleMoveSession {
 
     /// A drag this close to the middle lands on it.
     static let snapDistance = 2
-    /// Points a drag goes up or down before it changes the height, so a
-    /// sideways one leaves it alone.
-    static let verticalSlop: CGFloat = 8
+    /// Points a drag goes along an axis before it changes the place on it, so
+    /// a sideways one leaves the height alone and the other way round.
+    static let slop: CGFloat = 8
 
     let measurement = SubtitleStackMeasurement()
     private let settings: PlayerSettings
     private var dragStart: (measured: SubtitleStackMeasurement.Value, shift: Int)?
     private var dragChangesHeight = false
+    private var dragChangesShift = false
 
     init(settings: PlayerSettings) {
         self.settings = settings
@@ -76,7 +77,9 @@ final class SubtitleMoveSession {
         guard let measured = measurement.current, measured.pane.rect.width > 0 else { return }
         let start = dragStart ?? (measured, placement.shift)
         dragStart = start
-        if abs(translation.height) >= Self.verticalSlop { dragChangesHeight = true }
+        if abs(translation.height) >= Self.slop { dragChangesHeight = true }
+        if abs(translation.width) >= Self.slop { dragChangesShift = true }
+        guard dragChangesHeight || dragChangesShift else { return }
         let shift = start.shift + Int((translation.width / measured.pane.rect.width * 100).rounded())
         // By the stack as it was, because a line may wrap while it moves.
         let height = start.measured.pane.height(
@@ -84,13 +87,14 @@ final class SubtitleMoveSession {
         )
         place(
             height: dragChangesHeight ? height : placement.y,
-            shift: abs(shift) <= Self.snapDistance ? 0 : shift
+            shift: !dragChangesShift ? placement.shift : abs(shift) <= Self.snapDistance ? 0 : shift
         )
     }
 
     func endDrag() {
         dragStart = nil
         dragChangesHeight = false
+        dragChangesShift = false
     }
 
     func reset() {
@@ -101,7 +105,7 @@ final class SubtitleMoveSession {
     private func place(height: Int?, shift: Int) {
         var next = placement
         if let height { next.setHeight(height) }
-        next.setShift(shift)
+        if shift != next.shift { next.setShift(shift) }
         settings.stageSubtitlePlacement(next)
     }
 }
